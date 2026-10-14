@@ -193,21 +193,38 @@ hardcoded entry-path assumption. The corrected batch call exited zero and instal
 the owned official pnpm 12.6.0 package. That package declares its executable as
 the extensionless `pnpm` leaf, rather than `bin/pnpm.cjs`. Skipping that package's
 installer lifecycle leaves a shell placeholder that Windows cannot execute;
-the vendor requires replacing it with the native executable. The isolated
-manager lifecycle, actual executable version checks and frozen workspace
-dependency installation remain pending.
-Failed tooling namespaces and logs are preserved. No source or lockfile was
-rewritten, and the new candidate build has not started. The existing sourceea55
-NSIS remains the earlier packaging baseline, not proof of the new setup flow.
+the vendor requires replacing it with the native executable. Its platform package
+also legitimately hardlinks a public manifest; the source-input single-link
+guard stays strict, while that exact dependency manifest and PE binary are
+independently compared with the SHA-512-verified official package archive.
+The retained package/archive were reused without another bootstrap or download.
+The scoped lifecycle, native CLI 12.6.0 version checks in both contexts, and actual
+frozen workspace dependency installation now passed. Full sourcecf9 remains
+clean. The canonical build then stopped before compilation because a nested Node
+spawn could not execute the task's Windows command shim. An owned native
+executable alias is being prepared from the same verified vendor PE. No candidate
+has been produced or published. Failed tooling namespaces and logs are preserved;
+no source or lockfile was rewritten. The existing sourceea55 NSIS
+remains the earlier packaging baseline, not proof of the new setup flow.
 
 The recovery launcher's next actual attempt preserved the native failing boundary:
 the heavy queue returned 137 before admission. Both owned progress ledgers are
 empty, no credential was sent, and the retained DMG still has its original size
 and SHA-256. That exit alone does not establish memory pressure: the inner
 guardian also kills its own group when a guard fails. A bounded public-only
-diagnostic now exercises its actual main path, with the driver physically cut
-before admission, Keychain unlock and finalizer execution. No private retry or
-artifact mutation has followed that failure.
+diagnostic exercised its actual main path, with the driver physically cut before
+admission, Keychain unlock and finalizer execution. A subsequent full-main attempt
+also stopped before admission. Actual native diagnosis then established the cause
+on Agle: Apple Python 3.9.6 uses different `time.monotonic()` origins in fresh
+interpreters. The parent's original 4,800-second deadline appeared to have more
+than 4,800 seconds remaining in the child, which triggered the guard's own group
+termination. A shared native `CLOCK_MONOTONIC` deadline fixes that comparison
+while retaining the original outer timeout. The corrected job passed real queue
+admission. The local reader then rejected the approved runbook's credential
+format before sending any private input; its bounded context lookup is being
+corrected. The retained artifact is unchanged.
+Python documents the macOS cross-process change in 3.10 in its
+[clock reference](https://docs.python.org/3/library/time.html#time.monotonic).
 
 The corrected never-first-boot prerequisite is separately integrated from source
 `50d773a69276c4f04cf6e2b0718bf5bf9066a4bf`. Its six new leaves leave the frozen
