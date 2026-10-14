@@ -12,6 +12,8 @@ const preparationSchema = require('./customer-factory-preparation.schema.json');
 
 const REPO = path.resolve(__dirname, '../../..');
 const TART_REQUIREMENT = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
+// Exact executable size in the reviewed, digest-pinned official 2.32.1 archive.
+const TART_EXECUTABLE_BYTES = 72771024;
 const AGLIT_REQUIREMENT = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
 const BLOCKERS = Object.freeze(['reviewed-first-boot-rotation-worker', 'clean-image-security-audit', 'independent-fresh-clone-rotation-proof']);
 const CLONE_SOURCE = 'scripts/vm/mac/clone-customer-restore.c';
@@ -246,7 +248,8 @@ async function main(argv) {
   const verifier = hold(input.appleRestoreVerifier, { maxBytes: 64 * 1024 ** 2 });
   const tart = path.join(input.tartApplication, 'Contents/MacOS/tart');
   hold(input.tartApplication, { directory: true });
-  const executable = hold(tart, { maxBytes: 64 * 1024 ** 2 });
+  const executable = hold(tart, { maxBytes: TART_EXECUTABLE_BYTES });
+  if (fs.fstatSync(executable).size !== TART_EXECUTABLE_BYTES) fail();
   if (await digest(ipsw) !== input.appleRestoreSha256 || await digest(verifier) !== input.appleRestoreVerifierSha256 ||
       await digest(executable) !== input.tartExecutableSha256) fail();
   await command('/usr/bin/codesign', ['--verify', '--strict', '-R', AGLIT_REQUIREMENT, input.appleRestoreVerifier], env);

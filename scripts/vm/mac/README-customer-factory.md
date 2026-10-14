@@ -13,6 +13,9 @@ must be the full reviewed commit of this checkout. Source artifacts must be cano
 regular single-link files with independently reviewed SHA-256 digests. Use the
 sealed Aglit `customer-restore-image` verifier and the official signed Tart 2.32.1
 application; the preparer verifies their digests and publisher identities before use.
+The official pinned 2.32.1 archive contains a 72,771,024-byte Tart executable;
+the preparer requires this exact size in addition to its independently reviewed
+SHA-256, strict vendor signature, Gatekeeper and native version checks.
 Stage these public tools in canonical owner-controlled directories without group
 or other write permission; an installed application under a group-writable parent
 is not admitted directly. Preserve its complete signed bytes when staging it.
