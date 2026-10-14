@@ -118,9 +118,20 @@ export async function startCustomerGuestService(signal: AbortSignal, capabilitie
     responses.add(response); response.once('close', () => responses.delete(response));
     void (async () => {
       await admit(request);
-      if (request.method === 'GET' && request.url === '/health') {
+      const healthRequest = request.method === 'GET' && request.url === '/health';
+      const modelsRequest = request.method === 'GET' && ['/v1/models', '/backend-api/codex/models'].includes(request.url ?? '');
+      const preflightRequest = request.method === 'POST' && request.url === '/backend-api/codex/preflight';
+      if (healthRequest || modelsRequest || preflightRequest) {
         const handle = await refresh(); await admit(request);
         if (handle) { const selected = selectedRuntime(); if (handle.retired || !selected || selected.generationId !== handle.lease.generationId || selected.source !== handle.lease.source) throw new Error('Original health generation changed'); handle.lease.assertCurrent(); }
+        // Exact metadata-only native-owner exceptions. No worker dispatch, model
+        // request, browser request, grant, agent or job manufacture occurs here.
+        if (!healthRequest) {
+          if (!handle || handle.worker.binding.provider === 'claude') throw new Error('Selected Codex metadata unavailable');
+          if (preflightRequest) { response.writeHead(204); response.end(); return; }
+          response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+          response.end(JSON.stringify({ object: 'list', data: [{ id: handle.worker.binding.model, object: 'model' }] })); return;
+        }
         const selected = handle && custody.selection();
         response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         response.end(JSON.stringify({ kind: custody.owner.kind === 'customer-local-guest-owner-v1' ? 'customer-mac-guest-model-service-v1' : 'customer-windows-guest-model-service-v1',

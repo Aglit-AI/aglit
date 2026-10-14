@@ -60,6 +60,13 @@ conflicting evidence preserves the old handle and denies new dispatch. A newly
 observed genuine job in the same conversation may bind current code. There is
 no TTL, request-supplied generation selector or guessed session-lifetime grant.
 
+The exact GET model-catalog paths and POST Codex preflight keep the prior private
+native-owner/token metadata admission so native CLI startup does not need a
+manufactured active job. The broker returns only the selected model or an empty
+preflight acknowledgement; it never dispatches a provider/browser request or
+creates a session grant on these paths. All inference and native browser dispatch
+still require genuine observed active-job affinity and private SDK authority.
+
 The closed private health/connection contract is
 `electron/customer-guest-service.schema.json`. Broker availability without a
 selected admitted worker reports `ok:false/nativeBrowser:false`. The existing
