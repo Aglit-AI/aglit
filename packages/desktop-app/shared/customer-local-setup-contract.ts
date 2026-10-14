@@ -33,6 +33,82 @@ export interface CustomerLocalNativeValidation {
     'browser-frame-pending' | 'verified' | 'owner-or-invocation-changed' | 'expired';
   validatedAt?: number;
 }
+/** Private Windows setup receipts are progress only, never computer-access grants. */
+export const customerWindowsActivationSchema = {
+  type: 'object', additionalProperties: false, required: ['state'],
+  properties: {
+    state: { enum: ['bootstrapping', 'waiting-for-codex-installation', 'installed', 'error'] },
+    agentId: { type: 'string', pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' },
+  },
+  if: { required: ['agentId'] }, then: { properties: { state: { const: 'installed' } } },
+} as const;
+export interface CustomerWindowsActivationCheckpoint {
+  state: 'bootstrapping' | 'waiting-for-codex-installation' | 'installed' | 'error';
+  agentId?: string;
+}
+export const customerWindowsApplicationBootstrapSchema = {
+  oneOf: [
+    {
+      type: 'object', additionalProperties: false,
+      required: ['state', 'sourceCommit', 'version', 'nativeRuntimeHandoff'],
+      properties: {
+        state: { const: 'waiting-for-codex-installation' },
+        sourceCommit: { type: 'string', pattern: '^[a-f0-9]{40}$' },
+        version: { type: 'string', pattern: '^\\d+\\.\\d+\\.\\d+$' },
+        nativeRuntimeHandoff: { const: 'unverified' },
+      },
+    },
+    {
+      type: 'object', additionalProperties: false,
+      required: ['state', 'sourceCommit', 'version', 'chromeVersion', 'chromeInstalledByBootstrap',
+        'vendorAppVersion', 'vendorAppSignatureKind', 'nativeRuntimeHandoff'],
+      properties: {
+        state: { const: 'installed' },
+        sourceCommit: { type: 'string', pattern: '^[a-f0-9]{40}$' },
+        version: { type: 'string', pattern: '^\\d+\\.\\d+\\.\\d+$' },
+        chromeVersion: { type: 'string', minLength: 1, maxLength: 100 },
+        chromeInstalledByBootstrap: { type: 'boolean' },
+        vendorAppVersion: { type: 'string', minLength: 1, maxLength: 100 },
+        vendorAppSignatureKind: { const: 'Store' },
+        nativeRuntimeHandoff: { const: 'unverified' },
+      },
+    },
+  ],
+} as const;
+export type CustomerWindowsApplicationBootstrap = {
+  state: 'waiting-for-codex-installation'; sourceCommit: string; version: string;
+  nativeRuntimeHandoff: 'unverified';
+} | {
+  state: 'installed'; sourceCommit: string; version: string; chromeVersion: string;
+  chromeInstalledByBootstrap: boolean; vendorAppVersion: string;
+  vendorAppSignatureKind: 'Store'; nativeRuntimeHandoff: 'unverified';
+};
+export function parseCustomerWindowsActivation(value: unknown): CustomerWindowsActivationCheckpoint {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Native Windows setup checkpoint unavailable');
+  const v = value as Record<string, unknown>;
+  if (Object.keys(v).some(key => !['state', 'agentId'].includes(key)) ||
+      !customerWindowsActivationSchema.properties.state.enum.some(state => state === v.state) ||
+      (v.agentId !== undefined && (v.state !== 'installed' || typeof v.agentId !== 'string' ||
+        !new RegExp(customerWindowsActivationSchema.properties.agentId.pattern).test(v.agentId))))
+    throw new Error('Closed native Windows setup checkpoint required');
+  return { state: v.state as CustomerWindowsActivationCheckpoint['state'],
+    ...(v.agentId !== undefined ? { agentId: v.agentId as string } : {}) };
+}
+export function parseCustomerWindowsApplicationBootstrap(value: unknown, sourceCommit: string, version: string): CustomerWindowsApplicationBootstrap {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Native Windows app setup receipt unavailable');
+  const v = value as Record<string, unknown>;
+  const branch = v.state === 'waiting-for-codex-installation' ? customerWindowsApplicationBootstrapSchema.oneOf[0]
+    : v.state === 'installed' ? customerWindowsApplicationBootstrapSchema.oneOf[1] : null;
+  if (!branch || Object.keys(v).sort().join(',') !== [...branch.required].sort().join(',') ||
+      v.sourceCommit !== sourceCommit || !/^[a-f0-9]{40}$/.test(sourceCommit) ||
+      v.version !== version || !/^\d+\.\d+\.\d+$/.test(version) || v.nativeRuntimeHandoff !== 'unverified')
+    throw new Error('Closed source-bound Windows app setup receipt required');
+  if (v.state === 'installed' && (typeof v.chromeVersion !== 'string' || !v.chromeVersion.length || v.chromeVersion.length > 100 ||
+      typeof v.chromeInstalledByBootstrap !== 'boolean' || typeof v.vendorAppVersion !== 'string' ||
+      !v.vendorAppVersion.length || v.vendorAppVersion.length > 100 || v.vendorAppSignatureKind !== 'Store'))
+    throw new Error('Native Windows app installation receipt unavailable');
+  return { ...v } as CustomerWindowsApplicationBootstrap;
+}
 export interface CustomerLocalSetupState {
   localSetupAvailable: true;
   configurationAvailable: boolean;
@@ -55,7 +131,7 @@ export interface CustomerLocalSetupState {
     nativeValidation?: CustomerLocalNativeValidation;
     runtime?: { state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error'; error?: string };
     configuration?: {
-      state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error';
+      state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'waiting-for-codex-installation' | 'ready' | 'error';
       agentId?: string;
     };
   };

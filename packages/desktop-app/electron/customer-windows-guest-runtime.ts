@@ -7,11 +7,13 @@ import {customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWi
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {CustomerWindowsGuestCustody} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
+import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
+ type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../shared/customer-local-setup-contract';
 
 export interface CustomerWindowsProtectedStorage {
   isEncryptionAvailable():boolean;encryptString(value:string):Buffer;decryptString(value:Buffer):string;
 }
-type ActivationCheckpoint={state:'bootstrapping'|'installed'|'error';agentId?:string};
+type ActivationCheckpoint=CustomerWindowsActivationCheckpoint;
 type SecretRecord={kind:'customer-windows-provisioning-v1';sid:string;hostBinding:string;installationId:string;vmId:string;
   user:'aglit';password:string;state:'prepared'|'enrolled';enrollment?:CustomerWindowsGuestLocalOwner;signInMode?:'automatic'|'password';pendingPassword?:string;activationTracking?:1;activation?:ActivationCheckpoint};
 const validGuestPassword=(value:string)=>typeof value==='string'&&value.length>=12&&value.length<=128&&!/[\x00-\x1f\x7f]/.test(value);
@@ -133,7 +135,7 @@ export class CustomerWindowsGuestRuntime {
    if(Object.keys(v).some(key=>!allowed.has(key))||(v.signInMode!==undefined&&!['automatic','password'].includes(v.signInMode))||(v.pendingPassword!==undefined&&!validGuestPassword(v.pendingPassword)))throw new Error('Closed private provisioning record required');
    if(v.state==='enrolled'&&!v.enrollment)throw new Error('Actual native enrollment required');
    if(v.activationTracking!==undefined&&v.activationTracking!==1)throw new Error('Closed activation tracking required');
-   if(v.activation!==undefined&&(!v.activation||typeof v.activation!=='object'||Array.isArray(v.activation)||!v.enrollment||v.state!=='enrolled'||!['bootstrapping','installed','error'].includes(v.activation.state)||Object.keys(v.activation).some(key=>!['state','agentId'].includes(key))||(v.activation.agentId!==undefined&&(v.activation.state!=='installed'||typeof v.activation.agentId!=='string'||!uuid.test(v.activation.agentId)))))throw new Error('Closed native activation checkpoint required');
+   if(v.activation!==undefined){if(!v.enrollment||v.state!=='enrolled')throw new Error('Closed native activation checkpoint required');v.activation=parseCustomerWindowsActivation(v.activation);}
    if(v.enrollment){const e=v.enrollment;if(Object.keys(e).sort().join(',')!=='enrollmentRevision,guestHardwareId,guestSid,hostBinding,installationId,kind,vmId'||e.kind!=='customer-windows-local-guest-owner-v1'||e.installationId!==v.installationId||e.hostBinding!==v.hostBinding||e.vmId!=='aglit-'+v.vmId||e.guestHardwareId!==v.vmId||typeof e.guestSid!=='string'||!/^S-1-5-21-(\d+-){3}\d+$/.test(e.guestSid)||typeof e.enrollmentRevision!=='string'||!uuid.test(e.enrollmentRevision))throw new Error('Original native enrollment required');}
    return v;
   }finally{encrypted.fill(0);}
@@ -200,7 +202,7 @@ export class CustomerWindowsGuestRuntime {
    delete v.pendingPassword;v.signInMode=mode;await this.save(v);await this.assertEnrolledVm(v.vmId);
   }finally{if(choice?.mode==='password')choice.password.fill(0);}
  }
- async installSharedApplication(signal:AbortSignal):Promise<{state:'installed';sourceCommit:string;version:string;chromeVersion:string;nativeRuntimeHandoff:'unverified'}>{
+ async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
   const directory=path.win32.dirname(process.execPath);
   if(path.win32.basename(process.execPath).toLowerCase()!=='aglit ai.exe'||(await fs.promises.realpath(directory)).toLowerCase()!==directory.toLowerCase())throw new Error('Installed shared Windows application required');
@@ -231,8 +233,7 @@ export class CustomerWindowsGuestRuntime {
    const groups=new Map<string,string[]>();for(const name of plan.missing as string[]){const parent=path.win32.dirname(name);const list=groups.get(parent)??[];list.push(path.win32.join(directory,name));groups.set(parent,list);}
    for(const [parent,sources]of groups)for(let offset=0;offset<sources.length;offset+=50){if(signal.aborted)throw new Error('Guest copy cancelled');await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--quiet','--no-replace','--target-directory',path.win32.join(target,parent),...sources.slice(offset,offset+50)],undefined,120000,signal));}
   }
-  const receipt=JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:entry.sourceCommit,version:entry.version,files},signal,8*60*1000));
-  if(!receipt||receipt.state!=='installed'||receipt.sourceCommit!==entry.sourceCommit||receipt.version!==entry.version||receipt.nativeRuntimeHandoff!=='unverified'||typeof receipt.chromeVersion!=='string')throw new Error('Guest installation receipt unavailable');
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:entry.sourceCommit,version:entry.version,files},signal,8*60*1000)),entry.sourceCommit,entry.version);
   await this.assertEnrolledVm(v.vmId);return receipt;
  }
  async copyProviderAccounts(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal):Promise<{provider:string;accountId:string;state:'copied'}[]>{
@@ -276,9 +277,10 @@ export class CustomerWindowsGuestRuntime {
  /** Denial/retry metadata only; never a guest SDK, model or browser grant. */
  async activationCheckpoint():Promise<Readonly<ActivationCheckpoint>|undefined>{const v=await this.load();return v?.activation?Object.freeze({...v.activation}):v?.state==='enrolled'&&v.activationTracking!==1?Object.freeze({state:'error'}):undefined;}
  async recordActivation(state:ActivationCheckpoint['state'],agentId?:string){
-  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled'||!['bootstrapping','installed','error'].includes(state)||(agentId!==undefined&&(state!=='installed'||typeof agentId!=='string'||!uuid.test(agentId))))throw new Error('Actual enrolled activation required');
+  const checkpoint=parseCustomerWindowsActivation({state,...(agentId!==undefined?{agentId}:{})});
+  const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled activation required');
   await this.assertEnrolledVm(v.vmId);
-  v.activationTracking=1;v.activation={state,...(agentId?{agentId}:{})};await this.save(v);
+  v.activationTracking=1;v.activation=checkpoint;await this.save(v);
  }
  async markDescriptionPending(){
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Original enrolled guest required');

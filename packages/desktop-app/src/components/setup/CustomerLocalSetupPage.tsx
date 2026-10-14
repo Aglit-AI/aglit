@@ -110,6 +110,7 @@ export function CustomerLocalSetupPage() {
   }
 
   const busy = Boolean(pending || stopping);
+  const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
   const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
@@ -152,8 +153,12 @@ export function CustomerLocalSetupPage() {
           <p>Install the free mini computer engine. Windows will guide you through its installation.</p>
           <button className={primaryButton} disabled={busy} onClick={() => bridge && void run('Downloading mini computer engine…', () => bridge.installVmEngine())}>Install mini computer engine</button>
         </div>}
+        {state?.platform.supported && state.platform.os === 'windows' && state.vm.state === 'new' && <div className="space-y-3">
+          <p>Get Windows from Microsoft for your mini computer, then choose the download here. You’ll need a Windows license for it.</p>
+          <button className={button} disabled={busy || !bridge} onClick={() => bridge && void run('Opening Microsoft’s Windows download…', () => bridge.openWindowsDownload())}>Get Windows</button>
+        </div>}
         {(!state || state.vm.state === 'new') && <button className={primaryButton}
-          disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>Set up mini computer</button>}
+          disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>{state?.platform.os === 'windows' ? 'Choose downloaded Windows' : 'Set up mini computer'}</button>}
         {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && <>
@@ -176,9 +181,17 @@ export function CustomerLocalSetupPage() {
       </section>
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Finish setup">
           <h2 className="text-lg font-semibold">Finish setup</h2>
-          <p>Aglit will install the apps your AI needs inside your mini computer.</p>
+          {waitingForWindowsCodex ? <div className="space-y-3">
+            <p role="status">Finish installing Codex inside your mini computer.</p>
+            <ol className="list-decimal space-y-2 pl-5 text-sm text-neutral-600">
+              <li>Switch to your mini computer’s window. Open the Microsoft Store there and install Codex.</li>
+              <li>Open Codex, turn on Computer Use, and follow its Chrome setup. Approve the access it requests inside the mini computer.</li>
+              <li>Leave the mini computer open, return here, and choose Retry setup.</li>
+            </ol>
+            {state.vm.runtime?.state === 'stopped' && <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
+          </div> : <p>Aglit will install the apps your AI needs inside your mini computer.</p>}
           <button className={primaryButton} disabled={busy || state.vm.runtime?.state === 'ready'}
-            onClick={() => bridge && void run('Setting up apps…', () => bridge.activateVm())}>Finish setup</button>
+            onClick={() => bridge && void run('Setting up apps…', () => bridge.activateVm())}>{waitingForWindowsCodex ? 'Retry setup' : 'Finish setup'}</button>
           {state.vm.runtime?.state !== 'stopped' && <button className={`${button} ml-3`} disabled={stopping}
             onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
         {state?.vm.configuration?.state === 'installed' && <div className="space-y-3">

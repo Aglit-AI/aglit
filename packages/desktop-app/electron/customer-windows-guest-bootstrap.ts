@@ -56,7 +56,8 @@ if($vendor.Count -ne 1 -or $vendor[0].SignatureKind -ne 'Store'){
   Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal|Out-Null
  }
  Start-ScheduledTask -TaskName $taskName
- throw 'Install the official OpenAI app in this mini computer, then retry setup'
+  [pscustomobject]@{state='waiting-for-codex-installation';sourceCommit=$entry.sourceCommit;version=$entry.version;nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
+  exit 0
 }
 $vendorPackage=$vendor[0]
 if($vendorPackage.Name -ne 'OpenAI.Codex' -or !$vendorPackage.PackageFamilyName -or !$vendorPackage.InstallLocation){throw 'Actual OpenAI Store package required'}
