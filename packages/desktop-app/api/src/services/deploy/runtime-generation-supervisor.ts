@@ -1364,11 +1364,12 @@ type GenerationIdentityProbe = {
 const fetchGenerationIdentity = async (
   urls: string[],
   expectedGenerationId: string,
-  timeoutMs: number
+  timeoutMs: number,
+  headers: Record<string, string> = {}
 ): Promise<GenerationIdentityProbe> => {
   let lastError = 'health endpoint did not respond';
   for (const url of urls) {
-    const result = await fetchJsonResult<GenerationHealthPayload>(url, timeoutMs);
+    const result = await fetchJsonResult<GenerationHealthPayload>(url, timeoutMs, headers);
     const generationId =
       typeof result.data?.generationId === 'string' && result.data.generationId.trim()
         ? result.data.generationId.trim()
@@ -4384,12 +4385,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           timeoutMs
         ),
         fetchGenerationIdentity(
-          [
-            `http://127.0.0.1:${generation.remotePort}/remote-access/api/health?minimal=1`,
-            `http://127.0.0.1:${generation.remotePort}/health`,
-          ],
+          [`http://127.0.0.1:${generation.remotePort}/__aglit/runtime/desktop-capture-ready?timeoutMs=${Math.max(1, Math.floor(timeoutMs))}`],
           generation.id,
-          timeoutMs
+          timeoutMs,
+          getLocalSdkAuthorizationHeaders()
         ),
         getProcessStartupReadiness(),
       ]);
@@ -5301,7 +5300,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       status?: unknown;
       generationId?: unknown;
       error?: unknown;
-    }>(probeUrl, timeoutMs);
+    }>(probeUrl, timeoutMs, getLocalSdkAuthorizationHeaders());
     const payload = result.data;
     const responderGenerationId =
       typeof payload?.generationId === 'string' && payload.generationId.trim()
