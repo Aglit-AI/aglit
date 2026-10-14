@@ -2283,6 +2283,18 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const isLocalRequest = isAuthenticatedLoopbackRequest;
 
+  app.get('/__aglit/runtime/identity', (req: any, res: any) => {
+    if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
+    if (Object.keys(req.query || {}).length) return res.status(400).json({ error: 'Unknown runtime identity input' });
+    const continuity = getCandidateChatEventReadiness();
+    const ready = continuity !== 'pending' && continuity !== 'failed';
+    res.status(ready ? 200 : 503).json({
+      success: ready,
+      status: ready ? 'ready' : 'unavailable',
+      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
+    });
+  });
+
   app.get('/__aglit/runtime/desktop-capture-ready', async (req: any, res: any) => {
     if (!isLocalRequest(req)) return res.status(404).json({ error: 'Not Found' });
 

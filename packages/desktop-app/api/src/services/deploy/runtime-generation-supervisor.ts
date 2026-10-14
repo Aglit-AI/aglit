@@ -1393,6 +1393,7 @@ type GenerationIdentityProbe = {
   ok: boolean;
   generationId: string | null;
   error?: string;
+  status?: number;
 };
 
 const fetchGenerationIdentity = async (
@@ -1402,8 +1403,10 @@ const fetchGenerationIdentity = async (
   headers: Record<string, string> = {}
 ): Promise<GenerationIdentityProbe> => {
   let lastError = 'health endpoint did not respond';
+  let lastStatus: number | undefined;
   for (const url of urls) {
     const result = await fetchJsonResult<GenerationHealthPayload>(url, timeoutMs, headers);
+    lastStatus = result.status;
     const generationId =
       typeof result.data?.generationId === 'string' && result.data.generationId.trim()
         ? result.data.generationId.trim()
@@ -1415,7 +1418,7 @@ const fetchGenerationIdentity = async (
       ? `generation identity mismatch at ${url}: expected ${expectedGenerationId}, received ${generationId ?? 'missing'}`
       : `health probe failed at ${url}: ${result.error ?? result.status ?? 'no response'}`;
   }
-  return { ok: false, generationId: null, error: lastError };
+  return { ok: false, generationId: null, error: lastError, status: lastStatus };
 };
 
 const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<number | null> => {
@@ -4418,12 +4421,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation.id,
           timeoutMs
         ),
-        fetchGenerationIdentity(
-          [`http://127.0.0.1:${generation.remotePort}/__aglit/runtime/desktop-capture-ready?timeoutMs=${Math.max(1, Math.floor(timeoutMs))}`],
-          generation.id,
-          timeoutMs,
-          getLocalSdkAuthorizationHeaders()
-        ),
+        (async () => {
+          const headers = getLocalSdkAuthorizationHeaders();
+          const identity = await fetchGenerationIdentity(
+            [`http://127.0.0.1:${generation.remotePort}/__aglit/runtime/identity`],
+            generation.id, timeoutMs, headers
+          );
+          if (identity.status !== 404) return identity;
+          // Older serving bundles lack this private route during preserving
+          // controller adoption. Retain their authenticated capture check with
+          // a bounded handshake window; never fall back after other failures.
+          const legacyTimeoutMs = Math.max(timeoutMs, 15_000);
+          return fetchGenerationIdentity(
+            [`http://127.0.0.1:${generation.remotePort}/__aglit/runtime/desktop-capture-ready?timeoutMs=${legacyTimeoutMs}`],
+            generation.id, legacyTimeoutMs, headers
+          );
+        })(),
         getProcessStartupReadiness(),
       ]);
       const mainOk = mainProbe.ok;
