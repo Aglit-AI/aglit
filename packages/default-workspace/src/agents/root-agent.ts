@@ -14,11 +14,9 @@ import {
   DEFAULT_BROWSER_PROFILE_IDS,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
   getAllToolIds,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
-  MANAGED_TERMINAL_PROFILE_DEFINITIONS,
 } from '@aglit-ai/types';
 import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-benchmark-prompts';
 
@@ -398,9 +396,6 @@ export const ROOT_AGENT_PROFILES = {
   browserProfile: mapProfile(
     resolveProfile(MANAGED_BROWSER_PROFILE_DEFINITIONS, DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL)
   ),
-  terminalProfile: mapProfile(
-    resolveProfile(MANAGED_TERMINAL_PROFILE_DEFINITIONS, DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX)
-  ),
   desktopAppProfile: mapProfile(
     resolveProfile(
       MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
@@ -461,7 +456,6 @@ export const ROOT_AGENT: AgentConfig = {
   wakeWords: ['Lucas', 'Hey Lucas'],
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.LUCAS_REAL,
-    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   orgRole: 'manager',

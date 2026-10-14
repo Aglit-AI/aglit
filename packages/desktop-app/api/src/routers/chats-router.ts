@@ -77,7 +77,6 @@ import { LiveStreamControllerService } from '../services/live-stream/live-stream
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BrowserProfileService } from '../services/profile/browser-profile-service';
-import { TerminalProfileService } from '../services/profile/terminal-profile-service';
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
@@ -101,7 +100,6 @@ import {
 } from '../services/chat/recent-conversation-summary';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
-import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
@@ -441,7 +439,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
-  const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
@@ -449,7 +446,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
   const chatHistoryService = container.resolve(ChatHistoryService);
   const browserProfileService = container.resolve(BrowserProfileService);
-  const terminalProfileService = container.resolve(TerminalProfileService);
 
   const { handler: executeInvocationHandler, processQueuedMessages } = createProviderRequestHandler(
     {
@@ -468,7 +464,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       pendingUserMessageService,
       systemSettingsService,
       browserProfileService,
-      terminalProfileService,
+
     }
   );
 
@@ -1822,10 +1818,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         agentManagementService,
         systemSettingsService,
         storageManager,
-        warmSessionManager,
+
         pendingUserMessageService,
         agentLearningService,
-        terminalProfileService,
+
         taskService,
       }
     );

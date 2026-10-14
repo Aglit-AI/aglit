@@ -182,7 +182,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
     counts: {
       agents: 1,
       browserProfiles: browserProfiles.length,
-      terminalProfiles: terminalProfiles.length,
+      terminalProfiles: 0,
       desktopAppProfiles: desktopAppProfiles.length,
       customTools: customTools.length,
       toolDirectoriesIncluded: false,
@@ -201,7 +201,6 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
   writeJson('defaults/metadata.json', metadata);
   writeJson('defaults/agents/user-agents.json', [serializeRecord(agent)]);
   writeJson('defaults/browsers/browser-profiles.json', serializeRecord(browserProfiles));
-  writeJson('defaults/terminals/terminal-profiles.json', serializeRecord(terminalProfiles));
   writeJson('defaults/desktop-apps/desktop-app-profiles.json', serializeRecord(desktopAppProfiles));
   writeJson('defaults/tools/custom-tools.json', serializeRecord(customTools));
 
@@ -228,7 +227,7 @@ export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive 
     counts: {
       agents: agents.length,
       browserProfiles: browserProfiles.length,
-      terminalProfiles: terminalProfiles.length,
+      terminalProfiles: 0,
       customTools: customTools.length,
       toolDirectoriesIncluded: false,
       scenarios: 0,
@@ -246,7 +245,6 @@ export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive 
   writeJson('defaults/metadata.json', metadata);
   writeJson('defaults/agents/user-agents.json', serializeRecord(agents));
   writeJson('defaults/browsers/browser-profiles.json', serializeRecord(browserProfiles));
-  writeJson('defaults/terminals/terminal-profiles.json', serializeRecord(terminalProfiles));
   writeJson('defaults/tools/custom-tools.json', serializeRecord(customTools));
 
   const filename = generateArchiveFilename('aglit-defaults', now, '');
@@ -287,7 +285,7 @@ export function buildAgentArchive(
   const archive = buildSingleAgentArchive({
     agent,
     browserProfiles: profiles.browserProfile ? [profiles.browserProfile] : [],
-    terminalProfiles: profiles.terminalProfile ? [profiles.terminalProfile] : [],
+    terminalProfiles: [],
     desktopAppProfiles: profiles.desktopAppProfile ? [profiles.desktopAppProfile] : [],
     customTools,
     scenarios,
@@ -378,7 +376,6 @@ export function extractPublishableInfo(
     securityConfig: agent.securityConfig
       ? {
           browserProfileId: agent.securityConfig.browserProfileId,
-          terminalProfileId: agent.securityConfig.terminalProfileId,
           desktopAppProfileId: agent.securityConfig.desktopAppProfileId,
         }
       : undefined,
@@ -387,17 +384,6 @@ export function extractPublishableInfo(
           name: profiles.browserProfile.name ?? 'Browser Profile',
           description: profiles.browserProfile.description,
           allowedOrigins: profiles.browserProfile.settings?.securitySettings?.allowedOrigins,
-        }
-      : undefined,
-    terminalProfile: profiles.terminalProfile
-      ? {
-          name: profiles.terminalProfile.name ?? 'Terminal Profile',
-          description: profiles.terminalProfile.description,
-          allowedCommands: profiles.terminalProfile.settings?.securitySettings?.allowedCommands,
-          allowedReadDirectories:
-            profiles.terminalProfile.settings?.securitySettings?.allowedReadDirectories,
-          allowedWriteDirectories:
-            profiles.terminalProfile.settings?.securitySettings?.allowedWriteDirectories,
         }
       : undefined,
     desktopAppProfile: profiles.desktopAppProfile

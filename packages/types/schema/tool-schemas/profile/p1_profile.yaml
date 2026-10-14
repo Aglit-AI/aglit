@@ -1,6 +1,6 @@
 p1_profile:
   displayName: Profile
-  description: Manage browser, terminal, and desktop profiles.
+  description: Manage browser and desktop profiles. Terminal execution uses the managed VM directly.
   x_aglit_ai_autoexecute:
     - list
     - get

@@ -72,7 +72,6 @@ import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { initializeAgentSession } from '../chat/session-init-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import { WarmSessionManager } from '../core/warm-session-manager';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
@@ -1366,7 +1365,6 @@ class VoiceWebSocketService {
             const agentManagementService = container.resolve(AgentManagementService);
             const systemSettingsService = container.resolve(SystemSettingsService);
             const storageManager = container.resolve<FileStorageManager>('StorageManager');
-            const warmSessionManager = container.resolve(WarmSessionManager);
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
             const agentLearningService = container.resolve(AgentLearningService);
             const initResult = await initializeAgentSession(
@@ -1375,7 +1373,7 @@ class VoiceWebSocketService {
                 agentManagementService,
                 systemSettingsService,
                 storageManager,
-                warmSessionManager,
+
                 pendingUserMessageService,
                 agentLearningService,
               }

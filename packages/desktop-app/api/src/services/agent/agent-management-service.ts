@@ -95,7 +95,6 @@ import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
-import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
 import {
   resolveNotificationSessionScope,
@@ -4236,7 +4235,7 @@ export class AgentManagementService {
       }
       const { profiles } = req.body as any;
 
-      // Extract browser and terminal profile IDs from request body
+      // Extract browser profile IDs from request body
       // These are sent when testing tools via the UI to override agent defaults
       if (profiles && typeof profiles === 'object') {
         if (
@@ -4245,13 +4244,6 @@ export class AgentManagementService {
           toolInputDeclaresProperty(rawToolName, 'browserProfileId', args.action)
         ) {
           args.browserProfileId = profiles.browser;
-        }
-        if (
-          profiles.terminal &&
-          typeof profiles.terminal === 'string' &&
-          toolInputDeclaresProperty(rawToolName, 'terminalProfileId', args.action)
-        ) {
-          args.terminalProfileId = profiles.terminal;
         }
       }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
@@ -4896,11 +4888,6 @@ export class AgentManagementService {
         agentSecurity.browserProfileId.trim().length > 0
           ? agentSecurity.browserProfileId.trim()
           : undefined;
-      const inheritedTerminalProfileId =
-        typeof agentSecurity?.terminalProfileId === 'string' &&
-        agentSecurity.terminalProfileId.trim().length > 0
-          ? agentSecurity.terminalProfileId.trim()
-          : undefined;
       const inheritedDesktopAppProfileId =
         typeof agentSecurity?.desktopAppProfileId === 'string' &&
         agentSecurity.desktopAppProfileId.trim().length > 0
@@ -4913,17 +4900,6 @@ export class AgentManagementService {
         toolInputDeclaresProperty(tool.id || tool.name || toolName, 'browserProfileId', args.action)
       ) {
         args.browserProfileId = inheritedBrowserProfileId;
-      }
-      if (
-        !args.terminalProfileId &&
-        inheritedTerminalProfileId &&
-        toolInputDeclaresProperty(
-          tool.id || tool.name || toolName,
-          'terminalProfileId',
-          args.action
-        )
-      ) {
-        args.terminalProfileId = inheritedTerminalProfileId;
       }
       if (
         !args.desktopAppProfileId &&
@@ -4943,10 +4919,6 @@ export class AgentManagementService {
             typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
               ? args.browserProfileId.trim()
               : inheritedBrowserProfileId,
-          terminalProfileId:
-            typeof args.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
-              ? args.terminalProfileId.trim()
-              : inheritedTerminalProfileId,
         });
       }
 
@@ -7180,7 +7152,6 @@ export class AgentManagementService {
           : agentConfig.securityConfig
             ? {
                 browserProfileId: agentConfig.securityConfig.browserProfileId,
-                terminalProfileId: agentConfig.securityConfig.terminalProfileId,
                 desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
               }
             : undefined;
@@ -7189,15 +7160,12 @@ export class AgentManagementService {
         securitySnapshot = existing.securitySnapshot as SessionSecuritySnapshot;
       } else if (agentConfig.securityConfig) {
         const browserProfileId = agentConfig.securityConfig.browserProfileId;
-        const terminalProfileId = agentConfig.securityConfig.terminalProfileId;
         const desktopAppProfileId = agentConfig.securityConfig.desktopAppProfileId;
         try {
           const browserProfileService = container.resolve(BrowserProfileService);
-          const terminalProfileService = container.resolve(TerminalProfileService);
           const desktopProfileService = container.resolve(DesktopAppProfileService);
-          const [browserProfile, terminalProfile, desktopProfile] = await Promise.all([
+          const [browserProfile, desktopProfile] = await Promise.all([
             browserProfileId ? browserProfileService.getProfile(browserProfileId) : null,
-            terminalProfileId ? terminalProfileService.getProfile(terminalProfileId) : null,
             desktopAppProfileId ? desktopProfileService.getProfile(desktopAppProfileId) : null,
           ]);
           securitySnapshot = {
@@ -7212,22 +7180,6 @@ export class AgentManagementService {
                 }
               : browserProfileId
                 ? { browserProfile: { id: browserProfileId } }
-                : {}),
-            ...(terminalProfile
-              ? {
-                  terminalProfile: {
-                    id: terminalProfile.id,
-                    name: terminalProfile.name,
-                    description: terminalProfile.description,
-                    allowedCommands: terminalProfile.settings?.securitySettings?.allowedCommands,
-                    allowedReadDirectories:
-                      terminalProfile.settings?.securitySettings?.allowedReadDirectories,
-                    allowedWriteDirectories:
-                      terminalProfile.settings?.securitySettings?.allowedWriteDirectories,
-                  },
-                }
-              : terminalProfileId
-                ? { terminalProfile: { id: terminalProfileId } }
                 : {}),
             ...(desktopProfile
               ? {
@@ -7245,7 +7197,6 @@ export class AgentManagementService {
         } catch (error) {
           securitySnapshot = {
             ...(browserProfileId ? { browserProfile: { id: browserProfileId } } : {}),
-            ...(terminalProfileId ? { terminalProfile: { id: terminalProfileId } } : {}),
             ...(desktopAppProfileId ? { desktopAppProfile: { id: desktopAppProfileId } } : {}),
           };
         }
