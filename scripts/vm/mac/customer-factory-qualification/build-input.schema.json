@@ -1,0 +1,218 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Separate native customer Mac factory qualification build input",
+  "description": "Build tooling only. Paths never select a runtime mode or grant qualification. The material and exact pre-signed helpers are admitted independently before creating build output.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "toolingSourceCommit",
+    "candidateDirectory",
+    "materialSha256"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-mac-factory-qualification-build-input-v1"
+    },
+    "toolingSourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "candidateDirectory": {
+      "type": "string",
+      "pattern": "^/[^\\u0000-\\u001f]+$"
+    },
+    "materialSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "$defs": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "state",
+        "sourceCommit",
+        "materialSha256",
+        "qualificationExecuted",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-factory-qualification-build-plan-v1"
+        },
+        "state": {
+          "const": "admitted-plan"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "materialSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "qualificationExecuted": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "materialSha256",
+        "qualificationExecuted",
+        "distributionEligible",
+        "mainSha256",
+        "archiveSha256",
+        "helpers",
+        "esbuildVersion",
+        "builderVersion",
+        "electronVersion",
+        "notarizerVersion",
+        "signedApp",
+        "notarized",
+        "asarSha256",
+        "asarVersion",
+        "protobufVersion"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-factory-qualification-build-receipt-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "materialSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "qualificationExecuted": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "mainSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "helpers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customer-tart-channel",
+            "customer-mac-vnc-client",
+            "customer-guest-desktop-observer"
+          ],
+          "properties": {
+            "customer-tart-channel": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1048576
+                }
+              }
+            },
+            "customer-mac-vnc-client": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1048576
+                }
+              }
+            },
+            "customer-guest-desktop-observer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "bytes"
+              ],
+              "properties": {
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1048576
+                }
+              }
+            }
+          }
+        },
+        "esbuildVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "builderVersion": {
+          "const": "26.15.3"
+        },
+        "electronVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "notarizerVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "signedApp": {
+          "type": "string",
+          "pattern": "^/[^\\u0000-\\u001f]+/Aglit AI\\.app$"
+        },
+        "notarized": {
+          "const": true
+        },
+        "asarSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "asarVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "protobufVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        }
+      }
+    }
+  }
+}
