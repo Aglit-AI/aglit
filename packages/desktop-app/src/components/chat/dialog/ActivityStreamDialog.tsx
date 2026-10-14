@@ -104,6 +104,7 @@ export const ActivityStreamDialog = memo(function ActivityStreamDialog({
         showControls={false}
         showAuditFramesByDefault
         hideWindowHeader
+        borderless
         deviceId={deviceId}
         className="h-full min-h-0 w-full overflow-hidden rounded-none border-0 bg-black shadow-none"
       />

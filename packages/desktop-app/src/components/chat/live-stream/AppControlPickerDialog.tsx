@@ -1,3 +1,4 @@
+import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
@@ -9,7 +10,7 @@ import { typedApi } from '../../../api/desktop-api';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteDeviceId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+
 import { Dialog } from '../../Dialog';
 
 export type AppControlWindowInfo = {

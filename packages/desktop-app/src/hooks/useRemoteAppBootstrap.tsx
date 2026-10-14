@@ -1791,6 +1791,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
           deviceId: preferredDeviceId ?? effectiveDeviceId,
         });
+        if (!isCurrentAuthCheck()) return [];
         const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
         if (userDevices.length === 0) {
           return fallbackDevices.length > 0 ? [...fallbackDevices] : [];
@@ -1807,6 +1808,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         await refreshRemoteUserDeviceNames(devicesResponse).catch(() => undefined);
         return userDevices;
       } catch (error) {
+        if (!isCurrentAuthCheck()) return [];
         console.warn('[RemoteSurface] Failed to refresh devices for selector fallback:', error);
         if (fallbackDevices.length > 0) {
           setRemoteHeaderDevices([...fallbackDevices]);
@@ -1883,6 +1885,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       preferredDeviceId: string | null | undefined
     ): Promise<void> => {
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
+      if (!isCurrentAuthCheck()) return;
       const unavailableMessage =
         refreshedDevices.length > 0
           ? 'The selected desktop device is offline or unreachable right now.'
@@ -2335,6 +2338,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           await runtimeAPI.waitForSecurityCredentialUpdate();
         }
 
+        if (!isCurrentAuthCheck()) return;
         const finalRemoteSessionId =
           bootstrap.sessionId ?? (requiresAuthorizedKeyEnrollment ? null : getRemoteSessionId());
         const finalRemoteSessionToken =
@@ -2887,9 +2891,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     (workspaceReferenceId || isCanonicalDeviceSurface) &&
     (isRemoteAccessAuthReady() || (getRemoteSessionToken() && getRemoteSessionId()))
   );
+  // A previous connection failure is not the result of an in-progress bootstrap.
+  // Share the same pending/error distinction with the shell and its child pages.
+  const bootstrapError = isRemoteScopeSwitching || isInitializing ? null : error;
   const canRenderShellForSelectedDeviceError = Boolean(
     !isRemoteScopeSwitching &&
-    isSelectedDeviceUnavailableError(error) &&
+    isSelectedDeviceUnavailableError(bootstrapError) &&
     isAuthorizedRemoteScope(authorizedRemoteScope, {
       deviceId: effectiveRemoteHeaderSelectedDeviceId || routeDeviceId || deviceId || null,
     }) &&
@@ -2910,7 +2917,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     ? 'needs_2fa'
     : showLoginDialog
       ? 'needs_email'
-      : error && !canRenderShellForSelectedDeviceError
+      : bootstrapError && !canRenderShellForSelectedDeviceError
         ? 'error'
         : canRenderShellForSelectedDeviceError
           ? 'authenticated'
@@ -3080,6 +3087,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
       setError(null);
+      setTransientBootstrapError(null);
+      // Invalidate the old employee's reads before changing the route. Its
+      // delayed roster refresh must not publish an unavailable result here.
+      latestAuthCheckIdRef.current += 1;
+      authCheckInFlightScopeRef.current = null;
       lastAuthenticatedScopeRef.current = null;
       clearStaleRemoteWorkspaceSessionState();
       setIsRemoteScopeSwitching(true);
@@ -3269,15 +3281,15 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       showLoginDialog,
       onLoginSuccess: handleLoginSuccess,
       onTwoFactorComplete: handleTwoFactorComplete,
-      error,
+      error: bootstrapError,
     });
   }, [
     authenticatedAccountLabel,
     authenticatedAccountSecondaryLabel,
+    bootstrapError,
     canRenderShellForSelectedDeviceError,
     effectiveRemoteHeaderDevices,
     effectiveRemoteHeaderSelectedDeviceId,
-    error,
     handleAccountLogout,
     handleDownloadClick,
     handleLoginSuccess,
@@ -3329,6 +3341,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onTwoFactorComplete: handleTwoFactorComplete,
     onRetry: handleRetry,
     retryLabel,
-    error,
+    error: bootstrapError,
   };
 }
