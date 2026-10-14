@@ -1,7 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 
 import {
   AppWindow,
@@ -13,6 +13,7 @@ import {
   History,
   Home,
   Keyboard,
+  LockKeyhole,
   Maximize,
   MessageCircle,
   Mic,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
+import { readDesktopCredentialAuthFingerprint } from './useDesktopWebAuthnViewer';
 import {
   EDITING_KEYS,
   FUNCTION_KEYS,
@@ -60,6 +62,8 @@ type WebRtcLiveStreamHeaderControlsProps = {
   onToggleMicrophone?: () => void;
   onToggleSpeaker?: () => void;
   onOpenPasskeys?: () => void;
+  onFillPassword?: (value: string) => Promise<void>;
+  passwordScopeKey?: string;
   passkeysEnabled?: boolean;
   pendingModifier: string | null;
   pendingModifierLabel: string | null;
@@ -111,6 +115,8 @@ export function WebRtcLiveStreamHeaderControls({
   onToggleMicrophone,
   onToggleSpeaker,
   onOpenPasskeys,
+  onFillPassword,
+  passwordScopeKey,
   passkeysEnabled = false,
   pendingModifier,
   pendingModifierLabel,
@@ -137,6 +143,49 @@ export function WebRtcLiveStreamHeaderControls({
 }: WebRtcLiveStreamHeaderControlsProps) {
   const { t } = useTypedTranslation();
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
+  const [showPasswordPanel, setShowPasswordPanel] = useState(false);
+  const [passwordStatus, setPasswordStatus] = useState('');
+  const passwordInputRef = useRef<HTMLInputElement | null>(null);
+  const passwordInputId = useId();
+  const passwordSendingRef = useRef(false);
+  const passwordScopeRef = useRef(0);
+  const passwordAuthRef = useRef<string | null>(null);
+  useEffect(() => {
+    const clear = () => {
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+      passwordAuthRef.current = null;
+      setShowPasswordPanel(false);
+    };
+    if (!isInteractive) clear();
+    const onHidden = () => {
+      if (!document.hidden) return;
+      // A native AutoFill provider may briefly cover the WebView. Keep its
+      // target mounted, but retain no already-entered secret while hidden.
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('pagehide', clear);
+    return () => {
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('pagehide', clear);
+    };
+  }, [isInteractive, passwordScopeKey]);
+  useEffect(() => {
+    if (!showPasswordPanel) return;
+    const timer = window.setInterval(() => {
+      if (passwordAuthRef.current !== readDesktopCredentialAuthFingerprint()) {
+        if (passwordInputRef.current) passwordInputRef.current.value = '';
+        passwordAuthRef.current = null;
+        passwordScopeRef.current += 1;
+        setShowPasswordPanel(false);
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [showPasswordPanel]);
   const nativeKeyboardInputRef = useRef<HTMLTextAreaElement | null>(null);
   const keyboardPanelRef = useRef<HTMLDivElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
@@ -571,6 +620,21 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
+  if (showDesktopActionControls && onFillPassword && !isPreview) {
+    pushAction('passwords', <button type="button" disabled={!isInteractive}
+      {...buildActionButtonHandlers(() => {
+        setShowTypePanel(false);
+        setPasswordStatus('');
+        if (passwordInputRef.current) passwordInputRef.current.value = '';
+        passwordAuthRef.current = readDesktopCredentialAuthFingerprint();
+        flushSync(() => setShowPasswordPanel(value => !value));
+        passwordInputRef.current?.focus({ preventScroll: true });
+      })}
+      className={interactiveActionButtonClass(showPasswordPanel)} title="Passwords" aria-label="Passwords"
+      aria-expanded={showPasswordPanel}>
+      {renderActionContent('Passwords', <LockKeyhole className="h-4 w-4" aria-hidden="true" />)}
+    </button>);
+  }
   if (showDesktopActionControls && onOpenPasskeys) {
     pushAction(
       'passkeys',
@@ -737,6 +801,41 @@ export function WebRtcLiveStreamHeaderControls({
         {deviceSelector}
         {actionItems}
       </div>
+      {showPasswordPanel && onFillPassword && isInteractive && createPortal(
+        <form role="dialog" aria-label="Passwords" style={{ bottom: 'calc(1rem + var(--aglit-mobile-keyboard-inset, 0px))' }} className="fixed left-4 right-4 z-[100] mx-auto max-w-md rounded-xl border border-white/30 bg-zinc-950 p-4 text-white shadow-xl"
+          onPointerDown={event => event.stopPropagation()}
+          onKeyDown={event => event.stopPropagation()}
+          onSubmit={async event => {
+            event.preventDefault(); event.stopPropagation();
+            if (document.hidden || passwordSendingRef.current || !passwordInputRef.current?.value) return;
+            if (passwordAuthRef.current !== readDesktopCredentialAuthFingerprint()) {
+              passwordInputRef.current.value = ''; setShowPasswordPanel(false); return;
+            }
+            let value = passwordInputRef.current.value;
+            passwordInputRef.current.value = '';
+            const scope = passwordScopeRef.current;
+            passwordSendingRef.current = true;
+            try {
+              await onFillPassword(value);
+              if (scope === passwordScopeRef.current) setShowPasswordPanel(false);
+            } catch {
+              if (scope === passwordScopeRef.current) setPasswordStatus('Password not sent. Reconnect the desktop, then select it again.');
+            } finally { value = ''; passwordSendingRef.current = false; }
+          }}>
+          <label htmlFor={passwordInputId} className="mb-2 block font-medium">Passwords</label>
+          <p className="mb-3 text-sm text-white/75">Focus the password field on the remote desktop first. Use Password AutoFill on this device to select a saved password, then tap Fill remote field.</p>
+          <input ref={passwordInputRef} id={passwordInputId} name="password" type="password"
+            autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+            maxLength={4096} required aria-label="Select a saved password" className="w-full rounded border border-white/40 bg-black px-3 py-2 text-base text-white" />
+          {passwordStatus && <p role="status" className="mt-2 text-sm">{passwordStatus}</p>}
+          <div className="mt-3 flex justify-end gap-3">
+            <button type="button" className="rounded px-3 py-2" onClick={() => {
+              if (passwordInputRef.current) passwordInputRef.current.value = '';
+              passwordScopeRef.current += 1; setShowPasswordPanel(false);
+            }}>Close</button>
+            <button type="submit" className="rounded bg-white px-3 py-2 font-medium text-black">Fill remote field</button>
+          </div>
+        </form>, document.fullscreenElement ?? document.body)}
       {isTouchLayout ? (
         <textarea
           ref={nativeKeyboardInputRef}

@@ -707,6 +707,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleTouchMove,
     handleTouchStart,
     handleTypeSubmit,
+    handlePasswordSubmit,
     handleVideoLoadedMetadata,
     handleWheel,
     interactiveContainerRef,
@@ -1300,6 +1301,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         handleReturnKeySubmit={handleReturnKeySubmit}
         handleSearchShortcut={handleSearchShortcut}
         handleTypeSubmit={handleTypeSubmit}
+        onFillPassword={streamType === 'desktop' && !registeredDeviceId ? handlePasswordSubmit : undefined}
+        passwordScopeKey={JSON.stringify([deviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
         isPreview={isPreview}
