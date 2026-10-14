@@ -12,6 +12,7 @@ import signal
 import stat
 import sys
 import time
+import types
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -125,8 +126,15 @@ def load_support():
     bindings = fixed(contracts["$defs"]["compileBindings"])
     context = fixed(contracts["$defs"]["sourceContext"])
     reused = fixed(contracts["$defs"]["reusedBootstrap"])
-    support["old_validate"] = support["validate"]
-    support["validate"] = validate
+
+
+def emit(value, name):
+    # Bootstrap validation recursively resolves its original global validator.
+    # Scope only this emission's callback; preserve original validation and the
+    # current held ledger state/ledger checks in the reviewed support library.
+    callback = types.FunctionType(support["emit"].__code__, {**support, "validate": validate},
+                                  "customer_desktop_emit")
+    callback(value, name, contracts)
 
 
 def interrupt(_number, _frame):
@@ -247,7 +255,7 @@ def verify_reused(value):
     original = support["parse"](raw)
     schema_raw = held(HERE / "customer-bootstrap-signing.schema.json", 65536)
     need(sha(schema_raw) == BOOTSTRAP_SCHEMA_SHA, "source")
-    support["old_validate"](original, support["parse"](schema_raw)["$defs"]["signed"])
+    support["validate"](original, support["parse"](schema_raw)["$defs"]["signed"])
     need(original["toolingSourceCommit"] == reused["toolingSourceCommit"], "source")
     named = {"customer-guest-enrollment": original["worker"], "tart-guest-agent": original["guestAgent"],
              "customer-restore-image": original["restoreHelper"], **original["desktopHelpers"]}
@@ -318,7 +326,7 @@ def sign(root, value, raw_input, contents):
     custody.stable()
     support["ns"]["queues"](custody, 501)
     stage = "admission"
-    support["emit"]({"status": "customer-desktop-signing-admitted", **bound_fields(value, raw_input)}, "admission", contracts)
+    emit({"status": "customer-desktop-signing-admitted", **bound_fields(value, raw_input)}, "admission")
     stage = "unlock"
     os.environ.clear()
     os.environ.update(support["ns"]["ENV"])
@@ -353,7 +361,7 @@ def sign(root, value, raw_input, contents):
     validate(result, contracts["$defs"]["signed"])
     support["copy_new"](root, "signing-receipt.json", (json.dumps(result, sort_keys=True) + "\n").encode(), 0o600)
     custody.stable()
-    support["emit"](result, "signed", contracts)
+    emit(result, "signed")
 
 
 def consume(root, value, raw_input, contents):
@@ -418,7 +426,7 @@ def failed():
     if contracts is not None:
         validate(failure, contracts["$defs"]["failure"])
         if support.get("progress") is not None:
-            support["emit"](failure, "failure", contracts)
+            emit(failure, "failure")
         else:
             print(json.dumps(failure, sort_keys=True))
 
