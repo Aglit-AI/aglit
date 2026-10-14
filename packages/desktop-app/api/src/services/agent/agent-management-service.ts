@@ -4785,9 +4785,19 @@ export class AgentManagementService {
           });
       const operation = this.getToolOperation(args)?.toLowerCase();
       const neverRequiresApproval =
-        !consumerMode &&
-        (autoApproveSessionScopedFileRead ||
-          this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation));
+        autoApproveSessionScopedFileRead ||
+        this.isNeverApprovalToolAction(
+          toolName || tool.id || tool.name || '',
+          operation,
+          Boolean(consumerMode)
+        ) ||
+        (Boolean(consumerMode) &&
+          this.isConsumerExecuteToolsApprovalExempt({
+            toolName,
+            args,
+            agentId,
+            requestSessionId,
+          }));
       const intelligentPolicyRequiresApproval =
         toolApprovalMode === 'intelligent'
           ? this.resolveIntelligentApprovalPolicyRequiresApproval({
@@ -4814,12 +4824,14 @@ export class AgentManagementService {
           requestedToolName: toolName || tool.id || tool.name || '',
           args,
         });
-        requiresApproval = consumerToolRequiresApproval({
-          mode: consumerMode,
-          readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
-          riskScore: normalizedToolRiskScore,
-          sensitive: actionPolicy === true,
-        });
+        requiresApproval =
+          !neverRequiresApproval &&
+          consumerToolRequiresApproval({
+            mode: consumerMode,
+            readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
+            riskScore: normalizedToolRiskScore,
+            sensitive: actionPolicy === true,
+          });
       }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
@@ -8648,11 +8660,16 @@ export class AgentManagementService {
     return null;
   }
 
-  private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
+  private isNeverApprovalToolAction(
+    requestedToolName: string,
+    operation?: string | null,
+    consumerApproval = false
+  ): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
     if (normalizedToolId === 'p1_passwords') {
-      return !normalizedOperation || normalizedOperation === 'get';
+      // Consumer sessions retain their configured credential approval policy.
+      return !consumerApproval && (!normalizedOperation || normalizedOperation === 'get');
     }
     if (
       normalizedToolId === 'p1_custom' &&
@@ -8679,6 +8696,43 @@ export class AgentManagementService {
       return true;
     }
     return false;
+  }
+
+  private isConsumerExecuteToolsApprovalExempt(params: {
+    toolName: string;
+    args?: Record<string, any>;
+    agentId: string;
+    requestSessionId?: string;
+  }): boolean {
+    if (!this.isExecuteToolsWrapperAction({
+      toolName: params.toolName,
+      resolvedToolId: params.toolName,
+      args: params.args ?? {},
+    })) {
+      return false;
+    }
+    const children = this.getExecuteToolsChildCalls(params.args);
+    if (children.length === 0 || children.length !== params.args?.calls?.length) {
+      return false;
+    }
+    return children.every(child =>
+      this.isNeverApprovalToolAction(
+        child.toolName,
+        this.getToolOperation(child.parameters)?.toLowerCase(),
+        true
+      ) ||
+      this.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: child.toolName,
+        args: child.parameters,
+        agentId: params.agentId,
+        requestSessionId: params.requestSessionId,
+      }) ||
+      this.isConsumerExecuteToolsApprovalExempt({
+        ...params,
+        toolName: child.toolName,
+        args: child.parameters,
+      })
+    );
   }
 
   private getExecuteToolsChildCalls(
@@ -9040,6 +9094,27 @@ export class AgentManagementService {
     }
 
     if (consumerMode) {
+      if (
+        this.isNeverApprovalToolAction(
+          toolName,
+          this.getToolOperation(childArgs)?.toLowerCase(),
+          true
+        ) ||
+        this.shouldAutoApproveSessionScopedFileRead({
+          requestedToolName: toolName,
+          args: childArgs,
+          agentId,
+          requestSessionId: params.sessionId,
+        }) ||
+        this.isConsumerExecuteToolsApprovalExempt({
+          toolName,
+          args: childArgs,
+          agentId,
+          requestSessionId: params.sessionId,
+        })
+      ) {
+        return false;
+      }
       return consumerToolRequiresApproval({
         mode: consumerMode,
         readOnly:

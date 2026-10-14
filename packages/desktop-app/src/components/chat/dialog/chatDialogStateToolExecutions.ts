@@ -142,7 +142,12 @@ export const isPendingApprovalExecution = (execution: ToolExecutionRecord): bool
   if (normalizedMetadataStatus === 'pending') {
     return true;
   }
-  if (isPlaceholderResult(execution.result)) {
+  // PENDING_EXECUTION is a running/deferred tool receipt, not a user
+  // decision. Only the approval-specific receipt can restore an approval.
+  if (
+    typeof execution.result === 'string' &&
+    execution.result.trim().toUpperCase() === 'PENDING_APPROVAL'
+  ) {
     return true;
   }
   const resultRecord =

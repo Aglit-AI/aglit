@@ -4340,6 +4340,8 @@ if (runtimeMode === 'bundled') {
 let mainWindow: any = null;
 let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
+let managedDesktopHostWindow: any = null;
+let managedDesktopHostDocumentUrl: string | null = null;
 let disposeDesktopWebAuthn: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
   const windows: any[] = [];
@@ -6482,13 +6484,21 @@ const registerAppLevelIpcHandlers = () => {
   disposeDesktopWebAuthn?.();
   disposeDesktopWebAuthn = registerDesktopWebAuthnIpc({
     ipcMain,
-    userDataPath: app.getPath('userData'),
-    isTrustedHost: event => Boolean(
-      remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed() &&
-      event.sender === remoteDesktopHostWindow.webContents &&
-      event.senderFrame === event.sender.mainFrame &&
-      remoteDesktopHostDocumentUrl && event.senderFrame?.url === remoteDesktopHostDocumentUrl
-    ),
+    userDataPath: PathManager.getUserDataPath(),
+    isTrustedHost: event => {
+      // Managed generations use their main window exclusively as the isolated
+      // host. A normal product window must never acquire this credential lease.
+      const hosts = [
+        [remoteDesktopHostWindow, remoteDesktopHostDocumentUrl],
+        [managedDesktopHostWindow, managedDesktopHostDocumentUrl],
+      ] as const;
+      return hosts.some(([host, documentUrl]) => Boolean(
+        host && !host.isDestroyed() && documentUrl &&
+        event.sender === host.webContents &&
+        event.senderFrame === event.sender.mainFrame &&
+        event.senderFrame?.url === documentUrl
+      ));
+    },
     getSession: sessionId => container.resolve(RemoteDesktopWebRtcService).getSession(sessionId),
   });
 
@@ -7471,7 +7481,7 @@ function installManagedChromeExtensionResources(): void {
     console.warn('[ChromeExtension] Packaged extension or native Node runtime is missing.');
     return;
   }
-  const result = spawnSync(node, [installer, '--user-data', app.getPath('userData'),
+  const result = spawnSync(node, [installer, '--user-data', PathManager.getUserDataPath(),
     '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'], { timeout: 10_000, stdio: 'ignore' });
   if (result.status !== 0) console.warn('[ChromeExtension] Native host registration failed.');
   else console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
@@ -11193,6 +11203,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const devAppURL =
       process.env.VITE_DEV_SERVER_URL || `http://${devFrontendHost}:${devFrontendPort}`;
     const devURL = managedHostOnlyWindow ? buildRemoteDesktopHostUrl(devAppURL) : devAppURL;
+    if (managedHostOnlyWindow) {
+      managedDesktopHostWindow = mainWindow;
+      managedDesktopHostDocumentUrl = new URL(devURL).href;
+    }
     const devFallbackUrl = `http://127.0.0.1:${serverPort}`;
 
     // Wait for frontend server to be available
@@ -11337,6 +11351,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
           resourcesPath: process.resourcesPath })
         ? `${productionAppURL}/setup/local-employee`
         : productionAppURL;
+    if (managedHostOnlyWindow) {
+      managedDesktopHostWindow = mainWindow;
+      managedDesktopHostDocumentUrl = new URL(productionURL).href;
+    }
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 
@@ -11479,8 +11497,13 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
   });
 
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+  const createdMainWindow = mainWindow;
+  createdMainWindow.on('closed', () => {
+    if (managedDesktopHostWindow === createdMainWindow) {
+      managedDesktopHostWindow = null;
+      managedDesktopHostDocumentUrl = null;
+    }
+    if (mainWindow === createdMainWindow) mainWindow = null;
   });
 
   // Set up auto-updater with main window

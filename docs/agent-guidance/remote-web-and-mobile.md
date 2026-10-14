@@ -359,3 +359,18 @@ flowchart LR
 Employee bootstrap errors retain the shared employee selector and recovery page on web and embedded mobile. Error recovery must not mount the failed runtime or grant runtime readiness; selecting another employee restarts the existing scoped authorization flow.
 
 Remote bootstrap repair must verify the device proof with the existing signed-in account and selected device. Pass the same account/device identity scope used by scoped remote requests; never infer the trusted account from a claimed response email. A missing local account or selected device remains an authentication failure.
+# Homepage downloads
+
+The public homepage has two actions: **Download** and **Console**. Download selects
+the supported computer's installer directly, without a sign-in or an intermediate
+download page. Old `/download` bookmarks return to the homepage.
+
+Apple Silicon Macs and Windows 11 Intel/AMD computers are supported. Other or
+unconfirmed platforms see a disabled Download action and the support caption.
+A supported platform also stays disabled until a public, schema-valid release
+manifest and its matching asset are available; pending installer validation must
+never enable an unavailable or unreviewed release.
+
+Homepage publication and installer publication are separate release boundaries.
+Do not hold the homepage wording correction behind an unfinished installer, and
+do not treat publishing the homepage as proof of installer acceptance.
