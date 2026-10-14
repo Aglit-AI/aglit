@@ -79,6 +79,7 @@ import {
   type RuntimeApiQueryParams,
   type ToolExecutionRequest,
   RUNTIME_API_ROUTE_DEFS,
+  matchRoute as matchPrivateTerminalRoute,
 } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
@@ -1922,6 +1923,38 @@ const buildHeaders = async (
   return headers;
 };
 
+const privateTerminalControlOperations = new Set([
+  'createSetupTerminal', 'createSetupTerminalSystem',
+  'bootstrapSetupDependencies', 'bootstrapSetupDependenciesSystem',
+  'launchSetupProviderLogin', 'launchSetupProviderLoginSystem',
+  'readSetupTerminalHistory', 'readSetupTerminalHistorySystem',
+  'inputSetupTerminal', 'inputSetupTerminalSystem',
+  'resizeSetupTerminal', 'resizeSetupTerminalSystem',
+  'sendTerminalInputPublic', 'resizeTerminalSessionPublic',
+]);
+
+export const isPrivateTerminalControlRequest = (method: string, path: string): boolean => {
+  if (!path.startsWith('/')) return false;
+  const target = new URL(path, 'http://aglit.invalid');
+  if (target.origin !== 'http://aglit.invalid' || target.hash) return false;
+  const matched = matchPrivateTerminalRoute(method, target.pathname);
+  return Boolean(matched && privateTerminalControlOperations.has(matched.operationId) &&
+    RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk'));
+};
+
+export const requestPrivateTerminalControl = async <T = unknown>(method: string, path: string, body?: unknown): Promise<T> => {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.terminalControls : null;
+  if (!bridge?.request) throw new Error('Authenticated terminal control bridge is unavailable');
+  const result = await bridge.request({ method, path, ...(body === undefined ? {} : { body }) });
+  if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Invalid terminal control response');
+  if (result.status < 200 || result.status >= 300) {
+    const error = new Error(`Terminal control failed (HTTP ${result.status}): ${typeof result.data?.error === 'string' ? result.data.error : 'request denied'}`);
+    Object.assign(error, { status: result.status });
+    throw error;
+  }
+  return result.data as T;
+};
+
 const makeRequest = async <T>(
   context: ChatContext,
   method: string,
@@ -1952,6 +1985,11 @@ const makeRequest = async <T>(
     !shouldUseDesktopLocalApiBaseForBrowserRuntime(context)
   ) {
     const electronAPI = (window as any).electronAPI;
+    if (isPrivateTerminalControlRequest(method, path)) {
+      const result = await requestPrivateTerminalControl<T>(method, path, body);
+      assertRequestScope();
+      return result;
+    }
     if (electronAPI?.invoke) {
       try {
         return await electronAPI.invoke('api', {

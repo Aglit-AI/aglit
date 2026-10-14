@@ -427,6 +427,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     clearState: () => ipcRenderer.invoke('screen-overlay:clear-state'),
   },
 
+  terminalControls: {
+    request: (args: { method: string; path: string; body?: unknown }) =>
+      ipcRenderer.invoke('terminal-controls:request', args),
+  },
+
   terminalStreams: {
     start: (args: { streamId: string; terminalId: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' }) =>
       ipcRenderer.invoke('terminal-stream:start', args),

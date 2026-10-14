@@ -15,6 +15,7 @@ import {
   type LocalMacGuestOptions,
 } from './local-mac-guest';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
+import { matchRoute as matchTerminalControlRoute, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
 import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
@@ -10006,6 +10007,84 @@ async function initializeServices() {
               const stream = terminalIpcStreams.get(streamId);
               if (stream && stream.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
               stream?.controller.abort();
+            });
+
+            // These generated local SDK controls must traverse HTTP middleware,
+            // never the generic IPC router's unauthenticated mock request.
+            const terminalControlOperations = new Set([
+              'createSetupTerminal', 'createSetupTerminalSystem',
+              'bootstrapSetupDependencies', 'bootstrapSetupDependenciesSystem',
+              'launchSetupProviderLogin', 'launchSetupProviderLoginSystem',
+              'readSetupTerminalHistory', 'readSetupTerminalHistorySystem',
+              'inputSetupTerminal', 'inputSetupTerminalSystem',
+              'resizeSetupTerminal', 'resizeSetupTerminalSystem',
+              'sendTerminalInputPublic', 'resizeTerminalSessionPublic',
+            ]);
+            let activeTerminalControls = 0;
+            ipcMain.removeHandler('terminal-controls:request');
+            ipcMain.handle('terminal-controls:request', async (event: any, value: unknown) => {
+              assertTerminalStreamRenderer(event);
+              if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid terminal control request');
+              const input = value as Record<string, unknown>;
+              if (Object.keys(input).some(key => !['method', 'path', 'body'].includes(key)) ||
+                  typeof input.method !== 'string' || typeof input.path !== 'string' || input.path.length > 4096 || !input.path.startsWith('/')) throw new Error('Unknown terminal control request options');
+              const target = new URL(input.path, 'http://aglit.invalid');
+              if (target.origin !== 'http://aglit.invalid' || target.hash || target.username || target.password) throw new Error('Invalid terminal control target');
+              const matched = matchTerminalControlRoute(input.method, target.pathname);
+              if (!matched || !terminalControlOperations.has(matched.operationId)) throw new Error('Unsupported private terminal control');
+              const definition = RUNTIME_API_ROUTE_DEFS[matched.operationId];
+              if (!definition.security.includes('localSdk') || definition.method !== input.method) throw new Error('Terminal control security contract unavailable');
+              for (const [key, content] of target.searchParams) {
+                if (!definition.queryParams.includes(key) || target.searchParams.getAll(key).length !== 1 || !content) throw new Error('Unknown or duplicate terminal control query');
+              }
+              const body = input.body ?? {};
+              if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Terminal control body must be an object');
+              const fields = body as Record<string, unknown>;
+              const operation = matched.operationId.replace(/System$/, '');
+              const selectors = ['agentId', 'sessionId', 'deviceId'];
+              const allowed = operation === 'createSetupTerminal' ? ['command', 'cwd', 'environment']
+                : operation === 'launchSetupProviderLogin' ? ['mode', 'testCliPath']
+                : operation === 'inputSetupTerminal' ? ['data']
+                : operation === 'sendTerminalInputPublic' ? ['input', 'data', 'waitForOutput', ...selectors]
+                : operation === 'resizeSetupTerminal' ? ['cols', 'rows']
+                : operation === 'resizeTerminalSessionPublic' ? ['cols', 'rows', ...selectors] : [];
+              if (Object.keys(fields).some(key => !allowed.includes(key))) throw new Error('Unknown terminal control body field');
+              for (const key of ['command', 'cwd', 'data', 'input', 'testCliPath', ...selectors]) if (fields[key] !== undefined && typeof fields[key] !== 'string') throw new Error('Invalid terminal control string');
+              if (fields.environment !== undefined && (!fields.environment || typeof fields.environment !== 'object' || Array.isArray(fields.environment) || Object.values(fields.environment).some(item => typeof item !== 'string'))) throw new Error('Invalid setup environment');
+              if (fields.mode !== undefined && !['login', 'relogin'].includes(fields.mode as string)) throw new Error('Invalid provider login mode');
+              if (fields.testCliPath !== undefined && !isDev) throw new Error('Fixture CLI paths require development mode');
+              if (fields.waitForOutput !== undefined && typeof fields.waitForOutput !== 'boolean') throw new Error('Invalid terminal wait flag');
+              if (operation === 'inputSetupTerminal' && typeof fields.data !== 'string') throw new Error('Setup input data is required');
+              if (operation === 'sendTerminalInputPublic' && typeof (fields.input ?? fields.data) !== 'string') throw new Error('Terminal input is required');
+              if (['resizeSetupTerminal', 'resizeTerminalSessionPublic'].includes(operation) && ['cols', 'rows'].some(key => !Number.isInteger(fields[key]) || (fields[key] as number) < 1 || (fields[key] as number) > 1000)) throw new Error('Invalid terminal dimensions');
+              if (input.method === 'GET' && Object.keys(fields).length) throw new Error('Read controls cannot carry a body');
+              const serialized = JSON.stringify(body);
+              if (Buffer.byteLength(serialized) > 2 * 1024 * 1024 || activeTerminalControls >= 8) throw new Error('Terminal control capacity exceeded');
+              const port = Number(process.env.SERVER_PORT || 49117);
+              if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid local runtime port');
+              const controller = new AbortController();
+              const cancel = () => controller.abort();
+              const sender = event.sender;
+              sender.once('destroyed', cancel); sender.once('did-start-navigation', cancel);
+              const timeout = setTimeout(cancel, 120000);
+              activeTerminalControls++;
+              try {
+                const response = await fetch(`http://127.0.0.1:${port}${target.pathname}${target.search}`, {
+                  method: input.method, headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
+                  ...(input.method === 'GET' ? {} : { body: serialized }), redirect: 'error', signal: controller.signal,
+                });
+                if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Unexpected terminal control response');
+                const reader = response.body?.getReader();
+                if (!reader) throw new Error('Terminal control response body missing');
+                const chunks: Uint8Array[] = []; let bytes = 0;
+                try { while (true) { const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength; if (bytes > 32 * 1024 * 1024) { cancel(); throw new Error('Terminal history response exceeded its bound'); } chunks.push(next.value); } }
+                finally { reader.releaseLock(); }
+                const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                return { status: response.status, data: payload };
+              } finally {
+                activeTerminalControls--; clearTimeout(timeout); cancel();
+                sender.removeListener('destroyed', cancel); sender.removeListener('did-start-navigation', cancel);
+              }
             });
 
             // Add active sessions stream handler
