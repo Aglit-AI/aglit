@@ -1023,6 +1023,70 @@ fi
   run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc $quoted_command"
 }
 
+# Delta transport reconstructs the complete signed installer bundle in an owned
+# staging directory. It never patches or activates a serving generation.
+try_verified_bundle_delta_transfer() {
+  local expected_cdhash source_bundle_id expected_build_hash source_info
+  local cache_q incoming_q incoming_path stage_root_q target_q baseline_status
+  expected_cdhash="$(codesign -dv --verbose=4 "$SOURCE_APP" 2>&1 | awk -F= '/^CDHash=/{print $2;exit}')"
+  source_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE_APP/Contents/Info.plist" 2>/dev/null)"
+  [[ "$expected_cdhash" =~ ^[a-fA-F0-9]{40}$ ]] || return 1
+  [[ "$source_bundle_id" =~ ^[a-zA-Z0-9.-]+$ ]] || return 1
+  codesign --verify --deep --strict "$SOURCE_APP" >/dev/null 2>&1 || return 1
+  source_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
+  [[ -f "$source_info" ]] || source_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+  [[ -f "$source_info" ]] || return 1
+  expected_build_hash="$(shasum -a 256 "$source_info" | awk '{print $1}')"
+  cache_q="$(shell_quote "$host_payload_cache_root")"
+  target_q="$(shell_quote "$host_payload_app")"
+  incoming_path="$DEPLOY_ROOT/$deploy_id/.transport-delta-$host_payload_name"
+  incoming_q="$(shell_quote "$incoming_path")"
+  stage_root_q="$(shell_quote "$DEPLOY_ROOT/$deploy_id")"
+  if ! baseline_status="$(run_host_shell "
+    set -e
+    test ! -L $cache_q
+    test -d $target_q && test ! -L $target_q
+    codesign --verify --deep --strict $target_q >/dev/null 2>&1
+    baseline_id=\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $target_q/Contents/Info.plist)
+    test \"\$baseline_id\" = '$source_bundle_id'
+    test ! -e $incoming_q && test ! -L $incoming_q
+    mkdir -p $stage_root_q
+    test ! -L $stage_root_q
+    # APFS cloning preserves the verified baseline without editing its files.
+    cp -cR $target_q $incoming_q
+    printf 'ready\\n'
+  ")"; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  [[ "$baseline_status" == "ready" ]] || return 1
+  echo "Transfer mode: delta-preferred; reconstructing complete signed bundle from verified host cache."
+  if ! "${RSYNC_BASE_CMD[@]}" -a --delete --checksum --no-whole-file --partial --stats \
+      --timeout="${AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60}" \
+      "$SOURCE_APP/" "${TAILSCALE_HOST}:$(printf '%q' "$incoming_path")/"; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  if ! run_host_shell "
+    set -e
+    codesign --verify --deep --strict $incoming_q >/dev/null 2>&1
+    actual_cdhash=\$(codesign -dv --verbose=4 $incoming_q 2>&1 | awk -F= '/^CDHash=/{print \$2;exit}')
+    test \"\$actual_cdhash\" = '$expected_cdhash'
+    info=$incoming_q/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json
+    if [ ! -f \"\$info\" ]; then info=$incoming_q/Contents/Resources/app/dist-electron/desktop-app/build-info.json; fi
+    actual_build_hash=\$(shasum -a 256 \"\$info\" | awk '{print \$1}')
+    test \"\$actual_build_hash\" = '$expected_build_hash'
+    rm -rf $target_q
+    mv $incoming_q $target_q
+    touch $target_q
+  "; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  echo "Delta transport verified against source signature and build metadata; normal guest admission remains required."
+  return 0
+}
+
 copy_full_bundle_to_host_cache() {
   local reason="${1:-full bundle}"
   local source_parent
@@ -1043,6 +1107,11 @@ copy_full_bundle_to_host_cache() {
   local local_archive
   local extract_root
   local extract_root_q
+
+  if [[ "${AGLIT_MANAGED_PREFER_DELTA_TRANSFER:-0}" == "1" ]]; then
+    if try_verified_bundle_delta_transfer; then return 0; fi
+    echo "Delta transfer unavailable or verification failed; falling back to complete verified archive transport."
+  fi
 
   source_parent="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
   source_name="$(basename "$SOURCE_APP")"
