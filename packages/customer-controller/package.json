@@ -1,0 +1,25 @@
+{
+  "name": "@aglit-ai/customer-controller",
+  "version": "5.0.84",
+  "private": true,
+  "description": "Native VM setup and authenticated local guest display; no host AI/runtime",
+  "type": "commonjs",
+  "main": "src/main.ts",
+  "scripts": {
+    "build": "node ../desktop-app/scripts/build-customer-controller.cjs",
+    "package:mac": "electron-builder --config ../desktop-app/electron-builder.customer.config.cjs --mac --arm64"
+  },
+  "dependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@electron/asar": "^4.3.0",
+    "@electron/notarize": "^3.1.1",
+    "electron": "^43.4.1",
+    "electron-builder": "^26.15.3",
+    "esbuild": "^0.23.0",
+    "postcss": "8.5.18",
+    "tailwindcss": "^3.4.10"
+  }
+}

@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
-import { isCustomerHostRuntime } from './customer-host-session';
+import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';

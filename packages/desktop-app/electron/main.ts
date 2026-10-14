@@ -8472,6 +8472,7 @@ async function initializeServices() {
         ? (await import('./customer-setup-main')).mountCustomerSetup({
             storage: storageManager,
             accounts: customerAccounts,
+            guestModels: input => import('./customer-guest-model-selection').then(module => module.startCustomerGuestModelSelection(input)),
             window: () => mainWindow,
             origin: `http://localhost:${parseInt(process.env.SERVER_PORT || '49117', 10)}`,
             status: () => localMacGuest.getStatus(),

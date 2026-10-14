@@ -28,7 +28,7 @@ export function parseCustomerLocalDraft(input: unknown): CustomerLocalDraft {
 }
 
 /** Separate from authenticated account configuration and inaccessible to its HTTP routes. */
-export function customerLocalSetupStorage(storage: FileStorageManager,
+export function customerLocalSetupStorage(storage: Pick<FileStorageManager, 'get' | 'put'>,
   localPrincipal: () => Promise<Readonly<CustomerLocalOsPrincipal>>) {
   let pending: Promise<unknown> = Promise.resolve();
   const read = async (): Promise<CustomerLocalDraft | null> => {

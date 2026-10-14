@@ -16,6 +16,7 @@ const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
   'codex-native-preflight': path.join(electronDir, 'codex-native-preflight.ts'),
   'customer-mac-factory-package-admission': path.join(electronDir, 'customer-mac-factory-package-admission.ts'),
+  'customer-mac-model-admission': path.join(electronDir, 'customer-mac-model-selection-contract.ts'),
   'conversation-search-worker': path.join(
     packageDir,
     'api',

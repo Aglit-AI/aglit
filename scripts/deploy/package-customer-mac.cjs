@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const entrySchema = require("./customer-host-entry.schema.json");
 const manifestSchema = require("./customer-installer-manifest.schema.json");
+const controllerEntrySchema = require("./customer-controller-entry.schema.json");
 
 function validate(schema, value) {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -100,10 +101,8 @@ async function packageCustomerMac(options) {
     app,
     "Contents/Resources/customer-host-entry.json",
   );
-  const entry = validate(
-    entrySchema,
-    JSON.parse(fs.readFileSync(entryPath, "utf8")),
-  );
+  const entryValue = JSON.parse(fs.readFileSync(entryPath, "utf8"));
+  const entry = validate(entryValue?.kind === 'aglit-customer-controller-entry-v1' ? controllerEntrySchema : entrySchema, entryValue);
   if (
     entry.sourceCommit !== options.source ||
     entry.version !== options.version
@@ -111,7 +110,14 @@ async function packageCustomerMac(options) {
     throw new Error("Frozen source/version do not match the customer app");
   const { admitCustomerMacFactoryBundle, hasHardenedCodeDirectory,
     customerMacPublisherRequirement } = require('./customer-mac-factory-bundle.cjs');
-  const factoryParsers = require(path.join(repoRoot,
+  const thin = entry.kind === 'aglit-customer-controller-entry-v1';
+  const controller = thin ? require('./customer-controller-package.cjs').admit(
+    process.env.AGLIT_CUSTOMER_CONTROLLER_BUILD, entry.sourceCommit, repoRoot) : undefined;
+  const controllerRequire = controller ? require('node:module').createRequire(
+    path.join(repoRoot, 'packages/customer-controller/package.json')) : undefined;
+  if (controller) require('./customer-controller-package.cjs').verifyAsar(
+    path.join(app, 'Contents/Resources/app.asar'), controller, controllerRequire('@electron/asar'));
+  const factoryParsers = require(controller ? path.join(controller.app, 'controller/factory-admission.cjs') : path.join(repoRoot,
     'packages/desktop-app/dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js'));
   const factoryBundle = admitCustomerMacFactoryBundle(
     process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST, entry.sourceCommit, factoryParsers,

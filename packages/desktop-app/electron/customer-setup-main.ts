@@ -1,15 +1,13 @@
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
-import { resolveCodexNativeCommand } from '../api/src/services/provider/codex-native-command';
 import type { mountCustomerLocalAccounts } from './customer-local-accounts';
-import { isCustomerHostRuntime } from './customer-host-session';
+import type { mountCustomerControllerAccounts } from './customer-controller-accounts';
+import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
+import { isCustomerHostRuntime } from './customer-host-runtime';
 import { CustomerMacGuestCustody } from './customer-mac-guest-custody';
 import { NativeCustomerMacGuestAuthority } from './customer-mac-guest-authority';
 import type { LocalMacGuestOptions, LocalMacGuestStatus } from './local-mac-guest';
-import { startCustomerGuestClaude } from './customer-guest-claude';
-import { startCustomerGuestModelTransport } from './customer-guest-model-transport';
-import { readCustomerFleetPublicKeys } from './customer-fleet-public-keys';
 import { createCustomerLocalOsOwner, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { customerLocalSetupStorage, parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { detectCustomerAccounts, type CustomerAccountDetection } from './customer-account-discovery';
@@ -32,8 +30,11 @@ export const customerSetupRequestSchema = {
 };
 
 export function mountCustomerSetup(deps: {
-  storage: FileStorageManager;
-  accounts: ReturnType<typeof mountCustomerLocalAccounts>;
+  storage: Pick<FileStorageManager, 'get' | 'put'>;
+  accounts: Pick<ReturnType<typeof mountCustomerLocalAccounts>, 'list' | 'credential' | 'enrollLocalProvider'> | ReturnType<typeof mountCustomerControllerAccounts>;
+  guestModels: (input: { enrollment: NativeCustomerGuestEnrollment; sshArgs: readonly string[]; destination: string; signal: AbortSignal;
+    assertLive(): Promise<void>; assertOwner(): Promise<unknown>; provider: 'codex' | 'grok' | 'gemini' | 'claude';
+    selectedAccountId: string; browserAccountId?: string; employeeName: string; systemPrompt: string; model: string }) => Promise<{ close(): Promise<void>; configuration: Promise<{ agentId: string }> }>;
   window: () => BrowserWindow | null;
   origin: string;
   status(): LocalMacGuestStatus;
@@ -108,23 +109,9 @@ export function mountCustomerSetup(deps: {
       if (!selected) throw new Error('Selected AI account unavailable');
       const browserAccount = setup.providers.includes('codex')
         ? deps.accounts.list(owner.installationId).find(account => account.provider === 'codex') : undefined;
-      const common = { sshArgs, destination, enrollmentVMId: enrollment.options.vmId, signal, assertLive,
-        assertOwner: () => assertScope(owner), ownerId: owner.installationId, localInstallationId: owner.installationId,
-        employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model,
-        selectedAccountId: selected.id };
-      const transport = setup.primaryProvider === 'claude'
-        ? await startCustomerGuestClaude({ ...common, browserSelectedAccountId: browserAccount?.id, accounts: deps.accounts,
-            credential: () => deps.accounts.credential(owner.installationId, selected.id, 'claude') })
-        : await (async () => {
-          const node = path.join(process.resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node');
-          const command = resolveCodexNativeCommand(node,
-            [path.join(process.resourcesPath, 'app.asar', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')], { PATH: '/usr/bin:/bin' });
-          if (command.command === node || command.args.length) throw new Error('Reviewed native Codex executable unavailable');
-          return startCustomerGuestModelTransport({ ...common, provider: setup.primaryProvider as 'codex' | 'grok' | 'gemini',
-            browserSelectedAccountId: browserAccount?.id,
-            codexCliPath: command.command, isManagedHost: () => !isCustomerHostRuntime(),
-            fleetPublicKeys: readCustomerFleetPublicKeys(), accounts: deps.accounts });
-        })();
+      const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
+        assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId: selected.id,
+        browserAccountId: browserAccount?.id, employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
       const validation = { request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
         sshArgs, destination, installationId: owner.installationId, signal, assertLive,
       }, action) };

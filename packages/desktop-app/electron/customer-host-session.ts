@@ -30,29 +30,9 @@ import {
 
 // Electron's patched fs treats app.asar as a directory; hash the real archive bytes.
 const nativeFs = require('original-fs') as typeof import('node:fs');
-export function isCustomerHostRuntime(): boolean {
-  try {
-    assertFreshCustomerProfileEnvironment();
-  } catch {
-    return false;
-  }
-  if (
-    !isCustomerHostPackage({
-      packaged: app.isPackaged,
-      platform: process.platform,
-      resourcesPath: process.resourcesPath,
-    }) ||
-    hasManagedCustomerEnvironment()
-  )
-    return false;
-  const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
-  return (
-    isPrivateCustomerProfile(profile) &&
-    app.getPath('userData') === profile &&
-    process.env.AGLIT_USER_DATA_PATH === profile &&
-    process.env.AGLIT_ELECTRON_USER_DATA_PATH === profile
-  );
-}
+export { isCustomerHostRuntime } from './customer-host-runtime';
+import { isCustomerHostRuntime } from './customer-host-runtime';
+
 function assertCustomerRuntime() {
   if (!isCustomerHostRuntime())
     throw new LocalHostTargetError(503, 'packaged_customer_host_required');
