@@ -55,11 +55,15 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   validateCustomerMacFactoryRequest(options.input.toString('utf8'));
   await options.assertLive();
   const peerPid = options.vmChild.pid; const uid = process.getuid?.();
-  const budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
+  let budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
   if (!peerPid || !uid || budget < 1 || options.signal.aborted ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
   const socket = await fs.promises.lstat(options.cloneDirectory + '/control.sock', { bigint: true });
   if (!socket.isSocket() || socket.uid !== BigInt(uid)) throw failed();
+  await options.assertLive();
+  budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
+  if (budget < 1 || options.signal.aborted || options.vmChild.pid !== peerPid ||
+      options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
   const child = spawn(options.helper, ['--stdio', String(peerPid), String(process.pid), String(budget)], {
     cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
