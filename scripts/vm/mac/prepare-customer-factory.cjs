@@ -229,9 +229,9 @@ async function main(argv) {
   if (!cli['--create']) return { ...plan, state: 'plan-only' };
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || !Number.isInteger(process.getuid()) ||
       process.getuid() === 0 || Number(os.release().split('.')[0]) < 23) fail();
-  const factoryRoot = path.join(nativeHome(), '.aglit-ai/builds/customer-mac-factory');
+  const factoryRoot = path.join(nativeHome(), '.aglit-ai/purgeable-artifacts');
   if (path.dirname(input.outputDirectory) !== factoryRoot ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(path.basename(input.outputDirectory))) fail();
+      !/^customer-mac-factory-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(path.basename(input.outputDirectory))) fail();
   await requireQueue();
   const env = environment();
   const model = await command('/usr/sbin/sysctl', ['-n', 'hw.model'], env);

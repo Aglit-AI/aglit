@@ -657,14 +657,18 @@ def run(argv):
     require(platform.system() == "Darwin" and platform.machine() == "arm64" and os.getuid() == os.geteuid() == 0, "platform")
     factory = Path(input["factoryDirectory"])
     owner = os.lstat(factory).st_uid
+    require(factory.name.startswith("customer-mac-factory-"), "custody")
+    factory_id = factory.name[len("customer-mac-factory-"):]
     require(owner >= 501 and stat.S_IMODE(os.lstat(factory).st_mode) == 0o700 and
-            str(uuid.UUID(factory.name)) == factory.name and uuid.UUID(factory.name).version == 4 and
-            factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/builds/customer-mac-factory", "custody")
+            str(uuid.UUID(factory_id)) == factory_id and uuid.UUID(factory_id).version == 4 and
+            factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/purgeable-artifacts", "custody")
     custody = Custody(owner)
     whole = mounted = media = None
     output = None
     try:
         custody.hold(factory, directory=True)
+        parent = custody.hold(factory.parent, directory=True)
+        require(os.fstat(parent).st_uid == owner and stat.S_IMODE(os.fstat(parent).st_mode) == 0o700, "custody")
         queues(custody, owner)
         os.setpriority(os.PRIO_PROCESS, 0, 19)
         require(os.getpriority(os.PRIO_PROCESS, 0) == 19, "queue")
@@ -727,7 +731,7 @@ def run(argv):
         ssh = daemon("ai.aglit.customer-ssh", ["/usr/sbin/sshd", "-D", "-e", "-f", "/private/etc/ssh/aglit_customer_sshd_config"], ssh=True)
         recipe = sha(json.dumps({"source": source, "vendor": VENDOR_COMMIT, "vendorCode": VENDOR_CODE,
                                 "boot": sha(boot), "sshService": sha(ssh), "sshPolicy": sha(SSH_POLICY)}, sort_keys=True).encode())
-        manifest = {"kind": "aglit-customer-mac-pristine-factory-v2", "setupMode": "pristine-first-boot", "factoryId": factory.name,
+        manifest = {"kind": "aglit-customer-mac-pristine-factory-v2", "setupMode": "pristine-first-boot", "factoryId": factory_id,
                     "factoryMac": configuration["macAddress"], "factoryVZIdentifierSha256": sha(identifier),
                     "factoryConfigurationSha256": input["configurationSha256"], "workerSourceCommit": input["workerSourceCommit"],
                     "workerSha256": input["workerSha256"], "workerSchemaSha256": source[WORKER_SCHEMA.name],
@@ -777,7 +781,7 @@ def run(argv):
         command(["/usr/bin/hdiutil", "detach", whole], cleanup=True)
         whole = None
         custody.stable()
-        result.update(state="installed-offline", factoryId=factory.name, vmName=vm, beforeDiskSha256=input["diskSha256"],
+        result.update(state="installed-offline", factoryId=factory_id, vmName=vm, beforeDiskSha256=input["diskSha256"],
                       afterDiskSha256=digest(disk_fd), configurationSha256=input["configurationSha256"], nvramSha256=input["nvramSha256"],
                       factoryVZIdentifierSha256=sha(identifier), dataVolumeUUID=guid(info["VolumeUUID"]), volumeGroupUUID=volume_group,
                       factoryRecipeSha256=recipe, files={name: sha(data) for name, (data, _) in public_files.items()},

@@ -17,9 +17,12 @@ Stage these public tools in canonical owner-controlled directories without group
 or other write permission; an installed application under a group-writable parent
 is not admitted directly. Preserve its complete signed bytes when staging it.
 No URL, image tag, guest account, password or employee identity is an input.
-Output is confined to a fresh UUID directory directly under the current native
-user's `~/.aglit-ai/builds/customer-mac-factory`, whose existing parent must be
-owned by that user and mode 0700. Build outputs stay outside source worktrees.
+Output is confined to a new `customer-mac-factory-<fresh-v4-uuid>` directory
+directly under the current native user's `~/.aglit-ai/purgeable-artifacts`.
+Its existing parent must be canonical, owned by that user and mode 0700. The
+offline bootstrap admits this same exact namespace and retains the UUID suffix
+as the factory identity. Existing legacy directories and receipts are never
+renamed, adopted or migrated. Build outputs stay outside source worktrees.
 
 Default invocation reads this public build configuration and prints a plan only:
 
@@ -75,9 +78,9 @@ preserves this exact owned workspace.
 Native compilation, clone rejection and factory creation still require actual
 focused validation; this source change is not such evidence.
 
-The current factory root remains `~/.aglit-ai/builds/customer-mac-factory`.
-Migration into the central purgeable namespace is a separate paired change to
-the preparer and offline bootstrap root admission, not part of clone staging.
+Both the preparation output and offline input schemas require the fresh central
+factory namespace. The native owner and canonical parent checks remain decisive;
+a matching path string alone grants no admission.
 
 The offline input additionally requires `workerCompilationReceipt`,
 `workerCompilationReceiptSha256` and `workerUnsignedBinary`. The receipt digest

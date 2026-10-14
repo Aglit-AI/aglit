@@ -7,7 +7,7 @@
   "properties": {
     "kind": {"const": "aglit-customer-mac-factory-input-v1"},
     "toolingSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "outputDirectory": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+$"},
+    "outputDirectory": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+/\\.aglit-ai/purgeable-artifacts/customer-mac-factory-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
     "appleRestoreImage": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+\\.ipsw$"},
     "appleRestoreSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "appleRestoreVerifier": {"type": "string", "pattern": "^/[^\\u0000-\\u001f]+/customer-restore-image$"},
