@@ -850,6 +850,7 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"view
       );
     }
     applySecuritySettings(securitySettings);
+    securityOptions.nativeRegistryAdmission = (context as any)?.nativeRegistryTerminalAdmission;
 
     return terminalService.getOrCreateSession(sessionId, securityOptions, agentId);
   }

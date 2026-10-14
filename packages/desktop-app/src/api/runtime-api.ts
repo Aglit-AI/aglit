@@ -79,6 +79,7 @@ import {
   type RuntimeApiQueryParams,
   type ToolExecutionRequest,
   RUNTIME_API_ROUTE_DEFS,
+  matchRoute as matchPrivateTerminalRoute,
 } from '@aglit-ai/types';
 import * as publicApiClient from '@aglit-ai/public-api-client';
 import type { ApiAgent } from '../types/api';
@@ -1922,6 +1923,43 @@ const buildHeaders = async (
   return headers;
 };
 
+const privateTerminalControlOperations = new Set([
+  'createSetupTerminal', 'createSetupTerminalSystem',
+  'bootstrapSetupDependencies', 'bootstrapSetupDependenciesSystem',
+  'launchSetupProviderLogin', 'launchSetupProviderLoginSystem',
+  'readSetupTerminalHistory', 'readSetupTerminalHistorySystem',
+  'inputSetupTerminal', 'inputSetupTerminalSystem',
+  'resizeSetupTerminal', 'resizeSetupTerminalSystem',
+  'sendTerminalInputPublic', 'resizeTerminalSessionPublic',
+]);
+
+export const isPrivateTerminalControlRequest = (method: string, path: string): boolean => {
+  if (!path.startsWith('/')) return false;
+  const target = new URL(path, 'http://aglit.invalid');
+  if (target.origin !== 'http://aglit.invalid' || target.hash) return false;
+  const matched = matchPrivateTerminalRoute(method, target.pathname);
+  return Boolean(matched && privateTerminalControlOperations.has(matched.operationId) &&
+    RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk'));
+};
+
+export const requestPrivateTerminalControl = async <T = unknown>(method: string, path: string, body?: unknown): Promise<T> => {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.terminalControls : null;
+  if (!bridge?.request) throw new Error('Authenticated terminal control bridge is unavailable');
+  const result = await bridge.request({ method, path, ...(body === undefined ? {} : { body }) });
+  if (result?.outcomeUnconfirmed === true) {
+    const error = new Error('Terminal control completion is unconfirmed. Inspect the original resource before retrying.');
+    Object.assign(error, { outcomeUnconfirmed: true, status: result.status });
+    throw error;
+  }
+  if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Terminal control response unavailable');
+  if (result.status < 200 || result.status >= 300) {
+    const error = new Error(`Terminal control failed (HTTP ${result.status}): ${typeof result.data?.error === 'string' ? result.data.error : 'request denied'}`);
+    Object.assign(error, { status: result.status });
+    throw error;
+  }
+  return result.data as T;
+};
+
 const makeRequest = async <T>(
   context: ChatContext,
   method: string,
@@ -1952,6 +1990,11 @@ const makeRequest = async <T>(
     !shouldUseDesktopLocalApiBaseForBrowserRuntime(context)
   ) {
     const electronAPI = (window as any).electronAPI;
+    if (isPrivateTerminalControlRequest(method, path)) {
+      const result = await requestPrivateTerminalControl<T>(method, path, body);
+      assertRequestScope();
+      return result;
+    }
     if (electronAPI?.invoke) {
       try {
         return await electronAPI.invoke('api', {
@@ -2526,6 +2569,75 @@ const makeRequest = async <T>(
   return parsedBody as T;
 };
 
+/** Private local SSE transport. Credentials stay in Electron's main process. */
+const fetchLocalTerminalStream = async (path: string, signal?: AbortSignal): Promise<Response> => {
+  const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.terminalStreams : null;
+  if (!bridge?.start || !bridge?.onData || !bridge?.cancel || !bridge?.pull) throw new Error('Authenticated local terminal stream bridge is unavailable');
+  const target = new URL(path, 'http://aglit.invalid');
+  const standard = /^\/terminal\/sessions\/([^/]+)\/stream$/.exec(target.pathname);
+  const setup = /^\/(system\/)?setup\/terminal\/([^/]+)\/stream$/.exec(target.pathname);
+  const routeKind = standard ? 'terminal' : setup?.[1] ? 'system_setup' : 'setup';
+  const match = standard ?? setup;
+  if (!match || [...target.searchParams.keys()].some(key => !['agentId', 'sessionId', 'deviceId'].includes(key)) || target.hash) throw new Error('Invalid local terminal stream route');
+  for (const key of ['agentId', 'sessionId', 'deviceId']) if (target.searchParams.getAll(key).length > 1) throw new Error('Duplicate terminal stream selector');
+  const terminalId = decodeURIComponent(standard ? match[1] : match[2]);
+  const agentId = target.searchParams.get('agentId') || undefined;
+  const sessionId = target.searchParams.get('sessionId') || undefined;
+  if (routeKind === 'terminal' && (!agentId || !sessionId)) throw new Error('Local terminal stream requires agent and chat scope');
+  const deviceId = target.searchParams.get('deviceId') || undefined;
+  const streamId = globalThis.crypto.randomUUID();
+  let markStarted!: () => void;
+  const started = new Promise<void>(resolve => { markStarted = resolve; });
+  let streamController: ReadableStreamDefaultController<Uint8Array>;
+  let unsubscribe: (() => void) | undefined;
+  let ended = false;
+  let releasePull: (() => void) | undefined;
+  const cleanup = (): void => { releasePull?.(); releasePull = undefined; unsubscribe?.(); unsubscribe = undefined; signal?.removeEventListener('abort', abort); };
+  const stop = (): void => { void bridge.cancel(streamId).catch(() => {}); };
+  const abort = (): void => {
+    if (ended) return;
+    ended = true; markStarted(); stop(); cleanup();
+    streamController.error(new DOMException('Terminal stream aborted', 'AbortError'));
+  };
+  const readable = new ReadableStream<Uint8Array>({
+    start(controller) { streamController = controller; },
+    async pull() {
+      await started;
+      if (ended) return;
+      await new Promise<void>((resolve, reject) => {
+        releasePull = resolve;
+        void bridge.pull(streamId).then((receipt: { active?: boolean } | undefined) => {
+          if (receipt?.active === false && !ended) { ended = true; cleanup(); streamController.close(); }
+        }).catch((error: unknown) => {
+          releasePull = undefined; ended = true; stop(); cleanup();
+          streamController.error(error); reject(error);
+        });
+      });
+    },
+    cancel() { ended = true; markStarted(); stop(); cleanup(); },
+  }, { highWaterMark: 65536, size: chunk => chunk.byteLength });
+  unsubscribe = bridge.onData(streamId, (value: unknown) => {
+    if (ended || !value || typeof value !== 'object') return;
+    const payload = value as { type?: unknown; bytes?: unknown };
+    if (payload.type === 'chunk' && payload.bytes instanceof Uint8Array && payload.bytes.byteLength <= 65536) {
+      streamController.enqueue(payload.bytes);
+      const consumedCredit = releasePull; releasePull = undefined; consumedCredit?.();
+    } else if (payload.type === 'end') { ended = true; cleanup(); streamController.close(); }
+    else if (payload.type === 'error') { ended = true; stop(); cleanup(); streamController.error(new Error('Local terminal stream disconnected')); }
+    else { ended = true; stop(); cleanup(); streamController.error(new Error('Invalid local terminal stream payload')); }
+  });
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) { abort(); throw new DOMException('Terminal stream aborted', 'AbortError'); }
+  try {
+    const result = await bridge.start({ streamId, terminalId, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(deviceId ? { deviceId } : {}), routeKind });
+    markStarted();
+    if (signal?.aborted) throw new DOMException('Terminal stream aborted', 'AbortError');
+    if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Invalid local terminal stream response');
+    if (result.status < 200 || result.status >= 300) { ended = true; stop(); cleanup(); return new Response(null, { status: result.status }); }
+    return new Response(readable, { status: result.status, headers: { 'Content-Type': 'text/event-stream' } });
+  } catch (error) { markStarted(); if (!ended) { ended = true; stop(); cleanup(); } throw error; }
+};
+
 const makeRawRequest = async (
   context: ChatContext,
   method: string,
@@ -2535,6 +2647,10 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  if (context === 'desktop' && ((method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) || (method === 'GET' && /^\/(?:system\/)?setup\/terminal\/[^/]+\/stream(?:\?|$)/.test(path)))) {
+    if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0)) throw new Error('Terminal stream body must be empty');
+    return fetchLocalTerminalStream(path, options?.signal);
+  }
   const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));
   if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {

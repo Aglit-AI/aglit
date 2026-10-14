@@ -1,3 +1,5 @@
+import { container } from 'tsyringe';
+import { getCodexNativeIoService } from '../../../provider/codex-native-io-service';
 import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -29,12 +31,70 @@ export interface TerminalResolutionResult {
 
 const storageManager = new FileStorageManager();
 
+type CanonicalFilePermissions = { read: string[]; write: string[] };
+const canonicalFilePermissions = new WeakMap<object, CanonicalFilePermissions>();
+
+async function loadAssignedFileSecurity(agentId: string): Promise<Partial<TerminalSecurityOptions>> {
+  // The registry supplies the authenticated actor. Claimed tool/profile IDs and
+  // globally active profiles never select an agent's filesystem grants.
+  const agents = container.resolve('AgentManagementService') as {
+    getAgent(id: string, options?: { skipProviderHydration?: boolean }): Promise<{ securityConfig?: { terminalProfileId?: string }; security?: { terminalProfileId?: string } } | null>;
+  };
+  const agent = await agents.getAgent(agentId, { skipProviderHydration: true });
+  if (!agent) throw new Error('File actor no longer exists in authoritative agent configuration.');
+  const profileId = agent.securityConfig?.terminalProfileId || agent.security?.terminalProfileId;
+  if (!profileId) return {};
+  const profiles = container.resolve('TerminalProfileService') as {
+    getProfile(id: string): Promise<{ id: string; settings?: { securitySettings?: Partial<TerminalSecurityOptions> } } | null>;
+  };
+  const profile = await profiles.getProfile(profileId);
+  if (!profile || profile.id !== profileId || !profile.settings?.securitySettings) {
+    throw new Error('Assigned file security profile is missing or invalid.');
+  }
+  const settings = profile.settings.securitySettings;
+  const dirs = (value: unknown): string[] => {
+    if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) {
+      throw new Error('Assigned file profile requires explicit valid directory grants.');
+    }
+    return [...value];
+  };
+  return { profileId, allowedReadDirectories: dirs(settings.allowedReadDirectories),
+    allowedWriteDirectories: dirs(settings.allowedWriteDirectories),
+    ...(Array.isArray(settings.allowedCommands) ? { allowedCommands: [...settings.allowedCommands] } : {}),
+    ...(settings.workingDirectory ? { workingDirectory: settings.workingDirectory } : {}),
+    ...(settings.executionMode ? { executionMode: settings.executionMode } : {}),
+  };
+}
+
+function bindCanonicalFilePermissions(scope: NonNullable<ReturnType<TerminalService['getSession']>>, settings: Partial<TerminalSecurityOptions>, agentId: string, sessionId: string): void {
+  const sessionPath = buildSessionPath(agentId, sessionId);
+  const expand = (dir: string): string => {
+    if (dir === '*') return '*';
+    if (dir === '${session}') return sessionPath;
+    if (['${session_tools}', '${sessionTools}', '${tool_builder_tools}'].includes(dir)) {
+      return path.join(PathManager.getUserDataPath(), 'tools', sessionId);
+    }
+    if (['${home}', '${user_home}', '${userHome}'].includes(dir)) return os.homedir();
+    return path.resolve(scope.workingDirectory, normalizeInputPath(dir));
+  };
+  const baseline = [scope.workingDirectory, sessionPath];
+  canonicalFilePermissions.set(scope, {
+    read: settings.profileId ? (settings.allowedReadDirectories ?? []).map(expand) : baseline,
+    write: settings.profileId ? (settings.allowedWriteDirectories ?? []).map(expand) : baseline,
+  });
+}
+
 export async function ensureTerminalSessionForFileOps(
   terminalService: TerminalService,
   context?: ToolExecutionContext,
   requestedTerminalId?: string
 ): Promise<TerminalResolutionResult> {
   const conversationSessionId = context?.sessionId?.trim();
+  const agentId = context?.agentId?.trim();
+  if (!agentId || !conversationSessionId) {
+    throw new Error('File access requires an authenticated agent and chat execution context.');
+  }
+  const assignedSecurity = await loadAssignedFileSecurity(agentId);
   let sessionId: string | undefined = conversationSessionId;
   let contextTerminalId: string | undefined;
   let resolvedTerminalId: string | undefined;
@@ -54,10 +114,19 @@ export async function ensureTerminalSessionForFileOps(
     conversationSessionId,
   });
 
+  const existingScope = resolvedTerminalId ? terminalService.getSession(resolvedTerminalId) : undefined;
+  if (existingScope && (existingScope.agentId !== agentId || existingScope.sessionId !== conversationSessionId)) {
+    throw new Error('File permission scope belongs to another agent or chat.');
+  }
+  if (existingScope && assignedSecurity.profileId && existingScope.profileId !== assignedSecurity.profileId) {
+    throw new Error('File permission scope does not match the actor’s assigned security profile. Open a new scoped terminal.');
+  }
+
   if (!resolvedTerminalId) {
     const autoTerminalId = terminalService.generateTerminalId();
     const autoSessionId = sessionId ?? conversationSessionId ?? autoTerminalId;
     const securityOptions: TerminalSecurityOptions = {
+      ...assignedSecurity,
       headless: true,
       deferPty: true,
       windowId: autoTerminalId,
@@ -78,6 +147,7 @@ export async function ensureTerminalSessionForFileOps(
 
   if (!terminalService.getSession(resolvedTerminalId)) {
     const securityOptions: TerminalSecurityOptions = {
+      ...assignedSecurity,
       headless: true,
       deferPty: true,
       windowId: resolvedTerminalId,
@@ -87,9 +157,16 @@ export async function ensureTerminalSessionForFileOps(
     await terminalService.getOrCreateSession(
       resolvedSessionId,
       securityOptions,
-      context?.agentId || 'default'
+      agentId
     );
   }
+
+  const scope = terminalService.getSession(resolvedTerminalId);
+  if (!scope || scope.agentId !== agentId || scope.sessionId !== conversationSessionId) {
+    throw new Error('File permission scope is not bound to the current authenticated agent and chat.');
+  }
+
+  bindCanonicalFilePermissions(scope, assignedSecurity, agentId, conversationSessionId);
 
   return {
     sessionId: resolvedSessionId,
@@ -322,7 +399,7 @@ export async function ensureSessionReadLink(params: {
   }
 
   const mirrorDir = path.join(sessionPath, 'file-reads');
-  fs.mkdirSync(mirrorDir, { recursive: true });
+  await getCodexNativeIoService().createDirectory(mirrorDir);
 
   const ext = path.extname(normalizedSource);
   const baseName = path.basename(normalizedSource, ext);
@@ -331,70 +408,56 @@ export async function ensureSessionReadLink(params: {
   const fileName = `${safeBase}-${hash}${ext}`;
   const linkPath = path.join(mirrorDir, fileName);
 
-  if (fs.existsSync(linkPath)) {
-    try {
-      assertReadableFile(linkPath);
-      return { sessionReadPath: linkPath, linkType: 'existing' };
-    } catch {
-      try {
-        fs.unlinkSync(linkPath);
-      } catch {
-        // Ignore cleanup failures and retry link creation below.
-      }
-    }
+  // Copy to a new inode before atomic publication. Historical mirrors may be
+  // hardlinks to the source: copying over them would mutate the source itself.
+  const stagingPath = path.join(mirrorDir, `.snapshot-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  try {
+    await getCodexNativeIoService().copyFile(normalizedSource, stagingPath);
+    assertReadableFile(stagingPath);
+    // Publication is Aglit's managed-asset lifecycle, not an agent file action.
+    // Rename replaces only this deterministic owned mirror; prior evidence stays
+    // intact if native copy or readability verification fails.
+    fs.renameSync(stagingPath, linkPath);
+  } finally {
+    if (fs.existsSync(stagingPath)) await getCodexNativeIoService().removeFile(stagingPath);
   }
-
-  const attempts: Array<{ type: SessionReadLinkType; create: () => void }> =
-    process.platform === 'win32'
-      ? [
-          { type: 'hardlink', create: () => fs.linkSync(normalizedSource, linkPath) },
-          { type: 'copy', create: () => fs.copyFileSync(normalizedSource, linkPath) },
-          { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },
-        ]
-      : [
-          { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },
-          { type: 'hardlink', create: () => fs.linkSync(normalizedSource, linkPath) },
-          { type: 'copy', create: () => fs.copyFileSync(normalizedSource, linkPath) },
-        ];
-
-  let lastError: unknown;
-  for (const attempt of attempts) {
-    try {
-      attempt.create();
-      assertReadableFile(linkPath);
-      return { sessionReadPath: linkPath, linkType: attempt.type };
-    } catch (error) {
-      lastError = error;
-      try {
-        if (fs.existsSync(linkPath)) {
-          fs.unlinkSync(linkPath);
-        }
-      } catch {
-        // Ignore cleanup failures and fall through to next strategy.
-      }
-    }
-  }
-
-  throw lastError instanceof Error ? lastError : new Error('Failed to create session read link.');
+  return { sessionReadPath: linkPath, linkType: 'copy' };
 }
 
-export function ensureParentDirectoryExists(targetPath: string): void {
+export async function ensureParentDirectoryExists(targetPath: string): Promise<void> {
   const parentDir = path.dirname(targetPath);
-  fs.mkdirSync(parentDir, { recursive: true });
+  await getCodexNativeIoService().createDirectory(parentDir);
+}
+
+// Resolve the nearest existing ancestor so a symlink cannot escape a granted root,
+// including writes to files that do not exist yet.
+export function canonicalizeFileAccessPath(targetPath: string): string {
+  let ancestor = path.resolve(targetPath);
+  const suffix: string[] = [];
+  while (!fs.existsSync(ancestor)) {
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) throw new Error('Cannot resolve filesystem permission root.');
+    // A dangling symlink is not a safe nonexistent destination.
+    try { if (fs.lstatSync(ancestor).isSymbolicLink()) throw new Error('Dangling symlink denied.'); }
+    catch (error: any) { if (error?.code !== 'ENOENT') throw error; }
+    suffix.unshift(path.basename(ancestor));
+    ancestor = parent;
+  }
+  return path.join(fs.realpathSync(ancestor), ...suffix);
 }
 
 function isPathWithinAllowed(targetPath: string, allowedDirectories: string[]): boolean {
   if (!allowedDirectories || allowedDirectories.length === 0) {
-    return true; // No restrictions
+    return false; // An empty grant never authorizes filesystem access.
   }
 
-  const normalizedTarget = path.resolve(targetPath);
+  const normalizedTarget = canonicalizeFileAccessPath(targetPath);
 
   for (const dir of allowedDirectories) {
     if (dir === '*') {
       return true; // Explicit allow-all
     }
-    const normalizedDir = path.resolve(dir);
+    const normalizedDir = canonicalizeFileAccessPath(dir);
     const relative = path.relative(normalizedDir, normalizedTarget);
     if (!relative.startsWith('..') && !path.isAbsolute(relative)) {
       return true;
@@ -409,17 +472,16 @@ function assertPathAllowed(
   windowId: string | undefined,
   absolutePath: string
 ): void {
-  if (!windowId) {
-    return;
-  }
+  if (!windowId) throw new Error('File access requires a resolved permission scope.');
   const session = terminalService.getSession(windowId);
-  if (!session) {
-    return;
-  }
+  if (!session) throw new Error('File permission scope no longer exists.');
 
   const allowed =
     kind === 'write' ? session.allowedWriteDirectories : session.allowedReadDirectories;
-  if (isPathWithinAllowed(absolutePath, allowed || [])) {
+  const canonical = canonicalFilePermissions.get(session);
+  if (!canonical) throw new Error('File permission scope has not been bound to current authoritative actor configuration.');
+  const current = kind === 'write' ? canonical.write : canonical.read;
+  if (isPathWithinAllowed(absolutePath, allowed || []) && isPathWithinAllowed(absolutePath, current)) {
     return;
   }
 
@@ -446,13 +508,13 @@ export function assertPathAllowedForRead(
   assertPathAllowed('read', terminalService, windowId, absolutePath);
 }
 
-export function createFileBackup(
+export async function createFileBackup(
   sourcePath: string,
   options?: {
     backupDirectory?: string;
     includePathHash?: boolean;
   }
-): string | null {
+): Promise<string | null> {
   try {
     if (!fs.existsSync(sourcePath)) {
       return null;
@@ -464,7 +526,7 @@ export function createFileBackup(
     }
 
     const dir = options?.backupDirectory ?? path.dirname(sourcePath);
-    fs.mkdirSync(dir, { recursive: true });
+    await getCodexNativeIoService().createDirectory(dir);
     const base = path.basename(sourcePath);
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const hashSuffix = options?.includePathHash
@@ -478,7 +540,7 @@ export function createFileBackup(
       backupPath = path.join(dir, `${base}.bak-${stamp}-${counter++}`);
     }
 
-    fs.copyFileSync(sourcePath, backupPath);
+    await getCodexNativeIoService().copyFile(sourcePath, backupPath);
     return backupPath;
   } catch (error) {
     console.warn('[file-tool-service] Failed to create backup', error);
@@ -486,11 +548,11 @@ export function createFileBackup(
   }
 }
 
-export function createSessionFileBackup(params: {
+export async function createSessionFileBackup(params: {
   sourcePath: string;
   agentId: string;
   sessionId: string;
-}): string | null {
+}): Promise<string | null> {
   const { sourcePath, agentId, sessionId } = params;
   try {
     const sessionPath = resolveSessionPath(storageManager, {
@@ -499,8 +561,8 @@ export function createSessionFileBackup(params: {
       ensureDirectory: true,
     });
     const backupDir = path.join(sessionPath, 'file-backups');
-    fs.mkdirSync(backupDir, { recursive: true });
-    return createFileBackup(sourcePath, {
+    await getCodexNativeIoService().createDirectory(backupDir);
+    return await createFileBackup(sourcePath, {
       backupDirectory: backupDir,
       includePathHash: true,
     });
@@ -722,11 +784,11 @@ export async function persistFilePreviewAsset(params: {
     sessionId,
     ...relativeSegments
   );
-  await fs.promises.mkdir(targetDir, { recursive: true });
+  await getCodexNativeIoService().createDirectory(targetDir);
 
   const fileName = `${Date.now()}-${path.basename(sourcePath)}`;
   const destinationPath = path.join(targetDir, fileName);
-  await fs.promises.copyFile(sourcePath, destinationPath);
+  await getCodexNativeIoService().copyFile(sourcePath, destinationPath);
 
   const encodedAgent = encodeURIComponent(agentId);
   const encodedSession = encodeURIComponent(sessionId);

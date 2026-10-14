@@ -1,3 +1,4 @@
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 
@@ -12,6 +13,7 @@ import {
   resolveAbsoluteFilePath,
   createSessionFileBackup,
   assertPathAllowedForWrite,
+  assertPathAllowedForRead,
 } from '../file-tool-service';
 import { FileEditorUIService } from '../file-editor-ui-service';
 import {
@@ -124,13 +126,14 @@ export class FileWriteTool {
         }
       }
 
-      ensureParentDirectoryExists(absolutePath);
+      await ensureParentDirectoryExists(absolutePath);
 
       const content = args.content;
       const bytesWritten = Buffer.byteLength(content, 'utf8');
       let backupPath: string | null = null;
       if (existing) {
-        const existingContent = fs.readFileSync(absolutePath, 'utf8');
+        assertPathAllowedForRead(terminalService, windowId, absolutePath);
+        const existingContent = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
         const existingBytes = Buffer.byteLength(existingContent, 'utf8');
         const allowDestructiveOverwrite =
           this.resolveAliasValue(
@@ -166,18 +169,20 @@ export class FileWriteTool {
           });
         }
         const agentId = context?.agentId ?? 'default';
-        backupPath = createSessionFileBackup({
+        backupPath = await createSessionFileBackup({
           sourcePath: absolutePath,
           agentId,
           sessionId,
         });
+        if (!backupPath) throw new Error('Cannot preserve a backup before overwrite.');
       }
 
       try {
-        fs.writeFileSync(absolutePath, content, 'utf8');
-        assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), content);
-      } catch (error) {
-        if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+        await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(content, 'utf8'));
+        assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), content);
+      } catch (error: any) {
+        if (error?.indeterminate === true) throw error;
+        if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
         throw error;
       }
       const formatHint = inferTextFormatFromPath(absolutePath);

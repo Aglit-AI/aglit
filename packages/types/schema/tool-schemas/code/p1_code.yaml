@@ -1,6 +1,6 @@
 p1_code:
   displayName: Code
-  description: Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so users can ask the provider to try implementation work without inheriting the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.
+  description: Launch Claude or Codex coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so users can ask the provider to try implementation work without inheriting the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.
   categories:
     - Builder
     - Terminal

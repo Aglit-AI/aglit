@@ -30,7 +30,7 @@ import {
   isSessionOwnerTokenError,
   type APIRequest,
 } from './api-client-helpers';
-import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from './runtime-api';
+import { runtimeAPI, isPrivateTerminalControlRequest, requestPrivateTerminalControl, type RuntimeEncryptedPayloadEnvelope } from './runtime-api';
 
 const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
 const LEGACY_CSRF_COOKIE_NAME = '_csrf';
@@ -332,6 +332,14 @@ class ApiClient {
 
       // Check cache for GET requests (replaces HTTP caching)
       const ipcPath = this.normalizePathForElectronIpc(request.path);
+      const controlPath = Object.entries(request.params ?? {}).reduce((current, [key, value]) =>
+        current.replace(`:${key}`, encodeURIComponent(value)).replace(`{${key}}`, encodeURIComponent(value)), ipcPath);
+      if (runtimeAPI.getContext() === 'desktop' && isPrivateTerminalControlRequest(request.method, controlPath)) {
+        if (request.isFormData || Object.keys(request.headers ?? {}).length) throw new Error('Private terminal controls do not accept renderer request headers or form data');
+        const result = await requestPrivateTerminalControl<T>(request.method, controlPath, request.body);
+        assertRequestScope();
+        return result;
+      }
       if (!request.skipCache && request.method === 'GET') {
         const cached = this.ipcCache.get(request.method, ipcPath);
         if (cached !== null) {

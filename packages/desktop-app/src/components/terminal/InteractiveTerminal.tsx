@@ -143,6 +143,7 @@ export const InteractiveTerminal = memo(function InteractiveTerminal({
   // Use standalone stream for terminals without agent tracking
   const standaloneState = useStandaloneTerminalStream({
     windowId: isStandalone ? windowId : null,
+    sessionId: isStandalone ? sessionId : null,
     enabled: isStandalone && Boolean(session),
   });
 

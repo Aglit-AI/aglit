@@ -1351,9 +1351,6 @@ else
     if [[ -d "$source_runtime_root/node_modules/undici" ]]; then
       runtime_delta_entries+=(node_modules/undici)
     fi
-    if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
-      runtime_delta_entries+=(node_modules/node-pty)
-    fi
     for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
       if [[ -d "$codex_native_dir" ]] && copy_codex_component "node_modules/@openai/$(basename "$codex_native_dir")"; then
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
@@ -1424,12 +1421,6 @@ else
           mkdir -p \"\$target_parent/node_modules\"
           rm -rf \"\$target_parent/node_modules/undici\"
           mv \"\$incoming_dir/node_modules/undici\" \"\$target_parent/node_modules/undici\"
-        fi
-        if [ -d \"\$incoming_dir/node_modules/node-pty\" ]; then
-          mkdir -p \"\$target_parent/node_modules\"
-          rm -rf \"\$target_parent/node_modules/node-pty\"
-          mv \"\$incoming_dir/node_modules/node-pty\" \"\$target_parent/node_modules/node-pty\"
-          rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
         workspace_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_bundled_workspaces*' -print -quit)
         if [ -n \"\$workspace_delta_dir\" ]; then
@@ -3073,9 +3064,6 @@ def build_http_payload():
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
         runtime_entries.append(os.path.join('node_modules', 'undici'))
-    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
-    if os.path.isdir(node_pty_package):
-        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     run(
         [
             'tar',
@@ -4241,12 +4229,6 @@ if [ -d "$temp_unpack_root/node_modules/undici" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
   rm -rf "$target_unpacked_parent/node_modules/undici"
   mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
-fi
-if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
-  mkdir -p "$target_unpacked_parent/node_modules"
-  rm -rf "$target_unpacked_parent/node_modules/node-pty"
-  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
-  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
 for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do
@@ -8416,9 +8398,6 @@ def build_http_payload():
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
         runtime_entries.append(os.path.join('node_modules', 'undici'))
-    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
-    if os.path.isdir(node_pty_package):
-        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     run(
         [
             'tar',
@@ -9582,12 +9561,6 @@ if [ -d "$temp_unpack_root/node_modules/undici" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
   rm -rf "$target_unpacked_parent/node_modules/undici"
   mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
-fi
-if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
-  mkdir -p "$target_unpacked_parent/node_modules"
-  rm -rf "$target_unpacked_parent/node_modules/node-pty"
-  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
-  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
 for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do

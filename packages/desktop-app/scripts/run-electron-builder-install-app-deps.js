@@ -32,7 +32,7 @@ if (env.AGLIT_SKIP_ELECTRON_BUILDER_INSTALL_APP_DEPS === '1') {
 // electron-builder's standalone install-app-deps command does not honor the
 // package-level npmRebuild=false setting before it starts scanning native
 // dependencies. Electron 43 cannot compile legacy transitive NAN addons (for
-// example Gemini CLI's optional node-pty 1.0), while our runtime dependencies
+// example Qwen CLI's optional native PTY), while our runtime dependencies
 // ship compatible prebuilds and rebuild-native.js handles the one ABI-bound
 // addon explicitly. Keep installs aligned with the packaging configuration.
 if (desktopPackage.build?.npmRebuild === false) {

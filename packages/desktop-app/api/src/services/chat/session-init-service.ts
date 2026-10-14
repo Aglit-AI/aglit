@@ -44,6 +44,8 @@ export interface InitSessionDeps {
 
 export interface InitSessionParams {
   agentId: string;
+  /** Trusted backend purpose; never accepted from public request bodies. */
+  purpose?: 'setup-terminal';
   provider?: string;
   model?: string;
   context?: string | null;
@@ -502,7 +504,7 @@ export async function initializeAgentSession(
           : undefined;
 
     let warmRecord: any = null;
-    if (remotelyInitiated !== true || normalizedContext !== REMOTE_DESKTOP_SESSION_CONTEXT) {
+    if (params.purpose !== 'setup-terminal' && (remotelyInitiated !== true || normalizedContext !== REMOTE_DESKTOP_SESSION_CONTEXT)) {
       try {
         warmRecord = await warmSessionManager.reserveWarmSession(
           agentId,
@@ -625,6 +627,7 @@ export async function initializeAgentSession(
       createdAt: now,
       updatedAt: now,
       context: sessionContext,
+      ...(params.purpose ? { purpose: params.purpose } : {}),
       ...(agentFilePath ? { agentFilePath } : {}),
       ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
       hiddenUntilUserMessage: true,

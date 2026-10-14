@@ -176,14 +176,12 @@ function shouldCopyPackageEntry(packageRoot, entryPath) {
   }
 
   // Some packages rely on pnpm's nested dependency layout for correct ESM/CJS resolution.
-  // Example: @google/gemini-cli-core expects its own node_modules/glob + mime versions.
   // These nested trees are small (<2MB) so it's safe to include them in the dev runtime.
   const normalizedRoot = packageRoot.replaceAll(path.sep, '/');
   const allowNestedNodeModules = [
-    '/node_modules/@google/gemini-cli-core',
     // npm-run-path@6 relies on unicorn-magic exports (e.g. traversePathUp) that are
     // satisfied via its own nested dependency under pnpm. If we strip nested
-    // node_modules, gemini CLI can crash at startup under the bundled Node runtime.
+    // node_modules, provider processes can crash at startup under the bundled Node runtime.
     '/node_modules/npm-run-path',
     '/node_modules/@joshua.litt/get-ripgrep',
   ];

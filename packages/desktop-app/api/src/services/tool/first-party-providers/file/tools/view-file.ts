@@ -1,3 +1,5 @@
+import { readNativeTextPage } from '../native-text-page';
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -91,7 +93,7 @@ export class ViewFileTool {
 
   private async extractPdfText(filePath: string): Promise<PdfExtractionResult> {
     const pdfParse: (dataBuffer: Buffer) => Promise<any> = require('pdf-parse');
-    const fileBuffer = fs.readFileSync(filePath);
+    const fileBuffer = await getCodexNativeIoService().readFile(filePath);
     const parsed = await pdfParse(fileBuffer);
     const extractedText =
       typeof parsed?.text === 'string' ? parsed.text.replace(/\u0000/g, '').trim() : '';
@@ -554,88 +556,9 @@ export class ViewFileTool {
           `Requested range contains ${maxLines} lines; maximum is ${MAX_TEXT_VIEW_LINES}. Continue from the returned nextStartLine.`
         );
       }
-      const endLine = startLine + maxLines - 1;
-      const input = fs.createReadStream(absolutePath, { encoding: 'utf8' });
-      const selectedLines: string[] = [];
-      let observedLine = 0;
-      let hasMore = false;
-      let currentLineParts: string[] = [];
-      let currentLineBytes = 0;
-      let currentLineHasData = false;
-      let returnedBytes = 0;
-
-      const appendSelectedSegment = (segment: string) => {
-        const segmentBytes = Buffer.byteLength(segment, 'utf8');
-        const separatorBytes = selectedLines.length > 0 ? 1 : 0;
-        if (
-          returnedBytes + separatorBytes + currentLineBytes + segmentBytes >
-          MAX_TEXT_VIEW_BYTES
-        ) {
-          throw new Error(
-            `Requested page exceeds the ${formatFileSize(MAX_TEXT_VIEW_BYTES)} text view byte limit. ` +
-              'Use a smaller line range; a single oversized line cannot be returned safely.'
-          );
-        }
-        currentLineParts.push(segment);
-        currentLineBytes += segmentBytes;
-      };
-
-      const finishSelectedLine = () => {
-        let line = currentLineParts.join('');
-        if (line.endsWith('\r')) {
-          line = line.slice(0, -1);
-          currentLineBytes -= 1;
-        }
-        if (selectedLines.length > 0) {
-          returnedBytes += 1;
-        }
-        returnedBytes += currentLineBytes;
-        selectedLines.push(line);
-        currentLineParts = [];
-        currentLineBytes = 0;
-      };
-
-      outer: for await (const chunk of input) {
-        const textChunk = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        let cursor = 0;
-        while (cursor < textChunk.length) {
-          const newlineIndex = textChunk.indexOf('\n', cursor);
-          const segmentEnd = newlineIndex === -1 ? textChunk.length : newlineIndex;
-          const segment = textChunk.slice(cursor, segmentEnd);
-          const currentLine = observedLine + 1;
-
-          if (currentLine > endLine && (segment.length > 0 || newlineIndex !== -1)) {
-            hasMore = true;
-            break outer;
-          }
-
-          if (segment.length > 0) {
-            currentLineHasData = true;
-          }
-          if (currentLine >= startLine && currentLine <= endLine) {
-            appendSelectedSegment(segment);
-          }
-
-          if (newlineIndex === -1) {
-            break;
-          }
-
-          if (currentLine >= startLine && currentLine <= endLine) {
-            finishSelectedLine();
-          }
-          observedLine += 1;
-          currentLineHasData = false;
-          cursor = newlineIndex + 1;
-        }
-      }
-
-      if (!hasMore && currentLineHasData) {
-        const currentLine = observedLine + 1;
-        if (currentLine >= startLine && currentLine <= endLine) {
-          finishSelectedLine();
-        }
-        observedLine += 1;
-      }
+      const page = await readNativeTextPage(absolutePath, startLine, maxLines, MAX_TEXT_VIEW_BYTES);
+      const selectedLines = page.lines;
+      const { observedLine, hasMore, returnedBytes } = page;
       if (selectedLines.length === 0 && startLine > observedLine) {
         throw new Error(
           `start_line (${startLine}) is beyond the end of the file (observed ${observedLine} lines).`
@@ -661,7 +584,7 @@ export class ViewFileTool {
         maxLines,
         maxBytes: MAX_TEXT_VIEW_BYTES,
         bytesReturned: returnedBytes,
-        bytesRead: input.bytesRead,
+        bytesRead: page.bytesRead,
         fileSize: stats.size,
         totalLines: hasMore ? null : observedLine,
       };

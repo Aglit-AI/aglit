@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import {
-  getRemoteSessionClientId,
-  getRemoteSessionToken,
-  getRemoteUserAuthHeaders,
-  isRemoteUserChat,
-} from '@/config/api';
+import { isRemoteUserChat } from '@/config/api';
 import { typedApi } from '@/api/desktop-api';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from '@/api/runtime-api';
 import {
@@ -22,39 +17,9 @@ const shouldFlushTerminalInputImmediately = (data: string): boolean =>
     return code < 32 || code === 127;
   });
 
-const DEFAULT_API_PORT = import.meta.env.VITE_API_PORT || '49117';
-const DESKTOP_DEV_PORT = import.meta.env.VITE_DESKTOP_APP_PORT || '5174';
-
-const resolveApiBaseUrl = (): string => {
-  if (typeof window === 'undefined') {
-    return `http://localhost:${DEFAULT_API_PORT}`;
-  }
-
-  const injected = (window as any).__API_BASE_URL__;
-  if (typeof injected === 'string' && injected.trim().length > 0) {
-    return injected.trim().replace(/\/$/, '');
-  }
-
-  if (window.location.protocol === 'file:') {
-    return `http://localhost:${DEFAULT_API_PORT}`;
-  }
-
-  const url = new URL(window.location.href);
-  if (url.port === DESKTOP_DEV_PORT) {
-    return `${url.protocol}//${url.hostname}:${DEFAULT_API_PORT}`;
-  }
-
-  return `${url.protocol}//${url.host}`;
-};
-
-const buildTerminalEndpoint = (windowId: string, suffix: string): string => {
-  const base = resolveApiBaseUrl();
-  const normalizedBase = base.endsWith('/') ? base.slice(0, -1) : base;
-  return `${normalizedBase}/system/setup/terminal/${windowId}${suffix}`;
-};
-
 interface UseStandaloneTerminalStreamParams {
   windowId: string | null;
+  sessionId?: string | null;
   enabled?: boolean;
 }
 
@@ -68,11 +33,12 @@ interface UseStandaloneTerminalStreamResult {
 }
 
 /**
- * Simple hook for standalone terminal streams that connects directly to SSE endpoint
- * No session store, no agent tracking - just raw terminal output
+ * Setup output follows the shared runtime transport. Desktop authentication is
+ * handled by the private main-process bridge; the renderer never receives its key.
  */
 export function useStandaloneTerminalStream({
   windowId,
+  sessionId,
   enabled = true,
 }: UseStandaloneTerminalStreamParams): UseStandaloneTerminalStreamResult {
   const [content, setContent] = useState('');
@@ -158,7 +124,7 @@ export function useStandaloneTerminalStream({
       return;
     }
 
-    const url = buildTerminalEndpoint(windowId, '/stream');
+    const url = `/system/setup/terminal/${encodeURIComponent(windowId)}/stream`;
     console.log(`[useStandaloneTerminalStream] Connecting to ${url}`);
 
     const controller = new AbortController();
@@ -166,40 +132,15 @@ export function useStandaloneTerminalStream({
 
     const connect = async () => {
       try {
-        const headers: Record<string, string> = {
-          Accept: 'text/event-stream',
-          ...getRemoteUserAuthHeaders(),
-        };
-        const remoteSessionToken = getRemoteSessionToken();
-        if (remoteSessionToken) {
-          headers['X-Aglit-Remote-Session'] = remoteSessionToken;
-        }
         const shouldSign = isRemoteUserChat();
-        const clientInstanceId = getRemoteSessionClientId();
-        if (clientInstanceId) {
-          headers['X-Aglit-Client-Instance'] = clientInstanceId;
-        }
-        if (shouldSign) {
-          try {
-            const signingHeaders = await runtimeAPI.getSecuritySigningHeaders({});
-            if (signingHeaders) {
-              headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-              headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-            }
-          } catch (signingError) {
-            console.warn('[useStandaloneTerminalStream] Failed to sign SSE request:', signingError);
-          }
-          headers['X-Aglit-Encrypted'] = '1';
-        }
         const remoteSessionAesKeyBase64 = shouldSign
           ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()
           : null;
 
-        const response = await fetch(url, {
-          method: 'GET',
-          headers,
-          credentials: 'include',
+        const response = await runtimeAPI.fetchRaw('GET', url, undefined, {
+          headers: { Accept: 'text/event-stream' },
           signal: controller.signal,
+          ...(sessionId ? { sessionId } : {}),
         });
 
         if (!response.ok || !response.body) {
@@ -338,7 +279,7 @@ export function useStandaloneTerminalStream({
         abortControllerRef.current = null;
       }
     };
-  }, [windowId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
+  }, [windowId, sessionId, enabled, decodeChunk, clearRetryTimeout, scheduleRetry, retryAttempt]);
 
   const clearPendingInputFlushTimer = useCallback(() => {
     if (pendingInputFlushTimerRef.current !== null) {

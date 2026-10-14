@@ -1,3 +1,4 @@
+import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
 import {
   BACKGROUND_MESSAGE_AUTHOR_HEADER,
   retainBackgroundMessageAuthor,
@@ -88,7 +89,6 @@ import {
   getAgentSessionPath,
   readSessionAgentIdFromPath,
 } from '../services/chat/session-path-resolver';
-import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { readRecentChatAttention } from '../services/remote/chat-attention-events';
@@ -447,70 +447,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const agentLearningService = container.resolve(AgentLearningService);
   const taskService = container.resolve(TaskService);
 
-  const resolveInstalledAgentId = async (agentId: string): Promise<string | null> => {
-    const trimmedAgentId = agentId.trim();
-    if (!trimmedAgentId) {
-      return null;
-    }
-
-    const directAgent = await agentManagementService.getAgent(trimmedAgentId, {
-      skipProviderHydration: true,
-    });
-    if (directAgent?.id) {
-      return directAgent.id;
-    }
-
-    const allAgents = await agentManagementService.getAllAgents(true);
-    const importMatch = allAgents.find(candidate => {
-      const importSourceAgentId =
-        typeof (candidate as { importSource?: { agentId?: unknown } }).importSource?.agentId ===
-          'string' &&
-        (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
-          .length > 0
-          ? (candidate as { importSource?: { agentId?: string } }).importSource!.agentId!.trim()
-          : null;
-      return importSourceAgentId === trimmedAgentId;
-    });
-
-    return importMatch?.id ?? null;
-  };
-
-  const isPlaceholderInitAgentId = (agentId: string): boolean => {
-    const normalized = agentId.trim().toLowerCase();
-    return normalized === 'root-agent' || normalized === 'assistant';
-  };
-
-  const resolveInitSessionAgentId = async (
-    explicitAgentId: string | null,
-    workspaceId: string | null
-  ): Promise<string | null> => {
-    const trimmedExplicitAgentId = explicitAgentId?.trim() || '';
-    const shouldUseWorkspacePrimary =
-      Boolean(workspaceId?.trim()) &&
-      (!trimmedExplicitAgentId || isPlaceholderInitAgentId(trimmedExplicitAgentId));
-
-    if (trimmedExplicitAgentId && !shouldUseWorkspacePrimary) {
-      return (await resolveInstalledAgentId(trimmedExplicitAgentId)) ?? trimmedExplicitAgentId;
-    }
-
-    if (!workspaceId?.trim()) {
-      return trimmedExplicitAgentId
-        ? ((await resolveInstalledAgentId(trimmedExplicitAgentId)) ?? trimmedExplicitAgentId)
-        : null;
-    }
-
-    const workspacePrimaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
-      storageManager,
-      workspaceId
-    );
-    if (!workspacePrimaryAgentId?.trim()) {
-      return null;
-    }
-
-    return (
-      (await resolveInstalledAgentId(workspacePrimaryAgentId)) ?? workspacePrimaryAgentId.trim()
-    );
-  };
   const chatHistoryService = container.resolve(ChatHistoryService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
@@ -1848,7 +1784,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     );
     const explicitAgentId = bodyAgentId ?? queryAgentId;
     const teamConfigurationId = await getConfiguredTeamId(storageManager);
-    const normalizedAgentId = await resolveInitSessionAgentId(explicitAgentId, teamConfigurationId ?? null);
+    const normalizedAgentId = await resolveInitSessionAgentId(agentManagementService, storageManager, explicitAgentId, teamConfigurationId ?? null);
     console.log('[ChatsRouter] initSession', {
       explicitAgentId: explicitAgentId ?? null,
       normalizedAgentId: normalizedAgentId ?? null,

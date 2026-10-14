@@ -117,6 +117,22 @@ export class TerminalProvider {
     }
   }
 
+  private annotateTerminalEvidence(result: CallToolResult, toolArgs: any, context?: ToolExecutionContext): void {
+    // Execution completion and complete live evidence are separate outcomes.
+    const windowId = typeof result?._meta?.windowId === 'string' ? result._meta.windowId : toolArgs.windowId;
+    const stats = typeof windowId === 'string' ? this.terminalService.getSessionStats(windowId) : null;
+    if (!stats || stats.agentId !== context?.agentId || stats.sessionId !== context?.sessionId) return;
+    const outputTruncated = stats.outputTruncated === true;
+    const outputDeliveryFailed = stats.outputDeliveryFailed === true;
+    result._meta = { ...(result._meta || {}), terminalEvidence: {
+      outputTruncated, outputDeliveryFailed, complete: !outputTruncated && !outputDeliveryFailed,
+    } };
+    if (outputTruncated || outputDeliveryFailed) result.content.push({ type: 'text', text: [
+      outputTruncated ? 'Some saved command output was truncated at the native byte cap.' : '',
+      outputDeliveryFailed ? 'A terminal live stream delivery gap was recorded; inspect saved history before treating the stream as complete evidence.' : '',
+    ].filter(Boolean).join('\n') });
+  }
+
   /**
    * Get terminal profile from agent security configuration or user override
    */
@@ -201,37 +217,19 @@ export class TerminalProvider {
         throw new Error(`Unknown terminal tool: ${toolName}`);
       }
 
-      // Get terminal profile from agent configuration or user override
-      const terminalProfileId = await this.getTerminalProfileFromAgent(
-        context,
-        toolArgs.terminalProfileId
-      );
-
-      // Load terminal profile settings if profile ID is provided
-      if (terminalProfileId) {
-        try {
-          const profile = await this.terminalProfileService.getProfile(terminalProfileId);
-          if (profile?.settings) {
-            logger.log(
-              `🔒 [TerminalProvider] Applying terminal profile ${terminalProfileId} settings`
-            );
-            // Add profile settings to context for terminal service to use
-            // We use type assertion here as the context is extensible via toolContext
-            (context as any).terminalProfileSettings = profile.settings;
-          }
-        } catch (profileError) {
-          console.warn(
-            `⚠️ [TerminalProvider] Failed to load terminal profile ${terminalProfileId}:`,
-            profileError
-          );
-        }
-
-        if (context?.persistExecution !== false && context?.agentId && context?.sessionId) {
-          const sessionPath = this.sessionManager.getSessionPath(
-            context.agentId,
-            context.sessionId
-          );
-          await updateSessionProfiles(sessionPath, { terminalProfileId });
+      let terminalProfileId: string | undefined;
+      if (context?.persistExecution === false) {
+        terminalProfileId = await this.getTerminalProfileFromAgent(context, toolArgs.terminalProfileId);
+      } else {
+        if (!context) throw new Error('Terminal execution requires an authenticated registry context');
+        const admission = await this.terminalService.admitRegistryTerminal(context, toolArgs.terminalProfileId);
+        terminalProfileId = admission.profileId;
+        (context as any).nativeRegistryTerminalAdmission = admission.receipt;
+        (context as any).terminalProfileSettings = { securitySettings: admission.securitySettings };
+        const ownedWindowId = typeof toolArgs.windowId === 'number' ? String(toolArgs.windowId) : toolArgs.windowId;
+        if (typeof ownedWindowId === 'string') await this.terminalService.refreshRegistryTerminalAdmission(ownedWindowId, context, admission.receipt);
+        if (context.agentId && context.sessionId) {
+          await updateSessionProfiles(this.sessionManager.getSessionPath(context.agentId, context.sessionId), { terminalProfileId });
         }
       }
 
@@ -259,7 +257,9 @@ export class TerminalProvider {
         }
 
         const executeFunction = async () => {
-          return await tool.execute(this.terminalService, toolArgs, context);
+          const result = await tool.execute(this.terminalService, toolArgs, context);
+          this.annotateTerminalEvidence(result, toolArgs, context);
+          return result;
         };
 
         const execution = await this.backgroundManager.startBackgroundExecution(
@@ -292,6 +292,8 @@ export class TerminalProvider {
 
       // Synchronous execution
       const result = await tool.execute(this.terminalService, toolArgs, context);
+
+      this.annotateTerminalEvidence(result, toolArgs, context);
 
       if (
         context &&
