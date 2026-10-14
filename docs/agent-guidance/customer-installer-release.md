@@ -70,6 +70,27 @@ tooling must use a fresh separate namespace. A retry is held until the reviewed
 latest customer browser bootstrap is frozen, rather than packaging source09f as
 an end-to-end candidate when its native public-asset preparation is incomplete.
 
+A fresh SSH password authentication on Joe's original host succeeded, with strict
+known-host verification and no credential echoed. Read-only native metadata
+confirmed Apple Inc., MacBookPro16,1, Windows build 26300 and SKU48 (Pro). The
+second native query found the original `Joe-Windows-VM` running. Windows
+Hypervisor Platform is disabled and VirtualBox is absent, so the new shared
+installer's host prerequisites remain unprepared there. Both SSH operations
+exited zero. No VM, account, installation or registry setting changed.
+
+The shared customer native-control bootstrap source is now integrated. It copies
+only verified public vendor assets into the enrolled profile's `codex-home/.codex`
+and registers the fixed Chrome native host, preserving differing existing files
+and registrations. The Windows path registers the reviewed official package for
+the current guest user; its real license/install feasibility remains unverified.
+A reviewed follow-up keeps custody paths aligned after staging-directory rename.
+Four TypeScript and three fixed JavaScript program syntax checks passed. Vendor
+permission onboarding and actual native model/browser evidence remain required.
+The current mutable vendor download URLs provide no version/hash metadata; real
+public artifact acquisition and content review are in progress before a new build
+is frozen. The installed reviewed Mac bundle's public resources passed bounded
+inventory compatibility, which does not establish today's download contents.
+
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
 producing 65,816 unsigned bytes with SHA-256
@@ -153,10 +174,30 @@ The owner-only image was atomically finalized and fsynced, with no redirect or
 compression and approximately 84.20 GB immediately free afterward. All owned
 jobs exited. No VM, account import, installer or recording occurred; an IPSW
 compatibility pass does not supply the missing qualified factory catalog.
-The existing full-copy factory preparer requires the image plus 64 GiB:
+The preceding full-copy factory preparer required the image plus 64 GiB:
 88,491,708,276 bytes. At that last native free-space observation, its admission
 threshold still exceeded immediate capacity by 4,289,335,156 bytes. No capacity
 guard was relaxed and no factory VM was created.
+The reviewed replacement now stages a fixed-FD APFS clone, requires the actual
+whole-image hash and checks a fresh 64 GiB reserve afterward and before Tart.
+A real native preparation observation on this same authorized physical Mac
+passed at frozen source494a926: Apple clang exited zero, producing the 34,488-byte
+local build helper with SHA-256
+`224a35a0738396161271b7eb69ef1d34eabcc5e270b5e8bd29511db0839208b7`.
+The actual clone completed in 514 ms, and a complete read matched the original
+19,772,231,540-byte image digest. Its inode is distinct, mode 0600, and the source
+remained unchanged. A repeat with the existing target rejected and preserved its
+bytes and metadata; no errno or unsupported-filesystem observation is claimed.
+Immediate free bytes were 83,983,958,016 initially, 83,980,255,232 after cloning
+and 83,977,105,408 finally. These are interval observations, not an assertion of
+exclusive physical blocks saved. The native receipt SHA-256 is
+`57bd15d25d93d35ad9ff5a8881a78eb793f6f4f720d669d457ad91199a7ebbdc`.
+All owned native processes and the shared lease settled. This was a preparation
+boundary check, with no VM or distribution admission.
+The offline bootstrap's old exact directory-set guard still rejects the new
+compiler/staging records. Its paired closed-custody admission is being repaired
+before actual factory creation. Separate worker/tooling provenance also needs
+exact source/compilation binding; the existing worker receipt must not be relabeled.
 
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
