@@ -220,7 +220,12 @@ def prepare_native_control_assets(app, version):
     manifest = json.loads((unified / '.codex-plugin/plugin.json').read_text())
     if manifest.get('name') != 'unified-computer-use' or manifest.get('version') != version:
         raise RuntimeError('Native computer plugin version differs from reviewed app')
-    home = Path.home() / '.codex'
+    # Native app launches rewrite their own cache. Aglit's public plugin assets
+    # belong to the provider home already preferred by the managed runtime.
+    home = Path.home() / 'Library/Application Support/Aglit AI/codex-home/.codex'
+    for directory in (home, *home.parents):
+        if (directory == Path.home() or Path.home() in directory.parents) and directory.is_symlink():
+            raise RuntimeError('Unsafe native plugin provider home')
     marketplace = home / '.tmp/bundled-marketplaces/openai-bundled'
     cache = home / ('plugins/cache/openai-bundled/unified-computer-use/' + version)
     for destination in (marketplace.parent, cache.parent):

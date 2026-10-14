@@ -789,7 +789,7 @@ const buildManagedGenerationLaunchCommand = (
 };
 
 const readProcessList = async (): Promise<
-  Array<{ pid: number; ppid: number; command: string }>
+  Array<{ pid: number; ppid: number; command: string; createdAt?: string }>
 > => {
   if (process.platform === 'win32') {
     // Ownership queries must not block the stable SDK's HTTP event loop.
@@ -801,7 +801,31 @@ const readProcessList = async (): Promise<
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          '$ErrorActionPreference="Stop"; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine) | ConvertTo-Json -Compress',
+          String.raw`$ErrorActionPreference="Stop"
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class AglitDeploymentOwnershipPaths {
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+ private static extern uint GetLongPathName(string path,StringBuilder result,uint size);
+ public static string LongPath(string path) {
+  var result=new StringBuilder(32768);
+  var length=GetLongPathName(path,result,(uint)result.Capacity);
+  return length>0 && length<result.Capacity ? result.ToString() : path;
+ }
+}
+'@
+@(Get-CimInstance Win32_Process|ForEach-Object {
+ $references=@([string]$_.CommandLine)
+ if($_.ExecutablePath){$references+=[AglitDeploymentOwnershipPaths]::LongPath([string]$_.ExecutablePath)}
+ foreach($argument in [regex]::Matches([string]$_.CommandLine,'"([^"\r\n]+)"|([^\s"]+)')){
+  $value=$argument.Value.Trim('"')
+  if($value -match '^(?:[A-Za-z]:\\|\\\\)'){$references+=[AglitDeploymentOwnershipPaths]::LongPath($value)}
+ }
+ [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString()}
+})|ConvertTo-Json -Compress
+`,
         ],
         {
           encoding: 'utf8',
@@ -826,6 +850,7 @@ const readProcessList = async (): Promise<
       pid: Number(record.ProcessId),
       ppid: Number(record.ParentProcessId),
       command: String(record.CommandLine || ''),
+      createdAt: typeof record.CreatedAt === 'string' ? record.CreatedAt : undefined,
     }));
   }
   const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
@@ -881,9 +906,12 @@ const parseProcessList = (): ReturnType<typeof readProcessList> => {
 export { isProviderCliCommand };
 
 const isRetiredGenerationHelperCommand = (command: string, generationAppPath: string): boolean => {
-  const normalizedCommand = command.replace(/\\/g, '/');
-  const normalizedAppPath = generationAppPath.replace(/\\/g, '/').replace(/\/+$/, '');
-  if (!normalizedAppPath || !normalizedCommand.includes(normalizedAppPath)) {
+  const bundleRoot = generationAppPath.endsWith('.app') ? generationAppPath : path.dirname(generationAppPath);
+  const normalizedCommand = process.platform === 'win32'
+    ? command.replace(/\\/g, '/').toLowerCase() : command.replace(/\\/g, '/');
+  const normalizedAppPath = (process.platform === 'win32' ? bundleRoot.toLowerCase() : bundleRoot)
+    .replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalizedAppPath || !normalizedCommand.includes(normalizedAppPath + '/')) {
     return false;
   }
   if (isProviderCliCommand(command) || isAglitAppRootCommand(command)) {
@@ -899,6 +927,12 @@ const reapRetiredGenerationHelpers = async (generationAppPath: string): Promise<
   for (const entry of await parseProcessList()) {
     if (!isRetiredGenerationHelperCommand(entry.command, generationAppPath)) {
       continue;
+    }
+    if (process.platform === 'win32') {
+      const fresh = (await parseProcessList()).find(candidate => candidate.pid === entry.pid);
+      if (!fresh || !entry.createdAt || fresh.createdAt !== entry.createdAt ||
+          fresh.ppid !== entry.ppid || fresh.command !== entry.command ||
+          !isRetiredGenerationHelperCommand(fresh.command, generationAppPath)) continue;
     }
     try {
       process.kill(entry.pid, 'SIGTERM');
