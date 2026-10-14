@@ -11,6 +11,7 @@ export type DesktopBuildInfo = {
   dirty?: boolean;
   runtimeReleaseKeyId?: string;
   runtimeReleaseFeedUrl?: string;
+  runtimeGitManifestSha256?: string;
   runtimeMinified?: boolean;
   files?: Array<{
     path: string;
