@@ -14,9 +14,15 @@ const app=JSON.parse(fs.readFileSync(path.join(appRoot,'app.json'))),pkg=JSON.pa
 if(app.expo.ios.bundleIdentifier!=='ai.aglit.mobile'||pkg.version!==recipe.version||app.expo.version!==recipe.version||String(app.expo.ios.buildNumber)!==recipe.build)throw Error('Unsigned version mismatch');
 const env={...process.env,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',EXPO_NO_DOTENV:'1'};
 for(const key of Object.keys(env))if(/^(APPLE_|ASC_|APP_STORE_CONNECT_|CSC_|ANDROID_KEY)/.test(key))throw Error('Signing material is forbidden in the unsigned compiler environment');
-const run=(cmd,args,cwd=appRoot)=>execFileSync(cmd,args,{cwd,env,stdio:'inherit',timeout:3600000});
-run('pod',['install','--deployment'],path.join(appRoot,'ios'));
+const run=(cmd,args,cwd=appRoot,childEnv=env)=>execFileSync(cmd,args,{cwd,env:childEnv,stdio:'inherit',timeout:3600000});
 const output=path.join(appRoot,'unsigned-output');fs.mkdirSync(output);
+// CocoaPods hashes JSON.pretty_generate output. JSON 2.18 normalized empty arrays;
+// match the reviewed lockfile's serializer instead of accepting changed checksums.
+const gems=path.join(output,'tooling/gems');
+const gemPath=execFileSync('ruby',['-e','puts Gem.path.join(File::PATH_SEPARATOR)'],{env,encoding:'utf8'}).trim();
+const podEnv={...env,GEM_HOME:gems,GEM_PATH:gems+path.delimiter+gemPath};
+run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
+run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
 const archive=path.join(output,'AglitAI.xcarchive');
 run('xcodebuild',['archive','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-destination','generic/platform=iOS','-sdk','iphoneos','-archivePath',archive,'-derivedDataPath',path.join(output,'DerivedData'),'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
 const application=path.join(archive,'Products/Applications/AglitAI.app');
