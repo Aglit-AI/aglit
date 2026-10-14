@@ -31,7 +31,7 @@ foreach($row in @($b.files)){
  $expected.Add($row.path,$row);$total+=[long]$row.bytes;if($total -gt 16GB){throw 'Expansion budget exceeded'}
  $parent=[IO.Path]::GetDirectoryName($row.path.Replace('/','\'));while($parent){[void]$directories.Add($parent.Replace('\','/'));$parent=[IO.Path]::GetDirectoryName($parent)}
 }
-if($expected.Count -lt 8 -or $expected.Count -gt 20000){throw 'Bounded native baseline closure required'}
+if($expected.Count -lt 13 -or $expected.Count -gt 20000){throw 'Bounded native baseline closure required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
 if((Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid.Value -cne $r.owner.guestSid){throw 'Original enrolled guest required'}
 $parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $parent 'profile';$application=Join-Path $parent 'application'
