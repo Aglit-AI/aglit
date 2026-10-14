@@ -367,6 +367,7 @@
         "action",
         "requestNonce",
         "tartPid",
+        "tartGuardianPid",
         "port",
         "vncPasswordBytes",
         "budgetMs"
@@ -387,6 +388,7 @@
           "minimum": 2,
           "maximum": 2147483647
         },
+        "tartGuardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
         "port": {
           "type": "integer",
           "minimum": 1024,

@@ -17,6 +17,7 @@ import { createPrivateTartVncCapture, CustomerMacFirstDesktop,
   type PrivateTartVncCapture, type PrivateTartVncEndpoint, type CustomerMacDesktopQuery, type CustomerMacDesktopObservation } from './customer-mac-first-desktop';
 import { CustomerMacFactoryDesktopSsh } from './customer-mac-factory-desktop-ssh';
 import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime } from './customer-mac-factory-runtime-handoff';
+import { CustomerTartLifetime, customerTartLifetimeSchemaSha256 } from './customer-tart-lifetime';
 
 const namespace = 'customer-mac-factory-clones-v1';
 const unavailable = () => new Error('Mini computer setup is unavailable in this app release. Install the latest Aglit app and retry.');
@@ -42,6 +43,7 @@ export class CustomerMacFactoryConsumer {
   private readonly root: string;
   private child?: ChildProcess;
   private readonly ownedChildren = new Map<ChildProcess, Promise<void>>();
+  private readonly lifetimes = new Map<ChildProcess, CustomerTartLifetime>();
   private credential?: Buffer;
   private readonly desktopCredentials: CustomerMacDesktopCredentialStore;
   private desktop?: { context: CustomerMacDesktopContext; enrolled: CustomerMacDesktopEnrollment };
@@ -160,6 +162,18 @@ export class CustomerMacFactoryConsumer {
     }
     this.desktopPublisherSha256 = signature;
   }
+  private async verifyLifetimePayload(catalog: CustomerMacFactoryMaterial): Promise<string> {
+    const binding = catalog.lifetimeHelper;
+    if (!binding || binding.schemaSha256 !== customerTartLifetimeSchemaSha256) throw unavailable();
+    const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-lifetime');
+    const actual = await this.file(helper, 1048576, false);
+    if (actual.sha256 !== binding.sha256 || actual.size !== binding.bytes) throw unavailable();
+    await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R',
+      '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"', helper],
+      this.root, () => this.deps.verifyPublisher());
+    if ((await this.file(helper, 1048576, false)).sha256 !== actual.sha256) throw unavailable();
+    return helper;
+  }
   private async scope(owner: CustomerLocalOsPrincipal) {
     const current = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
     if (this.revoked || this.signal.aborted || !sameLocalOsSession(owner, current)) throw new Error('Factory clone owner or app session changed');
@@ -181,7 +195,7 @@ export class CustomerMacFactoryConsumer {
     let bound: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([Promise.all([...this.ownedChildren.values()]), new Promise<never>((_resolve, reject) => {
-        bound = setTimeout(() => reject(new Error('Original native setup children did not close; setup is preserved')), 5000);
+        bound = setTimeout(() => reject(new Error('Original native setup children did not close; setup is preserved')), 12000);
       })]);
       if (this.ownedChildren.size) throw new Error('Original native setup children changed during shutdown');
     } finally { clearTimeout(bound); }
@@ -370,12 +384,15 @@ export class CustomerMacFactoryConsumer {
       const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
       this.operationOwner = owner;
       const admitted = await this.catalog(); // Missing factory rejects before any VM or credential creation.
+      const lifetimeHelper = await this.verifyLifetimePayload(admitted.catalog);
       if (this.signal.aborted) throw new Error('Mini computer setup cancelled');
       await this.directory(this.root, true);
       let nativeTart: { file: string; sha256: string } | undefined;
       const live = async () => {
         await this.scope(owner);
         if ((await this.catalog()).sha256 !== admitted.sha256) throw new Error('Factory release changed');
+        if ((await this.file(lifetimeHelper, 1048576, false)).sha256 !== admitted.catalog.lifetimeHelper!.sha256)
+          throw new Error('Original native lifetime owner changed');
         if (nativeTart && (await this.file(nativeTart.file, undefined, false)).sha256 !== nativeTart.sha256)
           throw new Error('Admitted Tart runtime changed');
       };
@@ -424,27 +441,28 @@ export class CustomerMacFactoryConsumer {
         await live();
         if (this.signal.aborted || this.revoked) throw new Error('Original mini computer launch cancelled');
         if (this.child) throw new Error('The previous owned mini computer process must close before a cold start');
-        const ownedChild = spawn(tart, ['run', vmId, '--vnc-experimental', '--graphics', '--no-clipboard'], {
-          env: this.env(tartHome), stdio: ['ignore', 'pipe', 'ignore'],
-        });
-        this.trackOwnedChild(ownedChild);
+        const lifetime = await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart,
+          cloneDirectory: cloneDir, configurationSha256: clone.sha256, vmId, signal: this.signal, assertLive: live,
+          onOwnedChild: child => { this.trackOwnedChild(child); } });
+        const ownedChild = lifetime.child;
+        this.lifetimes.set(ownedChild, lifetime);
         this.child = ownedChild;
         if (this.transition?.phase === 'starting') this.transition.newChild = ownedChild;
         const capture = createPrivateTartVncCapture(ownedChild, async () => {
           await live();
           if (this.child !== ownedChild || ownedChild.exitCode !== null || ownedChild.signalCode !== null ||
               (await this.config(cloneDir)).sha256 !== clone.sha256) throw new Error('Original private display process changed');
-        }, this.signal);
+        }, this.signal, () => ({ tartPid: lifetime.tartPid, guardianPid: lifetime.guardianPid }));
         this.display = { child: ownedChild, capture };
         // This is the sole stdout receiver. Never attach a logger/renderer/progress sink.
         ownedChild.stdout!.on('data', (bytes: Buffer) => capture.accept(bytes));
         ownedChild.stdout!.once('error', () => { capture.dispose(); void this.revokePending(); });
-        ownedChild.once('close', () => {
+        ownedChild.once('close', (code, signal) => {
           const transition = this.transition;
-          if (transition?.phase === 'waiting' && transition.oldChild === ownedChild && this.child === ownedChild) transition.closed = true;
+          if (transition?.phase === 'waiting' && transition.oldChild === ownedChild && this.child === ownedChild && code === 0 && signal === null) transition.closed = true;
           else if (this.child === ownedChild && this.pending) void this.revokePending();
         });
-        await new Promise<void>((resolve, reject) => { ownedChild.once('spawn', resolve); ownedChild.once('error', () => reject(new Error('Mini computer did not start'))); });
+        await lifetime.assertLive();
         return ownedChild;
       };
       await launch();
@@ -453,7 +471,8 @@ export class CustomerMacFactoryConsumer {
         if (deadline !== undefined && performance.now() >= deadline) throw new Error('Mini computer channel deadline expired');
         if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null || (await this.config(cloneDir)).sha256 !== clone.sha256)
           throw new Error('Original owned VM process changed');
-        const pid = this.child.pid;
+        const lifetime = this.lifetimes.get(this.child); if (!lifetime) throw new Error('Original native mini computer lifetime owner required');
+        await lifetime.assertLive(); const pid = lifetime.tartPid;
         if (!pid || await this.command('/usr/sbin/lsof', ['-t', '-a', '-p', String(pid), '--', path.join(cloneDir, 'config.json')], tartHome, live, 30000, undefined, deadline) !== String(pid))
           throw new Error('Original native Tart process must hold this clone configuration');
       };
@@ -480,8 +499,9 @@ export class CustomerMacFactoryConsumer {
         try {
           await channel(actualDeadline);
           if (!this.child) throw new Error('Original owned mini computer process unavailable');
+          const lifetime = this.lifetimes.get(this.child); if (!lifetime) throw new Error('Original native Tart child required');
           return await runCustomerTartBootstrap({ helper: path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel'),
-            cloneDirectory: cloneDir, vmChild: this.child, input, signal: this.signal, deadline: actualDeadline,
+            cloneDirectory: cloneDir, vmChild: this.child, tartPid: lifetime.tartPid, input, signal: this.signal, deadline: actualDeadline,
             onOwnedChild: child => { this.trackOwnedChild(child); },
             assertLive: () => channel(actualDeadline) });
         }
@@ -618,6 +638,7 @@ export class CustomerMacFactoryConsumer {
             } finally { clearTimeout(timer); }
             if (!transition.closed || this.child !== oldChild || this.transition !== transition) throw new Error('Original shutdown custody changed');
             await pending.assertLive(); transition.phase = 'starting'; this.display?.capture.dispose(); this.display = undefined; this.child = undefined;
+            this.lifetimes.delete(oldChild);
             const leaves = await fs.promises.readdir(cloneDir);
             if (leaves.some(leaf => !['config.json', 'disk.img', 'nvram.bin', 'control.sock'].includes(leaf))) throw new Error('A cold start without saved state is required');
             await launch();
@@ -745,15 +766,11 @@ export class CustomerMacFactoryConsumer {
   private async stopOwnedProcess() {
     const child = this.child;
     if (!child) return;
-    const closed = this.ownedChildren.get(child);
-    if (!closed) { if (this.child === child) this.child = undefined; return; }
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    const timer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
-    let bound: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([closed, new Promise<void>((_resolve, reject) => { bound = setTimeout(() => reject(new Error('Owned VM shutdown did not settle; original clone preserved')), 5000); })]);
-      if (this.child === child) this.child = undefined;
-    } finally { clearTimeout(timer); clearTimeout(bound); }
+    const lifetime = this.lifetimes.get(child);
+    if (!lifetime) throw new Error('Original native mini computer lifetime owner required; setup is preserved');
+    await lifetime.stop();
+    this.lifetimes.delete(child);
+    if (this.child === child) this.child = undefined;
   }
   private async markOriginalInterrupted(record: Record) {
     // Never overwrite a replacement current record detected during owner/channel revocation.

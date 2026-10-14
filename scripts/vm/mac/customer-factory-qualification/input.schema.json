@@ -4,7 +4,7 @@
   "description": "Build-only signed factory material for actual native qualification. This is not a qualified customer catalog and contains no qualification claims, URLs, credentials, caller ownership or readiness flags.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "tartVersion", "factorySourceCommit", "workerProtocolSchemaSha256", "archive", "image", "manifest", "transportHelperSha256", "desktopPayload"],
+  "required": ["kind", "tartVersion", "factorySourceCommit", "workerProtocolSchemaSha256", "archive", "image", "manifest", "transportHelperSha256", "desktopPayload", "lifetimeHelper"],
   "properties": {
     "kind": { "const": "aglit-customer-mac-factory-qualification-input-v1" },
     "tartVersion": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/properties/tartVersion" },
@@ -20,6 +20,7 @@
     "image": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/properties/image" },
     "manifest": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/$defs/factoryManifest" },
     "transportHelperSha256": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/properties/transportHelperSha256" },
-    "desktopPayload": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/properties/desktopPayload" }
+    "desktopPayload": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/properties/desktopPayload" },
+    "lifetimeHelper": { "$ref": "../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#/properties/lifetimeHelper" }
   }
 }

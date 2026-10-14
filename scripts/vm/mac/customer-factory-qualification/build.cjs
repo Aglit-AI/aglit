@@ -8,7 +8,7 @@ const { createRequire, builtinModules } = require('node:module');
 const c = require('./build-contract.cjs');
 const repo = path.resolve(__dirname, '../../../..');
 const desktop = path.join(repo, 'packages/desktop-app');
-const helpers = ['customer-tart-channel', 'customer-mac-vnc-client', 'customer-guest-desktop-observer'];
+const helpers = ['customer-tart-channel', 'customer-mac-vnc-client', 'customer-guest-desktop-observer', 'customer-tart-lifetime'];
 const names = ['customer-mac-factory-qualification.json', ...helpers];
 
 function options(argv) {
@@ -114,7 +114,7 @@ function copiedResources(resources, admitted) {
     for (const row of admitted) {
       const item = custody.file(path.join(resources, row.name), row.size);
       c.need(item.size === row.size && custody.hash(item) === row.sha256);
-      if (row.name !== names[0]) c.signedHelper(item.file);
+      if (row.name !== names[0]) c.signedHelper(item.file, row.name === 'customer-tart-lifetime');
     }
     custody.stable();
   } finally { custody.close(); }
@@ -163,12 +163,13 @@ async function main(argv, worker = false) {
     const sourceInput = custody.file(path.join(sourceDirectory, names[0]), 65536, true);
     const sourceRaw = custody.small(sourceInput); c.need(c.sha(sourceRaw) === input.materialSha256);
     const material = c.materialInput(sourceRaw.toString('utf8'));
-    const digests = [input.materialSha256, material.transportHelperSha256, material.desktopPayload.vncHelperSha256, material.desktopPayload.observerSha256];
+    const digests = [input.materialSha256, material.transportHelperSha256, material.desktopPayload.vncHelperSha256, material.desktopPayload.observerSha256, material.lifetimeHelper.sha256];
     const admitted = names.map((name, index) => {
       const item = index === 0 ? sourceInput : custody.file(path.join(sourceDirectory, name), 1048576);
       c.need(custody.hash(item) === digests[index]);
-      if (index) c.signedHelper(item.file);
+      if (index) c.signedHelper(item.file, name === 'customer-tart-lifetime');
       if (index === 3) c.need(item.size === material.desktopPayload.observerBytes);
+      if (name === 'customer-tart-lifetime') c.need(item.size === material.lifetimeHelper.bytes);
       return { ...item, name, sha256: digests[index] };
     });
     const archive = custody.file(path.join(candidate, 'factory.tvm'), material.archive.bytes, true);
@@ -241,7 +242,7 @@ async function main(argv, worker = false) {
           copiedResources(resources, admitted); packagedMain(options.app, asar.module, mainBytes, manifest); custody.stable(); staging.stable();
           const pinned = new Set(helpers.map(name => path.join(resources, name)));
           // osx-sign1.3.3 needs a single ignore function; preserve every original
-          // ignore while skipping only the three already admitted signed bytes.
+          // ignore while skipping only the four already admitted signed bytes.
           await sign({ ...options, ignore: file => pinned.has(file) || originalIgnore(options.ignore, file) });
           copiedResources(resources, admitted); packagedMain(options.app, asar.module, mainBytes, manifest); custody.stable(); staging.stable();
         } },

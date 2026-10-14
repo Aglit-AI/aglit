@@ -54,7 +54,7 @@ function validate(value, rule, depth = 0) {
     else {
       const prefix = '../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#';
       need(rule.$ref.startsWith(prefix)); const pointer = rule.$ref.slice(prefix.length);
-      need(/^\/(?:properties\/(?:tartVersion|factorySourceCommit|workerProtocolSchemaSha256|image|transportHelperSha256|desktopPayload|archive\/properties\/(?:sha256|bytes))|\$defs\/factoryManifest)$/.test(pointer));
+      need(/^\/(?:properties\/(?:tartVersion|factorySourceCommit|workerProtocolSchemaSha256|image|transportHelperSha256|desktopPayload|lifetimeHelper|archive\/properties\/(?:sha256|bytes))|\$defs\/factoryManifest)$/.test(pointer));
       resolved = pointer.slice(1).split('/').reduce((object, key) => object?.[key], source);
     }
     need(resolved); return validate(value, resolved, depth + 1);
@@ -83,6 +83,10 @@ function buildInput(raw) { const value = parse(raw); validate(value, buildSchema
 function materialInput(raw) {
   const value = parse(raw); validate(value, materialSchema);
   need(value.manifest.workerSourceCommit === value.factorySourceCommit && value.manifest.workerSchemaSha256 === value.workerProtocolSchemaSha256);
+  // This supported source/schema generation has actual compiler observation5447345d.
+  // Claimed fields grant nothing: signed bytes are independently admitted below.
+  need(value.lifetimeHelper.sourceCommit === '8988763d8a4b19fa0839312d2d20f02bcc7eb341' &&
+    value.lifetimeHelper.schemaSha256 === '0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf');
   return value;
 }
 function result(value, name) { need(Object.hasOwn(buildSchema.$defs, name)); validate(value, buildSchema.$defs[name]); return value; }
@@ -119,12 +123,20 @@ class Custody {
 function native(executable, args, timeout = 30000) {
   const raw = execFileSync(executable, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 65536 }); return raw.toString().trim();
 }
-function signedHelper(file) {
+function signedHelper(file, noEntitlements = false) {
   native('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, file]);
   need(native('/usr/bin/lipo', ['-archs', file]) === 'arm64');
   const details = require('node:child_process').spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', file],
     { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 65536 });
   need(!details.error && details.status === 0);
   need(hasHardenedCodeDirectory(details.stderr.toString()));
+  if (noEntitlements) {
+    const entitlements = execFileSync('/usr/bin/codesign', ['-d', '--entitlements', ':-', file],
+      { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 65536 });
+    // Fixed public signature metadata only, never a keychain or credential input.
+    execFileSync('/usr/bin/python3', ['-I', '-S', '-c',
+      'import plistlib,sys; data=sys.stdin.buffer.read(65537); sys.exit(0 if len(data)<=65536 and (not data or plistlib.loads(data)=={}) else 1)'],
+      { input: entitlements, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 1024 });
+  }
 }
 module.exports = { need, reject, sha, buildInput, materialInput, result, Custody, native, signedHelper, publisher };

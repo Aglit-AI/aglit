@@ -85,6 +85,8 @@ export interface CustomerMacFactoryMaterial {
   tartVersion: '2.32.1'; factorySourceCommit: string;
   workerProtocolSchemaSha256: string; archive: { sha256: string; bytes: number };
   transportHelperSha256: string;
+  /** Legacy material remains readable; creating a new clone requires this signed owner. */
+  lifetimeHelper?: { kind: 'aglit-customer-tart-lifetime-helper-v1'; sourceCommit: string; sha256: string; bytes: number; schemaSha256: string };
   desktopPayload: { sourceCommit: string; schemaSha256: string; vncHelperSha256: string; observerSha256: string; observerBytes: number };
   image: { diskSha256: string; diskBytes: number; nvramSha256: string };
   manifest: Record<string, string>;

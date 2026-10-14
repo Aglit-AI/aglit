@@ -32,16 +32,18 @@ export class PrivateTartVncEndpoint {
   #password?: Buffer;
   private used = false;
   constructor(private readonly child: ChildProcess, private readonly port: number, password: Buffer,
-    private readonly assertOwned: () => Promise<void>) { this.#password = password; }
+    private readonly assertOwned: () => Promise<void>, private readonly nativeProcess: () => { tartPid: number; guardianPid: number }) { this.#password = password; }
   [inspect.custom]() { return '[Private Tart display endpoint]'; }
   toJSON(): never { throw unavailable(); }
-  async consume<T>(operation: (pid: number, port: number, password: Readonly<Buffer>) => Promise<T>): Promise<T> {
+  async consume<T>(operation: (pid: number, port: number, password: Readonly<Buffer>, guardianPid: number) => Promise<T>): Promise<T> {
     if (this.used || !this.#password) throw unavailable(); this.used = true;
     const password = this.#password; this.#password = undefined;
     try {
       await this.assertOwned();
       if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode !== null) throw unavailable();
-      const result = await operation(this.child.pid, this.port, password); await this.assertOwned(); return result;
+      const actual = this.nativeProcess();
+      if (actual.guardianPid !== this.child.pid || !Number.isSafeInteger(actual.tartPid) || actual.tartPid < 1) throw unavailable();
+      const result = await operation(actual.tartPid, this.port, password, actual.guardianPid); await this.assertOwned(); return result;
     } finally { password.fill(0); }
   }
   dispose() { this.#password?.fill(0); this.#password = undefined; this.used = true; }
@@ -50,7 +52,8 @@ export interface PrivateTartVncCapture {
   accept(chunk: Buffer): void; take(budgetMs?: number): Promise<PrivateTartVncEndpoint>; dispose(): void;
 }
 /** Parent exclusively owns Tart stdout. This receiver never returns a URL/string or logs raw bytes. */
-export function createPrivateTartVncCapture(child: ChildProcess, assertOwned: () => Promise<void>, signal: AbortSignal): PrivateTartVncCapture {
+export function createPrivateTartVncCapture(child: ChildProcess, assertOwned: () => Promise<void>, signal: AbortSignal,
+  nativeProcess: () => { tartPid: number; guardianPid: number }): PrivateTartVncCapture {
   let pending = Buffer.alloc(0); let endpoint: PrivateTartVncEndpoint | undefined; let closed = false; let taken = false;
   let resolve!: (v: PrivateTartVncEndpoint) => void; let reject!: (e: Error) => void;
   const ready = new Promise<PrivateTartVncEndpoint>((yes, no) => { resolve = yes; reject = no; });
@@ -66,14 +69,15 @@ export function createPrivateTartVncCapture(child: ChildProcess, assertOwned: ()
         const next = Buffer.concat([pending, chunk]); pending.fill(0); pending = next;
         const newline = pending.indexOf(10); if (newline < 0) return;
         if (newline !== pending.length - 1) { abort(); return; }
-        const line = pending.subarray(0, newline); const prefix = Buffer.from('vnc://:'); const marker = Buffer.from('@127.0.0.1:');
+        // Exact Tart2.32.1 Run.swift CI output; its URL stays in native pipe custody.
+        const line = pending.subarray(0, newline); const prefix = Buffer.from('VNC server is running at vnc://:'); const marker = Buffer.from('@127.0.0.1:');
         const split = line.indexOf(marker, prefix.length);
         if (!line.subarray(0, prefix.length).equals(prefix) || split < 0 || line.lastIndexOf(marker) !== split) { abort(); return; }
         const secret = line.subarray(prefix.length, split); const portBytes = line.subarray(split + marker.length);
         if (!secret.length || secret.length > 256 || !secret.every(c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
             (c >= 48 && c <= 57) || c === 45) || portBytes.length < 4 || portBytes.length > 5 || !portBytes.every(c => c >= 48 && c <= 57)) { abort(); return; }
         const port = Number(portBytes.toString('ascii')); if (!Number.isInteger(port) || port < 1024 || port > 65535) { abort(); return; }
-        endpoint = new PrivateTartVncEndpoint(child, port, Buffer.from(secret), assertOwned);
+        endpoint = new PrivateTartVncEndpoint(child, port, Buffer.from(secret), assertOwned, nativeProcess);
         pending.fill(0); pending = Buffer.alloc(0); resolve(endpoint);
       } catch { abort(); }
       finally { chunk.fill(0); }
@@ -133,8 +137,8 @@ class PrivateVncSession {
       void this.assertOwned().catch(this.abort).finally(() => { this.checking = false; });
     }, 500);
     await new Promise<void>((resolve, reject) => { this.child!.once('spawn', resolve); this.child!.once('error', () => reject(unavailable())); });
-    const result = await endpoint.consume((pid, port, password) => this.ask({ kind: 'aglit-customer-mac-private-vnc-v1', action: 'connect',
-      requestNonce: nonce(), tartPid: pid, port, vncPasswordBytes: password.length, budgetMs: Math.min(180000, this.budget()) }, 'vncConnect', password));
+    const result = await endpoint.consume((pid, port, password, guardianPid) => this.ask({ kind: 'aglit-customer-mac-private-vnc-v1', action: 'connect',
+      requestNonce: nonce(), tartPid: pid, tartGuardianPid: guardianPid, port, vncPasswordBytes: password.length, budgetMs: Math.min(180000, this.budget()) }, 'vncConnect', password));
     if (result.state !== 'connected' || result.frameSha256 !== emptyHash) throw unavailable();
   }
   private async ask(header: Record<string, unknown>, contract: 'vncConnect' | 'vncInput' | 'vncObserve', secret?: Readonly<Buffer>): Promise<VncResult> {

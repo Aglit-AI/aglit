@@ -17,6 +17,17 @@
     "desktopPayload"
   ],
   "properties": {
+    "lifetimeHelper": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "sourceCommit", "sha256", "bytes", "schemaSha256"],
+      "properties": {
+        "kind": {"const": "aglit-customer-tart-lifetime-helper-v1"},
+        "sourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 1048576},
+        "schemaSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
     "kind": {
       "const": "aglit-customer-mac-factory-catalog-v1"
     },
