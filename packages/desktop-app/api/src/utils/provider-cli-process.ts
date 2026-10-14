@@ -57,7 +57,7 @@ const executableBasename = (filePath: string): string =>
     .replace(/\.(exe|cmd|bat|js|mjs|cjs)$/i, '');
 
 /**
- * True when `ps` command text is a Grok/Codex/Claude/Gemini/Qwen/Copilot CLI.
+ * True when `ps` command text is a Grok/Codex/Claude/Qwen/Copilot CLI.
  * Matches the executable basename (or `node <script>` whose basename is that CLI),
  * not an arbitrary argument that happens to mention the same word.
  */
