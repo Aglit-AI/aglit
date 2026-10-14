@@ -107,9 +107,6 @@ export interface TerminalSecurityOptions {
   abortSignal?: AbortSignal;
 }
 
-/**
- * Port mapping configuration - supports both specific ports and ranges
- */
 
 export interface TerminalSession {
   windowId: string;
@@ -528,7 +525,7 @@ export class TerminalService {
     }
   }
 
-  
+
 
   private normalizePath(target: string, base?: string): string {
     return this.securityService.normalizePath(target, base);
@@ -737,7 +734,7 @@ export class TerminalService {
     }
   }
 
-  
+
 
   private async executeNativeCommand(
     command: string,
@@ -771,14 +768,11 @@ export class TerminalService {
   /**
    * Clean up session sandbox directory
    */
-  
 
-  /**
 
-   */
-  
 
-  
+
+
 
   /**
    * Get default shell for the platform
@@ -969,9 +963,9 @@ export class TerminalService {
     return this.securityService.isCommandAllowed(command, securityOptions);
   }
 
-  
 
-  
+
+
 
   /**
    * Create or get existing terminal session
@@ -1051,7 +1045,7 @@ export class TerminalService {
     let agentSessionDir: string | undefined;
     let resolvedAgentVersion: string | number | null | undefined;
 
-    
+
       // Preserve configured agent/task working directories.
       resolvedWorkingDirectory = options.workingDirectory
         ? this.normalizePath(options.workingDirectory)
@@ -1100,7 +1094,7 @@ export class TerminalService {
           `📁 [TerminalService] Using agent session directory: ${resolvedWorkingDirectory}`
         );
       }
-    
+
 
     // At this point resolvedWorkingDirectory should always be defined
     if (!resolvedWorkingDirectory) {
@@ -1145,7 +1139,7 @@ export class TerminalService {
       }
       this.applyWindowsShellEnvironment(mergedEnv);
 
-      
+
       
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(
@@ -1258,7 +1252,7 @@ export class TerminalService {
 
       // terminal receives a fresh canonical policy receipt before reuse.
 
-      
+
 
       // Initialize session folder with claude.md and agents.md (non-blocking)
       if (normalizedAgentId && agentSessionDir) {
@@ -1400,10 +1394,10 @@ export class TerminalService {
       // Execute command based on execution mode
       let execResult: TerminalExecutionResult;
 
-      
+
         // Preserve bounded caller timeouts for authenticated custom-tool commands.
         execResult = await this.executeNativeCommand(command, session, options, options.timeoutMs === undefined ? 5000 : this.resolveTimeoutMs(options.timeoutMs));
-      
+
 
       const duration = Date.now() - startTime;
 
@@ -1614,12 +1608,12 @@ export class TerminalService {
     return issueNativeVmGrant('patch');
   }
 
-  
 
-  
+
+
 
   /** Backend-only verifier: serialized options/IDs can never issue a policy receipt. */
-  
+
 
   private async revalidateNativePolicyGrant(session: TerminalSession): Promise<void> {
     const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
@@ -2025,14 +2019,14 @@ This README is generated once per session and provides guidance for analyzing te
 
 
       let releasedToPool = false;
-      
 
 
 
 
 
 
-      
+
+
 
       // Mark session as inactive
       session.isActive = false;
@@ -2154,10 +2148,7 @@ This README is generated once per session and provides guidance for analyzing te
     };
   }
 
-  /**
 
-   */
-  
 
   /**
    * Generate unique session ID for compatibility with terminal tools
@@ -2420,7 +2411,7 @@ This README is generated once per session and provides guidance for analyzing te
     session: TerminalSession,
     options?: TerminalSecurityOptions & { shellArgs?: string[] }
   ): PtyProcess | undefined {
-    
+
 
     if (session.executionMode !== 'unrestricted') {
       return undefined;
@@ -2512,7 +2503,7 @@ This README is generated once per session and provides guidance for analyzing te
     );
   }
 
-  
+
 
   private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {
     session.isActive = true;
@@ -3636,7 +3627,7 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
 
-    
+
 
     // Session is marked active but has no live backend - mark it inactive
     console.warn(

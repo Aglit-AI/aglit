@@ -1660,18 +1660,6 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
   }
 };
 
-// Providers now execute on the host; disable container prewarming by default.
-if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
-  process.env.AGLIT_CONTAINER_WARM_ENABLED =
-    process.env.AGLIT_DESKTOP_CONTAINER_PREWARM === '1' ? '1' : '0';
-}
-
-// Container tools start their backend on demand. Do not launch Podman and its
-// polling/build work for every desktop generation when no container is requested.
-// Explicitly configured prewarming remains available.
-if (!process.env.AGLIT_DESKTOP_CONTAINER_PREWARM) {
-  process.env.AGLIT_DESKTOP_CONTAINER_PREWARM = '0';
-}
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any,
   Menu: any,
@@ -2968,7 +2956,6 @@ import {
   ChatHistoryService,
   ChatOrchestratorService,
   ClaudeDesktopManager,
-  ContainerBackendManager,
   ConversationSearchService,
   createAgentRouter,
   createBugReportRouter,
@@ -3016,12 +3003,10 @@ import {
   SystemSettingsService,
   TaskSchedulerService,
   TaskService,
-  TerminalProfileService,
   TerminalService,
   ToolMetricsService,
   ToolsProviderService,
   UserInformationService,
-  WarmSessionManager,
   WorkspaceStartStreamHeartbeatService,
   WindowRecordingService,
 } from '../api/src';
@@ -7749,12 +7734,6 @@ async function initializeServices() {
       container.registerInstance('SessionManager', sessionManager);
       console.log('✅ SessionManager initialized and registered');
 
-      const containerBackendManager = container.resolve(ContainerBackendManager);
-      container.registerInstance('ContainerBackendManager', containerBackendManager);
-      const warmSessionManager = container.resolve(WarmSessionManager);
-      container.registerInstance('WarmSessionManager', warmSessionManager);
-      console.log('✅ Container backend and warm session managers registered');
-
       // Initialize and register SessionHistoryService (depends on StorageManager)
       const sessionService = container.resolve<ChatHistoryService>(ChatHistoryService);
       container.registerInstance('SessionService', sessionService);
@@ -7830,8 +7809,6 @@ async function initializeServices() {
 
       // Register and resolve core services using dependency injection
       const oauthManager = container.resolve<OAuthManager>(OAuthManager);
-      const terminalProfileService =
-        container.resolve<TerminalProfileService>(TerminalProfileService);
 
       // Register terminal support services before TerminalService (which depends on them)
       const { TerminalSecurityService } =
@@ -7850,7 +7827,6 @@ async function initializeServices() {
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
-      container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
@@ -7937,25 +7913,6 @@ async function initializeServices() {
         container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
       container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
-      const startupAgentPrewarmEnabled =
-        String(process.env.AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP ?? '').trim() === '1';
-      if (startupAgentPrewarmEnabled) {
-        const allAgents = await agentManagementService.getAllAgents(true);
-        const agentsToWarm = allAgents
-          .filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true)
-          .map(agent => agent.id);
-        if (agentsToWarm.length > 0) {
-          console.log(
-            `🔥 Scheduling warm containers for ${agentsToWarm.length} agent(s): ${agentsToWarm.join(', ')}`
-          );
-          // Don't await - let prewarm run in background
-          void warmSessionManager.prewarmAgents(agentsToWarm);
-        }
-      } else {
-        console.log(
-          '🧊 Startup agent prewarm scan skipped (lazy-on-demand mode). Set AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP=1 to enable.'
-        );
-      }
       logTiming('ServicesBeforeExpress', startTime);
 
       // Initialize EvaluationStorageService

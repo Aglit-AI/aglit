@@ -10,7 +10,7 @@ import { isNativeVmGrant, type NativeIoPolicyGrant } from './native-io-policy';
 
 export interface NativeExecOptions {
   cwd: string;
-  /** Opaque in-memory receipt issued only from backend-resolved profile authorization. */
+  /** Opaque in-memory receipt issued only from authenticated registry admission. */
   policyGrant?: NativeIoPolicyGrant;
   env?: NodeJS.ProcessEnv;
   /** Backend-supplied stdin bytes, sent through the native process receipt. */
@@ -22,7 +22,6 @@ export interface NativeExecOptions {
   onOutput?: (text: string, stream: 'stdout' | 'stderr') => void;
   /** Backend policy only; never copied from tool arguments. */
   networkAccess?: boolean;
-  /** Only callers whose command is already enclosed in a managed container. */
 }
 export interface NativeExecResult { exitCode: number; stdout: string; stderr: string; outputTruncated?: boolean; outputDeliveryFailed?: boolean }
 export interface NativeTerminal {

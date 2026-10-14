@@ -7,9 +7,8 @@
  *
  * Features:
  * - Headless PTY sessions via Codex native PTY
- * - Container support (Docker, etc.)
  * - Command history and backlog management
- * - Security sandboxing
+ * - Authenticated task admission and VM execution
  *
  * This is the default provider for programmatic terminal access.
  */

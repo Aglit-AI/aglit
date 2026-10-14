@@ -5,7 +5,7 @@ import * as path from 'path';
  * Base Profile Service
  *
  * Abstract base class for profile services that tracks active resources (browsers, terminals, apps).
- * Extended by BrowserProfileService, TerminalProfileService, and DesktopAppProfileService.
+ * Extended by BrowserProfileService and DesktopAppProfileService.
  *
  * Provides:
  * - Registration/unregistration of resources with persistence
