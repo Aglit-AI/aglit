@@ -1133,7 +1133,9 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
 
 function projectArchiveBuildPaths(output) {
   const derived = path.join(output, 'DerivedData');
-  return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} CONFIGURATION_BUILD_DIR=${quoteShellArg(path.join(derived, 'Build', 'Products', 'Release-iphoneos'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
+  // Pods append their own module directory to CONFIGURATION_BUILD_DIR. A global
+  // override flattens it and breaks Expo's generated module-map search paths.
+  return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
 }
 
 function buildArchive(exportPath, signingConfig) {

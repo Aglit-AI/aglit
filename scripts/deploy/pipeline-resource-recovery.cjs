@@ -47,7 +47,18 @@ function inspect(config,job){
    if(emptyDirectory(root))return true;
    const entries=fs.readdirSync(root);if(entries.length!==1||entries[0]!=='ios')return false;
    const ios=path.join(root,'ios'),stat=fs.lstatSync(ios);
-   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios||fs.readdirSync(ios).join(',')!=='.aglit-release-output.json')return false;
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios)return false;
+   const prepared=fs.readdirSync(ios);
+   if(!prepared.includes('.aglit-release-output.json')||prepared.some(name=>!['.aglit-release-output.json','DerivedData'].includes(name)))return false;
+   if(prepared.includes('DerivedData')){
+    const derived=path.join(ios,'DerivedData'),d=fs.lstatSync(derived);
+    if(!d.isDirectory()||d.isSymbolicLink()||fs.realpathSync(derived)!==derived||fs.readdirSync(derived).some(name=>name!=='Build'))return false;
+    // Retain failed dependency compilation in place. Never release an app,
+    // even a partial one, or an archive/export/upload attempt.
+    for(const relative of ['Build/Products/Release-iphoneos','Build/Intermediates.noindex/UninstalledProducts/iphoneos','Build/Intermediates.noindex/ArchiveIntermediates/AglitAI/InstallationBuildProductsLocation/Applications']){
+     const dir=path.join(derived,relative);if(fs.existsSync(dir)){const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||fs.readdirSync(dir).some(name=>name.endsWith('.app')))return false;}
+    }
+   }
    const marker=path.join(ios,'.aglit-release-output.json'),m=fs.lstatSync(marker);
    if(!m.isFile()||m.isSymbolicLink()||m.size>1024)return false;
    const value=JSON.parse(fs.readFileSync(marker,'utf8'));

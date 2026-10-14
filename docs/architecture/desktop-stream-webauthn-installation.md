@@ -378,3 +378,15 @@ or launched. Recovery recognizes only an empty output directory or a sole valida
 reserved-output marker; a DerivedData directory, log, archive, IPA or upload marker
 still protects the preparation. CocoaPods-generated source/metadata is retained and
 never reused as the next job's release source.
+
+Keep CocoaPods' per-module CONFIGURATION_BUILD_DIR defaults; share only SYMROOT
+and OBJROOT between the Pods and app project invocations. A global configuration
+product-directory override flattens module maps and breaks Expo dependencies.
+Xcode's actual build settings must resolve ExpoModulesCore to its own subdirectory.
+
+A failed dependency build may retain only its validated reservation and canonical
+DerivedData in place when no app bundle, archive, log, IPA or upload marker exists.
+The inspector checks known app product/install locations, exact frozen source,
+idle processes and Apple absence before releasing that failed preparation. It never
+reuses the retained dependency output for a subsequent release or declares success.
+App products and later archive/export failures remain quarantined.
