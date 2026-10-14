@@ -30,7 +30,8 @@ function eligibleSource(repo, source, settings) {
   const file = path.join(settings.baselineRoot, 'dist-electron/desktop-app/build-info.json');
   if (!fs.existsSync(file)) return false;
   const baseline = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (baseline.runtimeReleaseKeyId !== settings.keyId || baseline.dirty !== false || !/^[a-f0-9]{40}$/.test(baseline.gitCommit || '')) return false;
+  if (baseline.runtimeReleaseKeyId !== settings.keyId || baseline.runtimeReleaseFeedUrl !== settings.feedUrl ||
+      baseline.dirty !== false || !/^[a-f0-9]{40}$/.test(baseline.gitCommit || '')) return false;
   try {
     execFileSync('git', ['merge-base', '--is-ancestor', baseline.gitCommit, source], { cwd: repo, stdio: 'pipe' });
     const changed = execFileSync('git', ['diff', '--name-only', baseline.gitCommit, source], { cwd: repo, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
