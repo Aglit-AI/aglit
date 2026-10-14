@@ -31,6 +31,7 @@ import {
 } from './container-paths';
 import { TerminalSecurityOptions } from './terminal/terminal-automation-service';
 import { withWindowsHideExec } from '../../utils/subprocess';
+import { resolvePodmanExecutable } from './podman-executable';
 
 const execAsync = promisify(exec);
 const execAsyncHidden = (command: string, options: ExecOptions = {}) => {
@@ -196,22 +197,6 @@ export class PodmanContainerBackend implements ContainerBackend {
         ['allowedReadDirectories', 'allowedWriteDirectories', 'allowedCommands'].some(key =>
           !Array.isArray(settings[key]) || settings[key].some((value: unknown) => typeof value !== 'string' || !value.trim()))) throw new Error('Current terminal profile does not authorize a container');
     return { profileId, policy: JSON.stringify(settings) };
-  }
-
-  private resolveCommandPodmanExecutable(): string {
-    if (process.platform !== 'win32') return 'podman';
-    const candidates = [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH,
-      ...[process.env.ProgramFiles, process.env.ProgramW6432, 'C:\\Program Files']
-        .filter(Boolean).flatMap(base => [path.join(base!, 'RedHat', 'Podman', 'podman.exe'), path.join(base!, 'Podman', 'podman.exe')]),
-      ...(process.env.Path ?? process.env.PATH ?? '').split(path.delimiter).filter(Boolean)
-        .map(entry => path.join(entry, 'podman.exe'))];
-    for (const candidate of candidates) {
-      if (!candidate) continue;
-      const normalized = candidate.trim().replace(/^"+|"+$/g, '');
-      const executable = normalized.toLowerCase().endsWith('.exe') ? normalized : path.join(normalized, 'podman.exe');
-      if (path.isAbsolute(executable) && fs.existsSync(executable)) return executable;
-    }
-    throw new Error('Installed Podman executable unavailable');
   }
 
   private containerExecCleanupScript(token: string): string {
@@ -2067,7 +2052,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const shellSteps = [pathExport, changeDir, command].filter(Boolean).join(' && ');
       // The host receives fixed argv; user shell syntax is interpreted only inside
       // the already managed container. Never use this capability for host commands.
-      const executable = this.resolveCommandPodmanExecutable();
+      const executable = resolvePodmanExecutable();
       if (options.abortSignal?.aborted) throw new Error('Container execution was cancelled before startup');
       const timeoutMs = options.timeoutMs ?? 120000;
       if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Container timeout must be positive and finite');
