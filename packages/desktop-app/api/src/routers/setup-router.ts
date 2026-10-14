@@ -1487,7 +1487,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       });
 
       // Write the command to the terminal after a brief delay
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
           const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
           if (!shouldStartCliDirectly) {
