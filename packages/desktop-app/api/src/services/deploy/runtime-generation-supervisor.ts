@@ -1,4 +1,5 @@
-import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory, type CustomerGuestRuntimeWorkerLease } from './customer-guest-supervisor-lifecycle';
+import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory, type CustomerGuestRuntimeWorkerLease, type CustomerGuestRuntimeJobObservation } from './customer-guest-supervisor-lifecycle';
+import { observeCustomerRuntimeJob } from './customer-guest-runtime-job';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
@@ -2221,6 +2222,7 @@ export class RuntimeGenerationSupervisor {
     const options = this.options as SupervisorOptions & { [key: symbol]: CustomerGuestSupervisorLifecycle };
     if (!options[key]) Object.defineProperty(options, key, {
       value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory, {
+        observeRuntimeJob: sessionId => this.observeCustomerRuntimeSessionJob(sessionId),
         getSelectedRuntime: () => {
           const generation = this.getActiveGeneration();
           if (this.isClosing || !generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
@@ -2231,6 +2233,43 @@ export class RuntimeGenerationSupervisor {
       }),
     });
     return options[key];
+  }
+
+  private async observeCustomerRuntimeSessionJob(sessionId: string): Promise<CustomerGuestRuntimeJobObservation> {
+    // This capability observes registered native work; it never admits a model request.
+    // The factory's sealed receipt and private SDK session remain independent authority.
+    if (this.isClosing || this.isStandby || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) return { state: 'unknown' };
+    const service = this.getCustomerGuestService();
+    if (!service) return { state: 'unknown' };
+    try {
+      const agentId = await service.resolveCanaryAgent();
+      const sdkPort = this.options.stableMainPort;
+      if (!sdkPort) return { state: 'unknown' };
+      const response = await fetch(`http://127.0.0.1:${sdkPort}/customer-guest/session-authority`, {
+        method: 'POST', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
+        body: JSON.stringify({ sessionId }), signal: AbortSignal.timeout(8000),
+      });
+      // This route uses one generic denial for terminal, held and foreign sessions.
+      // A 403/transport failure is never proof of completion or revocation.
+      if (!response.ok || !response.body) { await response.body?.cancel(); return { state: 'unknown' }; }
+      const reader = response.body.getReader();
+      let body = '', size = 0;
+      try {
+        for (;;) { const chunk = await reader.read(); if (chunk.done) break;
+          size += chunk.value.length; if (size > 4096) throw new Error('Private SDK observation exceeded its bound');
+          body += Buffer.from(chunk.value).toString('utf8'); }
+      } finally { await reader.cancel().catch(() => undefined); }
+      const scope = JSON.parse(body);
+      if (!scope || Object.keys(scope).sort().join(',') !== 'local_installation_id,sessionId' || scope.sessionId !== sessionId ||
+          typeof scope.local_installation_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
+      const records = await readProviderInvocationRegistry(PathManager.getActiveProviderInvocationsDir());
+      const generations = await Promise.all(Object.values(this.state.generations)
+        .filter(generation => generation.pid && isPidAlive(generation.pid))
+        .map(async generation => ({ generationId: generation.id, ownerPids: new Set(await listProcessTreePids(generation.pid!)) })));
+      if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      return observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+    } catch { return { state: 'unknown' }; }
   }
 
   private getCustomerWorkerLeases(): Map<object, { generationId: string; root?: string }> {

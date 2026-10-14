@@ -20,11 +20,17 @@ export interface CustomerGuestRuntimeWorkerLease {
 }
 
 export interface CustomerGuestSupervisorCapabilities {
+  /** Observation only; every model request still requires native/private SDK admission. */
+  observeRuntimeJob(sessionId: string): Promise<CustomerGuestRuntimeJobObservation>;
   /** Cheap native state snapshot for cache/idle-worker retirement, never caller input. */
   getSelectedRuntime(): Readonly<{ generationId: string; source: string }> | null;
   /** Actual selected runtime only. No caller-selected root or generation ID. */
   acquireRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease>;
 }
+
+export type CustomerGuestRuntimeJobObservation =
+  | { state: 'active'; jobId: string; generationId: string }
+  | { state: 'inactive' | 'revoked' | 'unknown' };
 
 export type CustomerGuestSupervisorFactory = (
 /** Abort must cancel startup and release acquired endpoints before rejecting. */
