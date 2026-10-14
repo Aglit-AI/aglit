@@ -13,7 +13,8 @@
     "image",
     "manifest",
     "qualification",
-    "transportHelperSha256"
+    "transportHelperSha256",
+    "desktopPayload"
   ],
   "properties": {
     "kind": {
@@ -111,6 +112,18 @@
     "transportHelperSha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "desktopPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceCommit", "schemaSha256", "vncHelperSha256", "observerSha256", "observerBytes"],
+      "properties": {
+        "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+        "schemaSha256": { "const": "46e99d209e2b07084fe5f20d0ff872cd05421d1dd839781be929f43bace617b5" },
+        "vncHelperSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "observerSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "observerBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+      }
     }
   },
   "$defs": {

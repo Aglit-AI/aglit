@@ -96,10 +96,11 @@ owner/child scope and zeroes its mutable callback buffer afterward. It is never 
 IPC/renderer operation. Cancellation and app disposal revoke memory access while
 preserving the owner's sealed recovery entry. JavaScript string serialization
 temporarily creates garbage-collected copies; this is not a claim that the JS heap
-is cryptographically wiped. This integration does not yet implement app-restart
-adoption, uncertain-result status recovery, GUI sign-in or an automatic password
-reset. Those need separate reviewed native operations; no restart readiness is
-claimed merely because the credential can be sealed.
+is cryptographically wiped. The native first-desktop coordinator now consumes the original Tart process's
+private authenticated display and the sealed credential. This is source wiring,
+not proof of a successful GUI sign-in. App-restart adoption and uncertain-result
+status recovery still require separate reviewed native operations; sealing a
+credential never establishes restart readiness. No password reset is added.
 
 After creation returns, an independent native monitor continues checking the
 original owner/session, host and private directories, installed catalog/publisher,
@@ -107,10 +108,76 @@ exact Tart process/config/socket and original pending record. It does not depend
 on setup UI polling. Scope loss, cancellation or VM process exit wipes the pending
 credential, bounds shutdown of only the owned Tart child and marks only the
 unchanged original progress record interrupted. Disposal removes its listener and
-timer. No new guest, enrollment replay or GUI login operation is part of recovery.
+timer. No new guest or enrollment replay is part of recovery.
 The existing `stop-vm` action selects a factory operation only through its native
 in-memory owner capability. It stops that exact child, not a renderer-supplied VM
 name, and rejects a failed bounded shutdown rather than reporting it stopped.
+
+## First desktop and same-clone cold restart
+
+The catalog additionally pins a separate `desktopPayload` source commit, the exact
+first-desktop contract schema, and actual signed VNC-client/observer resource
+hashes and observer byte count. Neither payload changes the frozen pristine worker
+or its RPC execution allowlist. Missing resources fail before clone creation.
+
+The original `tart run --vnc-experimental --graphics` child is the only VM process.
+Its stdout has one main-process receiver: the private capture object. The ephemeral
+loopback VNC password/URL never enters logs, progress, IPC, renderer or recording.
+The signed VNC helper independently binds its actual accepted TCP connection to
+that retained child before authentication or input. No guest or host Screen Sharing
+is enabled.
+
+A separate fixed SSH adapter uses the freshly generated client key, strict host-key
+pin from the genuine enrollment proof, no ambient SSH configuration/agent, and only
+the exact enrolled `aglit` account. Its three operations are signed-observer
+admission, fixed read-only observation, and graceful shutdown. There is no arbitrary
+remote command/path API. `sudo -k -S` receives the decrypted per-clone credential
+only through private stdin, followed by a fixed public framing marker. The root
+program checks that marker before reading binary/query input; a policy that skips
+password consumption fails closed. The observer is streamed into a new root-owned
+private directory, checked for exact bytes/SHA and full Aglit Developer ID, then
+installed only when the fixed leaf is absent; an existing unexpected leaf is not
+replaced. Every observation rechecks root parents, file metadata, SHA and signature,
+changes cwd to `/`, and execs the fixed observer's `--observe` interface directly
+under sudo. No guest Python dependency or privileged user-writable staging path is
+introduced.
+
+One six-minute monotonic continuation budget covers first sign-in, observations,
+and cold boot. Native commands join cancellation and use at most their remaining
+budget plus bounded two-second TERM/five-second cleanup. The coordinator requires
+native Aqua/Dock/Finder, secure-token/volume-owner and OS-protection observations
+in addition to a recognized desktop frame. It requests the fixed native shutdown
+with a one-minute grace, requires its SSH exit-zero acknowledgement, then waits
+for the exact original child to close. Only this private acknowledged transition
+admits control-socket loss; native owner, clone configuration, keys, current record
+and the original child's config lock remain checked. It rejects saved state and
+unknown clone entries, launches exactly one new child for the same clone after the
+old child closes, then requires the new peer-bound channel before any RPC. The
+second desktop observation must have a different native boot-session UUID.
+
+Only the coordinator's closed successful checkpoint is durably appended and moves
+progress to `desktop-verified`. `runtimeReady` and `modelAccountsCopied` remain
+false; a desktop checkpoint cannot grant existing runtime activation or distribution
+eligibility. Failure revokes input, joins exact owned helper/VM cleanup, and marks
+only the unchanged original record interrupted.
+
+Encrypted-entry recovery requires a future native adoption operation that rebuilds
+context from the original protected-store entry, owner/physical-host identity,
+installed qualified catalog, actual original clone config/MAC/VZ identity and
+retained generated SSH identity/known-host pin. It must challenge the original
+worker with effect-free status and match the original enrollment nonce/GUID/keys
+before decrypting. Missing entry/key, changed owner/host/catalog/clone or an
+uncertain enrollment remains preserved and blocked. A VM name or caller proof
+cannot adopt it. Never reset the guest password or replay enrollment to recover it.
+
+The first factory's qualification cannot be obtained through normal customer
+`create`, since that path correctly requires existing qualified-catalog hashes.
+The separately approved source-only build qualification entry must use the same
+clone/enroll/desktop operations from a signed Aglit parent and native owner/host
+admission, with a closed build-only factory/payload input that contains no claimed
+qualification hashes. It must be excluded from normal installer resources. Actual
+native outcome receipts will be the inputs for release sealing; no placeholder
+hash or environment bypass is a qualification mechanism.
 
 ## Remaining native acceptance
 
@@ -125,11 +192,13 @@ cancellation still require actual native validation. Source alone never establis
 successful transport or factory qualification, and no compiled helper is supplied
 by this source change.
 The new clone remains `firstGuiLoginVerified=false`,
-`runtimeReady=false` and `modelAccountsCopied=false` after enrollment. It cannot
+`runtimeReady=false` and `modelAccountsCopied=false` after enrollment. Only real
+first-desktop plus cold-restart observations may set the first flag; source
+preparation or compiled helpers do not. It cannot
 be converted into the existing runtime activation capability by a progress receipt.
-Automatic login, Setup Assistant completion, SecureToken/volume ownership, cold
-reboot, native GUI handoff, account reuse and actual AI browser control remain
-separate actual-device acceptance. No Screen Sharing/TCC/security setting or
+Automatic login is not added. Setup Assistant completion, SecureToken/volume
+ownership, cold reboot, native GUI handoff, account reuse and actual AI browser
+control remain actual-device acceptance. No Screen Sharing/TCC/security setting or
 unsupported loginwindow API is added here.
 
 Source validation used Node's builtin TypeScript syntax/transformation parser on

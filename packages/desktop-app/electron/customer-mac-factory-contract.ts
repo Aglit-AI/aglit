@@ -78,6 +78,7 @@ export interface CustomerMacFactoryCatalog {
   kind: 'aglit-customer-mac-factory-catalog-v1'; tartVersion: '2.32.1'; factorySourceCommit: string;
   workerProtocolSchemaSha256: string; archive: { url: string; sha256: string; bytes: number };
   transportHelperSha256: string;
+  desktopPayload: { sourceCommit: string; schemaSha256: string; vncHelperSha256: string; observerSha256: string; observerBytes: number };
   image: { diskSha256: string; diskBytes: number; nvramSha256: string };
   manifest: Record<string, string>; qualification: Record<string, string>;
 }

@@ -10,17 +10,20 @@ import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession,
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
   type CustomerMacFactoryCatalog, type FactoryRequestBinding } from './customer-mac-factory-contract';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
-import { CustomerMacDesktopCredentialStore, desktopStableOwner,
+import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson,
   type CustomerMacDesktopContext, type CustomerMacDesktopEnrollment } from './customer-mac-desktop-credential-store';
 import type { MacProtectedStorage } from './local-account-key-store';
+import { createPrivateTartVncCapture, CustomerMacFirstDesktop,
+  type PrivateTartVncCapture, type PrivateTartVncEndpoint } from './customer-mac-first-desktop';
+import { CustomerMacFactoryDesktopSsh } from './customer-mac-factory-desktop-ssh';
 
 const namespace = 'customer-mac-factory-clones-v1';
 const unavailable = () => new Error('Mini computer setup is unavailable in this app release. Install the latest Aglit app and retry.');
-type State = 'preparing' | 'account-enrolled' | 'interrupted';
+type State = 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted';
 interface Record {
   kind: 'customer-mac-factory-clone-v1'; owner: Readonly<CustomerLocalOsPrincipal>; vmId: string;
   restoreId: string; state: State; catalogSha256: string; archiveSha256: string;
-  runtimeReady: false; modelAccountsCopied: false; firstGuiLoginVerified: false;
+  runtimeReady: false; modelAccountsCopied: false; firstGuiLoginVerified: boolean;
 }
 export interface CustomerMacFactoryConsumerDependencies {
   storage: Pick<FileStorageManager, 'get' | 'put'>; profile: string; appBundle: string;
@@ -40,18 +43,24 @@ export class CustomerMacFactoryConsumer {
   private credential?: Buffer;
   private readonly desktopCredentials: CustomerMacDesktopCredentialStore;
   private desktop?: { context: CustomerMacDesktopContext; enrolled: CustomerMacDesktopEnrollment };
+  private display?: { child: ChildProcess; capture: PrivateTartVncCapture };
+  private firstDesktop?: CustomerMacFirstDesktop;
+  private desktopDeadline?: number;
+  private desktopBusy = false;
+  private transition?: { oldChild: ChildProcess; newChild?: ChildProcess; phase: 'requesting' | 'waiting' | 'starting'; deadline: number; closed: boolean };
   private ownedRecord?: Record;
   private operationOwner?: Readonly<CustomerLocalOsPrincipal>;
   private readonly cancellation = new AbortController();
   private readonly signal: AbortSignal;
   private busy = false;
   private readonly directories = new Map<string, { dev: number; ino: number }>();
-  private pending?: { record: Record; assertLive(): Promise<void> };
+  private pending?: { record: Record; publication?: { original: Record; next: Record; deadline: number }; assertLive(): Promise<void> };
   private readonly pendingPoll: ReturnType<typeof setInterval>;
   private pendingChecking = false;
   private revoked = false;
   private revoking?: Promise<boolean>;
   private transportPublisherSha256?: string;
+  private desktopPublisherSha256?: string;
   private readonly onAbort = () => { void this.revokePending(); };
   constructor(private readonly deps: CustomerMacFactoryConsumerDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-factory-v1');
@@ -114,7 +123,29 @@ export class CustomerMacFactoryConsumer {
     }
     await this.deps.verifyPublisher();
     if ((await this.file(file, 65536, false)).sha256 !== data.sha256) throw new Error('Installed factory catalog changed');
+    await this.verifyDesktopPayload(catalog);
     return { catalog, sha256: data.sha256 };
+  }
+  private async verifyDesktopPayload(catalog: CustomerMacFactoryCatalog) {
+    const payload = catalog.desktopPayload;
+    const signature = payload.vncHelperSha256 + payload.observerSha256;
+    for (const [leaf, digest, expectedBytes] of [
+      ['customer-mac-vnc-client', payload.vncHelperSha256, undefined],
+      ['customer-guest-desktop-observer', payload.observerSha256, payload.observerBytes],
+    ] as const) {
+      const resource = path.join(this.deps.appBundle, 'Contents/Resources', leaf);
+      let actual: Awaited<ReturnType<CustomerMacFactoryConsumer['file']>>;
+      try { actual = await this.file(resource, undefined, false); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw unavailable(); throw error; }
+      if (actual.sha256 !== digest || (expectedBytes !== undefined && actual.size !== expectedBytes)) throw new Error('Signed desktop payload differs from this release');
+      if (this.desktopPublisherSha256 !== signature) {
+        await this.command('/usr/bin/codesign', ['--verify', '--strict', '-R',
+          '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"', resource],
+          this.root, () => this.deps.verifyPublisher());
+        if ((await this.file(resource, undefined, false)).sha256 !== digest) throw new Error('Desktop payload changed during admission');
+      }
+    }
+    this.desktopPublisherSha256 = signature;
   }
   private async scope(owner: CustomerLocalOsPrincipal) {
     const current = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
@@ -129,35 +160,71 @@ export class CustomerMacFactoryConsumer {
   private async command(executable: string, args: string[], tartHome: string, live: () => Promise<void>, timeout = 30000, input?: Buffer, deadline?: number): Promise<string> {
     await live();
     const budget = Math.floor(Math.min(timeout, deadline === undefined ? timeout : deadline - performance.now()));
-    if (budget < 1) throw new Error('Native factory command deadline expired');
-    return new Promise<string>((resolve, reject) => {
-      const child = spawn(executable, args, { env: this.env(tartHome), stdio: ['pipe', 'pipe', 'ignore'] });
-      const output: Buffer[] = []; let bytes = 0; let failed = false; let done = false;
-      const abort = () => { failed = true; if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); };
-      const timer = setTimeout(abort, budget);
-      const killTimer = setTimeout(() => { if (!done && child.exitCode === null && child.signalCode === null) { failed = true; child.kill('SIGKILL'); } }, budget + 2000);
-      this.signal.addEventListener('abort', abort, { once: true });
-      child.stdout.on('data', (chunk: Buffer) => { bytes += chunk.length; if (bytes > 65536) abort(); else output.push(chunk); });
-      child.stdin.on('error', () => abort());
-      child.once('spawn', () => {
-        void live().then(() => {
-          if (failed || this.revoked || this.signal.aborted || (deadline !== undefined && performance.now() >= deadline)) { abort(); child.stdin.end(); return; }
-          child.stdin.end(input);
-        }).catch(abort);
+    if (budget < 1 || this.signal.aborted) throw new Error('Native factory command deadline expired');
+    const child = spawn(executable, args, { env: this.env(tartHome), stdio: ['pipe', 'pipe', 'ignore'] });
+    const output: Buffer[] = []; let bytes = 0; let closed = false; let failure: Error | undefined;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let rejectInterrupted!: (error: Error) => void;
+    const interrupted = new Promise<never>((_resolve, reject) => { rejectInterrupted = reject; });
+    // Every race below owns this rejection; never leave an unobserved cancellation.
+    void interrupted.catch(() => undefined);
+    const completed = new Promise<number | null>(resolve => {
+      child.once('close', code => { closed = true; resolve(code); });
+      child.once('error', () => {
+        failure ??= new Error('Native factory command did not start');
+        rejectInterrupted(failure);
       });
-      const finish = (code: number | null) => {
-        if (done) return; done = true; clearTimeout(timer); clearTimeout(killTimer);
-        this.signal.removeEventListener('abort', abort);
-        const result = Buffer.concat(output); for (const b of output) b.fill(0);
-        if (failed || code !== 0 || (deadline !== undefined && performance.now() >= deadline)) { result.fill(0); reject(new Error('Native factory command did not complete')); return; }
-        void live().then(() => {
-          if (deadline !== undefined && performance.now() >= deadline) { result.fill(0); reject(new Error('Native factory command deadline expired')); return; }
-          const text = result.toString('utf8'); result.fill(0); resolve(text.trim());
-        })
-          .catch(e => { result.fill(0); reject(e); });
-      };
-      child.once('error', () => { failed = true; finish(null); }); child.once('close', finish);
     });
+    const terminate = () => {
+      if (closed) return;
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+      killTimer ??= setTimeout(() => {
+        if (!closed && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      }, 2000);
+    };
+    const abort = () => {
+      failure ??= new Error('Native factory command interrupted');
+      terminate(); rejectInterrupted(failure);
+    };
+    const timer = setTimeout(abort, budget);
+    this.signal.addEventListener('abort', abort, { once: true });
+    if (this.signal.aborted) abort();
+    child.stdout.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+      if (bytes > 65536 || failure) { chunk.fill(0); abort(); }
+      else output.push(chunk);
+    });
+    child.stdout.once('error', abort); child.stdin.once('error', abort);
+    const ready = new Promise<void>((resolve, reject) => {
+      child.once('spawn', resolve); child.once('error', () => reject(new Error('Native factory command did not start')));
+    });
+    try {
+      await Promise.race([ready, interrupted]);
+      await Promise.race([live(), interrupted]);
+      if (failure || this.revoked || this.signal.aborted || (deadline !== undefined && performance.now() >= deadline)) throw new Error('Native factory command scope expired');
+      child.stdin.end(input);
+      const code = await Promise.race([completed, interrupted]);
+      if (failure || code !== 0 || (deadline !== undefined && performance.now() >= deadline)) throw new Error('Native factory command did not complete');
+      await Promise.race([live(), interrupted]);
+      if (this.signal.aborted || (deadline !== undefined && performance.now() >= deadline)) throw new Error('Native factory command deadline expired');
+      const result = Buffer.concat(output);
+      try { return result.toString('utf8').trim(); } finally { result.fill(0); }
+    } finally {
+      clearTimeout(timer); this.signal.removeEventListener('abort', abort);
+      let cleanupBound: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (!closed) {
+          terminate();
+          await Promise.race([completed, new Promise<never>((_resolve, reject) => {
+            cleanupBound = setTimeout(() => reject(new Error('Owned native factory command did not settle; setup is preserved')), 5000);
+          })]);
+        }
+      } finally {
+        clearTimeout(killTimer); clearTimeout(cleanupBound);
+        child.stdin.destroy(); child.stdout.destroy();
+        for (const buffer of output) buffer.fill(0);
+      }
+    }
   }
   private parseRecord(value: unknown): Record {
     const v = value as Record;
@@ -165,9 +232,10 @@ export class CustomerMacFactoryConsumer {
         Object.keys(v).sort().join(',') !== 'archiveSha256,catalogSha256,firstGuiLoginVerified,kind,modelAccountsCopied,owner,restoreId,runtimeReady,state,vmId' ||
         v.kind !== 'customer-mac-factory-clone-v1' || !/^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v.vmId) ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v.restoreId) ||
-        !['preparing', 'account-enrolled', 'interrupted'].includes(v.state) ||
+        !['preparing', 'account-enrolled', 'desktop-verified', 'interrupted'].includes(v.state) ||
         !/^[0-9a-f]{64}$/.test(v.catalogSha256) || !/^[0-9a-f]{64}$/.test(v.archiveSha256) ||
-        v.runtimeReady !== false || v.modelAccountsCopied !== false || v.firstGuiLoginVerified !== false) throw new Error('Original native factory clone record required');
+        v.runtimeReady !== false || v.modelAccountsCopied !== false || typeof v.firstGuiLoginVerified !== 'boolean' ||
+        (v.state !== 'interrupted' && v.firstGuiLoginVerified !== (v.state === 'desktop-verified'))) throw new Error('Original native factory clone record required');
     return { ...v, owner: parseCustomerLocalOsPrincipal(v.owner) };
   }
   async current() {
@@ -176,18 +244,47 @@ export class CustomerMacFactoryConsumer {
     if (!sameLocalOsIdentity(owner, record.owner)) throw new Error('Factory clone belongs to another native owner');
     await this.directory(this.root);
     return { state: this.busy ? 'creating' as const : 'setup' as const, vmId: record.vmId, setupMethod: 'factory' as const,
-      factoryCheckpoint: record.state, phase: record.state === 'account-enrolled' ? 'Waiting for the mini computer’s first desktop sign-in' :
+      factoryCheckpoint: record.state, phase: record.state === 'desktop-verified' ? 'Your mini computer’s desktop and restart are verified' :
+        record.state === 'account-enrolled' ? 'Waiting for the mini computer’s first desktop sign-in' :
         record.state === 'interrupted' ? 'Setup was interrupted; the original mini computer is preserved' : 'Preparing your mini computer',
       renewalRequired: !sameLocalOsSession(owner, record.owner) };
   }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
     const record = this.parseRecord(await this.deps.storage.get(namespace, 'current'));
     await this.scope(record.owner);
-    if (signal?.aborted || record.state !== 'account-enrolled' || !this.child ||
+    if (signal?.aborted || !['account-enrolled', 'desktop-verified'].includes(record.state) || !this.child ||
         this.child.exitCode !== null || this.child.signalCode !== null)
       throw new Error('Original mini computer window is unavailable; its interrupted setup has been preserved');
-    // The original `tart run` already opened the visible native VM window.
+    if (record.state === 'account-enrolled') await this.finishDesktop();
+    // The retained original/same-clone cold-start Tart child owns the native VM window.
     return { vmId: record.vmId };
+  }
+  private async finishDesktop() {
+    if (this.desktopBusy || !this.desktop || !this.firstDesktop || !this.pending) throw new Error('Original desktop continuation unavailable; setup preserved');
+    this.desktopBusy = true;
+    const desktop = this.desktop; const pending = this.pending;
+    this.desktopDeadline = performance.now() + 360000;
+    const timer = setTimeout(() => { void this.revokePending(); }, 360000);
+    let rejectInterrupted!: (error: Error) => void;
+    const interrupted = new Promise<never>((_resolve, reject) => { rejectInterrupted = reject; });
+    void interrupted.catch(() => undefined);
+    const abort = () => rejectInterrupted(new Error('Original desktop continuation interrupted'));
+    this.signal.addEventListener('abort', abort, { once: true });
+    if (this.signal.aborted) abort();
+    const continuation = this.firstDesktop.finish(desktop.context);
+    const settled = continuation.then(() => undefined, () => undefined);
+    try { await Promise.race([continuation, interrupted]); await pending.assertLive(); }
+    catch (error) {
+      if (!await this.revokePending()) throw new AggregateError([error], 'Original desktop continuation stopped; native shutdown needs attention');
+      let bound: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([settled, new Promise<never>((_resolve, reject) => {
+          bound = setTimeout(() => reject(new Error('Original desktop continuation cleanup did not settle; setup preserved')), 5000);
+        })]);
+      } finally { clearTimeout(bound); }
+      throw error;
+    }
+    finally { this.signal.removeEventListener('abort', abort); clearTimeout(timer); this.desktopDeadline = undefined; this.desktopBusy = false; }
   }
   private async config(directory: string) {
     await this.directory(directory);
@@ -279,20 +376,45 @@ export class CustomerMacFactoryConsumer {
       await this.file(clientIdentity);
       const clientKey = await this.command('/usr/bin/ssh-keygen', ['-y', '-f', clientIdentity], tartHome, live);
       if (!/^ssh-ed25519 [A-Za-z0-9+/]{68}$/.test(clientKey)) throw new Error('Fresh native client identity required');
-      await live(); this.child = spawn(tart, ['run', vmId], { env: this.env(tartHome), stdio: 'ignore' });
-      const ownedChild = this.child;
-      ownedChild.once('close', () => { if (this.child === ownedChild && this.pending) void this.revokePending(); });
-      await new Promise<void>((resolve, reject) => { this.child!.once('spawn', resolve); this.child!.once('error', () => reject(new Error('Mini computer did not start'))); });
-      const channel = async (deadline?: number) => {
+      const launch = async () => {
+        await live();
+        if (this.child) throw new Error('The previous owned mini computer process must close before a cold start');
+        const ownedChild = spawn(tart, ['run', vmId, '--vnc-experimental', '--graphics', '--no-clipboard'], {
+          env: this.env(tartHome), stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        this.child = ownedChild;
+        if (this.transition?.phase === 'starting') this.transition.newChild = ownedChild;
+        const capture = createPrivateTartVncCapture(ownedChild, async () => {
+          await live();
+          if (this.child !== ownedChild || ownedChild.exitCode !== null || ownedChild.signalCode !== null ||
+              (await this.config(cloneDir)).sha256 !== clone.sha256) throw new Error('Original private display process changed');
+        }, this.signal);
+        this.display = { child: ownedChild, capture };
+        // This is the sole stdout receiver. Never attach a logger/renderer/progress sink.
+        ownedChild.stdout!.on('data', (bytes: Buffer) => capture.accept(bytes));
+        ownedChild.stdout!.once('error', () => { capture.dispose(); void this.revokePending(); });
+        ownedChild.once('close', () => {
+          const transition = this.transition;
+          if (transition?.phase === 'waiting' && transition.oldChild === ownedChild && this.child === ownedChild) transition.closed = true;
+          else if (this.child === ownedChild && this.pending) void this.revokePending();
+        });
+        await new Promise<void>((resolve, reject) => { ownedChild.once('spawn', resolve); ownedChild.once('error', () => reject(new Error('Mini computer did not start'))); });
+        return ownedChild;
+      };
+      await launch();
+      const ownedProcess = async (deadline?: number) => {
         await live(); await this.directory(cloneDir);
         if (deadline !== undefined && performance.now() >= deadline) throw new Error('Mini computer channel deadline expired');
         if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null || (await this.config(cloneDir)).sha256 !== clone.sha256)
           throw new Error('Original owned VM process changed');
-        const socket = await fs.promises.lstat(path.join(cloneDir, 'control.sock'));
-        if (!socket.isSocket() || socket.uid !== owner.uid || socket.isSymbolicLink()) throw new Error('Private owned Tart channel required');
         const pid = this.child.pid;
         if (!pid || await this.command('/usr/sbin/lsof', ['-t', '-a', '-p', String(pid), '--', path.join(cloneDir, 'config.json')], tartHome, live, 30000, undefined, deadline) !== String(pid))
           throw new Error('Original native Tart process must hold this clone configuration');
+      };
+      const channel = async (deadline?: number) => {
+        await ownedProcess(deadline);
+        const socket = await fs.promises.lstat(path.join(cloneDir, 'control.sock'));
+        if (!socket.isSocket() || socket.uid !== owner.uid || socket.isSymbolicLink()) throw new Error('Private owned Tart channel required');
       };
       // Wait only for the exact owned public socket. Do not replay enrollment on uncertain results.
       const bootDeadline = performance.now() + 180000;
@@ -306,7 +428,7 @@ export class CustomerMacFactoryConsumer {
       }
       const base: FactoryRequestBinding = { factoryId: catalog.manifest.factoryId, ownerVmId: vmId.slice(6), requestNonce: randomBytes(32).toString('hex'),
         workerSourceCommit: catalog.manifest.workerSourceCommit, expectedMac: clone.mac, cloneVZIdentifierSha256: clone.vz, cloneConfigurationSha256: clone.sha256 };
-      const rpc = async (action: 'identify' | 'enroll', request: FactoryRequestBinding, extras: object = {}, deadline?: number) => {
+      const rpc = async (action: 'identify' | 'enroll' | 'status', request: FactoryRequestBinding, extras: object = {}, deadline?: number) => {
         const input = Buffer.from(JSON.stringify({ kind: 'aglit-customer-mac-pristine-enrollment-v2', setupMode: 'pristine-first-boot', action, ...request, ...extras }) + '\n');
         const actualDeadline = deadline ?? performance.now() + 180000;
         try {
@@ -356,19 +478,141 @@ export class CustomerMacFactoryConsumer {
       await channel(); await fs.promises.writeFile(path.join(directory, 'known_hosts'), `aglit-guest-${vmId} ${hostKey}\n`, { flag: 'wx', mode: 0o600 });
       await fs.promises.writeFile(path.join(directory, 'enrollment.json'), JSON.stringify(proof), { flag: 'wx', mode: 0o600 });
       await channel(); record = { ...record, state: 'account-enrolled' }; await this.deps.storage.put(namespace, 'current', record); this.ownedRecord = record;
-      const pendingRecord = record;
-      this.pending = { record: pendingRecord, assertLive: async () => {
-        await channel();
+      const identitySha = (await this.file(clientIdentity)).sha256;
+      const knownHosts = path.join(directory, 'known_hosts'); const knownHostsSha = (await this.file(knownHosts)).sha256;
+      const pending = { record, publication: undefined as { original: Record; next: Record; deadline: number } | undefined, assertLive: async () => {
+        await live(); await this.directory(cloneDir);
+        if (this.pending !== pending || (await this.config(cloneDir)).sha256 !== clone.sha256 ||
+            (await this.file(clientIdentity)).sha256 !== identitySha || (await this.file(knownHosts)).sha256 !== knownHostsSha)
+          throw new Error('Original desktop transport files changed');
+        const transition = this.transition;
+        if (!transition) await channel();
+        else {
+          if (performance.now() >= transition.deadline) throw new Error('Original cold-start deadline expired');
+          if (transition.phase === 'requesting') {
+            if (this.child !== transition.oldChild) throw new Error('Original shutdown process changed');
+            await channel();
+          } else if (transition.phase === 'waiting') {
+            if (this.child !== transition.oldChild || transition.newChild) throw new Error('Unexpected process during original shutdown');
+            // After acknowledged shutdown, socket closure is expected. No new
+            // private operation is allowed; the original live child must still
+            // hold this exact clone until its own close event is observed.
+            if (!transition.closed && transition.oldChild.exitCode === null && transition.oldChild.signalCode === null) await ownedProcess(transition.deadline);
+          } else {
+            if (!transition.closed || this.child !== transition.newChild ||
+                (transition.newChild && (transition.newChild.exitCode !== null || transition.newChild.signalCode !== null)))
+              throw new Error('Unexpected process during same-clone cold start');
+            // Owner/config/key/record monitoring remains live while the expected
+            // new child starts; its private channel is mandatory before any RPC.
+          }
+        }
+        const expected = pending.record; const beforePublication = pending.publication;
         const current = await this.deps.storage.get<unknown>(namespace, 'current');
-        if (JSON.stringify(current) !== JSON.stringify(pendingRecord)) throw new Error('Original pending factory enrollment changed');
+        const publication = beforePublication ?? pending.publication;
+        if (this.pending !== pending || (publication && performance.now() >= publication.deadline) ||
+            (JSON.stringify(current) !== JSON.stringify(expected) && JSON.stringify(current) !== JSON.stringify(pending.record) &&
+             !(publication && [publication.original, publication.next].some(value => JSON.stringify(current) === JSON.stringify(value)))))
+          throw new Error('Original pending factory enrollment changed');
       } };
+      this.pending = pending;
       await this.pending.assertLive();
+      const ssh = new CustomerMacFactoryDesktopSsh({ vmId, restoreId, tart, tartHome, identity: clientIdentity, knownHosts,
+        observerSha256: catalog.desktopPayload.observerSha256, observerBytes: catalog.desktopPayload.observerBytes,
+        assertOriginal: () => pending.assertLive(),
+        observerBytesVerified: async () => {
+          await pending.assertLive(); await this.verifyDesktopPayload(catalog);
+          const resource = await this.file(path.join(this.deps.appBundle, 'Contents/Resources/customer-guest-desktop-observer'), 1048576, false);
+          if (resource.sha256 !== catalog.desktopPayload.observerSha256 || resource.size !== catalog.desktopPayload.observerBytes) throw new Error('Signed observer changed');
+          return resource.bytes!;
+        },
+        command: (executable, args, timeout, input, deadline) => this.command(executable, args, tartHome, () => pending.assertLive(), timeout, input, deadline),
+      });
+      const assertContext = async (context: CustomerMacDesktopContext) => {
+        if (!this.desktop || context !== this.desktop.context || context !== desktopContext) throw new Error('Original native desktop context required');
+        await pending.assertLive();
+      };
+      const assertOriginal = async (context: CustomerMacDesktopContext, currentEnrollment: CustomerMacDesktopEnrollment) => {
+        await assertContext(context);
+        if (!this.desktop || canonicalDesktopJson(currentEnrollment) !== canonicalDesktopJson(this.desktop.enrolled)) throw new Error('Original native desktop enrollment required');
+      };
+      this.firstDesktop = new CustomerMacFirstDesktop({ credentialStore: this.desktopCredentials, signal: this.signal,
+        assertContext, assertOriginal,
+        status: async (context, requestNonce, deadline) => { await assertContext(context); return rpc('status', { ...enrollment, requestNonce }, {}, deadline); },
+        verifyDesktopPayload: async () => {
+          await pending.assertLive(); await this.verifyDesktopPayload(catalog);
+          if (!this.desktopDeadline) throw new Error('Native desktop continuation deadline required');
+          await this.desktopCredentials.withCredential(desktopContext, enrolled, () => pending.assertLive(),
+            password => ssh.installObserver(password, this.desktopDeadline!));
+        },
+        nativeVncHelper: async () => { await pending.assertLive(); await this.verifyDesktopPayload(catalog); return path.join(this.deps.appBundle, 'Contents/Resources/customer-mac-vnc-client'); },
+        takeDisplayEndpoint: async deadline => {
+          await pending.assertLive(); const display = this.display;
+          if (!display || display.child !== this.child) throw new Error('Original private display required');
+          return display.capture.take(Math.max(1, Math.min(180000, Math.floor(deadline - performance.now()))));
+        },
+        observeGuest: async (context, currentEnrollment, query, password, deadline) => { await assertOriginal(context, currentEnrollment); return ssh.observe(query, password, deadline); },
+        coldRestartOriginal: async (context, currentEnrollment, deadline): Promise<PrivateTartVncEndpoint> => {
+          await assertOriginal(context, currentEnrollment);
+          const oldChild = this.child; if (!oldChild || this.transition) throw new Error('Original cold-start capability required');
+          const transition = { oldChild, phase: 'requesting' as 'requesting' | 'waiting' | 'starting', deadline, closed: false, newChild: undefined as ChildProcess | undefined };
+          this.transition = transition;
+          try {
+            // A zero exit from this fixed authenticated shutdown is required before
+            // old-child loss is admitted as an expected process transition.
+            await this.desktopCredentials.withCredential(desktopContext, enrolled, () => pending.assertLive(), password => ssh.shutdown(password, deadline));
+            await pending.assertLive(); transition.phase = 'waiting';
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try {
+              await Promise.race([new Promise<void>(resolve => {
+                if (transition.closed) resolve(); else oldChild.once('close', () => resolve());
+              }), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Original graceful shutdown did not settle')), Math.max(1, Math.min(75000, deadline - performance.now()))); })]);
+            } finally { clearTimeout(timer); }
+            if (!transition.closed || this.child !== oldChild || this.transition !== transition) throw new Error('Original shutdown custody changed');
+            await pending.assertLive(); transition.phase = 'starting'; this.display?.capture.dispose(); this.display = undefined; this.child = undefined;
+            const leaves = await fs.promises.readdir(cloneDir);
+            if (leaves.some(leaf => !['config.json', 'disk.img', 'nvram.bin', 'control.sock'].includes(leaf))) throw new Error('A cold start without saved state is required');
+            await launch();
+            for (;;) {
+              if (performance.now() >= deadline || this.signal.aborted) throw new Error('Original cold-start deadline expired');
+              try { await channel(deadline); break; }
+              catch (error) { if (!this.child || this.child.exitCode !== null || this.revoked) throw error; await new Promise(resolve => setTimeout(resolve, Math.min(250, deadline - performance.now()))); }
+            }
+            if (this.child !== transition.newChild || this.transition !== transition) throw new Error('Same-clone cold-start process changed');
+            this.transition = undefined; await pending.assertLive();
+            if (!this.display || this.display.child !== this.child) throw new Error('Fresh private display required');
+            return this.display.capture.take(Math.max(1, Math.min(180000, Math.floor(deadline - performance.now()))));
+          } catch (error) { await this.revokePending(); throw error; }
+          finally { if (this.transition === transition) this.transition = undefined; }
+        },
+        checkpoint: async value => {
+          await pending.assertLive();
+          if (canonicalDesktopJson(value.binding) !== canonicalDesktopJson(desktopContext.binding) || canonicalDesktopJson(value.enrolled) !== canonicalDesktopJson(enrolled)) throw new Error('Original observed desktop binding required');
+          const checkpoint = await fs.promises.open(path.join(directory, 'first-desktop.json'), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+          try { await checkpoint.writeFile(canonicalDesktopJson(value)); await checkpoint.sync(); }
+          finally { await checkpoint.close(); }
+          const parent = await fs.promises.open(directory, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+          try { await parent.sync(); } finally { await parent.close(); }
+          await pending.assertLive();
+          const next: Record = { ...pending.record, state: 'desktop-verified', firstGuiLoginVerified: true };
+          // Only the two exact native records may straddle this bounded atomic
+          // storage publication. Owner/config/key/process checks continue above.
+          if (pending.publication) throw new Error('Original desktop publication already active');
+          pending.publication = { original: pending.record, next, deadline: performance.now() + 30000 };
+          try {
+            await pending.assertLive(); await this.deps.storage.put(namespace, 'current', next);
+            pending.record = next; this.ownedRecord = next; await pending.assertLive();
+          } finally { pending.publication = undefined; }
+        },
+        progress: phase => this.deps.progress({ vmId, phase }),
+      });
       this.deps.progress({ vmId, phase: 'Waiting for the mini computer’s first desktop sign-in' });
+      await this.finishDesktop(); record = pending.record;
       return { vmId, restoreId };
     } catch (error) {
       this.credential?.fill(0); this.credential = undefined;
       this.desktop = undefined;
       let cleanupError: unknown;
+      if (this.pending && !await this.revokePending()) cleanupError = new Error('Original native desktop shutdown did not settle');
       try { await this.stopOwnedProcess(); } catch (e) { cleanupError = e; }
       if (record) {
         try { await this.markOriginalInterrupted(record); } catch (e) { cleanupError ??= e; }
@@ -382,7 +626,7 @@ export class CustomerMacFactoryConsumer {
   async withGuiCredential(consume: (credential: Readonly<Buffer>) => Promise<void>): Promise<void> {
     const record = this.parseRecord(await this.deps.storage.get(namespace, 'current'));
     await this.scope(record.owner);
-    if (record.state !== 'account-enrolled' || !this.desktop || !this.pending)
+    if (!['account-enrolled', 'desktop-verified'].includes(record.state) || !this.desktop || !this.pending)
       throw new Error('Original pending native GUI credential unavailable');
     const desktop = this.desktop; const pending = this.pending;
     const live = async () => {
@@ -428,6 +672,8 @@ export class CustomerMacFactoryConsumer {
     this.revoked = true; clearInterval(this.pendingPoll);
     const pending = this.pending; this.pending = undefined;
     this.desktop = undefined;
+    this.firstDesktop = undefined; this.transition = undefined;
+    this.display?.capture.dispose(); this.display = undefined;
     this.credential?.fill(0); this.credential = undefined;
     this.revoking = (async () => {
       let cleanupFailed = false;
@@ -443,6 +689,7 @@ export class CustomerMacFactoryConsumer {
       }
       return !cleanupFailed;
     })();
+    this.cancellation.abort();
     return this.revoking;
   }
   dispose() { this.signal.removeEventListener('abort', this.onAbort); this.cancellation.abort(); void this.revokePending(); }
