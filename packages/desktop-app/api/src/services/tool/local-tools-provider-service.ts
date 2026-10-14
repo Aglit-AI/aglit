@@ -11,7 +11,7 @@ import { perfLog } from '../../utils/perf-log';
 
 const execAsync = promisify(exec);
 
-import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, ExtendedJSONSchema, isRetiredWebsiteTool } from '@aglit-ai/types';
 
 import { PathManager } from '../../utils/path-manager';
 import { canonicalizeFileAccessPath } from './first-party-providers/file/file-tool-service';
@@ -2391,6 +2391,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Build tools list - app installation checks are synchronous from cache
     const tools: CustomToolApiModel[] = [];
     for (const [toolId, metadata] of this.actionToolsCache.entries()) {
+      if (isRetiredWebsiteTool(toolId)) continue;
       // Skip app tools if the app isn't installed (reads from background-refreshed cache).
       // Exception: some tools can run useful headless actions even without the GUI app present
       // (e.g. custom_kdenlive uses ffmpeg for stitch/edit). Let those load regardless.
@@ -2663,11 +2664,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   async listTools(): Promise<ProviderTool[]> {
     const now = Date.now();
     if (this.listToolsCache && now - this.listToolsCacheTime < this.LIST_TOOLS_CACHE_TTL_MS) {
-      return this.listToolsCache;
+      return this.listToolsCache.filter(tool => !isRetiredWebsiteTool(tool.id) && !isRetiredWebsiteTool(tool.name));
     }
 
     const customTools = await this.getCustomTools();
-    this.listToolsCache = customTools.map(tool => this.toProviderTool(tool));
+    this.listToolsCache = customTools.filter(tool => !isRetiredWebsiteTool(tool.id) && !isRetiredWebsiteTool(tool.tool.id)).map(tool => this.toProviderTool(tool));
     this.listToolsCacheTime = now;
     return this.listToolsCache;
   }
@@ -2716,6 +2717,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
+    if (isRetiredWebsiteTool(toolId)) throw new Error('This website wrapper is retired. Use p1_codex_browser for website interaction.');
     const customTool = await this.getCustomTool(toolId);
     if (!customTool) {
       throw new Error(`Custom tool not found: ${toolName}`);
@@ -2918,6 +2920,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    // Reject installed legacy copies before schema recovery, OAuth, files or subprocesses.
+    if (isRetiredWebsiteTool(customTool.id) || isRetiredWebsiteTool(customTool.tool.id)) throw new Error('This website wrapper is retired. Use p1_codex_browser for website interaction.');
     const providerTool = this.toProviderTool(customTool);
 
     const execution: ToolExecutionParams = {
@@ -4786,7 +4790,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Check cache first
     const now = Date.now();
     if (this.customToolsCache && now - this.customToolsCacheTime < this.CUSTOM_TOOLS_CACHE_TTL_MS) {
-      return this.customToolsCache;
+      return this.customToolsCache.filter(tool => !isRetiredWebsiteTool(tool.id) && !isRetiredWebsiteTool(tool.tool.id));
     }
 
     const start = performance.now();
@@ -4803,6 +4807,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         continue;
       }
 
+      if (isRetiredWebsiteTool(toolId)) continue;
       const record = await this.getLatestToolVersion(toolId);
       if (record) {
         tools.push(this.toApiModel(record));
@@ -4829,7 +4834,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       console.warn('[USER-TOOLS] Failed to resolve managed pointer custom tools:', error);
     }
 
-    const sorted = tools.sort(
+    const sorted = tools.filter(tool => !isRetiredWebsiteTool(tool.id) && !isRetiredWebsiteTool(tool.tool.id)).sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
 
@@ -4852,6 +4857,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (typeof toolId !== 'string' || toolId.trim().length === 0) {
       return null;
     }
+    // Explicit saved versions remain readable for audit; active discovery does not.
+    if (version === undefined && isRetiredWebsiteTool(toolId)) return null;
     // Check user-created tools first
     if (version !== undefined) {
       const record = await this.loadToolVersion(toolId, version);
