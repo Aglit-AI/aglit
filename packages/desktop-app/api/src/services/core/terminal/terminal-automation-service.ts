@@ -637,7 +637,7 @@ export class TerminalService {
 
     const hasWildcard = (values?: string[]) => Array.isArray(values) && values.includes('*');
 
-    if (hasWildcard(requestedRead) || hasWildcard(requestedWrite)) {
+    if (hasWildcard(requestedRead)) {
       return {
         read: ['*'],
         write: hasWildcard(requestedWrite) ? ['*'] : Array.from(writeSet),
@@ -648,7 +648,7 @@ export class TerminalService {
     requestedRead?.forEach(dir => pushToSet(readSet, dir));
     requestedWrite?.forEach(dir => {
       pushToSet(writeSet, dir);
-      pushToSet(readSet, dir);
+      if (dir !== '*') pushToSet(readSet, dir);
     });
 
     const read = Array.from(readSet).filter(Boolean);
@@ -1271,11 +1271,6 @@ export class TerminalService {
     let agentSessionDir: string | undefined;
     let resolvedAgentVersion: string | number | null | undefined;
 
-    // Check if this session should bypass sandbox restrictions
-    const isNoSandboxProfile = profileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
-    const shouldDisableSandbox =
-      isNoSandboxProfile || (!profileId && executionMode !== 'container');
-
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(
         ['tmp', `session-workspace-${sessionId}`],
@@ -1379,7 +1374,7 @@ export class TerminalService {
       }
       this.applyWindowsShellEnvironment(mergedEnv);
 
-      if (!options.networkAccess) {
+      if (!options.networkAccess && executionMode === 'container') {
         options.networkAccess = 'proxy';
       }
       if (Array.isArray(options.portMappings)) {
@@ -1399,17 +1394,6 @@ export class TerminalService {
             ): value is { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' } =>
               value !== null
           );
-      }
-
-      if (shouldDisableSandbox) {
-        const ensureWildcard = (value?: string[]): string[] => {
-          if (!value || value.length === 0) {
-            return ['*'];
-          }
-          return value.includes('*') ? value : ['*', ...value];
-        };
-        options.allowedReadDirectories = ensureWildcard(options.allowedReadDirectories);
-        options.allowedWriteDirectories = ensureWildcard(options.allowedWriteDirectories);
       }
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(
@@ -2038,7 +2022,7 @@ export class TerminalService {
   private nativeNetworkAccess(session: TerminalSession): boolean {
     const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
     if (!admission) throw new Error('Native network policy requires current registry admission');
-    if (admission.settings.networkAccess === 'proxy') throw new Error('Proxy-only networking requires the managed container boundary');
+    if (admission.settings.networkAccess === 'proxy' || session.networkAccess === 'proxy') throw new Error('Proxy-only networking requires the managed container boundary');
     return admission.settings.enableNetworking !== false && admission.settings.networkAccess !== 'none' &&
       session.enableNetworking !== false && session.networkAccess !== 'none';
   }
