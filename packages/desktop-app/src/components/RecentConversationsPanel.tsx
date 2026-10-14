@@ -1352,14 +1352,26 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (!includeRecentHistory || sseConnected || runningSessionEntries.length === 0) {
       return;
     }
-    const interval = window.setInterval(() => {
-      if (!isPageActiveForRecentConversationPolling()) {
-        return;
+    let cancelled = false;
+    let timer: number | undefined;
+    let failureDelay = 5000;
+    const refresh = async () => {
+      if (cancelled) return;
+      if (isPageActiveForRecentConversationPolling() && !historyFetchInFlightRef.current) {
+        try {
+          const success = await fetchSummaries(requestedLimit);
+          failureDelay = success ? 5000 : Math.min(failureDelay * 2, 60000);
+        } catch {
+          failureDelay = Math.min(failureDelay * 2, 60000);
+        }
       }
-      void fetchSummaries(requestedLimit);
-    }, 5000);
+      // Schedule after completion so a slow device cannot accumulate requests.
+      if (!cancelled) timer = window.setTimeout(() => void refresh(), failureDelay);
+    };
+    timer = window.setTimeout(() => void refresh(), failureDelay);
     return () => {
-      window.clearInterval(interval);
+      cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [
     includeRecentHistory,

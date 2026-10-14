@@ -72,15 +72,9 @@ const MIN_RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 30000;
 const MAX_RETRY_ATTEMPTS = 10;
 const REMOTE_MAX_RETRY_ATTEMPTS = 120;
-const TOOL_EVENT_STALE_MS = 30000;
-const TOOL_EVENT_WATCHDOG_INTERVAL_MS = 5000;
-const TOOL_EVENT_TYPES = new Set([
-  'tool_start',
-  'tool_complete',
-  'tool_error',
-  'tool_update',
-  'tool_log',
-]);
+// The server sends a comment every 30 seconds; allow two missed keepalives.
+const STREAM_INACTIVITY_MS = 90000;
+const STREAM_WATCHDOG_INTERVAL_MS = 5000;
 
 const isTerminalEvent = (event: any): boolean => {
   if (!event || typeof event !== 'object') {
@@ -155,7 +149,7 @@ interface SessionEventsStore {
   events: SessionEvent[];
   eventCursor: number;
   lastEventTime: number;
-  lastToolEventTime: number;
+  lastStreamActivityTime: number;
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
   retryAttempt: number;
   reconnectAfterTerminalEvent?: boolean;
@@ -249,7 +243,7 @@ class SessionEventsManager {
   private notifyTimers: Map<string, number> = new Map();
   private retryTimers: Map<string, number> = new Map();
   private blockedHttpSessions = new Set<string>();
-  private toolWatchdogTimers: Map<string, number> = new Map();
+  private streamWatchdogTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 50; // Throttle notifications to max 20/sec per session (reduced from 100ms)
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
@@ -485,7 +479,7 @@ class SessionEventsManager {
         events: [],
         eventCursor: 0,
         lastEventTime: Date.now(),
-        lastToolEventTime: 0,
+        lastStreamActivityTime: 0,
         connectionState: 'disconnected',
         retryAttempt: 0,
       };
@@ -513,9 +507,6 @@ class SessionEventsManager {
     store.eventCursor += 1;
     this.trimEvents(store);
     store.lastEventTime = Date.now();
-    if (this.isToolEvent(normalizedType)) {
-      store.lastToolEventTime = Date.now();
-    }
 
     // Forward injected events to overlay window (same as processEvent does).
     // Without this, events arriving via global broadcast before a per-session
@@ -590,7 +581,7 @@ class SessionEventsManager {
         events: [],
         eventCursor: 0,
         lastEventTime: Date.now(),
-        lastToolEventTime: 0,
+        lastStreamActivityTime: 0,
         connectionState: 'connecting',
         retryAttempt: 0,
       });
@@ -612,7 +603,7 @@ class SessionEventsManager {
         existingStore.retryAttempt = 0;
         existingStore.connectionState = 'connecting';
         existingStore.lastEventTime = Date.now();
-        existingStore.lastToolEventTime = 0;
+        existingStore.lastStreamActivityTime = 0;
       }
     }
 
@@ -652,8 +643,6 @@ class SessionEventsManager {
       ) {
         return;
       }
-
-      this.startToolWatchdog(sessionId, agentId);
 
       if (this.isElectron && !this.sessions.get(sessionId)?.scope) {
         this.subscribeElectron(sessionId, agentId);
@@ -937,7 +926,9 @@ class SessionEventsManager {
         // Successfully connected - reset retry state
         if (store) {
           store.retryAttempt = 0;
+          store.lastStreamActivityTime = Date.now();
         }
+        this.startStreamWatchdog(sessionId, agentId);
         this.updateConnectionState(sessionId, 'connected');
         sessionEventsDebugLog(`✅ [SessionEventsManager] Connected via HTTP SSE: ${sessionId}`);
 
@@ -963,6 +954,8 @@ class SessionEventsManager {
             return;
           }
 
+          // Any received bytes (including SSE comments) prove transport liveness.
+          if (store && value?.byteLength) store.lastStreamActivityTime = Date.now();
           const chunk = decoder.decode(value, { stream: true });
           if (ENABLE_SESSION_EVENTS_DEBUG_LOGS) {
             console.log(
@@ -1500,9 +1493,6 @@ class SessionEventsManager {
     store.eventCursor += 1;
     this.trimEvents(store);
     store.lastEventTime = Date.now();
-    if (this.isToolEvent(normalizedType)) {
-      store.lastToolEventTime = Date.now();
-    }
 
     const avatarMode =
       typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
@@ -1707,7 +1697,7 @@ class SessionEventsManager {
       this.electronUnsubscribes.delete(sessionId);
     }
 
-    this.stopToolWatchdog(sessionId);
+    this.stopStreamWatchdog(sessionId);
 
     // Keep the session data for replay
   }
@@ -1738,26 +1728,23 @@ class SessionEventsManager {
     this.blockedHttpSessions.delete(sessionId);
     this.sessions.delete(sessionId);
     this.recentEventSignatures.delete(sessionId);
-    this.stopToolWatchdog(sessionId);
+    this.stopStreamWatchdog(sessionId);
   }
 
-  private isToolEvent(type: string): boolean {
-    return TOOL_EVENT_TYPES.has(type);
-  }
-
-  private startToolWatchdog(sessionId: string, agentId: string): void {
-    if (this.toolWatchdogTimers.has(sessionId)) {
+  private startStreamWatchdog(sessionId: string, agentId: string): void {
+    if (this.streamWatchdogTimers.has(sessionId)) {
       return;
     }
 
     const timer = window.setInterval(() => {
       const store = this.sessions.get(sessionId);
       if (!store) {
-        this.stopToolWatchdog(sessionId);
+        this.stopStreamWatchdog(sessionId);
         return;
       }
 
-      if (store.connectionState !== 'connected') {
+      // IPC can legitimately be silent between events; HTTP SSE carries keepalives.
+      if (!this.subscriptions.has(sessionId) || store.connectionState !== 'connected') {
         return;
       }
 
@@ -1771,38 +1758,37 @@ class SessionEventsManager {
         eventType === 'session_end' ||
         eventType === 'ended'
       ) {
-        this.stopToolWatchdog(sessionId);
         return;
       }
 
-      if (store.lastToolEventTime === 0) {
+      if (store.lastStreamActivityTime === 0) {
         return;
       }
 
-      const timeSinceTool = Date.now() - store.lastToolEventTime;
-      if (timeSinceTool < TOOL_EVENT_STALE_MS) {
+      const timeSinceActivity = Date.now() - store.lastStreamActivityTime;
+      if (timeSinceActivity < STREAM_INACTIVITY_MS) {
         return;
       }
 
       sessionEventsDebugWarn(
-        `⚠️ [SessionEventsManager] No tool events for ${Math.round(
-          timeSinceTool / 1000
+        `⚠️ [SessionEventsManager] No stream activity for ${Math.round(
+          timeSinceActivity / 1000
         )}s; reconnecting session stream: ${sessionId}`
       );
 
-      store.lastToolEventTime = Date.now();
+      store.lastStreamActivityTime = Date.now();
       this.unsubscribeFromStream(sessionId);
       this.scheduleReconnect(sessionId, agentId);
-    }, TOOL_EVENT_WATCHDOG_INTERVAL_MS);
+    }, STREAM_WATCHDOG_INTERVAL_MS);
 
-    this.toolWatchdogTimers.set(sessionId, timer);
+    this.streamWatchdogTimers.set(sessionId, timer);
   }
 
-  private stopToolWatchdog(sessionId: string): void {
-    const timer = this.toolWatchdogTimers.get(sessionId);
+  private stopStreamWatchdog(sessionId: string): void {
+    const timer = this.streamWatchdogTimers.get(sessionId);
     if (timer) {
       clearInterval(timer);
-      this.toolWatchdogTimers.delete(sessionId);
+      this.streamWatchdogTimers.delete(sessionId);
     }
   }
 
