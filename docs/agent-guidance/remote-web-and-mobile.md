@@ -8,7 +8,7 @@ the source-bundled ID-to-SHA256(SPKI DER) anchors in
 registered signer; they grant no account or team access. The existing authenticated
 bootstrap and full RSA transcript verification still bind the account, device,
 session token, client keys, server key and expiry. An unexpected managed key or
-conflicting account-scoped stored pin fails closed. Runtime flags cannot establish
+conflicting account-scoped browser/new-native stored pin fails closed. Runtime flags cannot establish
 managed trust, and automatic registered verification never claims human verification.
 
 Personal computers retain target-local fingerprint verification, and explicitly
@@ -19,9 +19,19 @@ Regenerate only from a reviewed registry using
 `node scripts/workspaces/generate-managed-device-identity-anchors.cjs --write` on a
 fresh output path; `--check` compares the bundled bytes to the current reviewed
 registry. The generator rejects duplicate IDs or keys, weak RSA keys and incorrect
-declared fingerprints. Browser delivery alone cannot seed an older native mobile
-verifier's SecureStore on first pairing: the matching native JavaScript must also
-be delivered. Previously pinned native identities still use their own stored pin.
+declared fingerprints.
+
+The browser's native adapter independently re-verifies the bundled managed anchor
+and full proof against the native vault's public keys before calling the existing
+bridge. For legacy native JavaScript, its `identityVerifiedByUser` wire field means
+out-of-band pin admission, including verified managed administrative trust. Only
+this adapter serializes that bit for a proven managed identity; the shared result
+and UI still report human verification as false. Legacy native then independently
+verifies the proof, account, session and local keys before storing the admitted
+fingerprint. It can replace an older cached managed fingerprint with the current
+registered signer after this full verification; the new native verifier retains
+strict mismatch denial. Unknown/personal computers keep the original pairing
+flow. No account access or device/registry key rotation is granted by this shim.
 
 ## Employee connection recovery
 
