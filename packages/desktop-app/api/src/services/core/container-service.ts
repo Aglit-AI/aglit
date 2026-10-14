@@ -29,7 +29,7 @@ import {
   CONTAINER_USERNAME,
   resolveSharedCliPaths,
 } from './container-paths';
-import { TerminalSecurityOptions } from './terminal/terminal-automation-service';
+import type { TerminalSecurityOptions, TerminalService, NativeContainerAdmission } from './terminal/terminal-automation-service';
 import { withWindowsHideExec } from '../../utils/subprocess';
 import { resolvePodmanExecutable } from './podman-executable';
 
@@ -156,7 +156,8 @@ export interface ContainerBackend {
     securityOptions?: ContainerSecurityOptions,
     profileId?: string,
     profileVersion?: number,
-    agentVersion?: string | number | null
+    agentVersion?: string | number | null,
+    nativeAdmission?: NativeContainerAdmission
   ): Promise<ContainerSession>;
   executeCommand(session: ContainerSession, command: string, options?: ContainerCommandOptions): Promise<ContainerExecutionResult>;
   destroySession(
@@ -181,6 +182,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private agentContainers: Map<string, AgentContainerRecord> = new Map();
   private readonly commandSessions = new WeakMap<ContainerSession, {
     record: AgentContainerRecord; profileId: string; policy: string; snapshot: string;
+    admission: NativeContainerAdmission; effectivePolicy: string;
   }>();
   private restrictedSessions: Set<string> = new Set();
 
@@ -193,10 +195,35 @@ export class PodmanContainerBackend implements ContainerBackend {
     const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
     const profile = await profiles.getProfile(profileId);
     const settings = profile?.settings?.securitySettings;
-    if (!settings || settings.executionMode !== 'container' ||
+    if (!settings || !['container', 'unrestricted'].includes(settings.executionMode || '') ||
         ['allowedReadDirectories', 'allowedWriteDirectories', 'allowedCommands'].some(key =>
-          !Array.isArray(settings[key]) || settings[key].some((value: unknown) => typeof value !== 'string' || !value.trim()))) throw new Error('Current terminal profile does not authorize a container');
+          !Array.isArray(settings[key]) || settings[key].some((value: unknown) => typeof value !== 'string' || !value.trim()))) throw new Error('Current terminal profile is unavailable or malformed');
     return { profileId, policy: JSON.stringify(settings) };
+  }
+
+  private async verifyCommandAdmission(
+    admission: NativeContainerAdmission | undefined,
+    agentId: string,
+    sessionId: string,
+    selectedProfileId: string | undefined,
+    workingDirectory: string,
+    agentVersion?: string | number | null
+  ) {
+    if (!admission) throw new Error('Container requires canonical native session admission');
+    const terminals = container.resolve<TerminalService>('TerminalService');
+    const verified = await terminals.verifyNativeContainerAdmission(admission, agentId, sessionId);
+    if (selectedProfileId && selectedProfileId !== verified.profileId) throw new Error('Container profile admission mismatch');
+    if (fs.realpathSync(workingDirectory) !== verified.workingDirectory ||
+        this.normalizeAgentVersion(agentVersion) !== this.normalizeAgentVersion(verified.agentVersion)) {
+      throw new Error('Container working directory or agent version does not match native admission');
+    }
+    const current = await this.resolveCommandPolicy(agentId, verified.profileId);
+    if (JSON.stringify(verified.canonicalSettings) !== current.policy ||
+        verified.effectiveSettings.executionMode !== 'container') {
+      throw new Error('Container effective policy does not match current canonical admission');
+    }
+    return { ...current, effectiveSettings: verified.effectiveSettings,
+      effectivePolicy: JSON.stringify(verified.effectiveSettings) };
   }
 
   private containerExecCleanupScript(token: string): string {
@@ -275,7 +302,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private commandSessionSnapshot(session: ContainerSession): string {
     return JSON.stringify([session.agentId, session.sessionId, session.containerId,
-      session.workingDirectory, session.runtime, session.agentVersion, session.user]);
+      session.workingDirectory, session.hostWorkingDirectory, session.runtime, session.agentVersion, session.user]);
   }
   private destroyingContainers: Set<string> = new Set();
   private idleDestroyTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -2004,10 +2031,12 @@ export class PodmanContainerBackend implements ContainerBackend {
     securityOptions?: ContainerSecurityOptions,
     _profileId?: string,
     _profileVersion?: number,
-    agentVersion?: string | number | null
+    agentVersion?: string | number | null,
+    nativeAdmission?: NativeContainerAdmission
   ): Promise<ContainerSession> {
     const startTime = Date.now();
-    const policy = await this.resolveCommandPolicy(agentId, _profileId);
+    const verified = await this.verifyCommandAdmission(nativeAdmission, agentId, sessionId, _profileId, workingDirectory, agentVersion);
+    securityOptions = { ...securityOptions, ...verified.effectiveSettings };
 
     try {
       const agentContainer = await this.ensureAgentContainer(
@@ -2037,7 +2066,9 @@ export class PodmanContainerBackend implements ContainerBackend {
         `⚡ [PodmanBackend] Session ${sessionId} ready in ${duration}ms using container ${containerSession.containerId} (agent ${agentId} version ${this.normalizeAgentVersion(agentVersion)})`
       );
       this.commandSessions.set(containerSession, {
-        record: agentContainer, ...policy, snapshot: this.commandSessionSnapshot(containerSession),
+        record: agentContainer, profileId: verified.profileId, policy: verified.policy,
+        admission: nativeAdmission!, effectivePolicy: verified.effectivePolicy,
+        snapshot: this.commandSessionSnapshot(containerSession),
       });
       this.enforceContainerRetentionLimit().catch(() => {});
       return containerSession;
@@ -2067,8 +2098,8 @@ export class PodmanContainerBackend implements ContainerBackend {
           this.destroyingContainers.has(session.containerId)) {
         throw new Error('Container command requires a live backend-owned session');
       }
-      const current = await this.resolveCommandPolicy(session.agentId, receipt.profileId);
-      if (current.policy !== receipt.policy) throw new Error('Container terminal profile changed; create a new session');
+      const current = await this.verifyCommandAdmission(receipt.admission, session.agentId, session.sessionId, receipt.profileId, session.hostWorkingDirectory!, session.agentVersion);
+      if (current.policy !== receipt.policy || current.effectivePolicy !== receipt.effectivePolicy) throw new Error('Container terminal profile changed; create a new session');
       const { containerId, user, workingDirectory } = session;
       const restrictionKey = `${containerId}:${user.username}`;
       const restricted = this.restrictedSessions.has(restrictionKey);
@@ -2095,8 +2126,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       let commandDispatched = false;
       try {
         if (options.abortSignal?.aborted) throw new Error('Container execution was cancelled before user command');
-        const refreshed = await this.resolveCommandPolicy(session.agentId, receipt.profileId);
-        if (refreshed.policy !== receipt.policy) throw new Error('Container terminal profile changed during startup');
+        const refreshed = await this.verifyCommandAdmission(receipt.admission, session.agentId, session.sessionId, receipt.profileId, session.hostWorkingDirectory!, session.agentVersion);
+        if (refreshed.policy !== receipt.policy || refreshed.effectivePolicy !== receipt.effectivePolicy) throw new Error('Container terminal profile changed during startup');
         commandDispatched = true;
         result = await getCodexNativeIoService().exec(
           [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c', this.containerExecSupervisor(token, shellSteps, timeoutMs)],
