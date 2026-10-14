@@ -251,8 +251,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       case "$p:$child" in *[!0-9:]*|:*) /bin/busybox kill "$runner" 2>/dev/null; /bin/busybox rm -rf "$d"; exit 125;; esac
       /bin/busybox kill -KILL -- "-$p" || exit 125
       wait "$runner" 2>/dev/null; n=0
-      while [ -d "/proc/$child" ] && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
-      [ ! -d "/proc/$child" ]; status=$?; /bin/busybox rm -rf "$d"; exit "$status"`;
+      while [ -d "/proc/$child" ] && ! /bin/busybox grep -q '^State:.*Z' "/proc/$child/status" && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
+      [ ! -d "/proc/$child" ] || /bin/busybox grep -q '^State:.*Z' "/proc/$child/status"; status=$?; /bin/busybox rm -rf "$d"; exit "$status"`;
     const result = await getCodexNativeIoService().exec(
       [executable, 'exec', '--user', session.user.userSpec, session.containerId, '/bin/sh', '-c', script],
       { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
