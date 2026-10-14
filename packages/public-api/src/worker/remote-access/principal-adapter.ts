@@ -25,7 +25,6 @@ export const authenticateRemotePublisher = async (
   const machine =
     [
       "x-aglit-device-id",
-      "x-aglit-request-timestamp",
       "x-aglit-signed-path",
       "x-aglit-body-sha256",
       "x-aglit-signature-version",
