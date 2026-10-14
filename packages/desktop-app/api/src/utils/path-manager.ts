@@ -19,7 +19,6 @@ interface PathManagerCache {
   runtimeRootPath: string | null;
   claudeCliPath: string | null;
   codexCliPath: string | null;
-  geminiCliPath: string | null;
   qwenCliPath: string | null;
   grokCliPath: string | null;
   copilotCliPath: string | null;
@@ -34,7 +33,6 @@ function getPathCache(): PathManagerCache {
       runtimeRootPath: null,
       claudeCliPath: null,
       codexCliPath: null,
-      geminiCliPath: null,
       qwenCliPath: null,
       grokCliPath: null,
       copilotCliPath: null,
@@ -65,7 +63,7 @@ function isUsableNodeBinary(candidatePath: string): boolean {
 
 /**
  * On Windows, convert a path to its 8.3 short format to avoid issues with spaces.
- * This is important when the path will be used by external tools (like Gemini CLI)
+ * This is important when the path will be used by external tools (like provider CLIs)
  * that may not properly handle paths with spaces.
  * Returns the original path on non-Windows platforms or if conversion fails.
  */
@@ -299,24 +297,6 @@ export class PathManager {
       process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR?.trim() ||
       path.join(this.getUserDataPath(), 'runtime', 'active-provider-invocations')
     );
-  }
-
-  /**
-   * Get the Gemini CLI config directory used by the app.
-   * Always keep config under userData/.gemini so desktop runtime behavior
-   * is consistent across macOS/Windows/Linux and does not depend on ~/.gemini.
-   */
-  static getGeminiConfigDir(): string {
-    const configDir = path.join(this.getUserDataPath(), '.gemini');
-    try {
-      if (!fs.existsSync(configDir)) {
-        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-      }
-    } catch (error) {
-      console.warn(`⚠️ [PathManager] Failed to ensure Gemini config dir ${configDir}:`, error);
-    }
-    this.importExistingProviderAccount('gemini', configDir);
-    return configDir;
   }
 
   /**
@@ -1486,7 +1466,7 @@ export class PathManager {
   }
 
   // ───────────────────────────────────────────────────────────────
-  // Provider CLIs (Gemini / Claude / Codex / Qwen)
+  // Provider CLIs (Claude / Codex / Qwen)
   // ───────────────────────────────────────────────────────────────
 
   static getClaudeCliPath(): string {
@@ -1655,7 +1635,6 @@ export class PathManager {
     cache.nodeExecutablePath = null;
     cache.claudeCliPath = null;
     cache.codexCliPath = null;
-    cache.geminiCliPath = null;
     cache.qwenCliPath = null;
     cache.grokCliPath = null;
     cache.copilotCliPath = null;
@@ -2246,7 +2225,7 @@ export class PathManager {
 
   /**
    * On Windows, convert a path to its 8.3 short format to avoid issues with spaces.
-   * This is important when the path will be used by external tools (like Gemini CLI)
+   * This is important when the path will be used by external tools (like provider CLIs)
    * that may not properly handle paths with spaces.
    * Returns the original path on non-Windows platforms or if conversion fails.
    */

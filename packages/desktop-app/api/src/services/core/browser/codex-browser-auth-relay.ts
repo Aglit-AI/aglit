@@ -5,7 +5,7 @@ import { pathToFileURL } from 'url';
 
 // Reviewed installed bundles only. A native update must be reviewed before its
 // authentication callsites can be adapted; never learn a hash from configuration.
-const SUPPORTED_SERVICES: Record<string, { identity: string; site: string }> = {
+const SUPPORTED_SERVICES: Record<string, { identity: string; site: string; managedHeaders?: string }> = {
   '64b3e6758957d209c58755c9d198237021124f14060b14edb4f9b74288851667': {
     identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
     site: 'async fetchBlocked(e,r){let n=await BI(e,r.endpoint,{method:"GET"});',
@@ -13,6 +13,13 @@ const SUPPORTED_SERVICES: Record<string, { identity: string; site: string }> = {
   '8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666': {
     identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
     site: 'async fetchBlocked(e,r){let n=await zk(e,r.endpoint,{method:"GET"});',
+  },
+  // Store-signed Windows app 26.1007.9446.0 / plugin 26.1007.71326.
+  // Keep this driver's managed-header validation and version negotiation.
+  'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3': {
+    identity: 't.fetch("https://chatgpt.com/backend-api/aura/identity",{signal:AbortSignal.timeout(1e4)})',
+    site: 'async fetchBlocked(e,r){let n=await eR(e,r.endpoint,{method:"GET"});',
+    managedHeaders: 'this.clientInfo.requestHeadersVersion===1&&(o.request_headers=rC(s??[]),',
   },
 };
 
@@ -251,11 +258,19 @@ function prepareNativeBrowser(options: LocalOptions | RelayOptions, local: boole
   let adapted: string;
   if (local) {
     const headerPolicy = /async function ([A-Za-z_$][A-Za-z0-9_$]*)\(\)\{if\(([A-Za-z_$][A-Za-z0-9_$]*)==null\)throw new Error\("Browser request-header policy requires caller identity\."\);return await \2,[A-Za-z_$][A-Za-z0-9_$]*\("codex_browser_use_agent_request_header"\)\}/g;
-    if (Array.from(original.matchAll(headerPolicy)).length !== 1) {
+    if (supported.managedHeaders) {
+      if (original.split(supported.managedHeaders).length !== 2 ||
+          Array.from(original.matchAll(headerPolicy)).length !== 0 ||
+          !original.includes('This browser requires managed request headers. Update the browser extension before continuing.') ||
+          !original.includes('Invalid request_headers policy.')) {
+        throw new Error('Native browser managed request-header contract changed.');
+      }
+    } else if (Array.from(original.matchAll(headerPolicy)).length !== 1) {
       throw new Error('Native browser request-header contract changed.');
     }
     // Always identify automated requests; never fabricate an upstream identity.
-    adapted = original.replace(headerPolicy, (_match, name: string) => `async function ${name}(){return!0}`);
+    adapted = supported.managedHeaders ? original
+      : original.replace(headerPolicy, (_match, name: string) => `async function ${name}(){return!0}`);
     // Cold attachment can race Chrome's document initialization. Wait only at
     // attachment creation, never retry or replay a page action. Three independent
     // Mike guest probes passed page reading/capture/cleanup with this bound.

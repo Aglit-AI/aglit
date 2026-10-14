@@ -1020,6 +1020,7 @@ echo "Uploading managed Windows install helper to ${SSH_HOST}:${HOST_INSTALL_SCR
 run_timed "upload-install-helper" run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH}"
 run_timed "upload-guest-probe" run_scp "$ROOT_DIR/scripts/deploy/probe-managed-windows-guest.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}"
 run_timed "upload-deployment-cleanup" run_scp "$ROOT_DIR/scripts/deploy/remove-managed-windows-deployments.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/remove-managed-windows-deployments.ps1}"
+run_timed "upload-native-controls-bootstrap" run_scp "$ROOT_DIR/scripts/deploy/managed-windows-native-controls.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/managed-windows-native-controls.ps1}"
 echo "Uploading managed Windows host runner to ${SSH_HOST}:${HOST_RUNNER_SCRIPT_PATH}"
 run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
 for recovery_script in managed-vm-recovery.cjs install-managed-vm-recovery.cjs; do

@@ -211,6 +211,87 @@ def ensure_native_codex_app():
             run(['/usr/bin/hdiutil', 'detach', str(mount)], timeout=30)
 
 
+def prepare_native_control_assets(app, version):
+    """Materialize signed vendor assets only; never copy accounts or user profiles."""
+    import shutil
+    resources = app / 'Contents/Resources'
+    vendor = resources / 'plugins/openai-bundled'
+    unified = vendor / 'plugins/unified-computer-use'
+    manifest = json.loads((unified / '.codex-plugin/plugin.json').read_text())
+    if manifest.get('name') != 'unified-computer-use' or manifest.get('version') != version:
+        raise RuntimeError('Native computer plugin version differs from reviewed app')
+    # Native app launches rewrite their own cache. Aglit's public plugin assets
+    # belong to the provider home already preferred by the managed runtime.
+    home = Path.home() / 'Library/Application Support/Aglit AI/codex-home/.codex'
+    for directory in (home, *home.parents):
+        if (directory == Path.home() or Path.home() in directory.parents) and directory.is_symlink():
+            raise RuntimeError('Unsafe native plugin provider home')
+    marketplace = home / '.tmp/bundled-marketplaces/openai-bundled'
+    cache = home / ('plugins/cache/openai-bundled/unified-computer-use/' + version)
+    for destination in (marketplace.parent, cache.parent):
+        for directory in reversed((destination, *destination.parents)):
+            if directory == home or home in directory.parents:
+                if directory.is_symlink():
+                    raise RuntimeError('Unsafe native plugin asset directory')
+                directory.mkdir(mode=0o700, exist_ok=True)
+                if directory.stat().st_uid != os.getuid() or directory.stat().st_mode & 0o022:
+                    raise RuntimeError('Unprotected native plugin asset directory')
+    # Signed resource links may resolve only inside the verified app bundle.
+    app_root = app.resolve()
+    for entry in vendor.rglob('*'):
+        if entry.is_symlink() and not entry.resolve().is_relative_to(app_root):
+            raise RuntimeError('Native plugin resource link escapes signed app')
+    if not marketplace.exists():
+        stage = Path(tempfile.mkdtemp(prefix='.native-marketplace-', dir=str(marketplace.parent)))
+        try:
+            shutil.copytree(vendor, stage / 'assets', symlinks=True)
+            os.rename(stage / 'assets', marketplace)
+        finally:
+            shutil.rmtree(stage)
+    if not cache.exists():
+        node_root = resources / 'cua_node'
+        modules = node_root / 'lib/node_modules'
+        node = node_root / 'bin/node'
+        entry = modules / '@oai/cua-repl/bin/cua-repl.mjs'
+        sky = modules / '@oai/sky/Codex Computer Use.app'
+        cli = resources / 'codex-cli/CodexCLI.app/Contents/MacOS/codex'
+        if not cli.is_file():
+            cli = resources / 'codex-cli/bin/codex'
+        if any(not path.exists() for path in (node, entry, sky, cli)):
+            raise RuntimeError('Signed native computer runtime assets are missing')
+        config = json.loads((unified / '.mcp.json').read_text())
+        server = config['mcpServers']['cua_repl']
+        server.update(command=str(node), args=[str(entry)], enabled=True, env_vars=[])
+        server['env'] = {
+            'NODE_REPL_NATIVE_PIPE_CONNECT_TIMEOUT_MS': '1000',
+            'NODE_REPL_NODE_MODULE_DIRS': str(modules),
+            'NODE_REPL_NODE_PATH': str(node),
+            'NODE_REPL_TRUSTED_CODE_PATHS': str(home) + os.pathsep + str(modules),
+            'CODEX_HOME': str(home),
+            'BROWSER_USE_AVAILABLE_BACKENDS': 'chrome',
+            'BROWSER_USE_TINYSKY_ENABLED': '1',
+            'BROWSER_USE_CODEX_APP_BUILD_FLAVOR': 'prod',
+            'BROWSER_USE_CODEX_APP_VERSION': version,
+            'NODE_REPL_TRUSTED_SERVICES': json.dumps({'browser': '@oai/browser-desktop/service', 'sky': '@oai/sky/service'}),
+            'SKY_CUA_SERVICE_PATH': str(sky),
+            'CODEX_CLI_PATH': str(cli),
+            'CUA_REPL_NODE_REPL_PATH': str(node_root / 'bin/node_repl'),
+            'CUA_REPL_ENABLED_SURFACES': 'browser,computer',
+        }
+        stage = Path(tempfile.mkdtemp(prefix='.native-plugin-', dir=str(cache.parent)))
+        try:
+            shutil.copytree(unified, stage / 'assets', symlinks=True)
+            mcp_path = stage / 'assets/.mcp.json'
+            mcp_path.chmod(0o600)
+            mcp_path.write_text(json.dumps(config))
+            os.rename(stage / 'assets', cache)
+        finally:
+            shutil.rmtree(stage)
+    if marketplace.is_symlink() or cache.is_symlink():
+        raise RuntimeError('Unsafe native plugin asset destination')
+    return {'prepared': True, 'version': version, 'credentialFilesCreated': False}
+
+
 def install_native_browser_host():
     """Register the official signed Chrome host without native credentials or restarts."""
     import hashlib
@@ -287,7 +368,8 @@ def install_native_browser_host():
     record = json.loads(installed.read_text())
     if record.get('path') != str(destination / relative_host) or 'chrome-extension://hehggadaopoacecdllhhajmbjkdcmajg/' not in record.get('allowed_origins', []):
         raise RuntimeError('Native Chrome host registration did not match')
-    return {'registered': True, 'version': manifest['version'], 'credentialFilesCreated': False}
+    assets = prepare_native_control_assets(app, version)
+    return {'registered': True, 'version': manifest['version'], 'nativeControlAssets': assets, 'credentialFilesCreated': False}
 
 
 def native_codex_grants(required=False):
