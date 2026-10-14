@@ -22,7 +22,8 @@ function prepareCustomerNativePublicAssets(input) {
  const profile=native.profile,resources=native.resources,app=path.dirname(path.dirname(resources));
  if(!windows&&!/^VirtualMac[0-9,]+$/.test(run('/usr/sbin/sysctl',['-n','hw.model'])))fail();
  const versions=windows?{'26.1007.9446.0':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'b76503e9ff42c84edb09c4ebfdda125c136ff43dc853b7950b4e39e46ca448a3'}}:
-  {'26.1007.30912':{plugin:'26.1007.30912',browser:'8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666',host:'13336650cc08004a974a4478ea90897f16ae19ff9053e2939b06d9b6e7c93772'}};
+  {'26.1007.30912':{plugin:'26.1007.30912',browser:'8c83e93bdca10cdffa9f7af80db7775ddf1d993186dbf4b8b3d32d11e9bd9666',host:'13336650cc08004a974a4478ea90897f16ae19ff9053e2939b06d9b6e7c93772'},
+   '26.1007.71326':{plugin:'26.1007.71326',browser:'be80dd92f34c1c912f2061bcedbc366fd422190f80077e90a7b63c873f6ff3f3',host:'cc43d9b512e43965eb70e8cdcf304b48b4c413516e9fc176c3e3f8de22bf827c'}};
  const reviewed=versions[native.version];if(!reviewed)fail();
  const verifyVendor=()=>{if(windows){const current=JSON.parse(powershell("$ErrorActionPreference='Stop';$p=@(Get-AppxPackage -Name 'OpenAI.Codex');if($p.Count -ne 1 -or $p[0].Status -ne 'Ok' -or $p[0].SignatureKind -ne 'Store' -or $p[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified Store app required'};[pscustomobject]@{resources=(Join-Path $p[0].InstallLocation 'app\\resources');version=$p[0].Version.ToString()}|ConvertTo-Json -Compress",{}));if(!same(current.resources,resources)||current.version!==native.version)fail();}
   else{run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.codex" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',app]);run('/usr/sbin/spctl',['--assess','--type','execute',app]);

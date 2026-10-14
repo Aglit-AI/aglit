@@ -16,7 +16,7 @@ export interface CustomerGuestNativeInstalledReceipt {
 // Fixed vendor installation program executed only inside the enrolled fresh VM.
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
 const guestSource = customerNativePublicAssetsSource + String.raw`
-const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');
+const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const run=(exe,args,timeout=60000)=>{const r=cp.spawnSync(exe,args,{encoding:'utf8',timeout,maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0)throw Error('Native prerequisite command failed: '+path.basename(exe));return r.stdout.trim()};
 let stage,mounted;
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'],30000)}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
@@ -42,22 +42,36 @@ process.stdin.on('end',()=>{try{
   const version=run('/usr/libexec/PlistBuddy',['-c','Print :CFBundleShortVersionString',path.join(app,'Contents/Info.plist')]);
   if(!version||version.length>128||/[\x00-\x1f]/.test(version))throw Error('Invalid vendor version');return version;
  };
- const install=(names,id,team,url,maxBytes)=>{
+ const vendorUpdateRequired=()=>{const error=new Error('Reviewed official vendor installer required');error.code='AGLIT_VENDOR_UPDATE_REQUIRED';throw error};
+ const install=(names,id,team,url,maxBytes,downloadSha256,downloadVersion)=>{
   for(const dir of ['/Applications',applications])for(const name of names){const app=path.join(dir,name);if(fs.existsSync(app))return{app,version:verify(app,id,team),installedByBootstrap:false};}
   const dmg=path.join(stage,'vendor.dmg');
-  run('/usr/bin/curl',['--fail','--silent','--show-error','--proto','=https','--max-redirs','0','--connect-timeout','20','--max-time','240','--max-filesize',String(maxBytes),'--output',dmg,url],250000);
+  run('/usr/bin/curl',['--disable','--fail','--silent','--show-error','--proto','=https','--max-redirs','0','--connect-timeout','20','--max-time','240','--max-filesize',String(maxBytes),'--output',dmg,url],250000);
   const size=fs.statSync(dmg).size;if(size<1||size>maxBytes)throw Error('Vendor download size invalid');
-  mounted=path.join(stage,'mounted');fs.mkdirSync(mounted,{mode:448});run('/usr/bin/hdiutil',['attach',dmg,'-readonly','-nobrowse','-mountpoint',mounted]);
+  const fd=fs.openSync(dmg,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+  const admitted=fs.fstatSync(fd);if(!admitted.isFile()||admitted.uid!==uid||admitted.nlink!==1||admitted.size!==size)throw Error('Private vendor download required');
+  if(downloadSha256){const hash=crypto.createHash('sha256'),buffer=Buffer.alloc(1024*1024);let offset=0;
+   while(offset<size){const count=fs.readSync(fd,buffer,0,Math.min(buffer.length,size-offset),offset);if(!count)throw Error('Vendor download changed');hash.update(buffer.subarray(0,count));offset+=count;}
+   if(hash.digest('hex')!==downloadSha256)vendorUpdateRequired();}
+  const stableDownload=()=>{const st=fs.fstatSync(fd),named=fs.lstatSync(dmg);if(st.size!==admitted.size||st.mtimeMs!==admitted.mtimeMs||st.ctimeMs!==admitted.ctimeMs||named.dev!==st.dev||named.ino!==st.ino)throw Error('Vendor download changed');};
+  stableDownload();
+  mounted=fs.mkdtempSync(path.join(stage,'mounted-'));fs.chmodSync(mounted,448);run('/usr/bin/hdiutil',['attach',dmg,'-readonly','-nobrowse','-mountpoint',mounted]);
   const name=names.find(n=>fs.existsSync(path.join(mounted,n)));if(!name)throw Error('Official installer app missing');
-  const source=path.join(mounted,name);verify(source,id,team);
+  const source=path.join(mounted,name),sourceVersion=verify(source,id,team);if(downloadVersion&&sourceVersion!==downloadVersion)vendorUpdateRequired();stableDownload();
   const destination=path.join(applications,name);if(fs.existsSync(destination))throw Error('Vendor destination appeared during installation');
   run('/usr/bin/ditto',[source,destination],120000);
   const version=verify(destination,id,team);
+  if(downloadVersion&&version!==downloadVersion)vendorUpdateRequired();stableDownload();
   run('/usr/bin/hdiutil',['detach',mounted,'-quiet'],30000);mounted=undefined;fs.unlinkSync(dmg);
   return{app:destination,version,installedByBootstrap:true};
+  }finally{fs.closeSync(fd)}
  };
  const chrome=install(['Google Chrome.app'],'com.google.Chrome','EQHXZ8M8AV','https://dl.google.com/chrome/mac/universal/stable/GGRO/googlechrome.dmg',512*1024*1024);
- const codex=install(['ChatGPT.app','Codex.app'],'com.openai.codex','2DC432GLL2','https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',2*1024*1024*1024);
+ // Mutable upstream URLs are accepted only for this actual reviewed release.
+ // Future bytes require a reviewed installer update, before mounting/copying.
+ const codex=install(['ChatGPT.app','Codex.app'],'com.openai.codex','2DC432GLL2','https://persistent.oaistatic.com/codex-app-prod/Codex.dmg',2*1024*1024*1024,
+  '4ab4d4569c5728ab0c6d314ce0ab0dcb84f861378a7a9bb2360100021b15a4cc','26.1007.71326');
  const helper=path.join(codex.app,'Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app');
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
@@ -66,7 +80,7 @@ process.stdin.on('end',()=>{try{
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  run('/usr/bin/open',[codex.app]);
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap}}));
-}catch{process.exitCode=1}finally{cleanup()}});
+}catch(error){if(error?.code==='AGLIT_VENDOR_UPDATE_REQUIRED')process.stdout.write('vendor-update-required');process.exitCode=1}finally{cleanup()}});
 `;
 
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
@@ -90,7 +104,9 @@ export async function bootstrapCustomerGuestNative(deps: {
     child.stderr.resume(); // Never forward guest/vendor output into host logs or UI.
     child.stdin.on('error', () => child.kill());
     child.once('error', () => { clearTimeout(timer); reject(new Error('Guest native installation transport unavailable')); });
-    child.once('close', code => { clearTimeout(timer); if (code !== 0 || exceeded) reject(new Error('Guest native prerequisite installation failed; review the VM vendor installer and retry')); else resolve(output); });
+    child.once('close', code => { clearTimeout(timer); if (code !== 0 || exceeded) reject(new Error(output==='vendor-update-required'
+      ? 'The official AI app download changed. Update Aglit before continuing setup.'
+      : 'Guest native prerequisite installation failed; review the VM vendor installer and retry')); else resolve(output); });
     child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
       hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision}));
   });
