@@ -86,7 +86,7 @@ async function control(input) {
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
   if(!['127.0.0.1','localhost','[::1]'].includes(origin.hostname)||origin.protocol!=='http:')throw Error('SDK control must remain loopback');
   const call=async(action,body)=>{
-    const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
+    const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(input.action==='runtime-update'?1200000:body?180000:15000)});
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
   if(input.action==='runtime-update') {

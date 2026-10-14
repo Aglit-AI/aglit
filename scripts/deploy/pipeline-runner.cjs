@@ -126,7 +126,7 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance','runtime-update'].includes(input.action)?300000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:input.action==='runtime-update'?1260000:['rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
  if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);

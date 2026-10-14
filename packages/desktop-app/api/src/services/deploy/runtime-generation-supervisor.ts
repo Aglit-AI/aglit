@@ -2559,7 +2559,7 @@ export class RuntimeGenerationSupervisor {
             method: 'POST', headers: { 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
             body: JSON.stringify({ appPath: this.appPath, runtimeReleasePath,
               expectedActiveGenerationId, generationId: `runtime-${source.slice(0, 12)}-${Date.now().toString(36)}`, completion: 'serving' }),
-            signal: AbortSignal.timeout(180000),
+            signal: AbortSignal.timeout(PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS + MCP_CANARY_VERIFY_TIMEOUT_MS + 60_000),
           });
           const result = await response.json() as { success?: boolean; deployServing?: { gitCommit?: string } };
           if (!response.ok || result.success !== true || result.deployServing?.gitCommit !== source) {

@@ -72,7 +72,11 @@ The existing runner defaults to `runtimeRelease: null`. Example opt-in settings:
 The repository/branch is illustrative; creating or advancing a production branch
 requires the normal explicit release authorization. CI requires a protected,
 noninteractive GitHub writer via `GIT_ASKPASS`; guests need only public read access.
-No credentials are embedded in a URL or copied to a guest.
+No credentials are embedded in a URL or copied to a guest. The guest baseline
+must supply a real noninteractive Git executable and its HTTPS transport on PATH.
+Do not install the macOS Command Line Tools merely for Git: use a minimal portable
+Git dependency in the VM image. This prerequisite still needs installer wiring
+and size qualification by the downloadable task owner.
 
 Compatible source changes use the finite JS/UI build queue and skip the installer
 signing lease. The source classifier and compiled native/controller fingerprints
@@ -111,3 +115,8 @@ transfer bytes, peak memory and disk on Mac and Windows; cold restart and rollba
 Console connection/stream/input/AI tool proof; an in-flight chat surviving the
 switch; and integration with the downloadable task's host/guest installer.
 Native enrollment and native upgrades are separate from routine code updates.
+Existing Electron readiness allowances can exceed three minutes on a loaded VM.
+Request deadlines preserve those safety windows; they do not establish a faster
+startup. If measured generation startup dominates after transfer/packaging is
+removed, the next change must reduce the guest startup graph or separate a lighter
+production API process from Electron. This draft does not implement that split.
