@@ -904,6 +904,7 @@ export class TerminalService {
 
       return {
         sessionId: session.sessionId,
+        windowId: session.windowId,
         command,
         workingDirectory: session.workingDirectory,
         output: result.output,
@@ -923,6 +924,8 @@ export class TerminalService {
 
       return {
         sessionId: session?.sessionId ?? windowId,
+        windowId: session?.windowId ?? windowId,
+        evidenceComplete: false,
         command,
         output: '',
         error: error instanceof Error ? error.message : String(error),
@@ -1798,7 +1801,7 @@ export class TerminalService {
         success: execResult.exitCode === 0,
         outputTruncated: execResult.outputTruncated,
         outputDeliveryFailed: execResult.outputDeliveryFailed,
-        evidenceComplete: !execResult.outputTruncated && !execResult.outputDeliveryFailed,
+        evidenceComplete: execResult.evidenceComplete !== false && !execResult.outputTruncated && !execResult.outputDeliveryFailed,
         output: execResult.output,
         error: execResult.error,
         exitCode: execResult.exitCode,
