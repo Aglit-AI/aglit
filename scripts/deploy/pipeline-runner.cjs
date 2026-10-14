@@ -15,6 +15,7 @@ const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
 if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!config.devices||typeof config.devices!=='object')throw Error('Invalid runner config');
 if(config.preferDeltaTransfers!==undefined&&typeof config.preferDeltaTransfers!=='boolean')throw Error('Invalid delta transfer preference');
 if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
+if(config.runnerDependencyRoot!==undefined&&!path.isAbsolute(config.runnerDependencyRoot))throw Error('Invalid runner dependency root');
 if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
 const artifacts=artifactRoot(config);
 const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds'].includes(process.argv[2])?'build':'commands';
@@ -490,7 +491,7 @@ async function execute(job){
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(!process.argv.includes('--once')){
    const {PipelineRunnerConnection}=require('./pipeline-runner-connection.cjs');
-   runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
+   runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.runnerDependencyRoot||config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
   }
   if(watching){await watchDevices();return;}
   let lastRetentionAt=0;
