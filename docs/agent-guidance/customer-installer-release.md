@@ -41,6 +41,12 @@ It is unsigned, as explicitly accepted by the user, and has not been executed,
 installed or published. Exact packaged-resource observation is separate. Source
 cf9 remains evidence for its frozen onboarding boundary rather than the latest
 combined release source or end-to-end acceptance.
+The separate native bundled-resource observer passed: all 17 reviewed Chrome
+files match sourcecf9 byte-for-byte, totaling 96,517 bytes. Its actual packaged
+version is `1.2.67`; that does not prove the deterministic managed/customer
+version requirement. The Windows input helper is 67,503,198 bytes, SHA-256
+`7dd7b98b73f6b7888e7b664940b4a30419cf7c6ba7573bb6fad982118c540aeb`,
+matching the exact compiled manifest. Every owned packaging/observer job exited.
 
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
@@ -52,12 +58,24 @@ native verification passed on the same retained binary without recompilation.
 Its receipt SHA-256 is
 `e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8`;
 the original queue exit 137 and native compiler exit zero remain explicit.
-No helper execution, signing,
+At that compilation checkpoint, no helper execution, signing,
 fresh VM, OAuth import or recording occurred. A concrete three-binary signing
 packet is prepared: the compiled worker, vendor guest agent and retained restore
 helper, their public source and actual compilation receipts. It is 26,504,847
 bytes; its reviewed d1f5 tooling admits the existing protected central parent
 without changing its permissions. Specific source-transfer approval is pending.
+
+A later read-only storage observation ran that unchanged, hash-admitted restore
+helper's `--important-capacity` branch on the authorized current Mac15,13. The
+native command exited zero and its post-operation byte/inode/ownership checks
+passed. Immediate available capacity was 104,631,656,448 bytes; Foundation
+reported 306,159,070,705 bytes for important usage, including reclaimable space.
+The latter is not immediate free space. The first observation's enclosing guard
+incorrectly included access time and failed after the read; the bounded repair
+compared content/inode/mode/owner/mtime/ctime without access time. This executed
+only the read-only capacity branch, with no restore catalog request, image
+download, VM, account read or distribution admission. Its private local receipt
+SHA-256 is `637eb168ea7f8eee282ca40605b7f84f1986457a4af85b809835f7685c587700`.
 
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
@@ -79,8 +97,20 @@ be8ec5c, together with the bounded consumer integration f2ef6c. Before the singl
 enrollment, native Electron safeStorage protects an owner/clone-bound AES-GCM
 credential reservation; uncertain enrollment cannot replace it or re-enroll.
 Private callbacks load that original encrypted entry, and cancellation preserves
-its recovery state. The separate display/guest-observer helpers are undergoing
-actual native compilation. Their design uses Tart's private hypervisor display
+its recovery state. The separate display/guest-observer helpers both now have
+actual native Swift compiler exit zero on the current Mac. Root review corrected
+the native key lexers to admit digit-bearing SHA-256 field names and the observer
+to read the actual frozen worker's public SSH-key path. The current Apple SDK also
+requires associated static code for signing metadata after dynamic PID validity;
+that narrow fix preserves the publisher check. The display helper is 200,296
+bytes, SHA-256 `ea43dd3e9220d39e1c711bf55ea32362167a7db1c0a48457a3e36578288801cd`;
+its source is `f1abd11d316941e2977ab9385074858e4894a464a2606c30ac9add7ca6bb7fca`.
+The observer is 196,864 bytes, SHA-256
+`bb62bac9251dc14f29ad5ef91f495d4a1a37f868cb9a31836539baeac4ec2722`.
+The final receipt binds the earlier unchanged observer success and the original
+display compile failure without relabeling or recompiling the observer. Neither
+desktop helper was executed or Developer ID signed. Their design uses Tart's
+private hypervisor display
 without enabling Screen Sharing and checks the actual accepted connection before
 private input. Native wiring, signed resource/offline-payload admission, actual
 first desktop, SecureToken/volume ownership, cold reboot and native transport
