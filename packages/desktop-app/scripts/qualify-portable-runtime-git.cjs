@@ -37,7 +37,8 @@ async function qualifyPortableGit(options) {
   Object.assign(environment, portableGitEnvironment(options.root, value), { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: home });
   const executable = path.join(options.root, value.gitPath);
   let writtenManifest;
-  const invoke = args => run(executable, args, { cwd: home, env: environment, timeout: 60000, maxBuffer: 65536, windowsHide: true });
+  const safeArgs = args => ['-c', 'gc.auto=0', '-c', 'http.sslVerify=true', '-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...args];
+  const invoke = args => run(executable, safeArgs(args), { cwd: home, env: environment, timeout: 60000, maxBuffer: 65536, windowsHide: true });
   try {
     const version = (await invoke(['--version'])).stdout.trim();
     value.qualification.gitVersion = version;
@@ -47,7 +48,7 @@ async function qualifyPortableGit(options) {
     if (!head) throw Error('Qualification requires an actual nonempty public probe repository');
     const cache = path.join(home, 'bare'); fs.mkdirSync(cache, { mode: 0o700 });
     await invoke(['init', '--bare', cache]);
-    const inCache = args => run(executable, args, { cwd: cache, env: environment, timeout: 60000, maxBuffer: 65536, windowsHide: true });
+    const inCache = args => run(executable, safeArgs(args), { cwd: cache, env: environment, timeout: 60000, maxBuffer: 65536, windowsHide: true });
     await inCache(['-c', 'credential.helper=', '-c', 'protocol.file.allow=never', 'fetch', '--no-tags', '--no-recurse-submodules', '--depth=1', options.httpsRepository, head[2] + ':refs/qualification']);
     const fetched = (await inCache(['rev-parse', 'refs/qualification^{commit}'])).stdout.trim();
     if (fetched !== head[1]) throw Error('Public probe head changed during qualification');

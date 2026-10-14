@@ -33,7 +33,7 @@ function git(args, cwd, { signal, input, quotaRoot, nativeRoot, baseline, portab
     if (portable) for (const key of Object.keys(environment)) if (key.startsWith('GIT_') || key.startsWith('DYLD_') || key === 'LD_LIBRARY_PATH') delete environment[key];
     // No repository hooks, credential prompts, submodules, LFS or checkout filters.
     const child = spawn(portable?.executable || 'git', ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), '-c', 'gc.auto=0', '-c', 'pack.threads=1',
-      '-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=30', '-c', 'credential.helper=', '-c', 'protocol.file.allow=never', ...args], {
+      '-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=30', '-c', 'http.sslVerify=true', '-c', 'credential.helper=', '-c', 'protocol.file.allow=never', ...args], {
       cwd, env: { ...environment, ...portable?.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' },
       stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], signal,
     });
