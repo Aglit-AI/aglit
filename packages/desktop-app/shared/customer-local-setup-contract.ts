@@ -126,6 +126,9 @@ export interface CustomerLocalSetupState {
     phase?: string;
     downloadedBytes?: number;
     renewalRequired?: boolean;
+    /** Native progress only. Enrollment does not grant runtime or GUI readiness. */
+    setupMethod?: 'factory';
+    factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'interrupted';
     guidedSteps?: readonly string[];
     selectionLocked?: boolean;
     nativeValidation?: CustomerLocalNativeValidation;

@@ -1,12 +1,10 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { CustomerMacFactoryConsumer } from './customer-mac-factory-consumer';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
-import { pipeline } from 'node:stream/promises';
-import { Transform, Readable } from 'node:stream';
 import { dialog, shell } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
@@ -17,7 +15,7 @@ import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from '
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import {
   customerGuestSshOptions, customerGuestStopCommand, installCustomerGuestApp,
-  restoreCustomerMacGuest, shellQuote, type CustomerGuestArtifact,
+  shellQuote, type CustomerGuestArtifact,
 } from './customer-mac-guest-provisioning';
 
 const execute = promisify(execFile);
@@ -70,8 +68,13 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private artifact?: CustomerGuestArtifact;
   private installedDigest?: string;
   private readonly poll: ReturnType<typeof setInterval>;
+  private readonly factory: CustomerMacFactoryConsumer;
   constructor(private readonly deps: CustomerMacGuestCustodyDependencies) {
     this.root = path.join(deps.profile, 'customer-local-native-guests-v2');
+    this.factory = new CustomerMacFactoryConsumer({ storage: deps.storage, profile: deps.profile, appBundle: deps.appBundle,
+      localPrincipal: () => this.owner(), verifyPublisher: () => this.verifyPublisher(),
+      tartExecutable: (vmId, live) => this.ensureTartRuntime(vmId, live),
+      progress: status => this.report(status), signal: this.cancellation.signal });
     this.poll = setInterval(() => {
       if (this.polling) return;
       this.polling = true;
@@ -220,7 +223,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (this.installedDigest && currentDigest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
     if (!force && Date.now() - this.publisherCheckedAt < 5000) return;
     await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
-      `=anchor apple generic and certificate leaf[subject.OU] = "${team}"`, bundle]);
+      `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (${team})"`, bundle]);
     await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
     const bundleId = await this.command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')]);
     if (bundleId !== 'ai.aglit.desktop') throw new Error('Shared installed Aglit app required');
@@ -253,96 +256,19 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     }
   }
   async create(): Promise<{ vmId: string; restoreId: string }> {
-    const vmId = 'aglit-' + randomUUID();
     await this.owner();
-    const existing = await this.deps.storage.get<unknown>(namespace, 'current');
     if (await this.deps.storage.get<unknown>('customer-native-guest-enrollments', 'current'))
-      throw new Error('An existing account-bound VM setup must be explicitly migrated before creating a local VM; its VM and receipts have been preserved');
-    if (existing || this.pendingVm || this.busy) throw new Error('Finish the existing VM setup before creating another VM');
+      throw new Error('Your existing account-bound VM has been preserved; continue its original setup before creating another mini computer');
+    if (await this.deps.storage.get<unknown>(namespace, 'current') || this.pendingVm || this.busy)
+      throw new Error('Finish the existing VM setup before creating another mini computer');
     this.busy = true;
     try {
-      const owner = await this.owner();
-      const host = await readNativePhysicalHostBinding(this.deps.profile);
-      const live = () => this.scope(owner, host);
-      this.activeScope = live;
+      const owner = await this.owner(); const host = await readNativePhysicalHostBinding(this.deps.profile);
+      this.activeScope = () => this.scope(owner, host);
       await this.verifyPublisher(true);
-      await this.command(await this.ensureTartRuntime(vmId, live), ['--version']);
-      const decision = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Create VM'], defaultId: 0, cancelId: 0,
-        message: 'Create a fresh macOS virtual machine?', detail: `Download Apple's latest supported macOS restore image and create ${vmId} on this Mac. Existing VMs and employee profiles will not be copied or replaced. macOS setup and Remote Login must then be completed inside the new VM.` });
-      if (decision.response !== 1) throw new Error('VM creation cancelled');
-      await live();
-      await this.privateDirectory(this.root);
-      const directory = await fs.promises.mkdtemp(path.join(this.root, 'restore-'));
-      try {
-        await this.verifyPublisher(true);
-        const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-restore-image');
-        const url = new URL(await this.command(helper, [], 60000));
-        if (url.protocol !== 'https:' || url.username || url.password || url.port ||
-            !['updates.cdn-apple.com', 'updates-http.cdn-apple.com'].includes(url.hostname) || !url.pathname.endsWith('.ipsw'))
-          throw new Error('Native Apple restore catalog returned an unsupported URL');
-        this.report({ vmId, phase: 'Downloading macOS' });
-        const response = await fetch(url, { redirect: 'error', signal: this.cancellation.signal });
-        if (!response.ok || !response.body) throw new Error('Apple restore download unavailable');
-        try {
-          const length = response.headers.get('content-length');
-          const imageBytes = length && /^[1-9][0-9]*$/.test(length) ? Number(length) : NaN;
-          if (!Number.isSafeInteger(imageBytes) || imageBytes <= 0 || imageBytes > 32 * 1024 ** 3 ||
-              (response.headers.get('content-encoding') ?? 'identity') !== 'identity')
-            throw new Error('Apple restore download size unavailable or exceeds the installer limit; retry before downloading');
-          // The verified restore stages a second IPSW in os.tmpdir(). Reserve 64 GiB
-          // for the fresh guest and workspace; this is installer policy, not an OS minimum.
-          const required = 2 * imageBytes + 64 * 1024 ** 3;
-          for (const location of [directory, os.tmpdir(), os.homedir()]) {
-            let available: number;
-            try {
-              await live();
-              const capacity = await this.command(helper, ['--important-capacity', location], 10000);
-              if (!/^(0|[1-9][0-9]{0,15})$/.test(capacity)) throw new Error('Invalid native capacity');
-              available = Number(capacity);
-              if (!Number.isSafeInteger(available)) throw new Error('Invalid native capacity');
-            } catch {
-              // Older helper/unsupported filesystem: retain conservative immediate free space.
-              const space = await fs.promises.statfs(location);
-              available = space.bavail * space.bsize;
-              if (!Number.isSafeInteger(available) || available < 0) throw new Error('Available storage could not be determined');
-            }
-            await live();
-            if (available < required) {
-              await live();
-              await dialog.showMessageBox({ type: 'warning', buttons: ['OK'],
-                message: 'More free space is needed to create your VM',
-                detail: `Free at least ${Math.ceil(required / 1024 ** 3)} GiB on this Mac and try again. Setup needs temporary space for two macOS restore-image copies and reserves 64 GiB for the VM and its workspace. No macOS download has been saved.` });
-              throw new Error('Not enough free space to create the VM');
-            }
-          }
-        } catch (error) { await response.body.cancel(); throw error; }
-        const expectedBytes = Number(response.headers.get('content-length'));
-        const file = path.join(directory, 'restore.ipsw');
-        let downloadedBytes = 0; let last = 0;
-        const hash = createHash('sha256');
-        await pipeline(Readable.fromWeb(response.body as never), new Transform({ transform: (chunk, _encoding, callback) => {
-          downloadedBytes += chunk.length; hash.update(chunk);
-          if (downloadedBytes > expectedBytes) { callback(new Error('Apple restore download exceeded its declared size')); return; }
-          if (downloadedBytes - last >= 16 * 1024 * 1024) { last = downloadedBytes; this.report({ vmId, phase: 'Downloading macOS', downloadedBytes }); }
-          callback(null, chunk);
-        } }), fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }), { signal: this.cancellation.signal });
-        if (downloadedBytes !== expectedBytes) throw new Error('Apple restore download size did not match its declared size');
-        await live();
-        await this.verifyPublisher(true);
-        if (await this.command(helper, [file], 60000) !== 'supported-apple-restore')
-          throw new Error('Apple restore image is incompatible with this Mac');
-        const journal = new CustomerGuestRestoreJournal(this.deps.storage, owner, host, live);
-        this.report({ vmId, phase: 'Creating fresh VM' });
-        const restored = await restoreCustomerMacGuest(vmId, { file, sha256: hash.digest('hex') }, live, this.cancellation.signal, journal, await this.tartExecutable());
-        this.pendingVm = vmId;
-        // Persist the exact receipt lookup; a VM name alone can never be adopted later.
-        await this.deps.storage.put(namespace, `restore:${vmId}`, { ...restored, owner, host });
-        await this.deps.storage.put(namespace, 'current', { vmId, owner, host });
-        await live();
-        await this.openSetup();
-        this.report({ vmId, phase: 'Complete macOS setup in the VM window' });
-        return { vmId, ...restored };
-      } finally { await fs.promises.rm(directory, { recursive: true, force: true }); }
+      // Qualified installed factory only. Existing legacy receipts remain readable;
+      // absence does not fall back to manual OS/account/SSH setup.
+      return await this.factory.create();
     } finally { this.busy = false; this.activeScope = undefined; }
   }
   private async restore(vmId: string) {
@@ -356,6 +282,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     return { owner, host, receipt };
   }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
+    if (await this.factory.current()) return this.factory.openSetup(signal);
     if (this.setupOpening) throw new Error('VM setup window is already opening');
     this.setupOpening = true;
     try {
@@ -397,6 +324,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     } finally { this.setupOpening = false; }
   }
   async setupInstructions(): Promise<{ publicKey: string; command: string; instructions: string }> {
+    if (await this.factory.current()) throw new Error('Mini computer account and private connection setup is automatic; continue its first desktop sign-in');
     const vmId = await this.currentVm();
     await this.ensureCurrentSession(vmId);
     const { owner, host } = await this.restore(vmId);
@@ -418,6 +346,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       instructions: 'Complete macOS setup in the new VM. Enable System Settings → General → Sharing → Remote Login for your VM account. Paste this public-key command into Terminal inside the VM, then enter that account username. No password or private key leaves native custody.' };
   }
   async enroll(sshUser: string): Promise<{ vmId: string; enrolled: true }> {
+    if (await this.factory.current()) throw new Error('Mini computer account enrollment is automatic; native desktop readiness is still required');
     const vmId = await this.currentVm();
     await this.ensureCurrentSession(vmId);
     if (!name.test(sshUser) || this.busy) throw new Error('Valid VM account username and idle setup required');
@@ -537,9 +466,11 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
-    if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress };
+    if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: 'factory' };
+    const factory = await this.factory.current();
+    if (factory) return factory;
     const saved = await this.deps.storage.get<unknown>(namespace, 'current');
     if (!saved) return { state: 'new' };
     const vmId = await this.currentVm();
@@ -632,7 +563,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   dispose() {
     if (this.closed) return;
-    this.closed = true; this.cancellation.abort(); clearInterval(this.poll);
+    this.closed = true; this.cancellation.abort(); clearInterval(this.poll); this.factory.dispose();
     for (const subscription of this.subscriptions) subscription.revoke();
     this.subscriptions.clear();
     for (const transport of this.modelTransports.values()) void transport.close();
