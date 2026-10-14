@@ -11,3 +11,32 @@ The host parses the installed descriptor before any guest effect. The original e
 The build custody helper is build-only. Its temporary native handles protect each snapshot read and output creation; they are not the long-lived update/worker HANDLE leases. `fastGitUpdates:false` is mandatory and the existing Windows supervisor automatic Git polling remains denied. Enabling updates still requires actual protected original-profile SID, held root/manifest file handles without write/delete sharing, reparse/rename/link/write/delete qualification, fixed portable Git transport/CA closure, and full worker/Node child drain on the original Windows machine.
 
 This checkpoint does not claim an admitted native ZIP, compiled host, actual ACL/C# behavior, vendor bootstrap, model-account reuse, interactive VM readiness or a recording. Remaining gates are the shared compiler Windows integration, real baseline/Git production and transport admission, original-builder package/resource checks, then actual Download/install/account/browser E2E on the original assigned devices. No source-only receipt qualifies release or merge.
+# Official portable Git build input
+
+The Windows baseline producer uses `scripts/deploy/customer-windows-portable-git.cjs`
+with its closed JSON schema. `plan` reads only the exact reviewed source and
+official MinGit archive; it cannot qualify an installation. `produce` requires the
+original allens-windows machine, its exact Tailscale identity, the current native
+owner and real heavy/finite build queues. The output root is a fresh task-owned
+native baseline; the complete vendor layout is retained under
+`dist-electron/runtime/git`.
+
+The fixed official MinGit 2.56.0.2 archive contains 373 regular files, including
+the HTTP/HTTPS helpers, public CA bundles and license. Its 39,806,486 bytes are
+bound to SHA256
+`da35e72aa21c005a5a0d298cfbae110bc1609a815730ea0dde84b01a1b3cd3be`.
+The producer keeps `cmd/git.exe`, `ucrt64/bin`, and the vendor CA path; it does
+not rename executables or manufacture a version receipt. The original-builder
+qualification uses the canonical portable Git qualifier against the small public
+`https://github.com/octocat/Hello-World.git` repository, with isolated configuration,
+an actual shallow fetch and commit read. The fixed Node worker and all its Git
+children belong to one native Windows Job. A receipt is accepted only after that
+Job drains and the final native file closure is independently rechecked.
+
+Supply one absolute JSON input containing only `mode`, `sourceCommit`, `archive`
+and `nativeRoot`; no source or credentials are accepted in command arguments.
+Invoke the checked-in producer through the actual canonical heavy and finite
+wrappers. Every failed archive, stage, probe output and manifest remains in the
+owned task namespace. This source change does not qualify native ACL/process
+behavior or enable Windows fast Git updates. The original-builder operation and
+subsequent full Electron guest baseline still require actual build receipts.

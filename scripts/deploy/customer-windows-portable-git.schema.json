@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Task-only official Windows MinGit native producer input",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "mode",
+    "sourceCommit",
+    "archive",
+    "nativeRoot"
+  ],
+  "properties": {
+    "mode": {
+      "enum": [
+        "plan",
+        "produce"
+      ]
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "archive": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "nativeRoot": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    }
+  },
+  "$defs": {
+    "qualificationWorker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceCommit", "gitRoot"],
+      "properties": {
+        "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "gitRoot": {"type": "string", "minLength": 1, "maxLength": 4096}
+      }
+    },
+    "nativeProbe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gitRoot", "nodeBytes", "nodeExecutable", "nodeSha256", "operation", "pid", "probeRoot", "repo", "sourceSha256"],
+      "properties": {
+        "operation": {"enum": ["identity", "qualify"]},
+        "pid": {"type": "integer", "minimum": 2},
+        "repo": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "gitRoot": {"type": ["string", "null"]},
+        "probeRoot": {"type": ["string", "null"]},
+        "nodeExecutable": {"type": ["string", "null"]},
+        "nodeSha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+        "sourceSha256": {"type": ["string", "null"], "pattern": "^[a-f0-9]{64}$"},
+        "nodeBytes": {"type": ["integer", "null"], "minimum": 1, "maximum": 134217728}
+      }
+    }
+  }
+}
