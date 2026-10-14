@@ -12,7 +12,7 @@ import {
 } from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { Files, Loader2, MonitorSmartphone, Search } from 'lucide-react';
+import { Files, MonitorSmartphone, Search } from 'lucide-react';
 
 import {
   type SessionStreamMap,
@@ -515,10 +515,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
               alt=""
               draggable={false}
               className={`h-full w-full ${previewImageSrc || isDesktopPreviewStream ? 'object-cover' : 'object-contain'}`}
-              fallback={<CollapsedFrameLoadingState />}
+              fallback={<CollapsedFramePlaceholder desktop={isDesktopPreviewStream && !isClosedPreview} />}
             />
           ) : (
-            <CollapsedFrameLoadingState />
+            <CollapsedFramePlaceholder
+              desktop={isDesktopPreviewStream && !isClosedPreview}
+            />
           )}
         </StreamPreviewThumbnailFrame>
       </StreamPreviewInteractiveCard>
@@ -567,15 +569,17 @@ function getCachedStablePreviewFrame(
   return cached;
 }
 
-function CollapsedFrameLoadingState() {
+function CollapsedFramePlaceholder({ desktop = false }: {
+  desktop?: boolean;
+}) {
   return (
     <div
       data-testid="collapsed-preview-loading"
       className="flex h-full w-full items-center justify-center bg-neutral-950 text-white"
     >
       <div className="flex flex-col items-center gap-2 text-[10px] font-semibold uppercase tracking-normal text-white/70">
-        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-        <span>Connecting</span>
+        <MonitorSmartphone className="h-4 w-4" aria-hidden="true" />
+        <span>{desktop ? 'Open desktop' : 'Preview unavailable'}</span>
       </div>
     </div>
   );

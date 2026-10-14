@@ -1,6 +1,7 @@
-import { LLMProvider } from '../services/profile/terminal-profile-service';
 import { UserInformationService } from '../services/user/user-information-service';
 import { Provider, User } from '@aglit-ai/types';
+
+type LLMProvider = Provider | 'default';
 
 /**
  * Resolve an LLM provider to a concrete implementation

@@ -35,8 +35,6 @@ const SERVER_PORT = Number(process.env.SERVER_PORT || 49117);
 // Allow SERVER_HOST override for restricted environments.
 const SERVER_HOST = process.env.SERVER_HOST || '0.0.0.0';
 
-// Disable container prewarming in HMR mode (no Podman required for API dev)
-process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
 const API_SRC_DIR = path.resolve(__dirname, 'src');
 // Use PathManager for consistent path resolution
 const userDataPath = PathManager.getUserDataPath();

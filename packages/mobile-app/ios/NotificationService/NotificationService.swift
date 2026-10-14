@@ -66,7 +66,10 @@ class NotificationService: UNNotificationServiceExtension {
         deliveryLock.unlock()
         guard let handler = handler else { return }
         NSLog("[NotificationService] Delivering %lu attachment(s)", content.attachments.count)
-        handler(content)
+        if let account = content.userInfo["_aglitVerifiedAccountHash"] as? String,
+           !notificationAccountIsCurrent(account) {
+            handler(UNMutableNotificationContent())
+        } else { handler(content) }
     }
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
@@ -77,41 +80,35 @@ class NotificationService: UNNotificationServiceExtension {
 
         guard let bestAttemptContent = bestAttemptContent else {
             os_log("Failed to get mutable content", log: logger, type: .error)
-            deliver(request.content)
+            deliver(UNMutableNotificationContent())
             return
         }
 
         // Log field names only; encrypted image URLs contain bearer capabilities.
         os_log("userInfo keys: %{public}@", log: logger, type: .info, request.content.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
 
-        // Try to decrypt E2E encrypted payload
-        if let decryptedData = decryptPayload(from: request.content.userInfo) {
-            os_log("Successfully decrypted E2E payload", log: logger, type: .info)
-
-            // Update notification content with decrypted data
-            if let title = decryptedData["title"] as? String {
-                bestAttemptContent.title = title
-            }
-            if let body = notificationBody(from: decryptedData) {
-                bestAttemptContent.body = body
-            }
-            if let subtitle = decryptedData["subtitle"] as? String {
-                bestAttemptContent.subtitle = subtitle
-            }
-
-            // Merge decrypted data into userInfo for app handling
-            var updatedUserInfo = bestAttemptContent.userInfo
-            for (key, value) in decryptedData {
-                updatedUserInfo[key] = value
-            }
-            bestAttemptContent.userInfo = updatedUserInfo
-        } else {
-            os_log("No encrypted payload or decryption failed", log: logger, type: .info)
+        // Clear provider-controlled presentation and actions before any async work.
+        // Only a verified, current-account sender can repopulate this content.
+        bestAttemptContent.title = ""
+        bestAttemptContent.body = ""
+        bestAttemptContent.subtitle = ""
+        bestAttemptContent.sound = nil
+        bestAttemptContent.categoryIdentifier = ""
+        bestAttemptContent.attachments = []
+        bestAttemptContent.userInfo = [:]
+        guard let decryptedData = decryptPayload(from: request.content.userInfo) else {
+            deliver(bestAttemptContent)
+            return
         }
+        if let title = decryptedData["title"] as? String { bestAttemptContent.title = title }
+        if let body = notificationBody(from: decryptedData) { bestAttemptContent.body = body }
+        if let category = decryptedData["category"] as? String { bestAttemptContent.categoryIdentifier = category }
+        if let subtitle = decryptedData["subtitle"] as? String { bestAttemptContent.subtitle = subtitle }
+        bestAttemptContent.sound = .default
+        bestAttemptContent.userInfo = Dictionary(uniqueKeysWithValues: decryptedData.map { (AnyHashable($0.key), $0.value) })
 
         // Check for image URL in the notification payload (from encrypted or plain data)
         let imageUrl = notificationImageUrl(from: bestAttemptContent.userInfo)
-            ?? notificationImageUrl(from: request.content.userInfo)
 
         NSLog("[NotificationService] Checking for imageUrl...")
         NSLog("[NotificationService] userInfo keys: %@", bestAttemptContent.userInfo.keys.map { String(describing: $0) }.joined(separator: ", "))
@@ -231,6 +228,125 @@ class NotificationService: UNNotificationServiceExtension {
         return nil
     }
 
+    private func notificationAccountIsCurrent(_ account: String) -> Bool {
+        guard UserDefaults(suiteName: "group.ai.aglit.mobile")?.object(forKey: "notificationTrustDenied") as? Bool == false else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let trust = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return trust["activeAccountHash"] as? String == account
+    }
+
+    private func verifyNotificationSender(_ encrypted: [String: Any], recordReplay: Bool) -> Bool {
+        guard UserDefaults(suiteName: "group.ai.aglit.mobile")?.object(forKey: "notificationTrustDenied") as? Bool == false else { return false }
+        guard let auth = encrypted["authentication"] as? [String: Any],
+              (auth["version"] as? NSNumber)?.intValue == 1,
+              let source = auth["sourceDeviceId"] as? String,
+              let account = auth["recipientAccountHash"] as? String,
+              let fingerprint = auth["recipientKeyFingerprint"] as? String,
+              let created = auth["createdAt"] as? NSNumber,
+              let expires = auth["expiresAt"] as? NSNumber,
+              let messageId = auth["messageId"] as? String, UUID(uuidString: messageId) != nil,
+              let sender = encrypted["senderPublicKey"] as? String,
+              let envelope = encrypted["envelope"] as? [String: Any],
+              let nonce = envelope["nonce"] as? String,
+              let ciphertext = envelope["ciphertext"] as? String,
+              let signatureText = auth["signature"] as? String,
+              let signature = Data(base64Encoded: signatureText),
+              let privateText = getPrivateKeyFromKeychain(), let privateData = Data(base64Encoded: privateText),
+              let privateKey = try? importPrivateKey(from: privateData) else { return false }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let createdAt = created.int64Value, expiresAt = expires.int64Value
+        guard createdAt <= now + 60_000, expiresAt > now, expiresAt > createdAt,
+              expiresAt - createdAt <= 86_400_000 else { return false }
+        let actualFingerprint = SHA256.hash(data: privateKey.publicKey.derRepresentation)
+            .map { String(format: "%02x", $0) }.joined()
+        guard fingerprint == actualFingerprint else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let trustData = result as? Data,
+              let trust = try? JSONSerialization.jsonObject(with: trustData) as? [String: Any],
+              trust["activeAccountHash"] as? String == account,
+              let anchors = trust["anchors"] as? [String: String],
+              let pem = anchors[source], let keyData = rsaKeyData(pem),
+              let key = SecKeyCreateWithData(keyData as CFData,
+                [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPublic] as CFDictionary, nil)
+        else { return false }
+        let canonical = ["aglit-notification-v1", source, account, fingerprint,
+            String(createdAt), String(expiresAt), messageId, sender, nonce, ciphertext].joined(separator: "\n")
+        guard SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256,
+            Data(canonical.utf8) as CFData, signature as CFData, nil) else { return false }
+        if !recordReplay { return true }
+        var all: AnyObject?
+        let list: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnAttributes as String: true, kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll]
+        let listStatus = SecItemCopyMatching(list as CFDictionary, &all)
+        guard listStatus == errSecSuccess || listStatus == errSecItemNotFound else { return false }
+        var retained = 0
+        for row in (all as? [[String: Any]] ?? []) {
+            guard let id = row[kSecAttrAccount as String] as? String,
+                  let data = row[kSecValueData as String] as? Data,
+                  let text = String(data: data, encoding: .utf8), let expiry = Int64(text) else { return false }
+            if expiry <= now {
+                SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
+                    kSecAttrAccount as String: id,
+                    kSecAttrAccessGroup as String: resolveKeychainAccessGroup()] as CFDictionary)
+            } else { retained += 1 }
+        }
+        // Never evict an unexpired proof: at capacity fail closed until expiry.
+        guard retained < 512 else { return false }
+        let replayId = SHA256.hash(data: Data("\(account)\n\(source)\n\(messageId)".utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let replayQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
+            kSecAttrAccount as String: replayId,
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecValueData as String: Data(String(expiresAt).utf8)]
+        // Keychain insertion is atomic across concurrent extension processes.
+        guard SecItemAdd(replayQuery as CFDictionary, nil) == errSecSuccess else { return false }
+        return true
+    }
+
+    private func rsaKeyData(_ pem: String) -> Data? {
+        let text = pem.components(separatedBy: .newlines).filter { !$0.hasPrefix("-----") }.joined()
+        guard let data = Data(base64Encoded: text) else { return nil }
+        let bytes = [UInt8](data)
+        func field(_ offset: inout Int, tag: UInt8) -> Range<Int>? {
+            guard offset + 2 <= bytes.count, bytes[offset] == tag else { return nil }
+            offset += 1
+            var length = Int(bytes[offset]); offset += 1
+            if length & 0x80 != 0 {
+                let count = length & 0x7f
+                guard count > 0, count <= 4, offset + count <= bytes.count else { return nil }
+                length = 0
+                for _ in 0..<count { length = (length << 8) | Int(bytes[offset]); offset += 1 }
+            }
+            guard length >= 0, offset + length <= bytes.count else { return nil }
+            return offset..<(offset + length)
+        }
+        var offset = 0
+        guard let sequence = field(&offset, tag: 0x30) else { return nil }
+        offset = sequence.lowerBound
+        guard let algorithm = field(&offset, tag: 0x30) else { return nil }
+        offset = algorithm.upperBound
+        guard let bitString = field(&offset, tag: 0x03), bitString.count > 1,
+              bytes[bitString.lowerBound] == 0 else { return nil }
+        return Data(bytes[(bitString.lowerBound + 1)..<bitString.upperBound])
+    }
+
     /// Decrypt the encrypted payload from the notification
     private func decryptPayload(from userInfo: [AnyHashable: Any]) -> [String: Any]? {
         // Check for encrypted payload structure
@@ -241,6 +357,10 @@ class NotificationService: UNNotificationServiceExtension {
             return nil
         }
 
+        guard verifyNotificationSender(encryptedPayload, recordReplay: true) else {
+            os_log("Notification sender/account verification failed", log: logger, type: .error)
+            return nil
+        }
         os_log("Found encrypted payload, attempting decryption", log: logger, type: .info)
 
         guard let decryptedData = decryptEnvelopeData(senderPublicKeyBase64: senderPublicKeyBase64, envelope: envelope) else {
@@ -248,7 +368,9 @@ class NotificationService: UNNotificationServiceExtension {
         }
 
         do {
-            if let json = try JSONSerialization.jsonObject(with: decryptedData) as? [String: Any] {
+            if var json = try JSONSerialization.jsonObject(with: decryptedData) as? [String: Any] {
+                json["_aglitVerifiedAccountHash"] = (encryptedPayload["authentication"] as? [String: Any])?["recipientAccountHash"]
+                json["encryptedPayload"] = encryptedPayload
                 os_log("Decryption successful", log: logger, type: .info)
                 return json
             }
@@ -260,7 +382,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     private func decryptEnvelopeData(senderPublicKeyBase64: String, envelope: [String: Any]) -> Data? {
-        guard let _ = envelope["_aglitEncrypted"] as? Bool,
+        guard envelope["_aglitEncrypted"] as? Bool == true,
               let algorithm = envelope["algorithm"] as? String,
               algorithm == "AES-256-GCM",
               let nonceBase64 = envelope["nonce"] as? String,
@@ -413,7 +535,8 @@ class NotificationService: UNNotificationServiceExtension {
             return nil
         }
 
-        guard let decryptedImageData = decryptEnvelopeData(senderPublicKeyBase64: senderPublicKey, envelope: envelope) else {
+        guard verifyNotificationSender(blobObject, recordReplay: false),
+              let decryptedImageData = decryptEnvelopeData(senderPublicKeyBase64: senderPublicKey, envelope: envelope) else {
             NSLog("[NotificationService] Failed to decrypt encrypted image blob")
             return nil
         }

@@ -1058,9 +1058,6 @@ p1_agent:
           browserProfileId:
             type: string
             description: Browser profile ID.
-          terminalProfileId:
-            type: string
-            description: Terminal profile ID.
           desktopAppProfileId:
             type: string
             description: Desktop app profile ID.

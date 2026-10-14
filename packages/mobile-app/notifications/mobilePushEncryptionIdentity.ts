@@ -1,4 +1,5 @@
 export type NotificationEncryptionKeyStore = {
+  setNotificationKeyFingerprint?(publicKeyBase64: string): Promise<boolean>;
   storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
   getEncryptionKey(): Promise<string | null>;
 };

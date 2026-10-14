@@ -95,7 +95,6 @@ type ProfileDefinition = {
 
 type ProfileSet = {
   browserProfile: ProfileDefinition;
-  terminalProfile: ProfileDefinition;
   desktopAppProfile: ProfileDefinition;
 };
 

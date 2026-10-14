@@ -15,7 +15,6 @@
     "smoke:electron-native": "node scripts/smoke-electron-native-deps.js",
     "smoke:electron-native:audio": "node scripts/smoke-electron-native-deps.js --capture-audio",
     "smoke:prod-deps": "node scripts/smoke-prod-deps.js",
-    "smoke:prod-release": "node scripts/smoke-prod-release.js",
     "smoke:sdk": "tsx --tsconfig api/tsconfig.json api/dev-server.ts",
     "probe:provider-login:win": "node scripts/probe-provider-login-win.js",
     "predev": "pnpm run sync:bundled-workspaces:current && node scripts/sync-public-company-assets.js && node scripts/run-predev-bootstrap.js",

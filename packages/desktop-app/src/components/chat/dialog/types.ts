@@ -241,7 +241,6 @@ export type ChatAgentSummary = {
   /** Security config with profile IDs for browser, terminal, and desktop app */
   securityConfig?: {
     browserProfileId?: string;
-    terminalProfileId?: string;
     desktopAppProfileId?: string;
   };
   /** Provider settings (chat/vision provider and model) */

@@ -5,7 +5,6 @@ import * as path from 'path';
 
 import {
   ALWAYS_ENABLED_TOOL_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
   ROOT_AGENT_ID,
   normalizeProviderInput,
   resolveProviderModelSelection,
@@ -17,8 +16,6 @@ import type { AgentManagementService } from '../agent/agent-management-service';
 import type { AgentLearningService } from '../agent/agent-learning-service';
 import { resolveAgentProviderSettings } from '../agent/agent-provider-settings';
 import type { FileStorageManager } from '../core/file-storage-manager';
-import type { WarmSessionManager } from '../core/warm-session-manager';
-import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type { SystemSettingsService } from '../system-settings-service';
 import type { TaskService } from '../task/task-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
@@ -34,11 +31,10 @@ export function clearPrewarmSessionCache(_sessionId?: string): void {}
 export interface InitSessionDeps {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
-  warmSessionManager: WarmSessionManager;
+
   systemSettingsService: SystemSettingsService;
   pendingUserMessageService: PendingUserMessageService;
   agentLearningService: AgentLearningService;
-  terminalProfileService?: TerminalProfileService;
   taskService?: TaskService;
 }
 
@@ -129,40 +125,6 @@ const resolveStartDirectory = (startDirectory: unknown): string | null => {
   }
 
   return path.resolve(expanded);
-};
-
-const resolveAgentTerminalProfileId = async (
-  agentConfig: Record<string, any> | null | undefined,
-  terminalProfileService?: TerminalProfileService
-): Promise<string | null> => {
-  const explicitTerminalProfileId =
-    typeof agentConfig?.securityConfig?.terminalProfileId === 'string' &&
-    agentConfig.securityConfig.terminalProfileId.trim().length > 0
-      ? agentConfig.securityConfig.terminalProfileId.trim()
-      : typeof agentConfig?.security?.terminalProfileId === 'string' &&
-          agentConfig.security.terminalProfileId.trim().length > 0
-        ? agentConfig.security.terminalProfileId.trim()
-        : null;
-
-  if (explicitTerminalProfileId) {
-    return explicitTerminalProfileId;
-  }
-
-  const agentToolIds = Array.isArray(agentConfig?.toolIds) ? agentConfig.toolIds : [];
-  if (!agentToolIds.includes('p1_terminal') || !terminalProfileService) {
-    return null;
-  }
-
-  try {
-    const profiles = await terminalProfileService.listProfiles();
-    const noSandboxProfile = profiles.find(
-      profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
-    );
-    const activeProfile = profiles.find(profile => profile.isActive);
-    return noSandboxProfile?.id || activeProfile?.id || profiles[0]?.id || null;
-  } catch {
-    return null;
-  }
 };
 
 const normalizeRemoteAuthMetadata = (value: unknown): SessionContext['remoteAuth'] | undefined => {
@@ -414,7 +376,7 @@ export async function initializeAgentSession(
     autoApproveTools,
     remoteAuth,
   } = params;
-  const { agentManagementService, systemSettingsService, storageManager, warmSessionManager } =
+  const { agentManagementService, systemSettingsService, storageManager } =
     deps;
 
   try {
@@ -503,22 +465,6 @@ export async function initializeAgentSession(
           ? true
           : undefined;
 
-    let warmRecord: any = null;
-    if (params.purpose !== 'setup-terminal' && (remotelyInitiated !== true || normalizedContext !== REMOTE_DESKTOP_SESSION_CONTEXT)) {
-      try {
-        warmRecord = await warmSessionManager.reserveWarmSession(
-          agentId,
-          normalizedProvider,
-          normalizedModel,
-          providerSource,
-          agentVersion,
-          sessionContext
-        );
-      } catch {
-        // Warm session reservation failed, will fall back to cold start.
-      }
-    }
-
     if (
       remotelyInitiated === true &&
       normalizedContext === REMOTE_DESKTOP_SESSION_CONTEXT
@@ -550,49 +496,6 @@ export async function initializeAgentSession(
       }
     }
 
-    if (warmRecord) {
-      const warmConfigPath = path.join(
-        getAgentSessionPath(storageManager, agentId, warmRecord.sessionId),
-        'session-config.json'
-      );
-      let checked = false;
-      let compatible = false;
-      await patchSessionConfigFile(warmConfigPath, current => {
-        checked = true;
-        // A prewarmed, unbound session may acquire its first human. An already-bound
-        // session must never lend that human's identity to another acquisition.
-        const currentPrincipal = humanPrincipal(current.remoteAuth);
-        compatible =
-          (typeof current.agentId !== 'string' || current.agentId === agentId) &&
-          (!currentPrincipal || currentPrincipal === humanPrincipal(normalizedRemoteAuth));
-        if (!compatible) return null;
-        return {
-          ...(normalizedRemoteAuth ? { remoteAuth: normalizedRemoteAuth } : {}),
-          updatedAt: new Date().toISOString(),
-        };
-      });
-      if (!checked) throw new Error('Warm session config is missing');
-      if (!compatible) warmRecord = null;
-    }
-
-    if (warmRecord) {
-      if (warmRecord.agentVersion !== undefined) {
-        agentVersion = warmRecord.agentVersion ?? null;
-      }
-      perfLog(`[PERF] Session init total (warm): ${(performance.now() - initStart).toFixed(1)}ms`);
-      return {
-        status: 200,
-        body: {
-          success: true,
-          sessionId: warmRecord.sessionId,
-          agentId,
-          provider: warmRecord.lastProvider ?? normalizedProvider,
-          model: warmRecord.lastModel ?? normalizedModel,
-          agentVersion,
-        },
-      };
-    }
-
     const sessionId = crypto.randomUUID();
     // A session has one durable owner from creation onward. Provider execution, scoped history,
     // approvals, and native resume all resolve this same agent-owned path.
@@ -607,10 +510,6 @@ export async function initializeAgentSession(
       : null;
 
     const resolvedStartDirectory = resolveStartDirectory(resolvedAgentConfig?.startDirectory);
-    const resolvedTerminalProfileId = await resolveAgentTerminalProfileId(
-      resolvedAgentConfig,
-      deps.terminalProfileService
-    );
 
     const sessionConfigPath = path.join(sessionPath, 'session-config.json');
     const now = new Date().toISOString();
@@ -639,13 +538,6 @@ export async function initializeAgentSession(
         : {}),
       ...(normalizedRemoteAuth ? { remoteAuth: normalizedRemoteAuth } : {}),
       toolIds: toolIdsSnapshot,
-      ...(resolvedTerminalProfileId
-        ? {
-            profiles: {
-              terminalProfileId: resolvedTerminalProfileId,
-            },
-          }
-        : {}),
       ...(resolvedStartDirectory
         ? {
             project: resolvedStartDirectory,

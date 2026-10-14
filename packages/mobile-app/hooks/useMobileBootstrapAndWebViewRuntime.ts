@@ -7,7 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 import { createMobilePublicApiClient } from '../lib/publicApiClient';
 import { injectSafeMobileJavaScript } from '../utils/mobileInjectedJavaScript';
 import { injectMobileWebViewBridgeRepair } from '../utils/mobileWebViewBridgeRepair';
-import { readMobileBootstrapStorage } from './mobileBootstrapStorage';
+import { readMobileBootstrapStorage, readVerifiedStoredRemoteSessions } from './mobileBootstrapStorage';
 import {
   deriveECDHPublicKeyBase64,
   generateECDHKeyPair,
@@ -559,16 +559,16 @@ true;
             const parsed = JSON.parse(storedSessionMap);
             if (parsed && typeof parsed === 'object') {
               const accountId = (userEmail || storedEmail || '').trim().toLowerCase();
-              const verified: Record<string, any> = {};
-              for (const [deviceId, value] of Object.entries(parsed)) {
-                const session = value as any;
-                if (!accountId || session?.verifiedAccountId !== accountId ||
-                    !/^[0-9a-f]{64}$/.test(session?.verifiedIdentityFingerprint ?? '')) continue;
-                const pin = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(accountId, deviceId));
-                if (pin === session.verifiedIdentityFingerprint) verified[deviceId] = session;
-              }
-              remoteSessionByDeviceRef.current = verified;
-              setRemoteSessionByDevice(verified);
+              const pinRestoreStartedAt = Date.now();
+              const restored = await readVerifiedStoredRemoteSessions(parsed, accountId,
+                deviceId => SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(accountId, deviceId)));
+              remoteSessionByDeviceRef.current = restored.sessions;
+              setRemoteSessionByDevice(restored.sessions);
+              console.info('[bootstrap] device trust restored', {
+                durationMs: Date.now() - pinRestoreStartedAt,
+                readCount: restored.readCount,
+                maximumConcurrency: 4,
+              });
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored remote session map:', parseError);
@@ -762,14 +762,16 @@ true;
         }
         // Generate and persist client keys in the native process before the WebView can bootstrap.
         // A first-time pairing has no server key yet; that is learned only from a pinned signed proof.
+        const keyPersistence: Promise<void>[] = [];
         if (!signingKeysRef.current?.privateKeyBase64) {
           signingKeysRef.current = { ...generateEd25519KeyPair(), algorithm: 'Ed25519' };
-          await SecureStore.setItemAsync(signingKeysStorageKey, JSON.stringify(signingKeysRef.current));
+          keyPersistence.push(SecureStore.setItemAsync(signingKeysStorageKey, JSON.stringify(signingKeysRef.current)));
         }
         if (!encryptionKeysRef.current?.privateKeyBase64) {
           encryptionKeysRef.current = generateECDHKeyPair();
-          await SecureStore.setItemAsync(encryptionKeysStorageKey, JSON.stringify(encryptionKeysRef.current));
+          keyPersistence.push(SecureStore.setItemAsync(encryptionKeysStorageKey, JSON.stringify(encryptionKeysRef.current)));
         }
+        await Promise.all(keyPersistence);
         const recoverCookieBackedSessionTransfer = async (
           publicApiClient: ReturnType<typeof createMobilePublicApiClient>,
           headers: Record<string, string> = {}
@@ -980,6 +982,9 @@ true;
         console.warn('Failed to bootstrap auth tokens', error);
         markBootstrapPublicAuthInactive('bootstrap_exception');
       } finally {
+        console.info('[bootstrap] native preparation finished', {
+          durationMs: Date.now() - bootstrapStartedAt,
+        });
         setRemoteAuthBootstrapReady(true);
       }
     };

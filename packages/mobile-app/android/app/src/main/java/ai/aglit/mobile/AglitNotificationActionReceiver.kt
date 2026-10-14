@@ -27,9 +27,11 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
 
   private fun execute(context: Context, intent: Intent) {
     val action = intent.getStringExtra(EXTRA_ACTION)?.trim().orEmpty()
-    val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)?.trim().orEmpty()
-    val token = intent.getStringExtra(EXTRA_TOKEN)?.trim().orEmpty()
-    val idempotencyKey = intent.getStringExtra(EXTRA_IDEMPOTENCY_KEY)?.trim().orEmpty()
+    val proof = intent.getStringExtra("encryptedPayload")?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
+    val verified = AglitNotificationCrypto.verifyAndDecrypt(context, proof) ?: return
+    val endpoint = verified.optString(EXTRA_ENDPOINT).trim()
+    val token = verified.optString(EXTRA_TOKEN).trim()
+    val idempotencyKey = verified.optString(EXTRA_IDEMPOTENCY_KEY).trim()
     if (action !in SUPPORTED_ACTIONS || endpoint.isEmpty() || token.isEmpty() || idempotencyKey.isEmpty()) {
       Log.w(TAG, "Ignoring incomplete notification action")
       return
@@ -50,7 +52,7 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
       payload.put(if (action == "reopen_todo") "reason" else "content", input)
     }
     for (key in SCOPE_KEYS) {
-      intent.getStringExtra(key)?.trim()?.takeIf { it.isNotEmpty() }?.let { payload.put(key, it) }
+      verified.optString(key).trim().takeIf { it.isNotEmpty() }?.let { payload.put(key, it) }
     }
 
     val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -92,8 +94,12 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
     )
 
     fun renderActionableNotification(context: Context, rawData: Map<String, String>): Boolean {
-      val data = HashMap(rawData)
-      rawData["body"]?.let { raw ->
+      val proof = rawData["encryptedPayload"]?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return false
+      val verified = AglitNotificationCrypto.verifyAndDecrypt(context, proof) ?: return false
+      val data = HashMap<String, String>()
+      verified.keys().forEach { key -> data[key] = verified.get(key).toString() }
+      verified.optString("category").takeIf { it.isNotBlank() }?.let { data["categoryId"] = it }
+      data["body"]?.let { raw ->
         runCatching { JSONObject(raw) }.getOrNull()?.let { body ->
           body.keys().forEach { key -> data[key] = body.optString(key) }
         }
@@ -141,6 +147,7 @@ class AglitNotificationActionReceiver : BroadcastReceiver() {
           putExtra(EXTRA_IDEMPOTENCY_KEY, data[EXTRA_IDEMPOTENCY_KEY])
           SCOPE_KEYS.forEach { key -> putExtra(key, data[key]) }
         }
+        intent.putExtra("encryptedPayload", proof.toString())
         val pendingIntent = PendingIntent.getBroadcast(
           context,
           notificationId + index + 1,

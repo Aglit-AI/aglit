@@ -159,7 +159,6 @@ export interface EnvironmentContext {
   sessionId: string;
   agentId: string;
   workingDirectory: string;
-  terminalProfileSummary?: string | null;
 }
 
 export interface ProviderPlanInfo {

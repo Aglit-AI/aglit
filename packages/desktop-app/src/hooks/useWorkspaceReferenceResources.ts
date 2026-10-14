@@ -22,7 +22,6 @@ export type WorkspaceReferenceResources = {
   customTools: WorkspaceReferenceResource[];
   skills: WorkspaceReferenceResource[];
   browserProfiles: WorkspaceReferenceResource[];
-  containerProfiles: WorkspaceReferenceResource[];
   desktopAppProfiles: WorkspaceReferenceResource[];
 };
 
@@ -37,7 +36,6 @@ const EMPTY_RESOURCES: WorkspaceReferenceResources = {
   customTools: [],
   skills: [],
   browserProfiles: [],
-  containerProfiles: [],
   desktopAppProfiles: [],
 };
 
@@ -116,7 +114,6 @@ const normalizeResources = (
   customTools: normalizeResourceList(resources?.customTools),
   skills: normalizeResourceList(resources?.skills),
   browserProfiles: normalizeResourceList(resources?.browserProfiles),
-  containerProfiles: normalizeResourceList(resources?.containerProfiles),
   desktopAppProfiles: normalizeResourceList(resources?.desktopAppProfiles),
 });
 

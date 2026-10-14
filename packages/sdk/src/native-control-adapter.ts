@@ -17,8 +17,9 @@ const keyChord = (args: Record<string, any>): string => {
   const key = identifier(args.key);
   if (!key) throw new Error('Native key action requires a key.');
   const modifiers = args.modifiers ?? {};
-  return [...(modifiers.command ? ['CMD'] : []), ...(modifiers.control ? ['CTRL'] : []),
-    ...(modifiers.alt || modifiers.option ? ['ALT'] : []), ...(modifiers.shift ? ['SHIFT'] : []), key].join('+');
+  const nativeKey = key.toLowerCase() === 'enter' ? 'Return' : key;
+  return [...(modifiers.command ? ['super'] : []), ...(modifiers.control ? ['ctrl'] : []),
+    ...(modifiers.alt || modifiers.option ? ['alt'] : []), ...(modifiers.shift ? ['shift'] : []), nativeKey].join('+');
 };
 
 /** Local custom-tool adapter. Only native registry calls cross the authenticated boundary.
@@ -55,8 +56,8 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
       : `await ${target}.typeText(${browser ? 'null,' : ''}${literal(args.text)});`;
   }
   if (['type', 'type_text'].includes(action)) {
-    if (args.clear || args.clear_before_type || args.clearBeforeType) operation = `await ${target}.pressKey(${browser ? 'null,' : ''}cua.computer.target === "mac" ? "CMD+A" : "CTRL+A"); ` + operation;
-    if (args.submit || args.submit_command || args.submitCommand) operation += ` await ${target}.pressKey(${browser ? 'null,' : ''}"ENTER");`;
+    if (args.clear || args.clear_before_type || args.clearBeforeType) operation = `await ${target}.pressKey(${browser ? 'null,' : ''}cua.computer.target === "mac" ? "super+a" : "ctrl+a"); ` + operation;
+    if (args.submit || args.submit_command || args.submitCommand) operation += ` await ${target}.pressKey(${browser ? 'null,' : ''}"Return");`;
   }
   if (['key', 'press_key'].includes(action)) {
     if (args.event && args.event !== 'press') throw new Error('Native adapter supports complete key presses only.');

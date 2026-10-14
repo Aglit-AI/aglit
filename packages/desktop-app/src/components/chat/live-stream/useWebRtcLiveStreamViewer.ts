@@ -113,6 +113,9 @@ const CLOUDFLARE_REALTIME_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MIN_MS = 1_500;
+const WEBRTC_STARTUP_FAILURE_NOTICE_THRESHOLD = 3;
+const WEBRTC_STARTUP_FAILURE_NOTICE =
+  'Live stream connection is failing. Retrying automatically.';
 const WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 25_000;
 const MOBILE_WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 45_000;
 const WEBRTC_MEDIA_PROGRESS_GRACE_MS = 20_000;
@@ -1088,7 +1091,11 @@ export const useWebRtcLiveStreamViewer = ({
     const instanceToken = webRtcInstanceTokenRef.current;
     webRtcStartingRef.current = true;
     setWebRtcBootstrapping(true);
-    setWebRtcUnavailableMessage(null);
+    setWebRtcUnavailableMessage(
+      transientStartupFailureCountRef.current >= WEBRTC_STARTUP_FAILURE_NOTICE_THRESHOLD
+        ? WEBRTC_STARTUP_FAILURE_NOTICE
+        : null
+    );
     const targetAgentId =
       typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
     const scopedQuery = {
@@ -2728,10 +2735,15 @@ export const useWebRtcLiveStreamViewer = ({
           preserveRemoteStream: true,
           terminateRemoteSession: false,
         });
-        // A transient first subscription is part of normal publisher recovery.
-        // Keep the surface in its connecting state instead of flashing an error
-        // immediately before the scheduled retry succeeds.
-        setWebRtcUnavailableMessage(null);
+        // Brief recovery stays quiet, but repeated failures must not look like
+        // a healthy connection still starting. Keep retrying without exposing
+        // raw server errors, credentials or tunnel URLs in the stream overlay.
+        transientStartupFailureCountRef.current += 1;
+        setWebRtcUnavailableMessage(
+          transientStartupFailureCountRef.current >= WEBRTC_STARTUP_FAILURE_NOTICE_THRESHOLD
+            ? WEBRTC_STARTUP_FAILURE_NOTICE
+            : null
+        );
         setWebRtcBootstrapping(true);
         enableWebRtcForStream(webRtcStateKey);
         clearWebRtcAttemptForStream(webRtcStateKey);
@@ -2739,7 +2751,6 @@ export const useWebRtcLiveStreamViewer = ({
         if (webRtcStartupRetryTimerRef.current != null) {
           window.clearTimeout(webRtcStartupRetryTimerRef.current);
         }
-        transientStartupFailureCountRef.current += 1;
         const retryDelayMs = Math.min(
           WEBRTC_TRANSIENT_STARTUP_RETRY_MS,
           WEBRTC_TRANSIENT_STARTUP_RETRY_MIN_MS *
@@ -2753,7 +2764,8 @@ export const useWebRtcLiveStreamViewer = ({
           webRtcStartupRetryTimerRef.current = null;
           requestRateLimitedWebRtcReconnect('startup-transient-failure', {
             bootstrapping: true,
-            clearUnavailable: true,
+            clearUnavailable:
+              transientStartupFailureCountRef.current < WEBRTC_STARTUP_FAILURE_NOTICE_THRESHOLD,
             ignoreCooldown: true,
           });
         }, retryDelayMs);
@@ -2994,6 +3006,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     if (!nextTargetKey) {
+      transientStartupFailureCountRef.current = 0;
       viewerBindingKeyRef.current = null;
       viewerStartAttemptKeyRef.current = null;
       webRtcStaleSessionStoppedRef.current = false;
@@ -3004,6 +3017,7 @@ export const useWebRtcLiveStreamViewer = ({
       return;
     }
     viewerBindingKeyRef.current = nextTargetKey;
+    transientStartupFailureCountRef.current = 0;
     viewerStartAttemptKeyRef.current = null;
     webRtcStaleSessionStoppedRef.current = false;
     stopWebRtcViewer({ reason: 'viewer-target-changed' });
@@ -3041,7 +3055,11 @@ export const useWebRtcLiveStreamViewer = ({
       });
       return;
     }
-    setWebRtcUnavailableMessage(null);
+    setWebRtcUnavailableMessage(
+      transientStartupFailureCountRef.current >= WEBRTC_STARTUP_FAILURE_NOTICE_THRESHOLD
+        ? WEBRTC_STARTUP_FAILURE_NOTICE
+        : null
+    );
     const attemptTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
       agentId,

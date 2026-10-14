@@ -62,11 +62,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
       MYRA_PERSONALIZATION_PROFILES.browserProfile,
       TASK_RUNNER_PROFILES.browserProfile,
     ]),
-    containerProfiles: dedupeById([
-      ROOT_AGENT_PROFILES.terminalProfile,
-      MYRA_PERSONALIZATION_PROFILES.terminalProfile,
-      TASK_RUNNER_PROFILES.terminalProfile,
-    ]),
+    containerProfiles: [],
     desktopAppProfiles: dedupeById([
       ROOT_AGENT_PROFILES.desktopAppProfile,
       MYRA_PERSONALIZATION_PROFILES.desktopAppProfile,

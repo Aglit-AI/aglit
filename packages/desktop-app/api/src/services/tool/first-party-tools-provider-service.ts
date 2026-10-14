@@ -478,11 +478,10 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
 
           const providerIdLower = (tool.providerId || provider.name || '').toLowerCase();
           const shouldInjectBrowserProfile = providerIdLower.includes('browser');
-          const shouldInjectTerminalProfile = providerIdLower.includes('terminal');
 
           const toolSecurity =
             tool.security && typeof tool.security === 'object'
-              ? (tool.security as { browserProfileId?: string; terminalProfileId?: string })
+              ? (tool.security as { browserProfileId?: string })
               : undefined;
 
           if (
@@ -496,19 +495,9 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
             };
           }
 
-          if (
-            shouldInjectTerminalProfile &&
-            toolSecurity?.terminalProfileId &&
-            needsProfileInjection(finalArgs.terminalProfileId)
-          ) {
-            finalArgs = {
-              ...finalArgs,
-              terminalProfileId: toolSecurity.terminalProfileId,
-            };
-          }
 
           if (
-            (shouldInjectBrowserProfile || shouldInjectTerminalProfile) &&
+            shouldInjectBrowserProfile &&
             context?.agentId &&
             this.agentManagementService
           ) {
@@ -535,16 +524,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
                   };
                 }
 
-                if (
-                  shouldInjectTerminalProfile &&
-                  agentSecurity.terminalProfileId &&
-                  needsProfileInjection(finalArgs.terminalProfileId)
-                ) {
-                  finalArgs = {
-                    ...finalArgs,
-                    terminalProfileId: agentSecurity.terminalProfileId,
-                  };
-                }
+
               }
             } catch (error) {
               console.error(

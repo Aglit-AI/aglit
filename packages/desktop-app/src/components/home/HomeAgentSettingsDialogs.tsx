@@ -1,15 +1,14 @@
+import { VmExecutionInfo } from '../terminal/VmExecutionInfo';
 import { useTypedTranslation } from '@/i18n';
 
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
-import { BrowserSecurityCard, DesktopAppSecurityCard, StringListEditor } from '@aglit-ai/shared-ui';
+import { BrowserSecurityCard, DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
 import {
   type AgentFact,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
   type Provider,
   OPENAI_CODEX_REALTIME_VOICES,
-  type TerminalProfile,
-  type TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import {
   Bot,
@@ -222,7 +221,7 @@ const isReadOnlyAgent = (agent: Agent): boolean =>
   Boolean(resolveManagedAgentSource(agent)) || (agent.categories?.includes('System') ?? false);
 
 const isManagedProfile = (
-  profile: BrowserProfile | DesktopAppProfile | TerminalProfile | null | undefined
+  profile: BrowserProfile | DesktopAppProfile | null | undefined
 ): boolean => {
   if (!profile) {
     return false;
@@ -264,19 +263,6 @@ const getBrowserAllowedOrigins = (profile: BrowserProfile | null): string[] => {
       : [];
 
   return [...domainOrigins, ...allowedURLPatterns].map(origin => origin.trim()).filter(Boolean);
-};
-
-const getTerminalSecurity = (profile: TerminalProfile | null): TerminalSecuritySettings | null => {
-  if (!profile?.settings) {
-    return null;
-  }
-
-  const settings = profile.settings as {
-    securitySettings?: TerminalSecuritySettings;
-    sandbox?: TerminalSecuritySettings;
-  };
-
-  return settings.securitySettings ?? settings.sandbox ?? null;
 };
 
 const getAllowedActionSet = (agent: Agent, toolId: string): Set<string> | null => {
@@ -345,7 +331,6 @@ function CapabilitySection({
 
 function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
-  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
   const [desktopProfiles, setDesktopProfiles] = useState<DesktopAppProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -355,14 +340,10 @@ function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
     setError(null);
 
     try {
-      const [browserResult, terminalResult, desktopResult] = await Promise.all([
+      const [browserResult, desktopResult] = await Promise.all([
         p1_profileTools.profile(
           { profile: 'browser', action: 'list' as const },
           'Loading browser profiles for home agent settings'
-        ),
-        p1_profileTools.profile(
-          { profile: 'terminal', action: 'list' as const },
-          'Loading terminal profiles for home agent settings'
         ),
         p1_profileTools.profile(
           { profile: 'desktop', action: 'list' as const },
@@ -374,12 +355,6 @@ function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
         browserResult.success
           ? (((browserResult.data as { profiles?: BrowserProfile[] } | undefined)?.profiles ??
               []) as BrowserProfile[])
-          : []
-      );
-      setTerminalProfiles(
-        terminalResult.success
-          ? (((terminalResult.data as { profiles?: TerminalProfile[] } | undefined)?.profiles ??
-              []) as TerminalProfile[])
           : []
       );
       setDesktopProfiles(
@@ -412,14 +387,6 @@ function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
     return browserProfiles.find(profile => profile.id === preferredId) ?? null;
   }, [agent.securityConfig?.browserProfileId, browserProfiles]);
 
-  const terminalProfile = useMemo(() => {
-    const preferredId = agent.securityConfig?.terminalProfileId?.trim();
-    if (!preferredId) {
-      return null;
-    }
-    return terminalProfiles.find(profile => profile.id === preferredId) ?? null;
-  }, [agent.securityConfig?.terminalProfileId, terminalProfiles]);
-
   const desktopProfile = useMemo(() => {
     const preferredId =
       agent.securityConfig?.desktopAppProfileId ||
@@ -433,7 +400,6 @@ function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
 
   return {
     browserProfile,
-    terminalProfile,
     desktopProfile,
     loading,
     error,
@@ -631,7 +597,7 @@ export function HomeAgentSettingsDialogs({
   const updateAgent = useUpdateAgent();
   const agentReadOnly = isReadOnlyAgent(agent);
   const shouldLoadProfiles = activeDialog === 'security';
-  const { browserProfile, terminalProfile, desktopProfile, loading, error, refresh } =
+  const { browserProfile, desktopProfile, loading, error, refresh } =
     useAgentSecurityProfiles(agent, shouldLoadProfiles);
 
   const [activeDetailsItem, setActiveDetailsItem] = useState<HomeAgentDetailsItemKey>('name');
@@ -681,8 +647,6 @@ export function HomeAgentSettingsDialogs({
 
   const [browserOrigins, setBrowserOrigins] = useState<string[]>([]);
   const [appIds, setAppIds] = useState<string[]>([]);
-  const [readDirectories, setReadDirectories] = useState<string[]>([]);
-  const [writeDirectories, setWriteDirectories] = useState<string[]>([]);
   const [profileSaving, setProfileSaving] = useState(false);
 
   useEffect(() => {
@@ -752,19 +716,14 @@ export function HomeAgentSettingsDialogs({
     setAppIds(desktopProfile?.settings?.securitySettings?.allowedAppIds ?? []);
   }, [desktopProfile]);
 
-  useEffect(() => {
-    const terminalSecurity = getTerminalSecurity(terminalProfile);
-    setReadDirectories(terminalSecurity?.allowedReadDirectories ?? []);
-    setWriteDirectories(terminalSecurity?.allowedWriteDirectories ?? []);
-  }, [terminalProfile]);
 
   const openProfileManager = useCallback(
-    (kind: 'browser' | 'container' | 'desktop', profileId: string | null | undefined) => {
+    (kind: 'browser' | 'desktop', profileId: string | null | undefined) => {
       if (!profileId) {
         return;
       }
       requestProfileNavigation({ type: kind, profileId, createdAt: Date.now() });
-      setCurrentView(kind === 'desktop' ? 'apps' : kind === 'browser' ? 'browser' : 'container');
+      setCurrentView(kind === 'desktop' ? 'apps' : 'browser');
       onClose();
     },
     [onClose, requestProfileNavigation, setCurrentView]
@@ -959,70 +918,8 @@ export function HomeAgentSettingsDialogs({
     }
   }, [appIds, desktopProfile, ensureProfileSaveAuthorization, refresh, toast]);
 
-  const handleSaveFolders = useCallback(async () => {
-    if (!terminalProfile || isManagedProfile(terminalProfile)) {
-      return;
-    }
-
-    setProfileSaving(true);
-    try {
-      await ensureProfileSaveAuthorization('Save terminal profile security');
-      const currentSecurity = getTerminalSecurity(terminalProfile) ?? {};
-      const sanitizedReadDirectories = readDirectories.map(entry => entry.trim()).filter(Boolean);
-      const sanitizedWriteDirectories = writeDirectories.map(entry => entry.trim()).filter(Boolean);
-      const mergedReadDirectories = Array.from(
-        new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories])
-      );
-
-      const result = await p1_profileTools.profile(
-        {
-          profile: 'terminal',
-          action: 'update' as const,
-          args: {
-            profileId: terminalProfile.id,
-            securitySettings: {
-              ...currentSecurity,
-              allowedReadDirectories: mergedReadDirectories,
-              allowedWriteDirectories: sanitizedWriteDirectories,
-            },
-          },
-        },
-        'Updating terminal profile directories from home agent settings'
-      );
-
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to update terminal profile');
-      }
-
-      toast.success('Folder access updated.');
-      await refresh();
-    } catch (saveError) {
-      toast.error(
-        saveError instanceof Error ? saveError.message : 'Failed to update folder access.'
-      );
-    } finally {
-      setProfileSaving(false);
-    }
-  }, [
-    ensureProfileSaveAuthorization,
-    readDirectories,
-    refresh,
-    terminalProfile,
-    toast,
-    writeDirectories,
-  ]);
-
   const browserReadOnly = isManagedProfile(browserProfile);
-  const terminalReadOnly = isManagedProfile(terminalProfile);
   const appsReadOnly = isManagedProfile(desktopProfile);
-  const hasFileTool = useMemo(
-    () => Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_file'),
-    [agent.toolIds]
-  );
-  const hasTerminalTool = useMemo(
-    () => Array.isArray(agent.toolIds) && agent.toolIds.includes('p1_terminal'),
-    [agent.toolIds]
-  );
   const browserSessionMode =
     browserProfile?.settings?.sessionOptions?.mode === 'ephemeral-sandbox' ||
     browserProfile?.settings?.sessionOptions?.mode === 'reusable-sandbox'
@@ -1054,7 +951,6 @@ export function HomeAgentSettingsDialogs({
     ],
     [browserSessionMode]
   );
-  const terminalSecurity = useMemo(() => getTerminalSecurity(terminalProfile), [terminalProfile]);
   const hasFileReadAccess = useMemo(
     () => hasToolActionAccess(agent, 'p1_file', ['view', 'open']),
     [agent]
@@ -1075,20 +971,9 @@ export function HomeAgentSettingsDialogs({
       ]),
     [agent]
   );
-  const hasAnyFileAccess = hasFileReadAccess || hasFileListAccess || hasFileWriteAccess;
   const hasTerminalTypeAccess = useMemo(
     () => hasToolActionAccess(agent, 'p1_terminal', ['type']),
     [agent]
-  );
-  const canReadFolders = hasAnyFileAccess;
-  const canWriteFolders = hasFileWriteAccess;
-  const visibleReadDirectories = useMemo(
-    () => (canReadFolders ? readDirectories : []),
-    [canReadFolders, readDirectories]
-  );
-  const visibleWriteDirectories = useMemo(
-    () => (canWriteFolders ? writeDirectories : []),
-    [canWriteFolders, writeDirectories]
   );
   const folderCapabilities = useMemo(
     () => [
@@ -1102,26 +987,6 @@ export function HomeAgentSettingsDialogs({
     () => [{ label: 'Type commands', enabled: hasTerminalTypeAccess }],
     [hasTerminalTypeAccess]
   );
-  const terminalRuntimeCapabilities = useMemo(
-    () => [
-      {
-        label: 'Use real terminal',
-        enabled: hasTerminalTool && terminalSecurity?.executionMode !== 'container',
-      },
-      {
-        label: 'Use container',
-        enabled: hasTerminalTool && terminalSecurity?.executionMode === 'container',
-      },
-    ],
-    [hasTerminalTool, terminalSecurity?.executionMode]
-  );
-
-  const folderSummary = useMemo(() => {
-    return {
-      readDirectories: canReadFolders ? (terminalSecurity?.allowedReadDirectories ?? []) : [],
-      writeDirectories: canWriteFolders ? (terminalSecurity?.allowedWriteDirectories ?? []) : [],
-    };
-  }, [canReadFolders, canWriteFolders, terminalSecurity]);
   const factPreview = useMemo(
     () => (memoryOverview?.facts ?? []).filter(fact => fact.content.trim().length > 0).slice(0, 5),
     [memoryOverview?.facts]
@@ -1317,160 +1182,13 @@ export function HomeAgentSettingsDialogs({
       );
     }
 
-    if (activeSecurityItem === 'folders') {
-      securityFooter = (
-        <HomeDialogActions
-          onClose={onClose}
-          onSave={
-            terminalProfile && !terminalReadOnly && hasAnyFileAccess
-              ? () => void handleSaveFolders()
-              : undefined
-          }
-          saveDisabled={!terminalProfile || terminalReadOnly || !hasAnyFileAccess}
-          saving={profileSaving}
-          secondaryLabel={terminalProfile ? 'Open terminal profile' : undefined}
-          onSecondary={
-            terminalProfile ? () => openProfileManager('container', terminalProfile.id) : undefined
-          }
-        />
-      );
+    if (activeSecurityItem === 'folders' || activeSecurityItem === 'terminal') {
+      securityFooter = <HomeDialogActions onClose={onClose} />;
       return (
         <div className="space-y-5">
-          <SectionIntro
-            title="Folders"
-            description="Review and edit the folders this agent can access."
-          />
-          {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
-              Loading profile access...
-            </div>
-          ) : error ? (
-            <ReadOnlyNotice message={error} />
-          ) : (
-            <>
-              {!hasFileTool ? (
-                <ReadOnlyNotice message="This agent does not have file access." />
-              ) : null}
-              {terminalReadOnly ? (
-                <ReadOnlyNotice message="This terminal profile is managed or default. Open the Containers page for advanced edits." />
-              ) : null}
-              {hasFileTool && !terminalProfile ? (
-                <ReadOnlyNotice message="No terminal/container profile is assigned, so folder scope is currently empty." />
-              ) : null}
-              <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
-                    <FolderOpen className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="text-[12px] font-semibold text-white">
-                      {terminalProfile?.name ?? 'Folder scope'}
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      Read access: {folderSummary.readDirectories.length} • Write access:{' '}
-                      {folderSummary.writeDirectories.length > 0
-                        ? folderSummary.writeDirectories.length
-                        : ''}
-                    </div>
-                  </div>
-                </div>
-                <CapabilitySection title="Folder permissions" items={folderCapabilities} />
-
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  <StringListEditor
-                    label="Read access"
-                    values={visibleReadDirectories}
-                    onChange={terminalReadOnly || !canReadFolders ? undefined : setReadDirectories}
-                    placeholder="${session}"
-                    addPlaceholder="/path/to/directory"
-                    addButtonLabel="Add directory"
-                    helpText="Files and folders inside these directories can be read or listed."
-                    disabled={
-                      terminalReadOnly || profileSaving || !canReadFolders || !terminalProfile
-                    }
-                    variant="settings"
-                    pageSize={10}
-                  />
-                  <StringListEditor
-                    label="Write access"
-                    values={visibleWriteDirectories}
-                    onChange={
-                      terminalReadOnly || !canWriteFolders ? undefined : setWriteDirectories
-                    }
-                    placeholder="${session}"
-                    addPlaceholder="/path/to/directory"
-                    addButtonLabel="Add directory"
-                    helpText="Files and folders inside these directories can be modified."
-                    disabled={
-                      terminalReadOnly || profileSaving || !canWriteFolders || !terminalProfile
-                    }
-                    variant="settings"
-                    tagColor="yellow"
-                    pageSize={10}
-                  />
-                </div>
-              </div>
-            </>
-          )}
-        </div>
-      );
-    }
-
-    if (activeSecurityItem === 'terminal') {
-      securityFooter = (
-        <HomeDialogActions
-          onClose={onClose}
-          secondaryLabel={terminalProfile ? 'Open terminal profile' : undefined}
-          onSecondary={
-            terminalProfile ? () => openProfileManager('container', terminalProfile.id) : undefined
-          }
-        />
-      );
-      return (
-        <div className="space-y-5">
-          <SectionIntro
-            title="Terminal"
-            description="Review how this agent can use the terminal environment."
-          />
-          {loading ? (
-            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-[12px] text-slate-300">
-              Loading profile access...
-            </div>
-          ) : error ? (
-            <ReadOnlyNotice message={error} />
-          ) : !hasTerminalTool ? (
-            <ReadOnlyNotice message="This agent does not have terminal access." />
-          ) : !terminalProfile ? (
-            <ReadOnlyNotice message="No terminal profile is assigned to this agent." />
-          ) : (
-            <>
-              {terminalReadOnly ? (
-                <ReadOnlyNotice message="This terminal profile is managed or default. Open the Containers page for advanced edits." />
-              ) : null}
-              <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
-                <div className="mb-4 flex items-center gap-3">
-                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
-                    <SquareTerminal className="h-5 w-5" />
-                  </div>
-                  <div>
-                    <div className="text-[12px] font-semibold text-white">
-                      {terminalProfile.name}
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      Review terminal actions and runtime environment.
-                    </div>
-                  </div>
-                </div>
-                <div className="grid gap-3 md:grid-cols-2">
-                  <CapabilitySection title="Terminal actions" items={terminalActionCapabilities} />
-                  <CapabilitySection
-                    title="Terminal environment"
-                    items={terminalRuntimeCapabilities}
-                  />
-                </div>
-              </div>
-            </>
-          )}
+          <SectionIntro title={activeSecurityItem === 'folders' ? 'Files' : 'Terminal'} description="Tools execute on the assigned device." />
+          <VmExecutionInfo />
+          {activeSecurityItem === 'folders' ? <CapabilitySection title="File actions" items={folderCapabilities} /> : <CapabilitySection title="Terminal actions" items={terminalActionCapabilities} />}
         </div>
       );
     }

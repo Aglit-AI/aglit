@@ -7,7 +7,6 @@ import { initializeAgentSession } from '../services/chat/session-init-service';
 import { readAuthenticatedInitRemoteAuth } from './session-init-auth';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { DesktopService } from '../services/core/desktop-automation-service';
-import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
@@ -22,7 +21,6 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
   const agentManagementService =
     deps.agentManagementService || container.resolve(AgentManagementService);
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-  const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
@@ -79,7 +77,7 @@ export function createSessionsRouter(deps: SessionsRouterDependencies, config: B
           agentManagementService,
           systemSettingsService,
           storageManager,
-          warmSessionManager,
+
           pendingUserMessageService,
           agentLearningService,
         }

@@ -1,17 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import type { ContainerRuntime } from '../../../../core/container-service';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { SessionManager } from '../../../../core/session-manager';
 import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import {
-  PortMapping,
   TerminalSecurityOptions,
   TerminalService,
   type TerminalSession,
 } from '../../../../core/terminal/terminal-automation-service';
-import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
   PTYTextProcessor,
@@ -769,88 +766,15 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"view
       }
     }
 
+    if (!context) throw new Error('Terminal creation requires an authenticated registry context');
+    const admission = await terminalService.admitRegistryTerminal(context);
     const securityOptions: TerminalSecurityOptions = {
+      ...admission.securitySettings,
+      profileId: admission.profileId,
+      nativeRegistryAdmission: admission.receipt,
       windowId,
       workingDirectory: resolvedWorkingDirectory,
-      environmentVariables: {},
-      profileId:
-        typeof args.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
-          ? args.terminalProfileId.trim()
-          : undefined,
     };
-
-    const applySecuritySettings = (securitySettings?: Record<string, unknown>) => {
-      if (!securitySettings) {
-        return;
-      }
-      if (securitySettings.executionMode) {
-        securityOptions.executionMode = securitySettings.executionMode as
-          | 'container'
-          | 'unrestricted'
-          | undefined;
-      }
-      if (securitySettings.containerRuntime) {
-        securityOptions.containerRuntime = securitySettings.containerRuntime as
-          | ContainerRuntime
-          | undefined;
-      }
-      if (securitySettings.allowedCommands) {
-        securityOptions.allowedCommands = [...(securitySettings.allowedCommands as string[])];
-      }
-      if (securitySettings.allowedReadDirectories) {
-        securityOptions.allowedReadDirectories = [
-          ...(securitySettings.allowedReadDirectories as string[]),
-        ];
-      }
-      if (securitySettings.allowedWriteDirectories) {
-        securityOptions.allowedWriteDirectories = [
-          ...(securitySettings.allowedWriteDirectories as string[]),
-        ];
-      }
-      if (securitySettings.environmentVariables) {
-        securityOptions.environmentVariables = {
-          ...(securitySettings.environmentVariables as Record<string, string>),
-          ...securityOptions.environmentVariables,
-        };
-      }
-      if (securitySettings.portMappings) {
-        securityOptions.portMappings = [...(securitySettings.portMappings as PortMapping[])];
-      }
-      if (securitySettings.networkAccess) {
-        securityOptions.networkAccess = securitySettings.networkAccess as
-          | 'proxy'
-          | 'host'
-          | 'none'
-          | undefined;
-      }
-      if (!securityOptions.workingDirectory && securitySettings.workingDirectory) {
-        securityOptions.workingDirectory = securitySettings.workingDirectory as string;
-      }
-    };
-
-    const profileSettings = (context as any)?.terminalProfileSettings;
-    let securitySettings = profileSettings?.securitySettings as Record<string, unknown> | undefined;
-    if (!securitySettings && securityOptions.profileId) {
-      try {
-        const terminalProfileService =
-          container.resolve<TerminalProfileService>(TerminalProfileService);
-        const profile = await terminalProfileService.getProfile(securityOptions.profileId);
-        securitySettings =
-          (profile?.settings?.securitySettings as Record<string, unknown>) || undefined;
-      } catch (error) {
-        console.warn(
-          `⚠️ [TypeTool] Failed to load terminal profile ${securityOptions.profileId}:`,
-          error
-        );
-      }
-    }
-    if (securityOptions.profileId && !securitySettings) {
-      throw new Error(
-        `Unable to resolve terminal profile security settings for profile ${securityOptions.profileId}`
-      );
-    }
-    applySecuritySettings(securitySettings);
-    securityOptions.nativeRegistryAdmission = (context as any)?.nativeRegistryTerminalAdmission;
 
     return terminalService.getOrCreateSession(sessionId, securityOptions, agentId);
   }

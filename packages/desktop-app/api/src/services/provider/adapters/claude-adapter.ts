@@ -779,9 +779,6 @@ export class ClaudeAdapter implements ProviderAdapter {
         env,
       };
 
-      if (params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY) {
-        projectEntry.description = params.env.AGLIT_TERMINAL_PROFILE_SUMMARY;
-      }
 
       const ensureArray = (key: string): string[] => {
         const { list } = this.pruneAglitServerNamesInList(projectEntry[key], serverName);
@@ -1095,9 +1092,6 @@ export class ClaudeAdapter implements ProviderAdapter {
     // Always pass the resolved user data path so MCP stdio uses the correct root.
     env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
 
-    if (context.terminalProfileSummary) {
-      env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
-    }
 
     endTiming();
     return env;

@@ -824,14 +824,6 @@ export class CodexAdapter implements ProviderAdapter {
     const escapedNodeExecutable = escapeTomlString(nodeExecutable);
     const commandPath = PathManager.getShortPath(fs.realpathSync(params.commandPath));
     const escapedCommandPath = escapeTomlString(commandPath);
-    const summaryComment = params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY
-      ? '# Terminal profile summary\n' +
-        params.env.AGLIT_TERMINAL_PROFILE_SUMMARY.split('\n')
-          .map(line => `# ${line}`)
-          .join('\n') +
-        '\n'
-      : '';
-
     // Build environment section including model if specified. Managed Dev Box
     // sessions can get the local model proxy from the runtime process, so the
     // adapter normalizes it here instead of relying on every caller to forward
@@ -982,7 +974,7 @@ enabled = true
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
       .join('\n');
 
-    return `${summaryComment}${modelProviderConfigLine}trust_level = "trusted"
+    return `${modelProviderConfigLine}trust_level = "trusted"
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
@@ -1199,9 +1191,6 @@ ${aglitModelProviderConfig}`;
       }
     }
 
-    if (context.terminalProfileSummary) {
-      env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
-    }
 
     return env;
   }

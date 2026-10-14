@@ -39,7 +39,6 @@ export { DesktopAutomationTerminalProvider } from './desktop-automation-terminal
 export { DesktopAutomationTerminalProvider as JXATerminalProvider } from './desktop-automation-terminal-provider';
 /** @deprecated Use DesktopAutomationTerminalProvider instead */
 export { DesktopAutomationTerminalProvider as OSATerminalProvider } from './desktop-automation-terminal-provider';
-export { PtyTerminalProvider } from './pty-terminal-provider';
 
 // Support services
 export { TerminalSecurityService } from './terminal-security-service';

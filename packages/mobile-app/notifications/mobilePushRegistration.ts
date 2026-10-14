@@ -21,6 +21,15 @@ export type PushRegistration = {
   apnsEnvironment?: APNsEnvironment;
 };
 
+export type RegisteredMobileNotificationRecipient = {
+  userEmail: string;
+  pushDeviceId: string;
+  pushToken: string;
+  encryptionPublicKey: string;
+  platform: 'ios' | 'android';
+  service: 'apns' | 'fcm';
+};
+
 type PushContext = {
   apiBaseUrl: string;
   appVersion: string;
@@ -187,7 +196,7 @@ export async function registerForPushNotificationsAsync(
 
 export async function registerDeviceWithBackend(
   options: RegisterDeviceWithBackendOptions
-): Promise<boolean> {
+): Promise<RegisteredMobileNotificationRecipient | null> {
   const { registration, authHeaders, userEmail, encryptionPublicKey, apiBaseUrl, appVersion } =
     options;
   const normalizedEncryptionPublicKey = encryptionPublicKey?.trim() ?? '';
@@ -195,7 +204,7 @@ export async function registerDeviceWithBackend(
     console.warn(
       '[PushNotifications] Refusing to register a native push device without an encryption key'
     );
-    return false;
+    return null;
   }
   try {
     const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
@@ -234,10 +243,19 @@ export async function registerDeviceWithBackend(
           ? registrationResult.deviceId
           : null,
     });
-    return true;
+    if (!registrationResult || typeof registrationResult.deviceId !== 'string' ||
+        !registrationResult.deviceId.trim()) return null;
+    return {
+      userEmail: userEmail.trim().toLowerCase(),
+      pushDeviceId: registrationResult.deviceId.trim(),
+      pushToken: registration.token,
+      encryptionPublicKey: normalizedEncryptionPublicKey,
+      platform: registration.platform,
+      service: registration.service,
+    };
   } catch (error) {
     console.error('[PushNotifications] Failed to register device:', error);
-    return false;
+    return null;
   }
 }
 

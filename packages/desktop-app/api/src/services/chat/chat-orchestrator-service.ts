@@ -120,7 +120,6 @@ import {
   SessionMessageAttachment,
   SessionPausedAction,
   resolveProviderModelSelection,
-  TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { stripPastedTags } from '../../utils/text-utils';
@@ -169,7 +168,6 @@ import { buildSystemPromptWithAssets } from '../agent/agent-system-prompt-servic
 import { readTaskProviderLimitCooldown } from '../task/task-provider-limit-cooldown';
 import { DurableTaskRuntimeStore } from '../task/durable-task-runtime-store';
 import { EvaluationStorageService } from '../agent/evaluation-storage-service';
-import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import type {
   ProviderAdapter,
   StreamEventContext,
@@ -6208,8 +6206,6 @@ export class ChatOrchestratorService {
   constructor(
     @inject('AgentManagementService')
     private readonly agentManagementService: AgentManagementService,
-    @inject('TerminalProfileService')
-    private readonly terminalProfileService: TerminalProfileService,
     @inject(ProviderProcessManagerService)
     private readonly providerProcessManager: ProviderProcessManagerService
   ) {
@@ -6423,11 +6419,7 @@ export class ChatOrchestratorService {
     const hostHomeDir = os.homedir();
     const terminateCallbacks: Array<(signal?: NodeJS.Signals) => Promise<void>> = [];
 
-    const terminalProfileSummary = await this.buildTerminalProfileSummary(
-      effectiveAgentConfig,
-      sessionPath
-    );
-    let effectivePrompt = this.mergePromptWithTerminalSummary(prompt, terminalProfileSummary);
+    let effectivePrompt = prompt;
 
     const sessionConfig = readSessionConfig(sessionPath);
     const sessionContext =
@@ -6513,7 +6505,7 @@ export class ChatOrchestratorService {
     if (!prompt && rawSystemPrompt && rawSystemPrompt.trim().length > 0) {
       const systemMessage = `System: ${rawSystemPrompt.trim()}`;
       interactiveSystemPrefill =
-        this.mergePromptWithTerminalSummary(systemMessage, terminalProfileSummary) ?? systemMessage;
+        systemMessage;
     }
 
     const baseProviderArgs = request.providerArgs ?? [];
@@ -6692,9 +6684,6 @@ export class ChatOrchestratorService {
       invocationEnv.NODE_PATH = appNodeModules;
     }
 
-    if (terminalProfileSummary) {
-      invocationEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
-    }
 
     if (requestedModel) {
       invocationEnv.AGLIT_MODEL = requestedModel;
@@ -6745,7 +6734,6 @@ export class ChatOrchestratorService {
       sessionId,
       agentId,
       workingDirectory: cwd,
-      terminalProfileSummary,
     });
     // Provider subprocesses and their MCP stdio bridges know exactly one localhost address.
     // Generation ports are private supervisor implementation details and must never be written
@@ -6854,9 +6842,6 @@ export class ChatOrchestratorService {
     if (!request.additionalEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) {
       delete configEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN;
       delete configEnv.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL;
-    }
-    if (terminalProfileSummary) {
-      configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }
     if (request.disableTools && provider === 'grok') {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
@@ -7690,23 +7675,6 @@ export class ChatOrchestratorService {
     return handle;
   }
 
-  // Legacy no-op hooks retained so existing consumers compiling against the old API keep working.
-  async prewarmContainerResources(_params: {
-    agentId: string;
-    sessionId: string;
-    sessionPath: string;
-    containerId: string;
-    containerRuntime: 'podman' | 'docker';
-    containerWorkingDirectory: string;
-    hostWorkingDirectory?: string;
-  }): Promise<void> {
-    return;
-  }
-
-  async cleanupPrewarmedResources(_sessionId: string): Promise<void> {
-    return;
-  }
-
   private prepareCodexSessionHome(
     sessionPath: string,
     hostHomeDir: string
@@ -8132,230 +8100,6 @@ export class ChatOrchestratorService {
     }
 
     return `${base}\n\n${trimmedAddition}`;
-  }
-
-  private mergePromptWithTerminalSummary(
-    prompt: string | undefined,
-    summary: string | null
-  ): string | undefined {
-    if (typeof prompt === 'undefined' || prompt === null) {
-      return prompt;
-    }
-
-    if (!summary || summary.trim().length === 0) {
-      return prompt;
-    }
-
-    const trimmedSummary = summary.trim();
-    if (typeof prompt === 'string' && this.promptAlreadyContainsSummary(prompt, trimmedSummary)) {
-      return prompt;
-    }
-
-    if (typeof prompt === 'string' && prompt.length > 0) {
-      return `${trimmedSummary}\n\n${prompt}`;
-    }
-
-    return trimmedSummary;
-  }
-
-  private promptAlreadyContainsSummary(prompt: string, summary: string): boolean {
-    const normalizedPrompt = prompt.trimStart();
-    if (normalizedPrompt.startsWith(summary)) {
-      return true;
-    }
-
-    const normalizedSummary = summary.replace(/\r\n/g, '\n');
-    const normalizedPromptSummary = normalizedPrompt.replace(/\r\n/g, '\n');
-    return normalizedPromptSummary.startsWith(normalizedSummary);
-  }
-
-  private async buildTerminalProfileSummary(
-    agentConfig: AgentConfig | null | undefined,
-    sessionPath: string
-  ): Promise<string | null> {
-    const sessionConfig = readSessionConfig(sessionPath) as {
-      workingDirectory?: string;
-      project?: string;
-      profiles?: {
-        terminalProfileId?: string;
-      };
-      securitySnapshot?: {
-        terminalProfile?: {
-          allowedCommands?: string[];
-          allowedReadDirectories?: string[];
-          allowedWriteDirectories?: string[];
-        };
-      };
-    } | null;
-    const securitySettings = await this.resolveTerminalSecuritySettings(agentConfig, sessionConfig);
-    const effectiveWorkingDirectory =
-      sessionConfig?.workingDirectory?.trim() ||
-      sessionConfig?.project?.trim() ||
-      securitySettings?.workingDirectory?.trim() ||
-      `${sessionPath} (session workspace)`;
-
-    if (!securitySettings) {
-      const defaultSummary = [
-        'Environment policies:',
-        `- Working directory: ${effectiveWorkingDirectory}`,
-        '- Read access: session workspace only',
-        '- Write access: session workspace only',
-        '- Allowed commands: default safe commands',
-        '- Network: Proxy via host networking (default)',
-        '- Forwarded ports: No forwarded ports',
-      ].join('\n');
-      return defaultSummary;
-    }
-
-    const readLabel = this.formatList(
-      securitySettings.allowedReadDirectories,
-      'Default session directories'
-    );
-    const writeLabel = this.formatList(
-      securitySettings.allowedWriteDirectories,
-      'Default session directories'
-    );
-    const commandLabel = this.formatCommands(securitySettings.allowedCommands);
-    const networkLabel = this.describeNetworkAccess(securitySettings.networkAccess);
-    const portsLabel = this.formatPortMappings(securitySettings.portMappings);
-
-    return [
-      'Environment policies:',
-      `- Working directory: ${effectiveWorkingDirectory}`,
-      `- Read access: ${readLabel}`,
-      `- Write access: ${writeLabel}`,
-      `- Allowed commands: ${commandLabel}`,
-      `- Network: ${networkLabel}`,
-      `- Forwarded ports: ${portsLabel}`,
-    ].join('\n');
-  }
-
-  private async resolveTerminalSecuritySettings(
-    agentConfig?: AgentConfig | null,
-    sessionConfig?: {
-      profiles?: {
-        terminalProfileId?: string;
-      };
-      securitySnapshot?: {
-        terminalProfile?: {
-          allowedCommands?: string[];
-          allowedReadDirectories?: string[];
-          allowedWriteDirectories?: string[];
-        };
-      };
-    } | null
-  ): Promise<TerminalSecuritySettings | null> {
-    const resolveProfileSettings = async (
-      terminalProfileId?: string | null
-    ): Promise<TerminalSecuritySettings | null> => {
-      if (!terminalProfileId) {
-        return null;
-      }
-      try {
-        const profile = await this.terminalProfileService.getProfile(terminalProfileId);
-        const profileSettings = profile?.settings?.securitySettings;
-        if (profileSettings) {
-          return profileSettings;
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️ [ChatOrchestratorService] Failed to load terminal profile ${terminalProfileId}:`,
-          error
-        );
-      }
-      return null;
-    };
-
-    // The session snapshot is the immutable security boundary captured when the session was
-    // created. Prefer it over the mutable profile store so provider startup cannot block on
-    // profile-service initialization (or silently pick up later profile changes).
-    const sessionSnapshot = sessionConfig?.securitySnapshot?.terminalProfile;
-    if (sessionSnapshot) {
-      return {
-        allowedCommands: sessionSnapshot.allowedCommands,
-        allowedReadDirectories: sessionSnapshot.allowedReadDirectories,
-        allowedWriteDirectories: sessionSnapshot.allowedWriteDirectories,
-      };
-    }
-
-    // Legacy sessions may predate security snapshots. Only those sessions need to resolve the
-    // referenced live profile as a compatibility fallback.
-    const sessionTerminalProfileId = sessionConfig?.profiles?.terminalProfileId?.trim();
-    const sessionProfileSettings = await resolveProfileSettings(sessionTerminalProfileId);
-    if (sessionProfileSettings) {
-      return sessionProfileSettings;
-    }
-
-    if (!agentConfig) {
-      return null;
-    }
-
-    const terminalProfileId = agentConfig.securityConfig?.terminalProfileId?.trim();
-    const agentProfileSettings = await resolveProfileSettings(terminalProfileId);
-    if (agentProfileSettings) {
-      return agentProfileSettings;
-    }
-
-    const configWithSettings = agentConfig as AgentConfig & {
-      securitySettings?: TerminalSecuritySettings | null;
-    };
-    if (configWithSettings.securitySettings) {
-      return configWithSettings.securitySettings;
-    }
-
-    return null;
-  }
-
-  private formatList(values: string[] | undefined, fallbackLabel: string): string {
-    if (!values || values.length === 0) {
-      return fallbackLabel;
-    }
-    if (values.includes('*')) {
-      return 'All locations';
-    }
-    return values.join(', ');
-  }
-
-  private formatCommands(values: string[] | undefined): string {
-    if (!values || values.length === 0) {
-      return 'Default safe commands';
-    }
-    if (values.includes('*')) {
-      return 'All commands allowed';
-    }
-    if (values.length <= 12) {
-      return values.join(', ');
-    }
-    const head = values.slice(0, 12).join(', ');
-    return `${head}, … (+${values.length - 12} more)`;
-  }
-
-  private formatPortMappings(
-    mappings: Array<{ hostPort: number; containerPort: number; protocol?: string }> | undefined
-  ): string {
-    if (!mappings || mappings.length === 0) {
-      return 'No forwarded ports';
-    }
-    const rendered = mappings.map(mapping => {
-      const protocol = mapping.protocol?.toLowerCase() === 'udp' ? '/udp' : '';
-      return `${mapping.hostPort}:${mapping.containerPort}${protocol}`;
-    });
-    if (rendered.length <= 8) {
-      return rendered.join(', ');
-    }
-    return `${rendered.slice(0, 8).join(', ')}, … (+${rendered.length - 8} more)`;
-  }
-
-  private describeNetworkAccess(value: string | undefined): string {
-    switch (value) {
-      case 'host':
-        return 'Host network (full access to host interfaces)';
-      case 'none':
-        return 'Isolated network (no external connectivity)';
-      case 'proxy':
-      default:
-        return 'Proxy via host networking (uses same VPN/proxy as host)';
-    }
   }
 
   private buildBaseEnv(

@@ -2058,9 +2058,7 @@ async function loadManifestFromDefaults(
   const browserProfiles = (await readJson('browsers/browser-profiles.json', [])) as Array<
     Record<string, unknown>
   >;
-  const containerProfiles = (await readJson('terminals/terminal-profiles.json', [])) as Array<
-    Record<string, unknown>
-  >;
+  const containerProfiles: Array<Record<string, unknown>> = []; // Retired terminal profiles.
   const desktopAppProfiles = (await readJson(
     'desktop-apps/desktop-app-profiles.json',
     []
@@ -2437,7 +2435,6 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
     path.join(context.defaultsRoot, 'skills', 'skills.json'),
     path.join(context.defaultsRoot, 'widgets', 'widgets.json'),
     path.join(context.defaultsRoot, 'browsers', 'browser-profiles.json'),
-    path.join(context.defaultsRoot, 'terminals', 'terminal-profiles.json'),
     path.join(context.defaultsRoot, 'desktop-apps', 'desktop-app-profiles.json'),
   ];
 

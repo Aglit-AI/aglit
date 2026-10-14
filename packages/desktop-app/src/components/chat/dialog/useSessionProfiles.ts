@@ -8,7 +8,6 @@ type ToolMap = Map<string, { id?: string; name: string }>;
 
 interface SessionProfileIds {
   browserProfileId?: string;
-  terminalProfileId?: string;
   desktopAppProfileId?: string;
 }
 
@@ -18,14 +17,6 @@ interface FetchedProfiles {
     name?: string;
     description?: string;
     allowedOrigins?: string[];
-  };
-  terminalProfile?: {
-    id: string;
-    name?: string;
-    description?: string;
-    allowedCommands?: string[];
-    allowedReadDirectories?: string[];
-    allowedWriteDirectories?: string[];
   };
   desktopAppProfile?: {
     id: string;
@@ -68,12 +59,6 @@ export function useSessionProfiles({
       (currentSession as any)?.profiles?.browserProfileId ??
       agentSecurityConfig?.browserProfileId ??
       undefined;
-    const terminalProfileId =
-      profiles?.terminalProfileId ??
-      stableSessionSecuritySnapshot?.terminalProfile?.id ??
-      (currentSession as any)?.profiles?.terminalProfileId ??
-      agentSecurityConfig?.terminalProfileId ??
-      undefined;
     const desktopAppProfileId =
       profiles?.desktopAppProfileId ??
       stableSessionSecuritySnapshot?.desktopAppProfile?.id ??
@@ -82,7 +67,6 @@ export function useSessionProfiles({
       undefined;
     return {
       browserProfileId,
-      terminalProfileId,
       desktopAppProfileId,
     };
   }, [agentSecurityConfig, currentSession, stableSessionSecuritySnapshot]);
@@ -96,7 +80,6 @@ export function useSessionProfiles({
     }
 
     const browserSnap = stableSessionSecuritySnapshot?.browserProfile;
-    const terminalSnap = stableSessionSecuritySnapshot?.terminalProfile;
     const desktopSnap = stableSessionSecuritySnapshot?.desktopAppProfile;
     const snapshotSeedProfiles: FetchedProfiles = {
       browserProfile: browserSnap?.id
@@ -105,16 +88,6 @@ export function useSessionProfiles({
             name: browserSnap.name,
             description: browserSnap.description,
             allowedOrigins: browserSnap.allowedOrigins,
-          }
-        : undefined,
-      terminalProfile: terminalSnap?.id
-        ? {
-            id: terminalSnap.id,
-            name: terminalSnap.name,
-            description: terminalSnap.description,
-            allowedCommands: (terminalSnap as any)?.allowedCommands,
-            allowedReadDirectories: (terminalSnap as any)?.allowedReadDirectories,
-            allowedWriteDirectories: (terminalSnap as any)?.allowedWriteDirectories,
           }
         : undefined,
       desktopAppProfile: desktopSnap?.id
@@ -134,7 +107,6 @@ export function useSessionProfiles({
 
     if (
       !sessionProfileIds.browserProfileId &&
-      !sessionProfileIds.terminalProfileId &&
       !sessionProfileIds.desktopAppProfileId
     ) {
       if (!stableSessionSecuritySnapshot) {
@@ -164,33 +136,6 @@ export function useSessionProfiles({
               name: profile.name,
               description: profile.description,
               allowedOrigins: profile.settings?.securitySettings?.allowedOrigins,
-            };
-          }
-        } catch {
-          // Ignore fetch errors - will fall back to managed profile lookup
-        }
-      }
-
-      if (sessionProfileIds.terminalProfileId) {
-        try {
-          const result = await p1_profileTools.profile(
-            {
-              profile: 'terminal',
-              action: 'get' as const,
-              args: { profileId: sessionProfileIds.terminalProfileId },
-            },
-            'Fetching terminal profile for session',
-            { persistExecution: false }
-          );
-          const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
-          if (result.success && profile) {
-            newProfiles.terminalProfile = {
-              id: profile.id,
-              name: profile.name,
-              description: profile.description,
-              allowedCommands: profile.settings?.securitySettings?.allowedCommands,
-              allowedReadDirectories: profile.settings?.securitySettings?.allowedReadDirectories,
-              allowedWriteDirectories: profile.settings?.securitySettings?.allowedWriteDirectories,
             };
           }
         } catch {
@@ -230,7 +175,6 @@ export function useSessionProfiles({
   }, [
     isPublicLayout,
     sessionProfileIds.browserProfileId,
-    sessionProfileIds.terminalProfileId,
     sessionProfileIds.desktopAppProfileId,
     sessionSecuritySnapshotFingerprint,
   ]);

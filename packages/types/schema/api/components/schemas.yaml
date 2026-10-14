@@ -782,8 +782,6 @@ components:
           enum: [real-machine]
         browserProfileId:
           type: string
-        terminalProfileId:
-          type: string
         desktopAppProfileId:
           type: string
 

@@ -166,7 +166,11 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     let action = response.actionIdentifier
     guard supportedActions.contains(action) else { return false }
 
-    let userInfo = response.notification.request.content.userInfo
+    guard let userInfo = SharedKeychainModule.verifiedNotificationPayload(response.notification.request.content.userInfo) else {
+      NSLog("[NotificationActions] Rejected unverified or inactive-account notification")
+      completion()
+      return true
+    }
     guard
       let endpointString = nonEmptyString(userInfo["notificationActionEndpoint"]),
       let endpoint = URL(string: endpointString),

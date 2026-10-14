@@ -1,3 +1,4 @@
+import { VmExecutionInfo } from '../../terminal/VmExecutionInfo';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -5,17 +6,14 @@ import { memo } from 'react';
 import {
   BrowserSecurityCard,
   DesktopAppSecurityCard,
-  TerminalSecurityCard,
 } from '@aglit-ai/shared-ui';
 import type {
   ManagedBrowserProfileDefinition,
   ManagedDesktopAppProfileDefinition,
-  ManagedTerminalProfileDefinition,
 } from '@aglit-ai/types';
 import {
   MANAGED_BROWSER_PROFILES,
   MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS,
-  MANAGED_TERMINAL_PROFILES,
 } from '@aglit-ai/types';
 import { Shield } from 'lucide-react';
 
@@ -33,12 +31,9 @@ export interface ProfileSecurityData {
 
 export interface SessionProfilesSummary {
   browserProfileId?: string;
-  terminalProfileId?: string;
   desktopAppProfileId?: string;
   /** Full browser profile data (when available) */
   browserProfile?: ProfileSecurityData;
-  /** Full terminal profile data (when available) */
-  terminalProfile?: ProfileSecurityData;
   /** Full desktop app profile data (when available) */
   desktopAppProfile?: ProfileSecurityData;
 }
@@ -52,19 +47,6 @@ function getBrowserProfileSettings(
   if (!profileId) return null;
   return (
     MANAGED_BROWSER_PROFILES.find((p: ManagedBrowserProfileDefinition) => p.id === profileId) ??
-    null
-  );
-}
-
-/**
- * Get terminal profile settings by ID
- */
-function getTerminalProfileSettings(
-  profileId: string | undefined
-): ManagedTerminalProfileDefinition | null {
-  if (!profileId) return null;
-  return (
-    MANAGED_TERMINAL_PROFILES.find((p: ManagedTerminalProfileDefinition) => p.id === profileId) ??
     null
   );
 }
@@ -94,7 +76,6 @@ export const SessionSecurityTab = memo(function SessionSecurityTab({
 
   // Use full profile data if available, otherwise fall back to managed profile lookup
   const browserProfileDef = getBrowserProfileSettings(sessionProfiles.browserProfileId);
-  const terminalProfileDef = getTerminalProfileSettings(sessionProfiles.terminalProfileId);
   const desktopAppProfileDef = getDesktopAppProfileSettings(sessionProfiles.desktopAppProfileId);
 
   // Merge field-by-field so partial snapshots still inherit managed restrictions by profile id.
@@ -105,20 +86,6 @@ export const SessionSecurityTab = memo(function SessionSecurityTab({
     allowedOrigins:
       sessionProfiles.browserProfile?.allowedOrigins ??
       browserProfileDef?.settings.securitySettings?.allowedOrigins,
-  };
-  const terminalData = {
-    id: sessionProfiles.terminalProfile?.id ?? terminalProfileDef?.id,
-    name: sessionProfiles.terminalProfile?.name ?? terminalProfileDef?.name,
-    description: sessionProfiles.terminalProfile?.description ?? terminalProfileDef?.description,
-    allowedCommands:
-      sessionProfiles.terminalProfile?.allowedCommands ??
-      (terminalProfileDef?.settings.securitySettings as any)?.allowedCommands,
-    allowedReadDirectories:
-      sessionProfiles.terminalProfile?.allowedReadDirectories ??
-      (terminalProfileDef?.settings.securitySettings as any)?.allowedReadDirectories,
-    allowedWriteDirectories:
-      sessionProfiles.terminalProfile?.allowedWriteDirectories ??
-      (terminalProfileDef?.settings.securitySettings as any)?.allowedWriteDirectories,
   };
   const desktopAppData = {
     id: sessionProfiles.desktopAppProfile?.id ?? desktopAppProfileDef?.id,
@@ -147,15 +114,7 @@ export const SessionSecurityTab = memo(function SessionSecurityTab({
           variant="preview"
         />
 
-        {/* Terminal Profile */}
-        <TerminalSecurityCard
-          name={terminalData.name}
-          description={terminalData.description}
-          allowedCommands={terminalData.allowedCommands}
-          allowedReadDirectories={terminalData.allowedReadDirectories}
-          allowedWriteDirectories={terminalData.allowedWriteDirectories}
-          variant="preview"
-        />
+        <VmExecutionInfo />
 
         {/* Desktop App Profile */}
         <DesktopAppSecurityCard

@@ -3,7 +3,6 @@ import path from 'node:path';
 
 const BUILTIN_AGENT_IDS = new Set(['root-agent']);
 const BUILTIN_BROWSER_PROFILE_IDS = new Set(['browser-profile-no-sandbox']);
-const BUILTIN_TERMINAL_PROFILE_IDS = new Set(['terminal-profile-no-sandbox']);
 const BUILTIN_DESKTOP_APP_PROFILE_IDS = new Set(['desktop-app-profile-all-access']);
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const URI_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/i;
@@ -79,11 +78,6 @@ export async function assertExportSanity(options) {
   const taskIds = collectIds('tasks', resources.tasks || [], errors);
   collectIds('customTools', resources.customTools || [], errors);
   const browserProfileIds = collectIds('browserProfiles', resources.browserProfiles || [], errors);
-  const terminalProfileIds = collectIds(
-    'containerProfiles',
-    resources.containerProfiles || [],
-    errors
-  );
   const desktopAppProfileIds = collectIds(
     'desktopAppProfiles',
     resources.desktopAppProfiles || [],
@@ -133,14 +127,6 @@ export async function assertExportSanity(options) {
         !BUILTIN_BROWSER_PROFILE_IDS.has(browserProfileId)
       ) {
         errors.push(`Agent ${agentId} references missing browser profile: ${browserProfileId}`);
-      }
-      const terminalProfileId = asTrimmedString(security.terminalProfileId);
-      if (
-        terminalProfileId &&
-        !terminalProfileIds.has(terminalProfileId) &&
-        !BUILTIN_TERMINAL_PROFILE_IDS.has(terminalProfileId)
-      ) {
-        errors.push(`Agent ${agentId} references missing terminal profile: ${terminalProfileId}`);
       }
       const desktopAppProfileId = asTrimmedString(security.desktopAppProfileId);
       if (
