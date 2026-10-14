@@ -162,6 +162,7 @@
     "acorn": "^8.15.0",
     "adm-zip": "^0.6.0",
     "ai": "^6.0.116",
+    "ajv": "8.20.0",
     "ansi-escapes": "7.2.0",
     "better-sqlite3": "^13.0.3",
     "builder-util-runtime": "9.7.0",

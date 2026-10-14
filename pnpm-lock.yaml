@@ -562,6 +562,9 @@ importers:
       ai:
         specifier: ^6.0.116
         version: 6.0.175(zod@4.4.3)
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       ansi-escapes:
         specifier: 7.2.0
         version: 7.2.0
