@@ -24,6 +24,21 @@ flowchart LR
   Switch --> Retain[Active work and one rollback generation]
 ```
 
+## User interface and local connection
+
+Outside first-run VM/account setup, the host opens the existing Aglit application
+UI through an authenticated private connection to its original local VM. There
+is no separate everyday host-controller dashboard or fork of the product UI.
+VM start/stop/recovery may remain in a small tray/menu or existing settings.
+The VM serves the installed production UI/assets locally; the host does not need
+the public cloud endpoint or an Aglit login to open it. This local path must retain
+origin-scoped credentials, session isolation and guest/owner admission.
+After installation, local UI and VM control must work without internet. Cloud
+models, external sites, provider login/refresh and fetching a new GitHub release
+still need their network destinations. A network outage retains the installed
+verified code and does not prevent local startup. Actual offline/local UI proof
+remains part of the downloadable installer acceptance.
+
 ## Production Git layout
 
 Each platform/architecture/native baseline needs its own branch, for example
