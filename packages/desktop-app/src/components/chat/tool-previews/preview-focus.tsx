@@ -1,8 +1,9 @@
+import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 import { memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
 import { extractNumericId, resolveBrowserStreamTarget } from '../live-stream/visualStreamIdentity';
 import type { ToolPreviewFocusTarget } from './preview-focus-target';
@@ -140,6 +141,19 @@ export const focusLiveStreamPreviewTarget = async ({
     sessionId: stream.sessionId ?? sessionId,
     deviceId,
   });
+
+  if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId) {
+    const focus = streamType === 'browser'
+      ? p1_codex_browserTools.browser
+      : p1_codex_computerTools.computer;
+    const result = await focus(
+      { action: 'focus', stream_id: stream.streamId },
+      'UI: Focus saved native stream from thumbnail',
+      context
+    );
+    assertToolSucceeded(result);
+    return true;
+  }
 
   if (isExtensionBrowserStream) {
     if (browserTabId == null) {

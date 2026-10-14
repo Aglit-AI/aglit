@@ -929,16 +929,13 @@ export function HomeAgentSettingsDialogs({
     () => [
       {
         label: 'Read page',
-        enabled: hasToolActionAccess(agent, 'p1_browser', ['view', 'query_dom']),
+        enabled: hasToolActionAccess(agent, 'p1_codex_browser', ['execute', 'capture']),
       },
-      { label: 'Click', enabled: hasToolActionAccess(agent, 'p1_browser', ['click']) },
-      { label: 'Type', enabled: hasToolActionAccess(agent, 'p1_browser', ['type_text']) },
+      { label: 'Click', enabled: hasToolActionAccess(agent, 'p1_codex_browser', ['execute']) },
+      { label: 'Type', enabled: hasToolActionAccess(agent, 'p1_codex_browser', ['execute']) },
       {
         label: 'Download',
-        enabled: hasToolActionAccess(agent, 'p1_browser', [
-          'download_file',
-          'check_download_progress',
-        ]),
+        enabled: hasToolActionAccess(agent, 'p1_codex_browser', ['execute']),
       },
     ],
     [agent]

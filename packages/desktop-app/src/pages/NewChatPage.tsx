@@ -1,3 +1,4 @@
+import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../utils/native-control-ui';
 import type { RemoteHeaderDeviceOption } from '@/components/aglit/RemoteDeviceSelector';
 import { RemoteEmployeeSelector } from '@/components/aglit/RemoteEmployeeSelector';
 import { RemoteWorkspaceHeader } from '@/components/aglit/RemoteWorkspaceHeader';
@@ -101,8 +102,6 @@ import {
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
 import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import {
-  p1_browserTools,
-  p1_desktopTools,
   p1_livestreamTools,
   p1_terminalTools,
   p1_todoTools,

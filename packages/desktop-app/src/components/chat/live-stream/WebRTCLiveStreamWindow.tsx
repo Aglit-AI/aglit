@@ -1,3 +1,4 @@
+import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 /* eslint-disable max-lines */
 import { useTypedTranslation } from '@/i18n';
 
@@ -13,7 +14,7 @@ import {
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
