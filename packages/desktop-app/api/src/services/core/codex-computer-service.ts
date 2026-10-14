@@ -41,8 +41,21 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     }
   }
   const pythonHome = PathManager.getBundledPythonHomePath();
-  if (!pythonHome) throw new Error('Managed native capture consent requires the bundled Python runtime.');
-  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONHOME: pythonHome, PYTHONNOUSERSITE: '1' };
+  const interpreter = pythonHome ? path.join(pythonHome, 'bin', 'python3.11') : '/usr/bin/python3';
+  if (!pythonHome) {
+    // Signed Mac releases omit runtime Python. Managed bootstrap already uses
+    // this fixed OS interpreter for the same protected consent helper.
+    for (const candidate of ['/usr', '/usr/bin', interpreter]) {
+      const stat = fs.lstatSync(candidate);
+      if (stat.isSymbolicLink() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 ||
+        (candidate === interpreter ? !stat.isFile() : !stat.isDirectory())) {
+        throw new Error('Managed native capture consent requires a protected Python interpreter.');
+      }
+    }
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONNOUSERSITE: '1' };
+  if (pythonHome) env.PYTHONHOME = pythonHome;
+  else delete env.PYTHONHOME;
   delete env.PYTHONPATH;
   let stopped = false, finished = false;
   let child: ChildProcessWithoutNullStreams | undefined;
@@ -77,7 +90,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     if (stopped) return;
     let output = '';
     try {
-      child = spawn(path.join(pythonHome, 'bin', 'python3.11'),
+      child = spawn(interpreter,
         ['-s', '-B', helper, '--watch-native-capture-prompts', '--max-wait-seconds', '35'],
         // Own a process group so cleanup includes only this helper and its osascript.
         { env, stdio: 'pipe', detached: true, windowsHide: true });
