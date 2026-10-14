@@ -1250,13 +1250,17 @@ try {
     function Get-ControllerOwnershipSnapshot($Snapshot) {
       $owner = $Snapshot.supervisor.process
       $publisherOwner = $Snapshot.supervisor.persistentPublisher
+      $publisherProperty = $Snapshot.supervisor.PSObject.Properties['persistentPublisher']
+      $publisherAbsent = $publisherProperty -and $null -eq $publisherOwner
       if ($Snapshot.success -ne $true -or
           [string]::IsNullOrWhiteSpace([string]$Snapshot.supervisor.activeGenerationId) -or
           -not ($owner.pid -is [int] -or $owner.pid -is [long]) -or $owner.pid -lt 1 -or
           [string]::IsNullOrWhiteSpace([string]$owner.appPath) -or
           [string]::IsNullOrWhiteSpace([string]$owner.buildInfo.supervisorFingerprint) -or
-          -not ($publisherOwner.pid -is [int] -or $publisherOwner.pid -is [long]) -or $publisherOwner.pid -lt 1 -or
-          [string]::IsNullOrWhiteSpace([string]$publisherOwner.fingerprint) -or
+          -not $publisherProperty -or
+          (-not $publisherAbsent -and (
+            -not ($publisherOwner.pid -is [int] -or $publisherOwner.pid -is [long]) -or $publisherOwner.pid -lt 1 -or
+            [string]::IsNullOrWhiteSpace([string]$publisherOwner.fingerprint))) -or
           $null -eq $Snapshot.supervisor.generations) {
         throw 'Windows controller refresh has missing ownership identities.'
       }
@@ -1284,7 +1288,9 @@ try {
       throw 'Windows controller refresh ownership changed; serving work preserved.'
     }
     $publisher = $Status.supervisor.persistentPublisher
-    if ($null -eq $publisher -or -not ($publisher.ready -is [bool]) -or $publisher.ready -ne $false) {
+    # Explicit null is the authoritative no-publisher state when media fanout is disabled.
+    # Ownership snapshots still require the field, and every live generation must prove idle.
+    if ($null -ne $publisher -and (-not ($publisher.ready -is [bool]) -or $publisher.ready -ne $false)) {
       throw 'Windows cold controller refresh requires a publisher explicitly not ready.'
     }
     if ($null -eq $Status.supervisor.sessionPins -or @($Status.supervisor.sessionPins.PSObject.Properties).Count -ne 0) {
@@ -1316,7 +1322,7 @@ try {
   }
 
   function Wait-ManagedWindowsControllerIdentity {
-    param([string]$Fingerprint, [string]$ActiveGenerationId, [string]$ControllerExe, [hashtable]$Headers, [string]$PublisherFingerprint)
+    param([string]$Fingerprint, [string]$ActiveGenerationId, [string]$ControllerExe, [hashtable]$Headers, [string]$PublisherFingerprint, [bool]$PublisherAbsent = $false)
     $deadline = (Get-Date).AddSeconds(300)
     do {
       try {
@@ -1335,7 +1341,8 @@ try {
             $observed.supervisor.process.buildInfo.supervisorFingerprint -ceq $Fingerprint -and
             [IO.Path]::GetFullPath([string]$observed.supervisor.process.appPath) -ieq [IO.Path]::GetFullPath($ControllerExe) -and
             $active.status -eq 'ready' -and
-            ([string]::IsNullOrWhiteSpace($PublisherFingerprint) -or ($observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
+            (($PublisherAbsent -and $observed.supervisor.PSObject.Properties['persistentPublisher'] -and $null -eq $observed.supervisor.persistentPublisher) -or
+             (-not $PublisherAbsent -and -not [string]::IsNullOrWhiteSpace($PublisherFingerprint) -and $observed.supervisor.persistentPublisher.fingerprint -ceq $PublisherFingerprint -and $observed.supervisor.persistentPublisher.alive -eq $true))) {
           $canary = Invoke-RestMethod -Uri ("http://127.0.0.1:49118/__aglit/deploy/canary/" + $observedActiveGenerationId + '/health') -Headers $currentHeaders -TimeoutSec 15
           # Status may retain the first failed startup probe. Test live health rather
           # than waiting for that cached result to change. Windows does not maintain
@@ -1494,7 +1501,8 @@ try {
     $candidateFingerprint = [string]$CandidateBuild.supervisorFingerprint
     if ([string]::IsNullOrWhiteSpace($expectedFingerprint) -or [string]::IsNullOrWhiteSpace($candidateFingerprint) -or
         [string]::IsNullOrWhiteSpace([string]$CandidateBuild.publisherFingerprint) -or
-        [string]::IsNullOrWhiteSpace([string]$Expected.supervisor.persistentPublisher.fingerprint)) {
+        -not $Expected.supervisor.PSObject.Properties['persistentPublisher'] -or
+        ($null -ne $Expected.supervisor.persistentPublisher -and [string]::IsNullOrWhiteSpace([string]$Expected.supervisor.persistentPublisher.fingerprint))) {
       throw 'Windows controller refresh requires exact loaded and candidate fingerprints.'
     }
     if ($candidateFingerprint -ceq $expectedFingerprint) { return $Expected }
@@ -1587,7 +1595,7 @@ try {
       [IO.File]::WriteAllText($runnerPath, $replacement, (New-Object Text.UTF8Encoding($false)))
       Enable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
       Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
-      $ready = Wait-ManagedWindowsControllerIdentity -Fingerprint $candidateFingerprint -ActiveGenerationId $Expected.supervisor.activeGenerationId -ControllerExe $CandidateExe -Headers $Headers -PublisherFingerprint ([string]$CandidateBuild.publisherFingerprint)
+      $ready = Wait-ManagedWindowsControllerIdentity -Fingerprint $candidateFingerprint -ActiveGenerationId $Expected.supervisor.activeGenerationId -ControllerExe $CandidateExe -Headers $Headers -PublisherFingerprint ([string]$CandidateBuild.publisherFingerprint) -PublisherAbsent ($null -eq $Expected.supervisor.persistentPublisher)
       if ($recoveryEnabled) { Enable-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop | Out-Null }
       return $ready
     } catch {
@@ -1630,7 +1638,7 @@ try {
         Enable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
         if ($controllerStopped) {
           Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
-          Wait-ManagedWindowsControllerIdentity -Fingerprint $expectedFingerprint -ActiveGenerationId $Expected.supervisor.activeGenerationId -ControllerExe $oldExe -Headers $Headers -PublisherFingerprint ([string]$Expected.supervisor.persistentPublisher.fingerprint) | Out-Null
+          Wait-ManagedWindowsControllerIdentity -Fingerprint $expectedFingerprint -ActiveGenerationId $Expected.supervisor.activeGenerationId -ControllerExe $oldExe -Headers $Headers -PublisherFingerprint ([string]$Expected.supervisor.persistentPublisher.fingerprint) -PublisherAbsent ($null -eq $Expected.supervisor.persistentPublisher) | Out-Null
         }
         if ($recoveryEnabled) { Enable-ScheduledTask -TaskName $recoveryTaskName -ErrorAction Stop | Out-Null }
       }
