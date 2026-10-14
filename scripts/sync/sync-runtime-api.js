@@ -336,6 +336,14 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
       lines.push(inputProps.join('\n'));
       lines.push('}');
       lines.push('');
+    } else if (op.requestBody?.content?.['application/json']?.schema) {
+      const bodySchema = op.requestBody.content['application/json'].schema;
+      const closedEmptyObject = bodySchema.type === 'object' &&
+        bodySchema.additionalProperties === false &&
+        Object.keys(bodySchema.properties || {}).length === 0;
+      lines.push(`export type ${capitalize(op.operationId)}Input = ${closedEmptyObject
+        ? 'Record<string, never>' : buildType(bodySchema, schemas, allSpecs)};`);
+      lines.push('');
     }
 
     // Output type
