@@ -153,8 +153,9 @@ foreach($dest in @($marketplace,$cache)){
   $configPath=Join-Path $cache '.mcp.json'
   if((Test-Path $configPath) -and ((Get-Item $configPath -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Unsafe native MCP configuration'}
   $temporaryConfig=$configPath+'.'+[guid]::NewGuid().ToString('N')+'.tmp'
+  $previousConfig=$temporaryConfig+'.previous'
   try{
    [IO.File]::WriteAllText($temporaryConfig,($config|ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
-   if(Test-Path $configPath){[IO.File]::Replace($temporaryConfig,$configPath,$null)}else{[IO.File]::Move($temporaryConfig,$configPath)}
-  }finally{if(Test-Path $temporaryConfig){Remove-Item -LiteralPath $temporaryConfig -Force}}
+   if(Test-Path $configPath){[IO.File]::Replace($temporaryConfig,$configPath,$previousConfig)}else{[IO.File]::Move($temporaryConfig,$configPath)}
+  }finally{foreach($ownedFile in @($temporaryConfig,$previousConfig)){if(Test-Path $ownedFile){Remove-Item -LiteralPath $ownedFile -Force}}}
 [ordered]@{prepared=$true;version=$manifest.version;credentialFilesCreated=$false;marketplace=$marketplace;cache=$cache}|ConvertTo-Json -Compress
