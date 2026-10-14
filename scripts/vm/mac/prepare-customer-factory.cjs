@@ -13,6 +13,8 @@ const REPO = path.resolve(__dirname, '../../..');
 const TART_REQUIREMENT = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
 const AGLIT_REQUIREMENT = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"';
 const BLOCKERS = Object.freeze(['reviewed-first-boot-rotation-worker', 'clean-image-security-audit', 'independent-fresh-clone-rotation-proof']);
+const CLONE_SOURCE = 'scripts/vm/mac/clone-customer-restore.c';
+const RESERVE_BYTES = 64n * 1024n ** 3n;
 const nativeHome = () => os.userInfo().homedir;
 const environment = () => ({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
   HOME: nativeHome(), LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8', GIT_OPTIONAL_LOCKS: '0' });
@@ -89,22 +91,72 @@ async function digest(fd) {
   stable();
   return hash.digest('hex');
 }
-async function command(executable, args, env, seconds = 15) {
+async function commandBytes(executable, args, env, seconds = 15, descriptors = [], input) {
   stable();
   const output = await new Promise((resolve, reject) => {
-    const active = spawn(executable, args, { cwd: REPO, env, stdio: ['ignore', 'pipe', 'ignore'] });
+    const active = spawn(executable, args, { cwd: REPO, env,
+      stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore', ...descriptors] });
     child = active;
     let bytes = Buffer.alloc(0); let failed = false; let kill;
     const stop = () => { failed = true; active.kill('SIGTERM'); kill ??= setTimeout(() => active.kill('SIGKILL'), 2000); };
     const timer = setTimeout(stop, seconds * 1000);
     cancellation.signal.addEventListener('abort', stop, { once: true });
     active.stdout.on('data', chunk => { if (bytes.length + chunk.length > 65536) stop(); else bytes = Buffer.concat([bytes, chunk]); });
+    if (input !== undefined) {
+      active.stdin.on('error', stop);
+      active.stdin.end(input);
+    }
     active.once('error', () => { clearTimeout(timer); clearTimeout(kill); cancellation.signal.removeEventListener('abort', stop); if (child === active) child = undefined; reject(new Error('Factory command unavailable')); });
     active.once('close', code => { clearTimeout(timer); clearTimeout(kill); cancellation.signal.removeEventListener('abort', stop); if (child === active) child = undefined;
-      code === 0 && !failed ? resolve(bytes.toString('utf8').trim()) : reject(new Error('Factory command failed')); });
+      code === 0 && !failed ? resolve(bytes) : reject(new Error('Factory command failed')); });
   });
   stable();
   return output;
+}
+async function command(executable, args, env, seconds = 15, descriptors = []) {
+  return (await commandBytes(executable, args, env, seconds, descriptors)).toString('utf8').trim();
+}
+function requireReserve(directory) {
+  stable();
+  const capacity = fs.statfsSync(directory, { bigint: true });
+  if (capacity.bavail * capacity.bsize < RESERVE_BYTES) fail();
+}
+async function compileCloneHelper(input, env) {
+  const sourceFd = hold(path.join(REPO, CLONE_SOURCE), { maxBytes: 65536 });
+  const source = Buffer.alloc(fs.fstatSync(sourceFd).size);
+  let at = 0;
+  while (at < source.length) {
+    const count = fs.readSync(sourceFd, source, at, source.length - at, at);
+    if (!count) fail();
+    at += count;
+  }
+  stable();
+  const frozen = await commandBytes('/usr/bin/git', ['--no-optional-locks', '-c', 'core.fsmonitor=false',
+    'cat-file', 'blob', input.toolingSourceCommit + ':' + CLONE_SOURCE], {
+      ...env, GIT_NO_LAZY_FETCH: '1', GIT_NO_REPLACE_OBJECTS: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_NOSYSTEM: '1',
+    });
+  if (!source.equals(frozen)) fail();
+  const directory = path.join(input.outputDirectory, 'native-preparation-' + crypto.randomUUID());
+  fs.mkdirSync(directory, { mode: 0o700 });
+  const directoryFd = hold(directory, { directory: true, privateFile: true });
+  const helper = path.join(directory, 'clone-customer-restore');
+  // Reuse the reviewed canonical native ancestry/lease admission. This local
+  // build tool is never part of a distribution, signer packet or installed app.
+  require('./customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues(REPO);
+  const output = await commandBytes('/usr/bin/xcrun', ['--sdk', 'macosx', 'clang', '-arch', 'arm64',
+    '-mmacosx-version-min=14.0', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+    '-x', 'c', '-', '-o', helper], { ...env, TMPDIR: directory }, 60, [], source);
+  if (output.length) fail();
+  const created = fs.lstatSync(helper);
+  if (!created.isFile() || created.isSymbolicLink() || created.uid !== process.getuid() ||
+      created.nlink !== 1 || created.size < 1 || created.size > 1024 ** 2 || fs.realpathSync(helper) !== helper) fail();
+  fs.chmodSync(helper, 0o700);
+  const helperFd = hold(helper, { maxBytes: 1024 ** 2 });
+  if ((fs.fstatSync(helperFd).mode & 0o777) !== 0o700) fail();
+  fs.fsyncSync(helperFd); fs.fsyncSync(directoryFd); stable();
+  const helperSha256 = await digest(helperFd);
+  return { helper, sourceSha256: crypto.createHash('sha256').update(source).digest('hex'), helperSha256 };
 }
 function pidExists(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
 async function requireQueue() {
@@ -165,6 +217,7 @@ async function main(argv) {
   if (fs.existsSync(input.outputDirectory)) fail();
   hold(path.dirname(input.outputDirectory), { directory: true, privateFile: true });
   const ipsw = hold(input.appleRestoreImage, { maxBytes: 32 * 1024 ** 3 });
+  if (fs.fstatSync(ipsw).uid !== process.getuid()) fail();
   const verifier = hold(input.appleRestoreVerifier, { maxBytes: 64 * 1024 ** 2 });
   const tart = path.join(input.tartApplication, 'Contents/MacOS/tart');
   hold(input.tartApplication, { directory: true });
@@ -176,10 +229,12 @@ async function main(argv) {
   await command('/usr/sbin/spctl', ['--assess', '--type', 'execute', input.tartApplication], env);
   if (!/(?:^|\s)2\.32\.1(?:\s|$)/.test(await command(tart, ['--version'], env))) fail();
   if (await command(input.appleRestoreVerifier, [input.appleRestoreImage], env, 60) !== 'supported-apple-restore') fail();
-  const capacity = fs.statfsSync(path.dirname(input.outputDirectory));
-  if (capacity.bavail * capacity.bsize < fs.fstatSync(ipsw).size + 64 * 1024 ** 3) fail();
+  // Initial admission only. Actual clone success and fresh post-clone capacity
+  // below are mandatory; never assume shared blocks or allow a full-copy fallback.
+  requireReserve(path.dirname(input.outputDirectory));
   await requireQueue(); stable();
-  fs.mkdirSync(input.outputDirectory, { mode: 0o700 }); hold(input.outputDirectory, { directory: true });
+  fs.mkdirSync(input.outputDirectory, { mode: 0o700 });
+  const outputFd = hold(input.outputDirectory, { directory: true, privateFile: true });
   const vmName = 'aglit-customer-factory-' + crypto.randomUUID();
   const tartHome = path.join(input.outputDirectory, 'tart-home'); fs.mkdirSync(tartHome, { mode: 0o700 });
   hold(tartHome, { directory: true, privateFile: true });
@@ -189,14 +244,24 @@ async function main(argv) {
     appleRestoreSha256: input.appleRestoreSha256, tartExecutableSha256: input.tartExecutableSha256,
     customerCloneProven: false, credentialRotationProven: false, sshHostKeyRotationProven: false }, 'factory-birth.json');
   try {
-    const hash = crypto.createHash('sha256');
-    const out = fs.createWriteStream(staged, { flags: 'wx', mode: 0o600 });
-    const { pipeline } = require('node:stream/promises'); const { Transform } = require('node:stream');
-    await pipeline(fs.createReadStream('', { fd: ipsw, autoClose: false, start: 0 }),
-      new Transform({ transform(bytes, _encoding, callback) { hash.update(bytes); callback(null, bytes); } }), out, { signal: cancellation.signal });
-    if (hash.digest('hex') !== input.appleRestoreSha256) fail(); stable();
+    const clone = await compileCloneHelper(input, env);
+    requireReserve(input.outputDirectory);
+    require('./customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues(REPO);
+    // Source fd 3 and original private destination-directory fd 4 are the only
+    // native inputs. The helper has no argv path/mode and creates one fixed name.
+    if (await command(clone.helper, [], env, 15, [ipsw, outputFd]) !== 'apfs-restore-clone-v1') fail();
+    requireReserve(input.outputDirectory);
     const stagedFd = hold(staged, { privateFile: true, maxBytes: 32 * 1024 ** 3 });
-    if (await digest(stagedFd) !== input.appleRestoreSha256) fail();
+    const stagedStat = fs.fstatSync(stagedFd); const sourceStat = fs.fstatSync(ipsw);
+    if (stagedStat.uid !== process.getuid() || stagedStat.dev !== sourceStat.dev ||
+        stagedStat.ino === sourceStat.ino || stagedStat.size !== sourceStat.size ||
+        await digest(stagedFd) !== input.appleRestoreSha256) fail();
+    receipt(input.outputDirectory, { kind: 'aglit-customer-mac-factory-restore-staging-v1',
+      toolingSourceCommit: input.toolingSourceCommit, method: 'apfs-clone-only',
+      cloneSourceSha256: clone.sourceSha256, cloneHelperSha256: clone.helperSha256,
+      appleRestoreSha256: input.appleRestoreSha256, bytes: stagedStat.size,
+      reserveBytes: Number(RESERVE_BYTES), distributionEligible: false }, 'restore-staging.json');
+    requireReserve(input.outputDirectory); stable();
     await command(tart, ['create', vmName, '--from-ipsw', staged], guestEnv, 1800);
     await command(tart, ['set', vmName, '--random-mac', '--random-serial'], guestEnv, 30);
     stable();

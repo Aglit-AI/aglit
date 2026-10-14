@@ -34,7 +34,7 @@ queue root when they are configured. Do not create a separate machine budget
 or substitute environment flags for a real ancestral lease.
 
 ```sh
-AGLIT_LOW_RESOURCE_SERIALIZE=1 node scripts/deploy/with-heavy-deploy-lease.js \
+AGLIT_LOW_RESOURCE_SERIALIZE=1 AGLIT_LOW_RESOURCE_NICE=19 node scripts/deploy/with-heavy-deploy-lease.js \
   --label customer-mac-factory --wait-ms 1800000 -- \
   node scripts/dev/low-resource-run.js -- \
   node scripts/vm/mac/prepare-customer-factory.cjs \
@@ -48,6 +48,27 @@ and explicitly randomizes MAC and serial before the operator first boots it.
 The preparer never resumes or removes a named factory VM and preserves its owned
 workspace on interruption. Tart may clean its temporary, in-progress restore.
 Preserve that private workspace for its owner.
+
+Restore-image staging is APFS clone-only. The preparer byte-checks the fixed
+`clone-customer-restore.c` source against the reviewed tooling commit and compiles
+it through the canonical queue into a new private `native-preparation-<uuid>`
+directory in that workspace. This is local factory tooling, never a distributed
+or separately signed helper. It receives only the held source and original
+private output-directory descriptors, and creates the fixed `apple-restore.ipsw`
+name with `fclonefileat`. Source and destination must be on the same APFS volume;
+an existing target or unsupported filesystem rejects without a stream-copy
+fallback. The clone gets mode 0600, separate inode admission, bounded native
+readback and file/directory fsync. The preparer independently reads and hashes
+the entire held clone, then checks a freshly observed 64 GiB reserve immediately
+before Tart creation. The initial reserve check does not assume shared blocks.
+`restore-staging.json` records the actual source/helper/image pins and leaves
+distribution eligibility false. Failure preserves this exact owned workspace.
+Native compilation, clone rejection and factory creation still require actual
+focused validation; this source change is not such evidence.
+
+The current factory root remains `~/.aglit-ai/builds/customer-mac-factory`.
+Migration into the central purgeable namespace is a separate paired change to
+the preparer and offline bootstrap root admission, not part of clone staging.
 
 ## One-time factory operator prerequisite
 
