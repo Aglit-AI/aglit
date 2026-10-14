@@ -14,6 +14,43 @@ const programs = new Map([
   [portableEntry, Object.freeze({entry:portableEntry,relative:'scripts/deploy/build-customer-mac-portable-git.cjs',flag:'--confirm-native-portable-git-build',receipt:'aglit-customer-mac-portable-git-build-receipt-v1'})],
 ]);
 let workerProgram;
+const diagnosticSchema = require('./build-diagnostic.schema.json');
+let guardianStage = 'guardian-arguments';
+function diagnosticFrame(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== diagnosticSchema.required.slice().sort().join(',')) return false;
+  return Object.entries(diagnosticSchema.properties).every(([name,rule]) => rule.const !== undefined ? value[name] === rule.const : rule.enum ? rule.enum.includes(value[name]) : value[name] === null || Number.isSafeInteger(value[name]) && value[name] >= rule.minimum && value[name] <= rule.maximum);
+}
+function diagnostic(error,stage,component) {
+  const known = diagnosticSchema.properties.sourceFunction.enum;
+  let sourceFunction = 'unknown', sourceLine = null;
+  // Inspect only known source-frame names and integers; never serialize the
+  // error message, filename/path, argument values or inherited environment.
+  const frames = typeof error?.stack === 'string' ? error.stack.split('\n').slice(1,12) : [];
+  for (const frame of frames) {
+    const found = /\bat (?:Object\.)?([A-Za-z]+) \([^\r\n]*(?:build-supervision|build-customer-mac-portable-git)\.cjs:(\d+):\d+\)/.exec(frame);
+    if (found && known.includes(found[1]) && found[1] !== 'unknown') { sourceFunction = found[1]; sourceLine = Number(found[2]); break; }
+  }
+  const result = { kind: diagnosticSchema.properties.kind.const, component, stage,
+    errorClass: ['ENOENT','EACCES','ENOTDIR','ESRCH'].includes(error?.code) ? error.code : error instanceof Error ? 'guard' : 'other', sourceFunction, sourceLine };
+  if (!diagnosticFrame(result)) throw new Error('Closed native build failure classification required');
+  return result;
+}
+async function reportBuildFailure(error,stage,component) {
+  const frame = diagnostic(error,stage,component);
+  if (component === 'parent') { process.stderr.write(JSON.stringify(frame) + '\n'); return; }
+  if (!process.connected || !process.channel || !process.send) return;
+  // Keep the exact failed child alive until its parent admits native custody and
+  // acknowledges this fixed failure frame. It never admits a build or receipt.
+  await new Promise(resolve => {
+    let done = false;
+    const finish = () => { if (done) return; done = true; clearTimeout(timer); process.removeListener('message',received); process.removeListener('disconnect',finish); resolve(); };
+    const received = value => { if (value && Object.keys(value).join(',') === 'kind' && value.kind === 'aglit-native-build-guard-diagnostic-ack-v1') finish(); };
+    const timer = setTimeout(finish,5000); process.on('message',received); process.once('disconnect',finish);
+    try { process.send(frame,error => { if (error) finish(); }); }
+    catch { finish(); }
+  });
+  if (process.connected) process.disconnect();
+}
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
@@ -193,16 +230,17 @@ async function sendWorkerResult(receipt) {
   process.disconnect();
 }
 async function guardianMain(args) {
+  guardianStage = 'guardian-arguments';
   need((args.length === 4 || (args.length === 5 && args[4] === portableEntry)) && args[0] === '--guardian' && process.connected && process.channel && process.send);
   const program = programs.get(args.length === 5 ? portableEntry : entry);
   const owner = Number(args[1]); const group = { id: Number(args[2]), retired: false }; const budget = Number(args[3]);
   need(owner === process.ppid && Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
-  const original = processRecord(group.id); group.birth = original;
+  guardianStage = 'guardian-original-child'; const original = processRecord(group.id); group.birth = original;
   need(original.parent === owner && original.group === group.id && scriptOf(group.id) === program.entry && nativeArguments(group.id).endsWith(' --worker'));
   let requested = false; const stop = () => { requested = true; };
   for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal,stop);
   process.on('disconnect',stop); process.on('message',message => { if (!closedFrame(message,'aglit-qualification-guardian-stop-v1') || Object.keys(message).length !== 1) requested = true; else requested = true; });
-  await new Promise((resolve,reject) => process.send({kind:'aglit-qualification-guardian-ready-v1'}, error => error ? reject(failure()) : resolve()));
+  guardianStage = 'guardian-ready'; await new Promise((resolve,reject) => process.send({kind:'aglit-qualification-guardian-ready-v1'}, error => error ? reject(failure()) : resolve()));
   const deadline = performance.now() + budget;
   while (groupExists(group) && !requested && process.ppid === owner && performance.now() < deadline) {
     // A live leader must remain the original child. Once reaped, its remaining
@@ -213,14 +251,23 @@ async function guardianMain(args) {
     catch { if (groupExists(group)) { requested = true; break; } }
     await delay(100);
   }
-  await settleGroup(group,requested || process.ppid !== owner || performance.now() >= deadline);
+  guardianStage = 'guardian-settlement'; await settleGroup(group,requested || process.ppid !== owner || performance.now() >= deadline);
   if (process.connected) process.disconnect();
 }
 async function runOwnedWorker(value) {
   const program = context(value); admitCanonicalQueues(root); const budget = value.deadlineMs;
   need(Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
   const env = workerEnvironment(program); let child, guardian, completed, guardianDone, group, result, rejected = false, waiting = false, ready = false;
-  let outputBytes = 0; const started = performance.now(); let escalation;
+  let outputBytes = 0; const started = performance.now(); let escalation, parentStage = 'parent-spawn';
+  const acceptDiagnostic = (frame,owned,birth,source) => {
+    if (!diagnosticFrame(frame) || !owned?.pid || !birth || frame.component !== (source === __filename ? 'guardian' : 'worker')) return false;
+    try {
+      need(sameProcess(birth,processRecord(owned.pid)) && scriptOf(owned.pid) === source);
+      process.stderr.write(JSON.stringify(frame) + '\n');
+      if (owned.connected) owned.send({kind:'aglit-native-build-guard-diagnostic-ack-v1'},() => {});
+      abort(); return true;
+    } catch { return false; }
+  };
   const abort = () => {
     rejected = true;
     try { if (group && groupExists(group)) signalGroup(group,'SIGTERM'); } catch { /* Ownership failure remains rejected. */ }
@@ -232,30 +279,34 @@ async function runOwnedWorker(value) {
       { cwd: root, env, detached: true, stdio: ['ignore','pipe','pipe','ipc'] });
     completed = childCompletion(child); child.on('error',abort);
     need(Number.isSafeInteger(child.pid) && child.pid > 1); group = { id: child.pid, retired: false };
-    group.birth = processRecord(group.id); need(group.birth.parent === process.pid && group.birth.group === group.id);
+    parentStage = 'parent-original-child'; group.birth = processRecord(group.id); need(group.birth.parent === process.pid && group.birth.group === group.id);
     const gate = () => { if (waiting && ready && !rejected && child.connected) child.send({kind:'aglit-qualification-worker-start-v1'}, error => { if (error) abort(); }); };
     child.on('message',message => {
       if (closedFrame(message,'aglit-qualification-worker-waiting-v1') && Object.keys(message).length === 1 && !waiting) { waiting = true; gate(); }
       else if (closedFrame(message,'aglit-qualification-worker-result-v1') && Object.keys(message).sort().join(',') === 'kind,receipt' && !result &&
         message.receipt && message.receipt.kind === program.receipt && Buffer.byteLength(JSON.stringify(message.receipt)) <= 65536) result = message.receipt;
-      else abort();
+      else if (!acceptDiagnostic(message,child,group.birth,program.entry)) abort();
     });
     for (const stream of [child.stdout,child.stderr]) stream.on('data',bytes => { outputBytes += bytes.length; bytes.fill(0); if (outputBytes > 1048576) abort(); });
-    guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget),...(program.entry === portableEntry ? [portableEntry] : [])],
+    parentStage = 'parent-guardian-spawn'; guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget),...(program.entry === portableEntry ? [portableEntry] : [])],
       { cwd: root, env, detached: true, stdio: ['ignore','ignore','ignore','ipc'] });
     guardianDone = childCompletion(guardian); guardian.on('error',abort);
-    need(Number.isSafeInteger(guardian.pid) && guardian.pid > 1); guardian.on('message',message => {
-      if (closedFrame(message,'aglit-qualification-guardian-ready-v1') && Object.keys(message).length === 1 && !ready) { ready = true; gate(); } else abort();
+    need(Number.isSafeInteger(guardian.pid) && guardian.pid > 1); const guardianBirth = processRecord(guardian.pid); need(guardianBirth.parent === process.pid);
+    guardian.on('message',message => {
+      if (closedFrame(message,'aglit-qualification-guardian-ready-v1') && Object.keys(message).length === 1 && !ready) { ready = true; gate(); }
+      else if (!acceptDiagnostic(message,guardian,guardianBirth,__filename)) abort();
     });
     guardian.on('close',() => { if (groupExists(group)) abort(); });
-    const status = await completed;
+    parentStage = 'parent-worker-settlement'; const status = await completed;
     await settleGroup(group,rejected || status.failed || status.code !== 0 || !result);
     if (guardian.connected) guardian.send({kind:'aglit-qualification-guardian-stop-v1'}, error => { if (error) rejected = true; });
-    const guardianStatus = await Promise.race([guardianDone,delay(10000).then(() => ({code:null,failed:true}))]);
+    parentStage = 'parent-guardian-settlement'; const guardianStatus = await Promise.race([guardianDone,delay(10000).then(() => ({code:null,failed:true}))]);
     if (guardianStatus.failed && guardian.exitCode === null) guardian.kill('SIGTERM');
     need(!rejected && ready && waiting && status.code === 0 && !status.failed && result && guardianStatus.code === 0 && !guardianStatus.failed &&
       !groupExists(group) && performance.now() - started <= budget + 10000);
     return result;
+  } catch (error) {
+    await reportBuildFailure(error,parentStage,'parent'); throw error;
   } finally {
     clearTimeout(timer); clearTimeout(escalation); signals.forEach(signal => process.removeListener(signal,abort));
     const errors = [];
@@ -277,5 +328,5 @@ async function runOwnedWorker(value) {
     if (errors.length) throw new AggregateError(errors,'Native qualification cleanup did not settle all owned processes');
   }
 }
-if (require.main === module) guardianMain(process.argv.slice(2)).catch(() => { if (process.connected) process.disconnect(); process.exitCode = 1; });
-module.exports = { admitCanonicalQueues, existingKeychainEnvironment, runOwnedWorker, assertOwnedWorker, sendWorkerResult };
+if (require.main === module) guardianMain(process.argv.slice(2)).catch(async error => { await reportBuildFailure(error,guardianStage,'guardian'); process.exitCode = 1; });
+module.exports = { admitCanonicalQueues, existingKeychainEnvironment, runOwnedWorker, assertOwnedWorker, sendWorkerResult, reportBuildFailure };
