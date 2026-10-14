@@ -1,3 +1,4 @@
+import { resolvePodmanExecutable } from '../podman-executable';
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 import { execFile } from 'child_process';
@@ -108,6 +109,8 @@ export interface TerminalSecurityOptions {
   shellArgs?: string[];
   /** Max execution time in ms for executeCommand/executeBasic */
   timeoutMs?: number;
+  /** Internal backend output bound; never broadens terminal authority. */
+  outputBytesCap?: number;
   /** Optional abort signal for cooperative cancellation */
   abortSignal?: AbortSignal;
 }
@@ -319,7 +322,6 @@ export class TerminalService {
   private terminalBacklogSweepByDirectory = new Map<string, number>();
   private rawStreamBuffers = new Map<string, string>();
   private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
-  private resolvedPodmanExecutable: string | null = null;
   private osaTerminalProvider: DesktopAutomationTerminalProvider | null = null;
   private osaProviderInitialized = false;
   private static readonly DEFAULT_EXEC_TIMEOUT_MS = 60000;
@@ -885,8 +887,15 @@ export class TerminalService {
 
       const backend = await this.containerManager.getBackend(containerRuntime);
       options.containerRuntime = containerRuntime;
-      const result = await backend.executeCommand(session.containerSession, command);
-      this.streamContainerCommandOutput(session, result.output, result.error);
+      const deliveryFailures = session.streamDeliveryFailures || 0;
+      const result = await backend.executeCommand(session.containerSession, command, {
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: this.resolveTimeoutMs(options.timeoutMs) }),
+        abortSignal: options.abortSignal, outputBytesCap: options.outputBytesCap,
+        onOutput: chunk => this.emitVirtualTerminalChunk(session!, chunk),
+      });
+      const outputDeliveryFailed = result.outputDeliveryFailed || (session.streamDeliveryFailures || 0) > deliveryFailures;
+      if (result.outputTruncated || outputDeliveryFailed) this.emitVirtualTerminalChunk(session,
+        '\n' + [result.outputTruncated ? '[Container output truncated at its byte cap]' : '', outputDeliveryFailed ? '[Terminal live stream delivery had a gap]' : ''].filter(Boolean).join('\n') + '\n');
 
       const duration = Date.now() - startTime;
       console.log(
@@ -900,6 +909,8 @@ export class TerminalService {
         output: result.output,
         error: result.error,
         exitCode: result.exitCode,
+        outputTruncated: result.outputTruncated, outputDeliveryFailed,
+        evidenceComplete: !result.outputTruncated && !outputDeliveryFailed,
         duration,
       };
     } catch (error) {
@@ -3030,7 +3041,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       script,
     ];
 
-    const podmanExecutable = this.resolvePodmanExecutable();
+    const podmanExecutable = resolvePodmanExecutable();
     const extraPathEntries: string[] = [];
     if (process.platform === 'win32' && path.isAbsolute(podmanExecutable)) {
       extraPathEntries.push(path.dirname(podmanExecutable));
@@ -3056,67 +3067,6 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     });
 
     return this.attachPtyToSession(session, pty);
-  }
-
-  private resolvePodmanExecutable(): string {
-    if (process.platform !== 'win32') {
-      return 'podman';
-    }
-
-    if (this.resolvedPodmanExecutable) {
-      return this.resolvedPodmanExecutable;
-    }
-
-    const explicitCandidates = [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH];
-    const programFilesBases = [
-      process.env.ProgramFiles,
-      process.env.ProgramW6432,
-      'C:\\Program Files',
-    ];
-    const pathEntries = (process.env.Path ?? process.env.PATH ?? '')
-      .split(path.delimiter)
-      .map(entry => entry.trim())
-      .filter(Boolean);
-
-    const candidates = new Set<string>();
-
-    for (const candidate of explicitCandidates) {
-      if (!candidate || !candidate.trim()) continue;
-      const trimmed = candidate.trim().replace(/^"+|"+$/g, '');
-      if (trimmed.toLowerCase().endsWith('.exe')) {
-        candidates.add(trimmed);
-      } else {
-        candidates.add(path.join(trimmed, 'podman.exe'));
-      }
-    }
-
-    for (const base of programFilesBases) {
-      if (!base || !base.trim()) continue;
-      const normalizedBase = base.trim();
-      candidates.add(path.join(normalizedBase, 'RedHat', 'Podman', 'podman.exe'));
-      candidates.add(path.join(normalizedBase, 'Podman', 'podman.exe'));
-    }
-
-    for (const entry of pathEntries) {
-      candidates.add(path.join(entry, 'podman.exe'));
-    }
-
-    for (const candidate of candidates) {
-      try {
-        if (existsSync(candidate)) {
-          this.resolvedPodmanExecutable = candidate;
-          return candidate;
-        }
-      } catch {
-        // Ignore invalid candidate path entries and continue probing.
-      }
-    }
-
-    this.resolvedPodmanExecutable = 'podman.exe';
-    console.warn(
-      '⚠️ [TerminalService] Falling back to podman.exe from PATH; explicit Podman executable was not resolved.'
-    );
-    return this.resolvedPodmanExecutable;
   }
 
   private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {
