@@ -23,6 +23,15 @@ function install(input, options = {}) {
     throw new Error("Managed guest targets required");
   const root = options.root ?? path.join(os.homedir(), ".aglit-vm-recovery");
   const run = options.run ?? execFileSync;
+  const protectWindowsFile = (filename) => {
+    if (platform !== "win" || options.configureOnly) return;
+    if (path.dirname(filename) !== root || !fs.lstatSync(filename).isFile() || fs.lstatSync(filename).isSymbolicLink())
+      throw new Error("Recovery ACL requires an owned regular file");
+    const literal = (value) => "'" + String(value).replace(/'/g, "''") + "'";
+    const command = "$ErrorActionPreference='Stop'; $account=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name; & icacls " +
+      literal(filename) + " /inheritance:r /grant:r ($account+':F') 'SYSTEM:F' | Out-Null; if($LASTEXITCODE -ne 0){throw 'Recovery file ACL failed'}";
+    run(input.hypervisor, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(command, "utf16le").toString("base64")], { stdio: "ignore" });
+  };
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   fs.chmodSync(root, 0o700);
   if (platform === "win" && !options.configureOnly) {
@@ -31,7 +40,7 @@ function install(input, options = {}) {
     const command =
       "$ErrorActionPreference='Stop'; $account=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name; & icacls " +
       literal(root) +
-      " /inheritance:r /grant:r ($account+':(OI)(CI)F') 'SYSTEM:(OI)(CI)F' /T | Out-Null; if($LASTEXITCODE -ne 0){throw 'Recovery ACL failed'}";
+      " /inheritance:r /grant:r ($account+':(OI)(CI)F') 'SYSTEM:(OI)(CI)F' | Out-Null; if($LASTEXITCODE -ne 0){throw 'Recovery ACL failed'}";
     run(
       input.hypervisor,
       [
@@ -44,6 +53,8 @@ function install(input, options = {}) {
     );
   }
   const configPath = path.join(root, "host-config.json");
+  // Repair older installs whose recursive directory-only grants emptied file ACLs.
+  if (fs.existsSync(configPath)) protectWindowsFile(configPath);
   const previous = fs.existsSync(configPath) ? readConfig(configPath) : null;
   if (
     previous &&
@@ -105,6 +116,8 @@ function install(input, options = {}) {
   }
   fs.renameSync(temporaryConfig, configPath);
   if (options.configureOnly) return { configPath, script };
+  for (const filename of [configPath, script, ...enrolled.map((entry) => entry.device.key_path)])
+    protectWindowsFile(filename);
   if (platform === "mac") {
     const escape = (value) =>
       String(value)
@@ -142,7 +155,7 @@ function install(input, options = {}) {
       "$ErrorActionPreference='Stop'; $account=[System.Security.Principal.WindowsIdentity]::GetCurrent().Name; " +
       "& icacls " +
       literal(root) +
-      " /inheritance:r /grant:r ($account+':(OI)(CI)F') 'SYSTEM:(OI)(CI)F' /T | Out-Null; if($LASTEXITCODE -ne 0){throw 'Recovery ACL failed'}; " +
+      " /inheritance:r /grant:r ($account+':(OI)(CI)F') 'SYSTEM:(OI)(CI)F' | Out-Null; if($LASTEXITCODE -ne 0){throw 'Recovery ACL failed'}; " +
       "$action=New-ScheduledTaskAction -Execute " +
       literal(process.execPath) +
       " -Argument " +
