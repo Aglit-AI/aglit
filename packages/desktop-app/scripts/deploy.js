@@ -11926,8 +11926,48 @@ async function main() {
         throw new Error('Pipeline archive production requires the committed-source build boundary');
       }
       const releaseDir = getReleaseDir();
-      if (path.resolve(releaseDir) !== path.join(path.dirname(path.resolve(pipelineCandidateDir)), 'build-artifacts')) {
-        throw new Error('Pipeline installer output must be isolated beside its candidate');
+      const candidatePayload = path.resolve(pipelineCandidateDir);
+      const candidateJobRoot = path.dirname(candidatePayload);
+      const releaseId = path.basename(candidateJobRoot);
+      const stateDirectory = path.dirname(path.dirname(candidateJobRoot));
+      const expectedCandidatePayload = path.join(stateDirectory, 'candidates', releaseId, 'payload');
+      const { buildWorkspace } = require('../../../scripts/deploy/pipeline-build-workspace.cjs');
+      const build = buildWorkspace({ stateDirectory }, releaseId);
+      if (candidatePayload !== expectedCandidatePayload || path.resolve(releaseDir) !== build.outputs) {
+        throw new Error('Pipeline installer output must use its isolated build workspace');
+      }
+      // The runner creates a private per-job workspace and records the expected output
+      // directory before starting this child. Reject path aliases and replaced roots so
+      // installer packaging cannot write through a symlink or into a shared release dir.
+      const candidateRootStat = fs.lstatSync(candidateJobRoot);
+      const buildRootStat = fs.lstatSync(build.root);
+      const buildManifestStat = fs.lstatSync(build.manifest);
+      const buildManifest = JSON.parse(fs.readFileSync(build.manifest, 'utf8'));
+      let candidatePayloadIsSafe = true;
+      try {
+        const payloadStat = fs.lstatSync(candidatePayload);
+        candidatePayloadIsSafe = payloadStat.isDirectory() && !payloadStat.isSymbolicLink() &&
+          fs.realpathSync(candidatePayload) === candidatePayload;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      let buildOutputIsSafe = true;
+      try {
+        const outputStat = fs.lstatSync(build.outputs);
+        buildOutputIsSafe = outputStat.isDirectory() && !outputStat.isSymbolicLink() &&
+          fs.realpathSync(build.outputs) === build.outputs;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      if (!candidateRootStat.isDirectory() || candidateRootStat.isSymbolicLink() ||
+          fs.realpathSync(candidateJobRoot) !== candidateJobRoot ||
+          !buildRootStat.isDirectory() || buildRootStat.isSymbolicLink() ||
+          fs.realpathSync(build.root) !== build.root ||
+          !buildManifestStat.isFile() || buildManifestStat.isSymbolicLink() ||
+          buildManifest.jobId !== releaseId || buildManifest.source !== process.env.AGLIT_DEPLOY_SOURCE_COMMIT ||
+          buildManifest.outputs !== build.outputs || buildManifest.state !== 'preparing' ||
+          !candidatePayloadIsSafe || !buildOutputIsSafe) {
+        throw new Error('Pipeline installer output workspace failed its private-path check');
       }
       const version = getCurrentVersion();
       await packageInstallers({ noSign, version });
