@@ -192,7 +192,10 @@ def ensure_native_codex_app():
              'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg'], timeout=190)
         run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', str(mount), str(image)], timeout=40)
         try:
-            source = mount / 'Codex.app'
+            source = next((mount / name for name in ('Codex.app', 'ChatGPT.app')
+                           if (mount / name).is_dir() and bundle_identifier(mount / name) == 'com.openai.codex'), None)
+            if source is None:
+                raise RuntimeError('Official native app image has no verified Codex bundle')
             run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(source)], timeout=40)
             signing_details(source, 'com.openai.codex', '2DC432GLL2')
             run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(source)], timeout=40)
