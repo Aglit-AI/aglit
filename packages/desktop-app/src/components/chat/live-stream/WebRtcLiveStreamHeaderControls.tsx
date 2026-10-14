@@ -158,7 +158,13 @@ export function WebRtcLiveStreamHeaderControls({
       setShowPasswordPanel(false);
     };
     if (!isInteractive) clear();
-    const onHidden = () => { if (document.hidden) clear(); };
+    const onHidden = () => {
+      if (!document.hidden) return;
+      // A native AutoFill provider may briefly cover the WebView. Keep its
+      // target mounted, but retain no already-entered secret while hidden.
+      if (passwordInputRef.current) passwordInputRef.current.value = '';
+      passwordScopeRef.current += 1;
+    };
     document.addEventListener('visibilitychange', onHidden);
     window.addEventListener('pagehide', clear);
     return () => {
@@ -801,7 +807,7 @@ export function WebRtcLiveStreamHeaderControls({
           onKeyDown={event => event.stopPropagation()}
           onSubmit={async event => {
             event.preventDefault(); event.stopPropagation();
-            if (passwordSendingRef.current || !passwordInputRef.current?.value) return;
+            if (document.hidden || passwordSendingRef.current || !passwordInputRef.current?.value) return;
             if (passwordAuthRef.current !== readDesktopCredentialAuthFingerprint()) {
               passwordInputRef.current.value = ''; setShowPasswordPanel(false); return;
             }
