@@ -297,7 +297,7 @@ export class CodexNativeControlService {
       ? observation.frameTarget : observation.targets.find(t => accepted.has(t.key));
     const title = nativeString(nativeRecord(item.arguments).title) ?? 'Native control action';
     const metadata = {
-      provider: 'codex', source: 'codex_native_control',
+      provider: 'codex', source: 'codex_native_control', previewKind: 'live_stream',
       displayName: browser ? 'Browser' : 'Desktop', actionLabel: title, toolReason: title,
       streamId: target?.streamId, appId: target?.appId, windowId: target?.windowId,
       tabId: target?.tabId, url: target?.url, imageAssetUri: proof, screenshotPath: proof,
@@ -312,7 +312,7 @@ export class CodexNativeControlService {
     // Do not persist base64 images, native documentation, or executable JS in the preview.
     const projection: NativeControlProjection = {
       executionId, toolName: browser ? 'codex_native_browser' : 'codex_native_cua',
-      arguments: { title, native_server: item.server, native_tool: item.tool,
+      arguments: { action: 'execute', title, native_server: item.server, native_tool: item.tool,
         native_item_id: item.id,
         code_sha256: crypto.createHash('sha256').update(String(nativeRecord(item.arguments).code ?? '')).digest('hex') }, metadata,
       result: {

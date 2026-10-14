@@ -339,16 +339,11 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     }else append(content,element('p','This resource release adapter is not connected. Enabling its policy does not publish it.','muted'));
     dialog.showModal();
   }
-  let pollTimer:ReturnType<typeof setTimeout>|undefined;
-  const canPoll=()=>!document.hidden&&!document.querySelector('dialog[open]');
   const showError=(error:unknown)=>{refreshError=error instanceof Error?error.message:'Request failed';message.textContent=refreshError;};
-  const schedule=()=>{clearTimeout(pollTimer);if(!document.hidden)pollTimer=setTimeout(poll,30000);};
-  const poll=async()=>{try{if(canPoll())await refresh();}catch(error){showError(error);}finally{schedule();}};
-  document.addEventListener('visibilitychange',()=>{clearTimeout(pollTimer);if(!document.hidden)void poll();});
+  // Snapshots are fetched only on opening the view, navigation, operator refresh or mutation.
   window.addEventListener('hashchange',()=>refresh().catch(showError));
-  window.addEventListener('pagehide',()=>clearTimeout(pollTimer));
   append(document.querySelector('#refresh')!,button('Refresh',()=>refresh(true)));
-  void poll();
+  void refresh().catch(showError);
 }
 export function pipelineShell(nonce:string){
   const specs=GENERATED_PUBLIC_API_ROUTE_SPECS;const external=(key:keyof typeof specs)=>(specs[key].target==='api'?'/api':'')+specs[key].pathTemplate;
