@@ -50,7 +50,7 @@ func relay(_ fd: Int32, deadline: Double) throws {
     defer { outgoing.resetBytes(in: outgoing.startIndex..<outgoing.endIndex); incoming.resetBytes(in: incoming.startIndex..<incoming.endIndex) }
     func readInto(_ source: Int32, _ buffer: inout Data) throws -> Bool {
         var bytes = [UInt8](repeating: 0, count: maximum - buffer.count)
-        defer { bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        defer { _ = bytes.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
         let count = bytes.withUnsafeMutableBytes { Darwin.read(source, $0.baseAddress!, $0.count) }
         if count == 0 { return false }
         if count < 0 { try require(errno == EAGAIN || errno == EINTR); return true }
@@ -63,7 +63,7 @@ func relay(_ fd: Int32, deadline: Double) throws {
         try require(count > 0)
         buffer.resetBytes(in: buffer.startIndex..<(buffer.startIndex + count)); buffer.removeFirst(count)
     }
-    for (;;) {
+    while true {
         try require(clock() < deadline)
         // EOF comes only after the parent has finished/aborted its one HTTP/2 call.
         if (ended && outgoing.isEmpty) || (peerEnded && incoming.isEmpty && outgoing.isEmpty) { return }
@@ -110,7 +110,7 @@ func run() throws {
     let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) } }
     if result != 0 {
         try require(errno == EINPROGRESS || errno == EAGAIN)
-        for (;;) {
+        while true {
             try require(clock() < deadline); var wait = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
             let ready = poll(&wait, 1, 50); if ready < 0 { try require(errno == EINTR); continue }; if ready == 0 { continue }
             var error: Int32 = 0; var length = socklen_t(MemoryLayout<Int32>.size)
