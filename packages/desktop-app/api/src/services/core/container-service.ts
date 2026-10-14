@@ -216,7 +216,8 @@ export class PodmanContainerBackend implements ContainerBackend {
     const cleanup = this.containerExecCleanupScript(token);
     const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
     const worker = `printf '%s' "$$" > ${shellQuote(`${dir}/group`)}; [ ! -f ${shellQuote(`${dir}/cancel`)} ] || exit 125; /bin/sh -lc ${shellQuote(shellSteps)} & child=$!; wait "$child"; status=$?; printf '%s' "$status" > ${shellQuote(`${dir}/status`)}; /bin/busybox kill -KILL -- "-$$"`;
-    return `umask 077; d=${shellQuote(dir)}; [ -d "$d" ] && [ ! -f "$d/cancel" ] || exit 125
+    return `umask 077; d=${shellQuote(dir)}; [ -d "$d" ] || exit 125
+      if [ -f "$d/cancel" ]; then /bin/busybox rm -rf "$d"; exit 125; fi
       export AGLIT_CONTAINER_EXEC_TOKEN=${shellQuote(token)}
       /bin/busybox setsid /bin/sh -c ${shellQuote(worker)} & runner=$!
       deadline=$(( $(/bin/busybox date +%s) + ${seconds} ))
@@ -232,22 +233,41 @@ export class PodmanContainerBackend implements ContainerBackend {
       case "$status" in ''|*[!0-9]*) exit 125;; esac; exit "$status"`;
   }
 
-  /** Prove group cleanup in this runtime before any user command can run. */
-  private async verifyContainerExecCleanup(executable: string, session: ContainerSession): Promise<void> {
-    const token = randomUUID();
-    const dir = `/tmp/aglit-probe-${token}`;
-    const worker = `printf '%s' "$$" > ${shellQuote(`${dir}/group`)}; /bin/busybox sleep 30 & child=$!; printf '%s' "$child" > ${shellQuote(`${dir}/child`)}; wait "$child"`;
-    const script = `umask 077; d=${shellQuote(dir)}; /bin/busybox mkdir "$d" || exit 125
+  private containerExecCleanupProbeScript(token: string): string {
+    const dir = `/tmp/aglit-exec-${token}`;
+    const worker = `printf '%s' "$$" > ${shellQuote(`${dir}/group`)}; /bin/busybox sleep 2 & child=$!; printf '%s' "$child" > ${shellQuote(`${dir}/child`)}; wait "$child"`;
+    const cleanup = this.containerExecCleanupScript(token);
+    // Failure cleanup only signals exact processes bearing this probe's nonce.
+    // The harmless child also expires after two seconds if utilities are broken.
+    return `umask 077; d=${shellQuote(dir)}; /bin/busybox mkdir "$d" || exit 125
+      export AGLIT_CONTAINER_EXEC_TOKEN=${shellQuote(token)}
+      stop_owned_pid() {
+        q=$1; case "$q" in ''|*[!0-9]*) return;; esac
+        if [ -r "/proc/$q/environ" ] && /bin/busybox tr '\\000' '\\n' < "/proc/$q/environ" | /bin/busybox grep -Fx ${shellQuote(`AGLIT_CONTAINER_EXEC_TOKEN=${token}`)} >/dev/null; then
+          /bin/busybox kill -KILL "$q" 2>/dev/null || :
+        fi
+      }
+      fail_probe() {
+        stop_owned_pid "$child"; stop_owned_pid "$runner"
+        /bin/busybox sleep 2; /bin/busybox rm -rf "$d"; exit 125
+      }
       /bin/busybox setsid /bin/sh -c ${shellQuote(worker)} & runner=$!
       n=0; while [ ! -s "$d/child" ] && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
       p=$(/bin/busybox cat "$d/group" 2>/dev/null); child=$(/bin/busybox cat "$d/child" 2>/dev/null)
-      case "$p:$child" in *[!0-9:]*|:*) /bin/busybox kill "$runner" 2>/dev/null; /bin/busybox rm -rf "$d"; exit 125;; esac
-      /bin/busybox kill -KILL -- "-$p" || exit 125
+      case "$p" in ''|*[!0-9]*) fail_probe;; esac
+      case "$child" in ''|*[!0-9]*) fail_probe;; esac
+      (${cleanup}) || fail_probe
       wait "$runner" 2>/dev/null; n=0
       while [ -d "/proc/$child" ] && ! /bin/busybox grep -q '^State:.*Z' "/proc/$child/status" && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
-      [ ! -d "/proc/$child" ] || /bin/busybox grep -q '^State:.*Z' "/proc/$child/status"; status=$?; /bin/busybox rm -rf "$d"; exit "$status"`;
+      [ ! -d "/proc/$child" ] || /bin/busybox grep -q '^State:.*Z' "/proc/$child/status"; status=$?
+      [ "$status" -eq 0 ] || fail_probe
+      /bin/busybox rm -rf "$d"; exit 0`;
+  }
+
+  /** Prove group cleanup in this runtime before any user command can run. */
+  private async verifyContainerExecCleanup(executable: string, session: ContainerSession): Promise<void> {
     const result = await getCodexNativeIoService().exec(
-      [executable, 'exec', '--user', session.user.userSpec, session.containerId, '/bin/sh', '-c', script],
+      [executable, 'exec', '--user', session.user.userSpec, session.containerId, '/bin/sh', '-c', this.containerExecCleanupProbeScript(randomUUID())],
       { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
     );
     if (result.exitCode !== 0) throw new Error('Container process-group cleanup capability unavailable; user command was not executed');
@@ -2085,6 +2105,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       } finally {
         // A killed Podman client does not stop container children. Cleanup uses
         // the per-call group token, never a shared container/session kill.
+        // A cancellation marker must survive an indeterminate native startup:
+        // deleting it here could permit a late worker. The supervisor removes
+        // its own directory after observing cancellation or completing cleanup.
         const cleanup = await getCodexNativeIoService().exec(
           [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c', this.containerExecCleanupScript(token)],
           { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
