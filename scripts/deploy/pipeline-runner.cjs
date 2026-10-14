@@ -226,6 +226,51 @@ async function watchDevices(){
  ]);
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
+const EMERGENCY_BUILD_FLOOR_BYTES=16*1024**3;
+const AGLE_DEVICE_ID='6274c588cc041450';
+const EMERGENCY_GRANT_FIELDS=['jobId','sha','deviceId','expiresAt','operator','reason'];
+function strictFields(value,fields){return Boolean(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===fields.length&&Object.keys(value).every(key=>fields.includes(key)));}
+function atomicPrivateJson(file,value){
+ const temp=file+'.'+process.pid+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
+ const fd=fs.openSync(temp,'wx',0o600);
+ try{fs.writeFileSync(fd,JSON.stringify(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+ fs.renameSync(temp,file);
+}
+function consumeEmergencyBuildCapacityGrant(job,workspace){
+ // Operator-owned, one-use file read at claim time so a live listener needs no restart:
+ // {jobId,sha,deviceId,expiresAt,operator,reason}. The exact job and SHA are mandatory.
+ const grantPath=path.join(config.stateDirectory,'emergency-build-capacity-override.json');
+ if(!fs.existsSync(grantPath))return null;
+ const stateStat=fs.lstatSync(config.stateDirectory);
+ if(!stateStat.isDirectory()||stateStat.isSymbolicLink()||fs.realpathSync(config.stateDirectory)!==path.resolve(config.stateDirectory))throw Error('Pipeline state directory is not a canonical directory');
+ const grantStat=fs.lstatSync(grantPath);
+ if(!grantStat.isFile()||grantStat.isSymbolicLink()||(grantStat.mode&0o077)!==0)throw Error('Emergency capacity grant must be a private regular file');
+ const descriptor=fs.openSync(grantPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ let grant;
+ try{grant=JSON.parse(fs.readFileSync(descriptor,'utf8'));}finally{fs.closeSync(descriptor);}
+ if(!strictFields(grant,EMERGENCY_GRANT_FIELDS)||typeof grant.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(grant.jobId)||typeof grant.sha!=='string'||!/^[a-f0-9]{40}$/.test(grant.sha)||typeof grant.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(grant.deviceId)||!Number.isSafeInteger(grant.expiresAt)||typeof grant.operator!=='string'||!grant.operator.trim()||grant.operator.length>160||typeof grant.reason!=='string'||!grant.reason.trim()||grant.reason.length>500)throw Error('Invalid emergency capacity grant');
+ if(grant.jobId!==job.id)return null;
+ if(job.action!=='build'||job.sha!==grant.sha||job.deviceIds.length!==1||job.deviceIds[0]!==AGLE_DEVICE_ID||grant.deviceId!==AGLE_DEVICE_ID||String(job.actor).trim().toLowerCase()!==grant.operator.trim().toLowerCase())throw Error('Emergency capacity grant does not match the exact Pipeline job, SHA, Agle device and operator');
+ const now=Date.now();
+ if(grant.expiresAt<=now||grant.expiresAt>now+60*60*1000)throw Error('Emergency capacity grant is expired or exceeds the one-hour window');
+ const ledgerDirectory=path.join(config.stateDirectory,'emergency-build-capacity-overrides');
+ if(!fs.existsSync(ledgerDirectory)){try{fs.mkdirSync(ledgerDirectory,{recursive:false,mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}}
+ const directoryStat=fs.lstatSync(ledgerDirectory);
+ if(!directoryStat.isDirectory()||directoryStat.isSymbolicLink()||(directoryStat.mode&0o077)!==0)throw Error('Emergency capacity ledger must be private');
+ const ledgerPath=path.join(ledgerDirectory,crypto.createHash('sha256').update(job.id+'\n'+job.sha).digest('hex')+'.json');
+ const consumedAt=Date.now();
+ const audit={...grant,floorBytes:EMERGENCY_BUILD_FLOOR_BYTES,consumedAt};
+ const ledgerFd=fs.openSync(ledgerPath,'wx',0o600);
+ try{fs.writeFileSync(ledgerFd,JSON.stringify(audit)+'\n');fs.fsyncSync(ledgerFd);}finally{fs.closeSync(ledgerFd);}
+ fs.unlinkSync(grantPath);
+ const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+ if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.state!=='preparing'||manifest.emergencyBuildCapacityOverride)throw Error('Emergency capacity grant cannot be attached to this build manifest');
+ manifest.emergencyBuildCapacityOverride={...audit,checks:[]};
+ atomicPrivateJson(workspace.manifest,manifest);
+ const safeAudit={jobId:job.id,sha:job.sha,deviceId:AGLE_DEVICE_ID,operator:grant.operator,reason:grant.reason,expiresAt:grant.expiresAt,consumedAt,floorGiB:16};
+ console.log('PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE '+JSON.stringify(safeAudit));
+ return {audit,ledgerPath};
+}
 function removeAdmittedBuildOutputs(workspace,job){
  // The standard archive has already been copied to the separately pinned
  // Pipeline candidate and admitted. Only this job's reproducible installer
@@ -350,6 +395,14 @@ async function execute(job){
     env.AGLIT_RELEASE_DIR=c.workspace.outputs;
     env.AGLIT_DEPLOY_WORK_DIR=c.workspace.cache;
     // The committed-source launcher installs the exact filtered dependency tree once.
+    const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
+    if(capacityGrant){
+     env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
+     env.AGLIT_PIPELINE_BUILD_SHA=job.sha;
+     env.AGLIT_PIPELINE_BUILD_MANIFEST=c.workspace.manifest;
+     env.AGLIT_PIPELINE_BUILD_OVERRIDE_LEDGER=capacityGrant.ledgerPath;
+     env.AGLIT_PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE=JSON.stringify(capacityGrant.audit);
+    }
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,...(nativePlatform==='mac'?['--sign']:['--no-sign'])],{cwd:c.source,env});
     if(!fs.existsSync(c.receipt))throw Error('Build did not seal a standard archive candidate');
     await authorize();
@@ -359,7 +412,8 @@ async function execute(job){
     // The admitted archive is retained outside disposable build scratch.
     // Keep failed/unfinished outputs for the guarded collector; only a fully
     // admitted build can release its exact owned unpacked output directory.
-    fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now()})+'\n',{mode:0o600});
+    const priorManifest=JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8'));
+    fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now(),...(priorManifest.emergencyBuildCapacityOverride?{emergencyBuildCapacityOverride:priorManifest.emergencyBuildCapacityOverride}:{})})+'\n',{mode:0o600});
     removeAdmittedBuildOutputs(c.workspace,job);
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);

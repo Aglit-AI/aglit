@@ -210,10 +210,14 @@ export const hasMobileRemoteAuthMaterial = (expectedDeviceId?: string | null): b
   const win = window as Window & {
     __AGLIT_MOBILE_BRIDGE_READY__?: boolean;
     __AGLIT_MOBILE_SIGN_REQUEST__?: unknown;
+    __AGLIT_MOBILE_CRYPTO_REQUEST__?: unknown;
+    __AGLIT_NATIVE_SESSION_SCOPE__?: string;
     __AGLIT_RESTORED_REMOTE_SESSION_ID__?: string;
     __AGLIT_REMOTE_SESSION_TOKEN__?: string;
     __AGLIT_REMOTE_SESSION_DEVICE_ID__?: string;
     __AGLIT_RESTORED_ENCRYPTION_KEYS__?: {
+      nativeBridge?: boolean;
+      publicKeyBase64?: string;
       aesKeyBase64?: string;
       privateKeyBase64?: string;
       serverPublicKeyBase64?: string;
@@ -239,6 +243,18 @@ export const hasMobileRemoteAuthMaterial = (expectedDeviceId?: string | null): b
     typeof injectedEncryptionKeys.serverPublicKeyBase64 === 'string' &&
     injectedEncryptionKeys.serverPublicKeyBase64.trim().length > 0
   );
+  // Mobile exposes public material only; private keys and encryption operations
+  // stay in the native vault. This is transport readiness, not authorization.
+  const hasNativeEncryptionBridge = Boolean(
+    injectedEncryptionKeys?.nativeBridge === true &&
+    typeof injectedEncryptionKeys.publicKeyBase64 === 'string' &&
+    injectedEncryptionKeys.publicKeyBase64.trim().length > 0 &&
+    typeof injectedEncryptionKeys.serverPublicKeyBase64 === 'string' &&
+    injectedEncryptionKeys.serverPublicKeyBase64.trim().length > 0 &&
+    typeof win.__AGLIT_MOBILE_CRYPTO_REQUEST__ === 'function' &&
+    typeof win.__AGLIT_NATIVE_SESSION_SCOPE__ === 'string' &&
+    win.__AGLIT_NATIVE_SESSION_SCOPE__.trim().length > 0
+  );
   const normalizedExpectedDeviceId =
     normalizeExpectedRemoteDeviceId(expectedDeviceId) ?? getCurrentRemoteRouteDeviceId();
   const restoredDeviceId = normalizeExpectedRemoteDeviceId(win.__AGLIT_REMOTE_SESSION_DEVICE_ID__);
@@ -249,7 +265,7 @@ export const hasMobileRemoteAuthMaterial = (expectedDeviceId?: string | null): b
     hasExpectedDeviceMaterial &&
     hasRestoredRemoteSessionPair &&
     typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function' &&
-    (hasInjectedAesKey || hasInjectedEcdhMaterial) &&
+    (hasInjectedAesKey || hasInjectedEcdhMaterial || hasNativeEncryptionBridge) &&
     hasMobileBridgeReady()
   );
 };
