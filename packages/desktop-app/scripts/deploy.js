@@ -9678,7 +9678,7 @@ function verifyMacNotarization(releaseDir) {
   }
 
   const spctlResult = spawnSync(
-    'spctl',
+    '/usr/sbin/spctl',
     ['--assess', '--type', 'execute', '--verbose=4', appPath],
     {
       encoding: 'utf8',
