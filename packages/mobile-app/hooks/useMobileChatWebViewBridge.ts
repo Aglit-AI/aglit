@@ -100,6 +100,7 @@ export function useMobileChatWebViewBridge(props: any) {
     chatWebViewRef,
     webViewRef,
     nativeSessionScopeRef,
+    onNativeDeviceRead,
     remoteSessionByDeviceRef,
     renderedChatTargetKey,
     notificationsEnabled,
@@ -192,6 +193,7 @@ export function useMobileChatWebViewBridge(props: any) {
     logAppEvent,
   } = runtime;
   const nativeCryptoContextRef = useRef<any>(null);
+  const nativeDeviceReadCountRef = useRef(0);
   nativeCryptoContextRef.current = () => {
     const scope = nativeSessionScopeRef?.current;
     const candidate = scope?.deviceId ? remoteSessionByDeviceRef?.current?.[scope.deviceId] : null;
@@ -390,6 +392,27 @@ export function useMobileChatWebViewBridge(props: any) {
         }
         injectSafeMobileJavaScript(responseWebViewRef.current, 'native-crypto-response',
           `window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__ && window.__AGLIT_HANDLE_MOBILE_CRYPTO_RESPONSE__(${JSON.stringify({ id, result, error })}); true;`);
+        return;
+      }
+
+      if (parsed.type === 'nativeDeviceAssetRead' || parsed.type === 'nativeDeviceRecentChats') {
+        const destination = responseWebViewRef.current;
+        if (!destination || typeof parsed.id !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(parsed.id)) return;
+        let result: unknown = null;
+        let error: { message: string; status: number } | null = null;
+        const admitted = nativeDeviceReadCountRef.current < 4;
+        if (admitted) nativeDeviceReadCountRef.current += 1;
+        try {
+          if (!admitted) throw Object.assign(new Error('native_read_busy'), { status: 429 });
+          if (typeof onNativeDeviceRead !== 'function') throw Object.assign(new Error('native_read_unavailable'), { status: 403 });
+          result = await onNativeDeviceRead(parsed);
+        } catch (failure) {
+          const status = Number((failure as { status?: unknown })?.status);
+          error = { message: 'Device read failed', status: Number.isInteger(status) && status >= 400 && status <= 599 ? status : 403 };
+        } finally { if (admitted) nativeDeviceReadCountRef.current -= 1; }
+        if (responseWebViewRef.current !== destination) return;
+        injectSafeMobileJavaScript(destination, 'native-device-read-response',
+          `window.__AGLIT_HANDLE_NATIVE_DEVICE_READ_RESPONSE__ && window.__AGLIT_HANDLE_NATIVE_DEVICE_READ_RESPONSE__(${JSON.stringify({ id: parsed.id, result, error })}); true;`);
         return;
       }
 
@@ -1694,6 +1717,7 @@ export function useMobileChatWebViewBridge(props: any) {
       signingKeysRef,
       SIGNING_KEYS_STORAGE_KEY,
       nativeSessionScopeRef,
+      onNativeDeviceRead,
       remoteSessionByDeviceRef,
       suppressAutoTwoFactorDialogRef,
       syncRemoteSessionMapForActiveDevice,

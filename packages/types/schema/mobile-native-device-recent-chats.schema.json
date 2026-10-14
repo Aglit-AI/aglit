@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MobileNativeDeviceRecentChats",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "id", "scopeId", "deviceId", "limit", "offset"],
+  "properties": {
+    "type": { "const": "nativeDeviceRecentChats" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,100}$" },
+    "scopeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "deviceId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,256}$" },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
+    "offset": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "agentId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,256}$" },
+    "remoteAuthUserEmail": { "type": "string", "minLength": 1, "maxLength": 320, "pattern": "^[^\\s@]+@[^\\s@]+$" },
+    "includeHidden": { "type": "boolean" }
+  }
+}
