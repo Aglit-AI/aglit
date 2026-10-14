@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Tart customer guest enrollment request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "action", "factoryId", "ownerVmId", "requestNonce", "workerSourceCommit", "expectedMac", "expectedSerial"],
+  "properties": {
+    "kind": {"const": "aglit-customer-mac-enrollment-v1"},
+    "action": {"enum": ["enroll", "status"]},
+    "factoryId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "ownerVmId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+    "requestNonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "workerSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "expectedMac": {"type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"},
+    "expectedSerial": {"type": "string", "pattern": "^[A-Za-z0-9]{8,32}$"},
+    "guestPassword": {"type": "string", "pattern": "^[A-Za-z0-9_-]{64}$", "writeOnly": true, "description": "Fresh per-clone CSPRNG credential. Private FIFO only; never argv, environment, logs or receipts."},
+    "sshPublicKey": {"type": "string", "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"}
+  },
+  "allOf": [
+    {"if": {"properties": {"action": {"const": "enroll"}}}, "then": {"required": ["guestPassword", "sshPublicKey"]}},
+    {"if": {"properties": {"action": {"const": "status"}}}, "then": {"not": {"anyOf": [{"required": ["guestPassword"]}, {"required": ["sshPublicKey"]}]}}}
+  ],
+  "$defs": {
+    "receipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "status", "factoryId", "ownerVmId", "requestNonce", "enrollmentNonce", "workerSourceCommit", "workerSha256", "guestAgentSourceCommit", "guestAgentSha256", "factoryRecipeSha256", "actualMac", "actualSerial", "guestUser", "guestUid", "guestGeneratedUid", "sshHostPublicKey", "sshHostFingerprint", "sshClientPublicKey", "guestCredentialCreated", "guestCredentialVerified", "passwordEntropyProven", "sshHostKeyRegenerated", "sipEnabled", "authenticatedRootEnabled", "gatekeeperEnabled", "screenSharingEnabled", "factoryCryptoAuthorityAbsentBeforeEnrollment", "postLoginVolumeOwnershipVerified", "runtimeReady", "modelAccountsCopied", "distributionEligible", "observedAtUTC", "observationAction"],
+      "properties": {
+        "kind": {"const": "aglit-customer-mac-enrollment-receipt-v1"}, "status": {"const": "enrolled"},
+        "factoryId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "ownerVmId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "requestNonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "enrollmentNonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "workerSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "workerSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "guestAgentSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "guestAgentSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "factoryRecipeSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}, "actualMac": {"type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"},
+        "actualSerial": {"type": "string", "pattern": "^[A-Za-z0-9]{8,32}$"}, "guestUser": {"const": "aglit"}, "guestUid": {"const": 501},
+        "guestGeneratedUid": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+        "sshHostPublicKey": {"type": "string", "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"}, "sshClientPublicKey": {"type": "string", "pattern": "^ssh-ed25519 [A-Za-z0-9+/]{68}$"},
+        "sshHostFingerprint": {"type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$"},
+        "guestCredentialCreated": {"const": true}, "guestCredentialVerified": {"type": "boolean"}, "passwordEntropyProven": {"const": false},
+        "sshHostKeyRegenerated": {"const": true}, "sipEnabled": {"const": true}, "authenticatedRootEnabled": {"const": true}, "gatekeeperEnabled": {"const": true},
+        "screenSharingEnabled": {"const": false}, "factoryCryptoAuthorityAbsentBeforeEnrollment": {"const": true}, "postLoginVolumeOwnershipVerified": {"const": false},
+        "runtimeReady": {"const": false}, "modelAccountsCopied": {"const": false}, "distributionEligible": {"const": false},
+        "observedAtUTC": {"type": "string", "format": "date-time"}, "observationAction": {"enum": ["enroll", "status"]}
+      },
+      "allOf": [
+        {"if": {"properties": {"observationAction": {"const": "enroll"}}}, "then": {"properties": {"guestCredentialVerified": {"const": true}}}},
+        {"if": {"properties": {"observationAction": {"const": "status"}}}, "then": {"properties": {"guestCredentialVerified": {"const": false}}}}
+      ]
+    },
+    "factoryManifest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "factoryId", "factoryMac", "factorySerial", "workerSourceCommit", "workerSha256", "guestAgentSourceCommit", "guestAgentSha256", "servicePlistSha256", "sshConfigSha256", "factoryRecipeSha256"],
+      "properties": {
+        "kind": {"const": "aglit-customer-mac-factory-enrollment-v1"},
+        "factoryId": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "factoryMac": {"type": "string", "pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){5}$"},
+        "factorySerial": {"type": "string", "pattern": "^[A-Za-z0-9]{8,32}$"},
+        "workerSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "workerSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "guestAgentSourceCommit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "guestAgentSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "servicePlistSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "sshConfigSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "factoryRecipeSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}
