@@ -7319,10 +7319,10 @@ const isElectronContext = !!app; // Electron app object is available
 const runtimeChannelForSingleInstance = (process.env.AGLIT_RUNTIME_CHANNEL || '')
   .trim()
   .toLowerCase();
-const isLocalDevRuntime =
+const isLocalDevRuntime = process.env.AGLIT_PRODUCTION_RUNTIME_RELEASE !== '1' && (
   (!app.isPackaged && process.env.NODE_ENV !== 'production') ||
   (!app.isPackaged && !!process.env.AGLIT_ELECTRON_DIST_DIR) ||
-  (!app.isPackaged && !!process.env.AGLIT_DESKTOP_DIST_DIR);
+  (!app.isPackaged && !!process.env.AGLIT_DESKTOP_DIST_DIR));
 const allowMultipleInstancesDefault =
   runtimeChannelForSingleInstance === 'canary' ||
   (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');

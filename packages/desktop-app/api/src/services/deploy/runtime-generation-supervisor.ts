@@ -26,6 +26,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
+import { runtimeReleasePublicKey, runtimeReleaseFeedUrl } from './runtime-release-key';
+const { verifyRuntimeDirectory, stageRuntimeRelease } = require('./runtime-release.cjs');
+const { startRuntimePull } = require('./runtime-release-pull.cjs');
+const { fetchRuntimeGit, gitFeed, parseRuntimePointer } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
@@ -68,6 +72,9 @@ type RuntimeGeneration = {
   id: string;
   appPath: string;
   developmentEntryPath?: string;
+  /** Signed production code, independent of the installed native application. */
+  runtimeReleasePath?: string;
+  runtimeBuildInfo?: NonNullable<ReturnType<typeof getDesktopBuildInfo>>;
   mainPort: number;
   remotePort: number;
   pid?: number;
@@ -1109,7 +1116,8 @@ const isSameRecoveryRelease = (
   Boolean(
     selected &&
     normalizePathForCompare(candidate.appPath) === normalizePathForCompare(selected.appPath) &&
-    candidate.developmentEntryPath === selected.developmentEntryPath
+    candidate.developmentEntryPath === selected.developmentEntryPath &&
+    candidate.runtimeReleasePath === selected.runtimeReleasePath
   );
 
 const listProcessTreePids = async (rootPid: number): Promise<number[]> => {
@@ -2001,6 +2009,16 @@ const readBuildInfoRecordForAppPath = (appPath: string): AppBuildInfoRecord | nu
 const readBuildInfoForAppPath = (appPath: string): ReturnType<typeof getDesktopBuildInfo> =>
   readBuildInfoRecordForAppPath(appPath)?.buildInfo ?? null;
 
+const readProductionRuntime = (appPath: string, releasePath: string): {
+  root: string; entryPath: string; manifest: { buildInfo: NonNullable<ReturnType<typeof getDesktopBuildInfo>> };
+} => verifyRuntimeDirectory(path.resolve(releasePath), runtimeReleasePublicKey,
+  readBuildInfoForAppPath(appPath), resolveRuntimeRootForAppPath(appPath));
+
+const readGenerationBuildInfo = (generation: RuntimeGeneration): ReturnType<typeof getDesktopBuildInfo> =>
+  generation.runtimeReleasePath
+    ? generation.runtimeBuildInfo || readProductionRuntime(generation.appPath, generation.runtimeReleasePath).manifest.buildInfo
+    : readBuildInfoForAppPath(generation.appPath);
+
 const REQUIRED_MAC_NATIVE_ARTIFACT_PATHS = [
   path.join('bin', 'screen-capture-helper'),
   path.join('bin', 'screen-capture-helper.app', 'Contents', 'MacOS', 'screen-capture-helper'),
@@ -2144,6 +2162,7 @@ export class RuntimeGenerationSupervisor {
     lastAt: number;
   } | null = null;
   private reapTimer: NodeJS.Timeout | null = null;
+  private runtimePull: { close: () => void } | null = null;
   private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorInFlight = false;
   private reapPromise: Promise<void> | null = null;
@@ -2524,6 +2543,33 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
+    if (runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
+      this.runtimePull = startRuntimePull({ feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
+        directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
+        nativeRoot: resolveRuntimeRootForAppPath(this.appPath),
+        current: () => {
+          const active = this.getActiveGeneration();
+          return { generationId: active?.id ?? null,
+            transitioning: Boolean(this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise),
+            baseline: readBuildInfoForAppPath(this.appPath),
+            buildInfo: active ? readGenerationBuildInfo(active) : readBuildInfoForAppPath(this.appPath) };
+        },
+        promote: async (runtimeReleasePath: string, expectedActiveGenerationId: string | null, source: string) => {
+          const response = await fetch(`http://127.0.0.1:${this.stableRemotePort}${CONTROL_PREFIX}/promote`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
+            body: JSON.stringify({ appPath: this.appPath, runtimeReleasePath,
+              expectedActiveGenerationId, generationId: `runtime-${source.slice(0, 12)}-${Date.now().toString(36)}`, completion: 'serving' }),
+            signal: AbortSignal.timeout(180000),
+          });
+          const result = await response.json() as { success?: boolean; deployServing?: { gitCommit?: string } };
+          if (!response.ok || result.success !== true || result.deployServing?.gitCommit !== source) {
+            throw Error('Runtime pull did not obtain serving proof');
+          }
+        },
+        report: (status: { state: string; source?: string; reason?: string }) =>
+          console.info('[RuntimePull]', JSON.stringify(status)),
+      });
+    }
     // Do not kill existing Cloudflare connectors during supervisor startup. They may be
     // the only live origin for the named tunnel while this replacement supervisor is
     // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
@@ -2876,6 +2922,8 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
+    this.runtimePull?.close();
+    this.runtimePull = null;
     if (this.mainServer) {
       this.mainServer.close();
       this.mainServer.closeAllConnections?.();
@@ -3386,6 +3434,7 @@ export class RuntimeGenerationSupervisor {
     id?: string;
     appPath: string;
     developmentEntryPath?: string;
+    runtimeReleasePath?: string;
     mainPort?: number;
     remotePort?: number;
   }): Promise<RuntimeGeneration> {
@@ -3418,17 +3467,22 @@ export class RuntimeGenerationSupervisor {
     // The generation owns its launch entry. Packaged preparation must not inherit
     // the controller's development code when no explicit entry was requested.
     const developmentEntryPath = options.developmentEntryPath;
+    if (developmentEntryPath && options.runtimeReleasePath) throw Error('Runtime launch modes cannot be combined');
+    const productionRuntime = options.runtimeReleasePath
+      ? readProductionRuntime(appPath, options.runtimeReleasePath)
+      : undefined;
     assertLaunchableAppPath(appPath, developmentEntryPath);
     const executablePath = resolveAppExecutable(appPath);
-    const runtimeRoot = developmentEntryPath
+    const runtimeRoot = productionRuntime?.root || (developmentEntryPath
       ? process.env.AGLIT_RUNTIME_ROOT || resolveRuntimeRootForAppPath(appPath)
-      : resolveRuntimeRootForAppPath(appPath);
+      : resolveRuntimeRootForAppPath(appPath));
     const bundledPackageResourcesRoot = resolveBundledPackageResourcesRootForAppPath(
       appPath,
-      runtimeRoot
+      productionRuntime ? resolveRuntimeRootForAppPath(appPath) : runtimeRoot
     );
-    const args = developmentEntryPath
-      ? [executablePath, developmentEntryPath]
+    const externalEntry = productionRuntime?.root || developmentEntryPath;
+    const args = externalEntry
+      ? [executablePath, externalEntry]
       : process.argv.filter(
           arg =>
             arg !== '--aglit-runtime-supervisor' &&
@@ -3483,8 +3537,11 @@ export class RuntimeGenerationSupervisor {
           : {
               NODE_ENV: 'production',
               AGLIT_RUNTIME_MODE: 'production',
-              AGLIT_ELECTRON_DIST_DIR: undefined,
-              AGLIT_DESKTOP_DIST_DIR: undefined,
+              AGLIT_PRODUCTION_RUNTIME_RELEASE: productionRuntime ? '1' : undefined,
+              AGLIT_ELECTRON_DIST_DIR: productionRuntime ? path.join(productionRuntime.root, 'dist-electron') : undefined,
+              AGLIT_DESKTOP_DIST_DIR: productionRuntime ? path.join(productionRuntime.root, 'dist') : undefined,
+              AGLIT_DESKTOP_BUILD_INFO_PATH: productionRuntime
+                ? path.join(productionRuntime.root, 'dist-electron/desktop-app/build-info.json') : undefined,
             }),
         AGLIT_SUPERVISED_GENERATION: '1',
         ...(managedRuntime
@@ -3607,6 +3664,7 @@ export class RuntimeGenerationSupervisor {
       id,
       appPath,
       ...(developmentEntryPath ? { developmentEntryPath } : {}),
+      ...(productionRuntime ? { runtimeReleasePath: productionRuntime.root, runtimeBuildInfo: productionRuntime.manifest.buildInfo } : {}),
       mainPort: ports.mainPort,
       remotePort: ports.remotePort,
       pid: child.pid,
@@ -3765,7 +3823,8 @@ export class RuntimeGenerationSupervisor {
       const existingCandidate =
         bootstrapCandidate &&
         normalizePathForCompare(bootstrapCandidate.appPath) ===
-          normalizePathForCompare(recoveryAppPath)
+          normalizePathForCompare(recoveryAppPath) &&
+        bootstrapCandidate.runtimeReleasePath === seed?.runtimeReleasePath
           ? bootstrapCandidate
           : null;
       const generation =
@@ -3776,6 +3835,7 @@ export class RuntimeGenerationSupervisor {
           developmentEntryPath: seed
             ? seed.developmentEntryPath
             : this.options.developmentEntryPath,
+          runtimeReleasePath: seed?.runtimeReleasePath,
           mainPort:
             seed?.mainPort ??
             this.options.firstGenerationMainPort ??
@@ -4075,6 +4135,7 @@ export class RuntimeGenerationSupervisor {
         // substituting it here can restart different bytes and break the fallback handoff.
         appPath: failedGeneration.appPath || this.appPath,
         developmentEntryPath: failedGeneration.developmentEntryPath,
+        runtimeReleasePath: failedGeneration.runtimeReleasePath,
       });
       replacementGenerationId = replacement.id;
       await this.waitForGenerationReady(replacement.id, PROMOTE_TIMEOUT_MS);
@@ -4658,7 +4719,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     }
     const previous = this.getActiveGeneration();
     if (previous && previous.id !== id && !previous.developmentEntryPath) {
-      const build = readBuildInfoForAppPath(previous.appPath);
+      const build = readGenerationBuildInfo(previous);
       if (build?.fingerprint && build.gitCommit && /^[a-f0-9]{40}$/.test(build.gitCommit)) {
         const obsolete = this.state.rollbackGenerationId && this.state.generations[this.state.rollbackGenerationId];
         if (obsolete && obsolete.id !== previous.id && obsolete.rollbackBundleRetained) {
@@ -4955,16 +5016,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const developmentDist = generation.developmentEntryPath
       ? path.resolve(path.dirname(generation.developmentEntryPath), '../..')
       : null;
-    const packagedRuntime = developmentDist
+    const codeDist = generation.runtimeReleasePath ? path.join(generation.runtimeReleasePath, 'dist-electron') : developmentDist;
+    const packagedRuntime = codeDist
       ? {
-          resourcesRoot: process.env.AGLIT_RUNTIME_ROOT || developmentDist,
+          resourcesRoot: generation.runtimeReleasePath || process.env.AGLIT_RUNTIME_ROOT || developmentDist,
           nodePath: path.join(
-            developmentDist,
+            codeDist,
             'runtime',
             process.platform === 'win32' ? 'node.exe' : 'node'
           ),
           mcpServerPath: path.join(
-            developmentDist,
+            codeDist,
             'desktop-app',
             'standalone',
             'mcp-stdio-server.js'
@@ -5100,6 +5162,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             AGLIT_SDK_TRANSPORT: 'http',
             AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
             NODE_ENV: developmentDist ? 'development' : 'production',
+            ...(generation.runtimeReleasePath ? { AGLIT_DESKTOP_BUILD_INFO_PATH: path.join(generation.runtimeReleasePath, 'dist-electron/desktop-app/build-info.json') } : {}),
             ...(developmentDist ? { AGLIT_ELECTRON_DIST_DIR: developmentDist } : {}),
             NODE_PATH: [
               // Runtime-only bundles keep JavaScript in app.asar.unpacked while Electron's
@@ -6091,7 +6154,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         untrackedRuntimeCount: roots.filter(pid => !tracked.has(pid) && pid !== process.pid && pid !== this.options.persistentPublisherLifecycle?.getStatus()?.pid).length,
         generations: Object.values(this.state.generations).map(g => ({
           id: g.id, pid: isPidAlive(g.pid) ? g.pid : null, live: isPidAlive(g.pid), status: g.status,
-          gitCommit: readBuildInfoForAppPath(g.appPath)?.gitCommit || null,
+          gitCommit: readGenerationBuildInfo(g)?.gitCommit || null,
           rollbackAvailable: g.id !== this.state.activeGenerationId &&
             ((g.status !== 'failed' && isPidAlive(g.pid)) || g.id === this.state.rollbackGenerationId && g.rollbackBundleRetained === true),
         })),
@@ -6107,6 +6170,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         supervisor: {
           ...clonePublicState(this.state),
           capabilities: {
+            runtimeReleaseVersion: runtimeReleasePublicKey ? 1 : 0,
             twoRuntimeGenerationLimitVersion: 1,
             preservesUnpromotedCandidates: true,
             protectsInFlightPromotionFromReaping: true,
@@ -6238,10 +6302,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const body = await readRequestBody(req);
       const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
       if (
-        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion'].includes(key)) ||
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'runtimeGitRelease', 'expectedActiveGenerationId'].includes(key)) ||
+        (body.expectedActiveGenerationId !== undefined && body.expectedActiveGenerationId !== null &&
+          (typeof body.expectedActiveGenerationId !== 'string' || !body.expectedActiveGenerationId)) ||
+        (body.runtimeArchivePath !== undefined &&
+          (typeof body.runtimeArchivePath !== 'string' || !path.isAbsolute(body.runtimeArchivePath) ||
+            !body.runtimeArchivePath.endsWith('.runtime.gz') || !runtimeReleasePublicKey || body.runtimeReleasePath !== undefined || body.phase !== undefined)) ||
         (body.completion !== undefined &&
           (prepareOnly || (body.completion !== 'cleanup' && body.completion !== 'serving'))) ||
         (body.phase !== undefined && (prepareOnly || body.phase !== 'activate')) ||
+        (body.runtimeReleasePath !== undefined &&
+          (typeof body.runtimeReleasePath !== 'string' || !path.isAbsolute(body.runtimeReleasePath) || !runtimeReleasePublicKey)) ||
         (body.appPath !== undefined &&
           (typeof body.appPath !== 'string' || !body.appPath.trim())) ||
         (body.generationId !== undefined &&
@@ -6255,12 +6326,30 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
+      if (body.runtimeGitRelease !== undefined) {
+        try {
+          if (!runtimeReleasePublicKey || !runtimeReleaseFeedUrl || body.runtimeArchivePath !== undefined || body.runtimeReleasePath !== undefined || body.phase !== undefined) throw Error('Runtime Git enrollment required');
+          parseRuntimePointer(body.runtimeGitRelease, gitFeed(runtimeReleaseFeedUrl).repository);
+        } catch { jsonResponse(res, 400, { success: false, error: 'invalid_runtime_git_release' }); return; }
+      }
+      let runtimeReleasePath = typeof body.runtimeReleasePath === 'string' ? path.resolve(body.runtimeReleasePath) : undefined;
+      if (body.expectedActiveGenerationId !== undefined && this.state.activeGenerationId !== body.expectedActiveGenerationId) {
+        jsonResponse(res, 409, { success: false, error: 'runtime_owner_changed' });
+        return;
+      }
       const activatePrepared = body.phase === 'activate';
       const completion: DeploymentCompletion = body.completion === 'serving' ? 'serving' : 'cleanup';
       const retryGeneration =
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
           : undefined;
+      if (retryGeneration && (body.runtimeGitRelease !== undefined || body.runtimeArchivePath !== undefined)) {
+        jsonResponse(res, 409, { success: false, error: 'runtime_generation_already_exists' }); return;
+      }
+      if (retryGeneration && runtimeReleasePath && retryGeneration.runtimeReleasePath !== runtimeReleasePath) {
+        jsonResponse(res, 409, { success: false, error: 'runtime_generation_binding_mismatch' });
+        return;
+      }
       if (!prepareOnly && retryGeneration && this.state.activeGenerationId === retryGeneration.id) {
         if (this.promotionInFlightGenerationId) {
           jsonResponse(res, 409, {
@@ -6355,12 +6444,44 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string' && body.generationId.trim()
           ? body.generationId.trim()
           : `gen-${Date.now().toString(36)}`;
+      if (body.runtimeGitRelease !== undefined) {
+        try {
+          const staged = await fetchRuntimeGit({ pointer: body.runtimeGitRelease, feedUrl: runtimeReleaseFeedUrl,
+            directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
+            publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(appPath),
+            nativeRoot: resolveRuntimeRootForAppPath(appPath) });
+          runtimeReleasePath = staged.root;
+        } catch (error) {
+          jsonResponse(res, 409, { success: false, error: 'runtime_git_release_unverified' }); return;
+        }
+      }
+      if (body.runtimeArchivePath !== undefined) {
+        try {
+          const staged = await stageRuntimeRelease({ archive: String(body.runtimeArchivePath),
+            directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-releases'),
+            publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(appPath),
+            nativeRoot: resolveRuntimeRootForAppPath(appPath) });
+          runtimeReleasePath = staged.root;
+        } catch (error) {
+          jsonResponse(res, 409, { success: false, error: 'runtime_release_unverified',
+            message: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+      }
       if (prepareOnly && this.state.generations[generationId]) {
         jsonResponse(res, 409, {
           success: false,
           error: 'generation_already_exists',
         });
         return;
+      }
+      if (runtimeReleasePath) {
+        try { readProductionRuntime(appPath, runtimeReleasePath); }
+        catch (error) {
+          jsonResponse(res, 409, { success: false, error: 'runtime_release_unverified',
+            message: error instanceof Error ? error.message : String(error) });
+          return;
+        }
       }
       const nativeArtifactProvenance = verifyNativeArtifactProvenance(appPath);
       if (!nativeArtifactProvenance.ok) {
@@ -6381,6 +6502,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           promotionInFlightGenerationId: this.promotionInFlightGenerationId,
           activeGenerationId: this.state.activeGenerationId,
         });
+        return;
+      }
+      if (body.expectedActiveGenerationId !== undefined && this.state.activeGenerationId !== body.expectedActiveGenerationId) {
+        jsonResponse(res, 409, { success: false, error: 'runtime_owner_changed' });
         return;
       }
       const newestDeployGenerationId = Object.keys(this.state.generations)
@@ -6460,17 +6585,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           this.appPath
         );
         const useCanonicalReplacement =
-          !preserveCanonicalApp &&
+          !runtimeReleasePath && !preserveCanonicalApp &&
           (requiresCanonicalMacApp ||
             shouldInstallManagedAppViaCanonicalPath(appPath, this.appPath));
-        preparedApp = useCanonicalReplacement
+        preparedApp = runtimeReleasePath
+          ? { appPath, commit: async () => {}, rollback: async () => {} }
+          : useCanonicalReplacement
           ? await this.prepareCanonicalAppReplacement(appPath, generationId)
           : await this.prepareGenerationAppPath(appPath, generationId, {
               preserveCanonicalApp,
             });
         const preparedGenerationApp = preparedApp;
         const shouldActivateCanonicalAfterCommit =
-          !preserveCanonicalApp &&
+          !runtimeReleasePath && !preserveCanonicalApp &&
           (useCanonicalReplacement ||
             path.resolve(preparedGenerationApp.appPath) !== path.resolve(this.appPath)) &&
           shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath);
@@ -6483,6 +6610,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            runtimeReleasePath,
           });
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
           if (prepareOnly) {
@@ -6504,6 +6632,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
+            runtimeReleasePath,
           });
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
         }
@@ -6688,12 +6817,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       try {
         if (!isPidAlive(generation.pid)) {
           const expected = generation.rollbackBuildIdentity;
-          const build = readBuildInfoForAppPath(generation.appPath);
+          const build = readGenerationBuildInfo(generation);
           if (generation.id !== this.state.rollbackGenerationId || !generation.rollbackBundleRetained ||
               !expected || build?.fingerprint !== expected.fingerprint || build?.gitCommit !== expected.gitCommit) {
             jsonResponse(res, 409, { success:false, error:'retained_rollback_build_unverified' }); return;
           }
-          generation = await this.spawnGeneration({ id:generation.id, appPath:generation.appPath });
+          generation = await this.spawnGeneration({ id:generation.id, appPath:generation.appPath, runtimeReleasePath:generation.runtimeReleasePath });
           await this.waitForGenerationReady(generation.id, MCP_CANARY_VERIFY_TIMEOUT_MS);
         }
         const health = await this.checkGenerationHealth(generation);
@@ -7526,6 +7655,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     const references = inventory.filter(
       entry =>
         isGenerationElectronHelperCommand(entry.command, profile) ||
+        (generation.runtimeReleasePath && entry.command.replace(/\\/g, '/').includes(generation.runtimeReleasePath.replace(/\\/g, '/'))) ||
         (ownsBundle &&
           entry.command.replace(/\\/g, '/').includes(generationRoot.replace(/\\/g, '/')))
     );
@@ -7545,6 +7675,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return; // Process/profile retirement is verified; last-known-good immutable bytes remain.
     }
     generation.rollbackBundleRetained = false;
+    if (generation.runtimeReleasePath) {
+      const runtimeRoot = generation.runtimeReleasePath;
+      const allowedParents = [path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github', 'releases'),
+        path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-releases')].filter(root => fs.existsSync(root)).map(root => fs.realpathSync(root));
+      const retained = Object.values(this.state.generations).some(other => other.id !== generation.id &&
+        other.runtimeReleasePath === runtimeRoot && (isPidAlive(other.pid) || other.id === this.state.activeGenerationId || other.id === this.state.rollbackGenerationId));
+      if (!retained && allowedParents.includes(path.dirname(runtimeRoot)) && fs.existsSync(runtimeRoot)) {
+        readProductionRuntime(generation.appPath, runtimeRoot);
+        await removePathRecursive(runtimeRoot);
+        await assertGenerationPathDeleted(runtimeRoot);
+      }
+    }
     if (ownsBundle) {
       await removePathRecursive(generationRoot);
       await assertGenerationPathDeleted(generationRoot);
@@ -7617,7 +7759,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       throw new Error(`Generation ${generation.id} has no verified capture owner`);
     }
     await this.verifyActiveGenerationRouting(generation.id, ROUTED_VERIFY_TIMEOUT_MS);
-    const expected = readBuildInfoForAppPath(generation.appPath);
+    const expected = readGenerationBuildInfo(generation);
     const main = await fetchJsonResult<{
       status?: string;
       generationId?: string;

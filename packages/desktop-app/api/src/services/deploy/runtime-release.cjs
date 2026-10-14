@@ -1,0 +1,238 @@
+'use strict';
+
+// The same bounded, signed format is used by Pipeline and installed app updaters.
+// It contains application bytes only; native dependencies stay in the sealed shell.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const zlib = require('node:zlib');
+const { promisify } = require('node:util');
+const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
+const MAX_BYTES = 128 * 1024 * 1024;
+const MAX_FILES = 12000;
+const MANIFEST = 'runtime-release.json';
+const ENTRY = 'dist-electron/desktop-app/electron/main.js';
+const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+
+function object(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      Object.keys(value).some(key => !keys.includes(key))) throw Error('Unknown runtime release inputs');
+}
+function safeName(name) {
+  if (typeof name !== 'string' || name.length > 240 || !/^[A-Za-z0-9_./@+-]+$/.test(name) ||
+      name.split('/').some(part => !part || part === '.' || part === '..' ||
+        /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part)) ||
+      name !== 'package.json' && !['dist/', 'dist-electron/desktop-app/', 'dist-electron/public-api/', 'dist-electron/types/'].some(prefix => name.startsWith(prefix)) ||
+      /(?:^|\/)(?:node_modules|\.env)(?:\.|\/|$)/i.test(name) ||
+      /\.(?:map|ts|tsx|node|exe|dll|dylib|so|pem|key|p12|pfx)$/i.test(name)) {
+    throw Error('Unsafe application runtime path');
+  }
+  return name;
+}
+function regularFile(file, limit = MAX_BYTES) {
+  const stat = fs.lstatSync(file);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > limit) {
+    throw Error('Runtime release must be a bounded regular file');
+  }
+  return fs.readFileSync(file);
+}
+function publicKey(value) {
+  if (typeof value !== 'string' || !value.trim()) throw Error('Runtime updates require a compiled release verification key');
+  const key = crypto.createPublicKey(value);
+  if (key.asymmetricKeyType !== 'ed25519') throw Error('Runtime releases require an Ed25519 key');
+  return key;
+}
+function readEnvelope(bytes, key) {
+  const envelope = JSON.parse(bytes.toString('utf8'));
+  object(envelope, ['manifest', 'signature']);
+  const m = envelope.manifest;
+  object(m, ['version', 'source', 'platform', 'arch', 'baselineFingerprint', 'buildInfo', 'files']);
+  if (m.version !== 1 || !/^[a-f0-9]{40}$/.test(m.source || '') ||
+      !['darwin', 'win32', 'linux'].includes(m.platform) || !['arm64', 'x64'].includes(m.arch) ||
+      !/^[a-f0-9]{64}$/.test(m.baselineFingerprint || '') ||
+      !Array.isArray(m.files) || !m.files.length || m.files.length > MAX_FILES ||
+      typeof envelope.signature !== 'string' || !/^[A-Za-z0-9+/]{86}==$/.test(envelope.signature) ||
+      !crypto.verify(null, Buffer.from(JSON.stringify(m)), publicKey(key), Buffer.from(envelope.signature, 'base64'))) {
+    throw Error('Runtime release signature or manifest is invalid');
+  }
+  object(m.buildInfo, ['buildId', 'fingerprint', 'supervisorFingerprint', 'publisherFingerprint', 'createdAt', 'gitCommit', 'dirty']);
+  if (m.buildInfo.gitCommit !== m.source || m.buildInfo.dirty !== false ||
+      !/^[a-f0-9]{64}$/.test(m.buildInfo.fingerprint || '')) throw Error('Runtime build identity is invalid');
+  let total = 0;
+  const names = new Set();
+  for (const file of m.files) {
+    object(file, ['path', 'sha256', 'bytes']);
+    safeName(file.path);
+    const folded = file.path.toLowerCase();
+    if (names.has(folded) || !/^[a-f0-9]{64}$/.test(file.sha256 || '') ||
+        !Number.isSafeInteger(file.bytes) || file.bytes < 0 || file.bytes > MAX_BYTES) {
+      throw Error('Invalid or colliding runtime file');
+    }
+    names.add(folded);
+    total += file.bytes;
+    if (total > MAX_BYTES) throw Error('Application runtime exceeds its size budget');
+  }
+  if (!names.has('package.json') || !names.has(ENTRY.toLowerCase()) || !names.has('dist/index.html') ||
+      !names.has('dist-electron/desktop-app/build-info.json')) throw Error('Runtime entrypoint, build identity or UI is missing');
+  return envelope;
+}
+function assertBaseline(manifest, baseline, platform = process.platform, arch = process.arch) {
+  if (manifest.platform !== platform || manifest.arch !== arch ||
+      !baseline || baseline.dirty !== false || baseline.fingerprint !== manifest.baselineFingerprint ||
+      baseline.supervisorFingerprint !== manifest.buildInfo.supervisorFingerprint ||
+      (baseline.publisherFingerprint || null) !== (manifest.buildInfo.publisherFingerprint || null)) {
+    throw Object.assign(Error('Runtime release requires a matching native installer'), { code: 'runtime_baseline_mismatch' });
+  }
+}
+function walk(root, prefix, output = [], nativeRoot) {
+  const directory = path.join(root, prefix);
+  if (prefix === 'dist-electron/desktop-app/scripts' && nativeRoot &&
+      fs.realpathSync(directory) === fs.realpathSync(path.join(nativeRoot, prefix))) return output;
+  if (fs.lstatSync(directory).isSymbolicLink()) throw Error('Runtime directories must not be links');
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const name = prefix + '/' + entry.name;
+    if (nativeRoot && name === 'dist-electron/runtime') continue;
+    if (entry.isSymbolicLink() && !(nativeRoot && name === 'dist-electron/desktop-app/scripts')) throw Error('Runtime content must not contain links');
+    if (entry.isDirectory() || entry.isSymbolicLink()) walk(root, name, output, nativeRoot);
+    else if (entry.isFile()) {
+      safeName(name);
+      output.push(name);
+      if (output.length > MAX_FILES) throw Error('Too many runtime files');
+    } else throw Error('Unsupported runtime file type');
+  }
+  return output;
+}
+async function packRuntimeRelease(options) {
+  object(options, ['root', 'output', 'source', 'platform', 'arch', 'baseline', 'buildInfo', 'privateKey']);
+  if (!path.isAbsolute(options.root) || !path.isAbsolute(options.output) || fs.existsSync(options.output)) {
+    throw Error('Runtime packaging requires isolated absolute paths');
+  }
+  const key = crypto.createPrivateKey(options.privateKey);
+  if (key.asymmetricKeyType !== 'ed25519') throw Error('Runtime releases require an Ed25519 signing key');
+  const names = ['package.json', ...walk(options.root, 'dist'), ...walk(options.root, 'dist-electron')].sort();
+  const chunks = [];
+  let total = 0;
+  const files = names.map(name => {
+    const bytes = regularFile(path.join(options.root, name));
+    total += bytes.length;
+    if (total > MAX_BYTES) throw Error('Application runtime exceeds its size budget');
+    chunks.push(bytes);
+    return { path: name, sha256: sha(bytes), bytes: bytes.length };
+  });
+  const manifest = { version: 1, source: options.source, platform: options.platform, arch: options.arch,
+    baselineFingerprint: options.baseline.fingerprint, buildInfo: options.buildInfo, files };
+  const envelope = Buffer.from(JSON.stringify({ manifest,
+    signature: crypto.sign(null, Buffer.from(JSON.stringify(manifest)), key).toString('base64') }));
+  const verifyKey = crypto.createPublicKey(key).export({ type: 'spki', format: 'pem' });
+  readEnvelope(envelope, verifyKey);
+  assertBaseline(manifest, options.baseline, options.platform, options.arch);
+  if (envelope.length > 2 * 1024 * 1024) throw Error('Runtime manifest exceeds its size budget');
+  const header = Buffer.alloc(4); header.writeUInt32BE(envelope.length);
+  const archive = await gzip(Buffer.concat([header, envelope, ...chunks]), { level: 1 });
+  fs.writeFileSync(options.output, archive, { flag: 'wx', mode: 0o444 });
+  return { source: manifest.source, sha256: sha(archive), bytes: archive.length,
+    expandedBytes: total, baselineFingerprint: manifest.baselineFingerprint };
+}
+async function inspectArchive(archive, key) {
+  const decoded = await gunzip(regularFile(archive), { maxOutputLength: MAX_BYTES + 2 * 1024 * 1024 + 4 });
+  if (decoded.length < 5) throw Error('Truncated runtime archive');
+  const length = decoded.readUInt32BE(0);
+  if (!length || length > 2 * 1024 * 1024 || decoded.length < 4 + length) throw Error('Invalid runtime header');
+  const envelopeBytes = decoded.subarray(4, 4 + length);
+  const envelope = readEnvelope(envelopeBytes, key);
+  let offset = 4 + length;
+  const files = envelope.manifest.files.map(file => {
+    const bytes = decoded.subarray(offset, offset + file.bytes); offset += file.bytes;
+    if (bytes.length !== file.bytes || sha(bytes) !== file.sha256) throw Error('Runtime archive file checksum mismatch');
+    return { ...file, data: bytes };
+  });
+  if (offset !== decoded.length) throw Error('Unexpected runtime archive bytes');
+  return { envelope, envelopeBytes, files };
+}
+function verifyRuntimeDirectory(root, key, baseline, nativeRoot) {
+  if (!path.isAbsolute(root) || fs.lstatSync(root).isSymbolicLink() || fs.realpathSync(root) !== root) {
+    throw Error('Runtime release directory must be private and canonical');
+  }
+  const envelopeBytes = regularFile(path.join(root, MANIFEST), 2 * 1024 * 1024);
+  if (path.basename(root) !== sha(envelopeBytes)) throw Error('Runtime directory identity changed');
+  const envelope = readEnvelope(envelopeBytes, key);
+  assertBaseline(envelope.manifest, baseline);
+  const actual = ['package.json', ...walk(root, 'dist'), ...walk(root, 'dist-electron', [], nativeRoot)].sort();
+  const expected = envelope.manifest.files.map(file => file.path).sort();
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw Error('Runtime file set changed');
+  for (const file of envelope.manifest.files) {
+    const bytes = regularFile(path.join(root, file.path));
+    if (bytes.length !== file.bytes || sha(bytes) !== file.sha256) throw Error('Runtime file changed');
+  }
+  const app = JSON.parse(regularFile(path.join(root, 'package.json'), 16000).toString('utf8'));
+  object(app, ['name', 'productName', 'version', 'main']);
+  if (app.name !== '@aglit-ai/desktop-app' || app.productName !== 'Aglit AI' || app.main !== ENTRY ||
+      typeof app.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(app.version)) throw Error('Invalid runtime application metadata');
+  const actualInfo = JSON.parse(regularFile(path.join(root, 'dist-electron/desktop-app/build-info.json')).toString('utf8'));
+  if (actualInfo.gitCommit !== envelope.manifest.source || actualInfo.fingerprint !== envelope.manifest.buildInfo.fingerprint ||
+      actualInfo.dirty !== false) throw Error('Runtime health identity does not match its signed manifest');
+  if (nativeRoot && fs.realpathSync(path.join(root, 'node_modules')) !== fs.realpathSync(path.join(nativeRoot, 'node_modules'))) {
+    throw Error('Runtime native dependency binding changed');
+  }
+  if (nativeRoot) {
+    const name = process.platform === 'win32' ? 'node.exe' : 'node';
+    const installed = path.join(nativeRoot, 'dist-electron/runtime', name), selected = path.join(root, 'dist-electron/runtime', name);
+    if (process.platform === 'win32') {
+      const a = fs.statSync(installed), b = fs.statSync(selected);
+      if (!a.ino || a.ino !== b.ino || a.dev !== b.dev) throw Error('Runtime native Node binding changed');
+    } else if (fs.realpathSync(selected) !== fs.realpathSync(installed)) throw Error('Runtime native Node binding changed');
+  }
+  return { root, entryPath: path.join(root, ENTRY), manifest: envelope.manifest };
+}
+async function stageRuntimeRelease(options) {
+  object(options, ['archive', 'directory', 'publicKey', 'baseline', 'nativeRoot']);
+  if (!path.isAbsolute(options.directory) || !path.isAbsolute(options.nativeRoot)) throw Error('Invalid runtime staging paths');
+  const inspected = await inspectArchive(options.archive, options.publicKey);
+  return stageRuntimeFiles({ ...options, inspected });
+}
+function stageRuntimeFiles(options) {
+  const inspected = options.inspected;
+  inspected.envelope = readEnvelope(inspected.envelopeBytes, options.publicKey);
+  if (inspected.files.length !== inspected.envelope.manifest.files.length) throw Error('Runtime staged file count mismatch');
+  for (let index = 0; index < inspected.files.length; index++) {
+    const file = inspected.files[index], expected = inspected.envelope.manifest.files[index];
+    if (file.path !== expected.path || file.data.length !== expected.bytes || sha(file.data) !== expected.sha256) throw Error('Runtime staged file mismatch');
+  }
+  assertBaseline(inspected.envelope.manifest, options.baseline);
+  fs.mkdirSync(options.directory, { recursive: true, mode: 0o700 });
+  if (fs.lstatSync(options.directory).isSymbolicLink()) throw Error('Runtime staging root must not be a link');
+  const directory = fs.realpathSync(options.directory);
+  const root = path.join(directory, sha(inspected.envelopeBytes));
+  if (fs.existsSync(root)) return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot);
+  const temporary = fs.mkdtempSync(path.join(directory, '.incoming-'));
+  try {
+    for (const file of inspected.files) {
+      const destination = path.join(temporary, file.path);
+      fs.mkdirSync(path.dirname(destination), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(destination, file.data, { flag: 'wx', mode: 0o444 });
+    }
+    fs.writeFileSync(path.join(temporary, MANIFEST), inspected.envelopeBytes, { flag: 'wx', mode: 0o444 });
+    // Only this locally resolved installed baseline can provide native dependencies.
+    fs.symlinkSync(path.join(options.nativeRoot, 'node_modules'), path.join(temporary, 'node_modules'),
+      process.platform === 'win32' ? 'junction' : 'dir');
+    const scripts = path.join(options.nativeRoot, 'dist-electron/desktop-app/scripts');
+    if (fs.existsSync(scripts)) fs.symlinkSync(scripts, path.join(temporary, 'dist-electron/desktop-app/scripts'),
+      process.platform === 'win32' ? 'junction' : 'dir');
+    fs.mkdirSync(path.join(temporary, 'dist-electron/runtime'), { recursive: true });
+    const node = process.platform === 'win32' ? 'node.exe' : 'node';
+    const nativeNode = path.join(options.nativeRoot, 'dist-electron/runtime', node);
+    const runtimeNode = path.join(temporary, 'dist-electron/runtime', node);
+    // A hard link on Windows avoids another native Node copy per generation.
+    // The native baseline and profile must be on the same volume.
+    if (process.platform === 'win32') fs.linkSync(nativeNode, runtimeNode);
+    else fs.symlinkSync(nativeNode, runtimeNode);
+    fs.renameSync(temporary, root);
+    return verifyRuntimeDirectory(root, options.publicKey, options.baseline, options.nativeRoot);
+  } catch (error) {
+    fs.rmSync(temporary, { recursive: true, force: true });
+    throw error;
+  }
+}
+module.exports = { MAX_BYTES, ENTRY, MANIFEST, sha, publicKey, packRuntimeRelease, inspectArchive,
+  stageRuntimeRelease, stageRuntimeFiles, readEnvelope, verifyRuntimeDirectory, assertBaseline };

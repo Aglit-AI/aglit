@@ -1,0 +1,113 @@
+# GitHub desktop runtime updates
+
+The signed host package owns VM start/stop, enrollment and display. The VM owns
+the AI application and its processes. Routine application updates fetch prebuilt
+minified production files from GitHub; they do not run a dev server, dependency
+installation, native rebuild, packaging, signing or notarization on the device.
+Downloadable-host packaging/profile integration stays with that task's owner.
+This change provides the guest runtime boundary, not a smaller replacement host
+installer or proof that the downloadable installer is ready.
+
+```mermaid
+flowchart LR
+  Source[Reviewed application commit] --> Build[Compile and minify once]
+  Build --> Candidate[Signed files on GitHub candidate branch]
+  Candidate --> Canary[Authorized Pipeline canary]
+  Canary --> Promotion[Selected devices or separate approved production branch]
+  Promotion --> Fetch[VM shallow Git fetch]
+  Fetch --> Verify[Signature / hashes / native compatibility]
+  Verify --> Stage[Immutable private runtime directory]
+  Stage --> Switch[Supervisor verifies and switches generation]
+  Switch --> Retain[Active work and one rollback generation]
+```
+
+## Production Git layout
+
+Each platform/architecture/native baseline needs its own branch, for example
+`runtime-production/darwin/arm64/<baseline-id>` in the public compiled-release
+repository. Git contains only `package.json`, `runtime-release.json`, `dist/`
+and the required compiled `dist-electron/{desktop-app,public-api,types}/` closure. It never contains monorepo source, source maps,
+node_modules, native binaries, keys, environment files or user profiles. Branch
+names and the repository are installation-time configuration, not user inputs.
+
+An Ed25519 signature authenticates the manifest's complete file list, lengths,
+hashes, application source SHA and native compatibility fingerprint. The public
+key is compiled into the installed supervisor. Git transport and a Git ref do
+not grant execution authority. The manifest cannot replace that trusted key.
+
+A Git fetch rather than an in-place pull keeps serving files immutable. Git
+reuses existing blobs and transfers its normal deltas. The guest reads all blobs
+through one bounded batch process, verifies every file, stages a new directory,
+and then switches through the existing readiness/routing/MCP/capture/publisher
+and serving-proof gates. Invalid code leaves the current generation serving.
+The stable publisher/controller and native dependencies stay installed once.
+Old work drains through the existing supervisor policy; it is never forcibly
+terminated to satisfy a timing claim.
+
+The runtime is minified. Aggressive obfuscation is deferred: it can destabilize
+reflection/IPC and disrupt Git compression. Minification does not provide source
+secrecy. The intermediate `.runtime.gz` is local CI/offline packaging; online
+updates fetch individual compiled Git blobs, not a gzip archive.
+
+## Enrollment and Pipeline
+
+One authorized native installer release must first enroll the supervisor and key:
+
+- `AGLIT_RUNTIME_RELEASE_PUBLIC_KEY`: Ed25519 PEM public key.
+- `AGLIT_BUILD_RUNTIME_RELEASE=1`: the native API minification preset.
+- `AGLIT_RUNTIME_RELEASE_FEED_URL`: GitHub HTTPS repository plus branch fragment.
+
+The existing runner defaults to `runtimeRelease: null`. Example opt-in settings:
+
+```json
+{
+  "runtimeRelease": {
+    "baselineRoot": "/absolute/verified-native-resources/app.asar.unpacked",
+    "signingKeyPath": "/absolute/protected/runtime-release-key.pem",
+    "feedUrl": "https://github.com/Aglit-AI/desktop-app-release.git#runtime-production/darwin/arm64/BASELINE"
+  }
+}
+```
+
+The repository/branch is illustrative; creating or advancing a production branch
+requires the normal explicit release authorization. CI requires a protected,
+noninteractive GitHub writer via `GIT_ASKPASS`; guests need only public read access.
+No credentials are embedded in a URL or copied to a guest.
+
+Compatible source changes use the finite JS/UI build queue and skip the installer
+signing lease. The source classifier and compiled native/controller fingerprints
+reject dependency, native, supervisor or profile changes; those use a full native
+release. Cold CI dependency/shared-package work still counts toward deploy time.
+
+Build publishes an immutable candidate branch containing signed compiled files
+and seals a version-3 receipt. Canary/Promote retain existing job authorization,
+QA/time holds, original physical device identity and exact selected devices.
+The local SDK-authenticated supervisor fetches the receipt's exact Git commit
+from the enrolled repository and obtains fresh serving proof. No public API or
+R2 runtime endpoint is needed.
+
+Automatic guest polling checks the enrolled production branch every 30 seconds.
+Failed/incompatible/older releases defer with backoff. Shutdown aborts the owned
+fetch loop. `publishRuntimePointer` is a separate authorized channel action; it
+requires the candidate to directly follow the exact approved prior commit and
+uses an ordinary fast-forward push with readback. Targeted fleet jobs never
+advance a global branch as a side effect.
+
+## Footprint and unfinished acceptance
+
+Application files are bounded to 128 MiB expanded and 12,000 files; the Git cache
+has a 384 MiB ceiling and is pruned after a changed release. Native dependencies
+are linked from the installed baseline. Windows uses a same-volume hard link for
+Node. Retired runtime directories are deleted only after their process references
+are gone, preserving active/draining and rollback generations. Abandoned staged
+releases and an interrupted fetch-owner directory currently require owner cleanup;
+a crash must not be interpreted as permission to delete potentially used files.
+There is no watcher, development server or extra always-running updater process.
+
+The target is 1–2 minutes from approved production branch advancement to fresh
+serving proof on every reachable VM. Source/fixture checks are not fleet timing
+proof. Required acceptance remains: actual warm build/fetch/switch measurements,
+transfer bytes, peak memory and disk on Mac and Windows; cold restart and rollback;
+Console connection/stream/input/AI tool proof; an in-flight chat surviving the
+switch; and integration with the downloadable task's host/guest installer.
+Native enrollment and native upgrades are separate from routine code updates.
