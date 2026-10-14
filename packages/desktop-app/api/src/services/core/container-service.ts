@@ -2032,7 +2032,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       // the already managed container. Never use this capability for host commands.
       const result = await getCodexNativeIoService().exec(
         [this.resolveCommandPodmanExecutable(), 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-lc', shellSteps],
-        { ...options, cwd: process.cwd(), externalSandbox: true, networkAccess: true }
+        { timeoutMs: options.timeoutMs, abortSignal: options.abortSignal,
+          onOutput: options.onOutput, outputBytesCap: options.outputBytesCap,
+          cwd: process.cwd(), externalSandbox: true, networkAccess: true }
       );
       const duration = Date.now() - startTime;
 
