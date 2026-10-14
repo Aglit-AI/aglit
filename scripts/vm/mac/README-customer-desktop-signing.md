@@ -132,7 +132,11 @@ output copies of only the three binaries. Those copies receive the fixed full
 Aglit Developer ID signature, hardened runtime and secure timestamp with no
 entitlements. Strict native all-architecture validation, native arm64 admission,
 exact CodeDirectory flags/team/CDHash/timestamp and normalized original
-Mach-O prefixes are independently checked.
+Mach-O prefixes are independently checked. Held signature parsing rejects
+entitlement slots/blobs, and native `codesign` per-architecture entitlement
+readback independently requires an empty dictionary for all three current
+helpers and the five reused helpers without entitlements. The unchanged restore
+helper must still expose exactly its original virtualization-only dictionary.
 
 The `customer-desktop-signed` receipt binds actual final metadata and
 `selectedHelpers`. Execution, installation, notarization, factory boot,

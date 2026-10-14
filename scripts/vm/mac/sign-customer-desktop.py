@@ -259,10 +259,16 @@ def verify_reused(value):
         support["verify_binary"](raw, name, signed=True)
         need(identical(support["native_signature"](file, support["BINARY_ARCHITECTURES"][name]),
                        {key: item for key, item in row.items() if key not in ("size", "sha256")}), "signature")
-        if name == "customer-restore-image":
-            entitlements = plistlib.loads(native(["/usr/bin/codesign", "--display", "--entitlements", ":-", "--arch", "arm64", str(file)]))
-            need(identical(entitlements, {"com.apple.security.virtualization": True}), "signature")
+        native_entitlements(file, support["BINARY_ARCHITECTURES"][name], restore=name == "customer-restore-image")
     custody.stable()
+
+
+def native_entitlements(file, architectures, restore=False):
+    for architecture in architectures:
+        raw = native(["/usr/bin/codesign", "--display", "--entitlements", ":-", "--arch", architecture, str(file)])
+        actual = plistlib.loads(raw) if raw else {}
+        expected = {"com.apple.security.virtualization": True} if restore else {}
+        need(identical(actual, expected), "signature")
 
 
 def signed_current(root):
@@ -275,6 +281,7 @@ def signed_current(root):
         support["ns"]["macho"](raw, 16777228, 0, binding["codePrefixSha256"])
         need(native(["/usr/bin/lipo", "-archs", str(file)]).strip() == b"arm64", "signature")
         result[name] = {"sha256": sha(raw), "size": len(raw), **support["native_signature"](file, ("arm64",))}
+        native_entitlements(file, ("arm64",))
     custody.stable()
     return result
 
