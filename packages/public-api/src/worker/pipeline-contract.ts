@@ -59,9 +59,9 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
 }
 export function parsePipelineCommand(value: unknown): PipelineCommand {
-  strictObject(value, ['action', 'requestId', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
+  strictObject(value, ['action', 'requestId', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController', 'flowId', 'resourceId']);
   const fields: Record<string, string[]> = {
-    cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
+    'resource-release': ['sha','flowId','resourceId','channel'], cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
@@ -74,6 +74,7 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   if ((['sanity','maintenance'].includes(String(value.action)) || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
   if(['reconcile','cancel'].includes(String(value.action))&&(!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid reconciliation revision');
   if (value.deviceId !== undefined && (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId))) throw new Error('Invalid deviceId');
+  if(value.action==='resource-release'&&!((value.flowId==='public-api'&&value.resourceId==='public-worker'&&value.channel==='production')||(value.flowId==='mobile'&&value.resourceId==='testflight'&&value.channel==='canary')||(value.flowId==='mobile'&&value.resourceId==='google-play'&&value.channel==='production')))throw Error('Resource is not connected to this flow and stage');
   if (value.platform !== undefined && (typeof value.platform !== 'string' || !['mac','win'].includes(value.platform))) throw new Error('Invalid build platform');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
   if(value.verifyLegacyController!==undefined&&typeof value.verifyLegacyController!=='boolean')throw Error('Invalid controller verification mode');

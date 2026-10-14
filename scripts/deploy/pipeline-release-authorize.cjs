@@ -1,0 +1,16 @@
+'use strict';
+const fs=require('node:fs');
+async function authorizePipelineRelease(){
+ const file=process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION;
+ if(!file)return;
+ const stat=fs.lstatSync(file);
+ if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o077)!==0)throw Error('Unsafe Pipeline release authorization');
+ const value=JSON.parse(fs.readFileSync(file,'utf8'));
+ if(!value||Object.keys(value).some(k=>!['jobId','lease','configPath'].includes(k))||!['jobId','lease'].every(k=>typeof value[k]==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value[k])))throw Error('Invalid Pipeline release authorization');
+ const config=JSON.parse(fs.readFileSync(value.configPath,'utf8'));
+ const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim(),ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
+ const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({action:'authorize',jobId:value.jobId,lease:value.lease}),signal:AbortSignal.timeout(20000)});
+ if(!response.ok)throw Error('Pipeline release authorization denied; no upload started');
+ const result=await response.json();if(result.authorized!==true)throw Error('Pipeline release authorization unconfirmed');
+}
+module.exports={authorizePipelineRelease};

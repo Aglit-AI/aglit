@@ -66,6 +66,6 @@ pipelineApp.post('/api/pipeline/controls',async c=>{
 pipelineApp.post('/api/pipeline/runner',async c=>{
   const scope=await pipelineRunnerScope(c.req.raw,c.env);
   if(!scope)return c.json({error:'Runner authentication required'},401);
-  try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);strictObject(body,['action','jobId','platform','lease','success','error','results','build','source','observations','reconciliation','maintenance','completions']);return state(c,scope,body); }
+  try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);strictObject(body,['action','jobId','platform','lease','success','error','results','build','source','observations','reconciliation','maintenance','completions','resourceReceipt']);return state(c,scope,body); }
   catch{return c.json({error:'Invalid runner payload'},400);}
 });

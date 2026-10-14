@@ -123,6 +123,15 @@ export class PipelineState {
         if (JSON.stringify((job as PipelineJob & { command: PipelineCommand }).command) !== JSON.stringify(command)) throw new Conflict('Idempotency key belongs to different inputs');
         return { job, created:false };
       }
+      if(command.action==='resource-release'){
+        if(this.active().length>=20)throw new Conflict('Command queue is full');
+        const policy=this.policies.read(command.flowId,command.channel);
+        if(!policy.deployEnabled)throw new Conflict('Deploys disabled for this transition');
+        if(this.active().some(j=>j.action==='resource-release'&&j.resourceId===command.resourceId))throw new Conflict('A release already owns this resource');
+        const id=crypto.randomUUID();
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id,actor,releaseId:id,deviceIds:[],createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        this.save(job);return {job,created:true};
+      }
       if(command.action==='cancel'){
         const target=this.read(command.targetJobId);
         if(!target||target.state!=='queued'||target.updatedAt!==command.expectedUpdatedAt||target.workflowForDeploy)throw new Conflict('Refresh the exact queued command before cancelling');
@@ -240,7 +249,10 @@ export class PipelineState {
         const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(r=>JSON.parse(r.data) as PipelineJob);
         const active=this.active();const visible=new Map([...history,...active,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
-        return Response.json({ flows: pipelineFlows, policies:this.policies.all(), teams: pipelineTargets(), jobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>JSON.parse(r.data)), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
+        const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
+        const connected=resourceSource&&Date.now()-resourceSource.checkedAt<=180000?resourceSource.resourceAdapters??[]:[];
+        const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
+        return Response.json({ flows, policies:this.policies.all(), teams: pipelineTargets(), jobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>JSON.parse(r.data)), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
       if(operation==='source') {
         const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
@@ -278,8 +290,8 @@ export class PipelineState {
       }
       if (operation === 'command') {
         const command = body as PipelineCommand;
-        if (command.action !== 'build' && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
-        if (command.action === 'build') {
+        if (!['build','resource-release'].includes(command.action) && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
+        if (command.action === 'build'||command.action==='resource-release') {
           if (!this.env.PIPELINE_BUILD_TOKEN) throw new Conflict('Runner credential is not configured');
           if(this.env.PIPELINE_GITHUB_TOKEN){
             const commit = await (await github(this.env, '/commits/' + command.sha)).json() as { sha: string };
@@ -289,15 +301,17 @@ export class PipelineState {
             if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha))throw new Conflict('Select a fresh observed GitHub master revision');
           }
         }
+        if(command.action==='resource-release'){const source=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');if(!source||Date.now()-source.checkedAt>180000||!source.resourceAdapters?.includes(command.resourceId))throw new Conflict('A fresh managed resource adapter observation is required');}
         const { job, created } = this.command(command,actor!);
         if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
         return Response.json({ job });
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits']);const source=value as {branch:string;headSha:string;checkedAt:number;commits:{sha:string;message:string;committedAt:string;url:string}[]};
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters']);const source=value as {branch:string;headSha:string;checkedAt:number;resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string}[]};
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
         for(const c of source.commits){strictObject(c,['sha','message','committedAt','url']);if(!/^[a-f0-9]{40}$/.test(c.sha)||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
+        if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>3||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play'].includes(id))))throw Error('Invalid resource adapter observation');
         if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
@@ -331,14 +345,14 @@ export class PipelineState {
         if(new Set(completions.map(c=>c.deviceId)).size!==completions.length||completions.some(c=>job.maintenance?.[c.deviceId]?.taskId!==c.taskId||job.maintenance?.[c.deviceId]?.runId!==c.runId||c.checkedAt<job.createdAt))throw Error('Cleanup completion receipt mismatch');
         this.ctx.storage.transactionSync(()=>{for(const c of completions){const old=job.maintenanceCompletion?.[c.deviceId];if(old&&old.checkedAt>=c.checkedAt)continue;if(old&&old.state!=='pending'&&c.state!==old.state)throw new Conflict('Terminal cleanup outcome cannot be overwritten');job.maintenanceCompletion={...(job.maintenanceCompletion??{}),[c.deviceId]:c};}this.save(job);if(job.deviceIds.every(id=>job.maintenanceCompletion?.[id]&&job.maintenanceCompletion[id].state!=='pending'))this.ctx.storage.sql.exec('DELETE FROM maintenance_waiters WHERE job_id = ?',job.id);});return Response.json({observed:true});
       }
-      strictObject(body, ['action', 'jobId', 'platform', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance']);
+      strictObject(body, ['action', 'jobId', 'platform', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
         strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId', 'platform']);
         if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
         const nativePlatform=body.platform??'mac';
-        const matchesPlatform=(candidate:PipelineJob)=>candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
+        const matchesPlatform=(candidate:PipelineJob)=>candidate.action==='resource-release'?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) < Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
         let job: PipelineJob | undefined;
@@ -346,20 +360,28 @@ export class PipelineState {
           if(body.jobId!==undefined){
             if (typeof body.jobId !== 'string' || !idPattern.test(body.jobId)) throw new Error('Invalid build job');
             job = this.read(body.jobId);
-            if (!job || job.action !== 'build' || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
+            if (!job || !['build','resource-release'].includes(job.action) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
-          }else if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
-          else throw new Conflict('GitHub workflow builds require an exact job ID');
-        } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && j.action !== 'build' && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
+          }else{
+            // Resource releases always belong to the managed Mac listener;
+            // a GitHub credential only changes dispatch for desktop candidates.
+            job=this.active().find(j=>j.action==='resource-release'&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j));
+            if(!job){
+              if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
+              else throw new Conflict('GitHub workflow builds require an exact job ID');
+            }
+          }
+        } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !['build','resource-release'].includes(j.action) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
+        if(job.action==='resource-release'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }
-      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance'] : ['action','jobId','lease']);
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','resourceReceipt'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
-      if (operation === 'build-runner' && job?.action !== 'build') throw new Conflict('Build credential is scoped to candidate builds');
-      if (operation === 'runner' && job?.action === 'build') throw new Conflict('Device credential cannot complete builds');
+      if (operation === 'build-runner' && !['build','resource-release'].includes(job?.action??'')) throw new Conflict('Build credential is scoped to candidate builds');
+      if (operation === 'runner' && ['build','resource-release'].includes(job?.action??'')) throw new Conflict('Device credential cannot complete builds');
       if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
@@ -400,6 +422,13 @@ export class PipelineState {
         });
       }
       if (typeof body.success !== 'boolean' || body.error !== undefined && (typeof body.error !== 'string' || body.error.length > 500)) throw new Error('Invalid completion');
+      if(body.resourceReceipt!==undefined){
+        if(job.action!=='resource-release')throw Error('Only resource releases report resource receipts');
+        const receipt=body.resourceReceipt;strictObject(receipt,['jobId','sha','resourceId','receiptDigest','verifiedAt','evidence']);
+        if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId||typeof receipt.receiptDigest!=='string'||!/^[a-f0-9]{64}$/.test(receipt.receiptDigest)||!Number.isSafeInteger(receipt.verifiedAt)||Number(receipt.verifiedAt)<job.createdAt||Math.abs(Date.now()-Number(receipt.verifiedAt))>120000||typeof receipt.evidence!=='string'||!receipt.evidence.trim()||receipt.evidence.length>500)throw Error('Invalid bound resource receipt');
+        job.resourceReceipt=receipt as PipelineJob['resourceReceipt'];
+      }
+      if(body.success&&job.action==='resource-release'&&!job.resourceReceipt)throw new Conflict('Verified resource receipt required');
       if (body.build !== undefined) {
         if (job.action !== 'build') throw new Error('Only builds report artifacts');
         strictObject(body.build, ['receiptDigest','packages','modes']);
@@ -431,7 +460,7 @@ export class PipelineState {
       return this.ctx.storage.transactionSync(()=>{
       for (const inventory of parsed) this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data', inventory.deviceId, JSON.stringify(inventory));
       if(requests.length){job.maintenance=Object.fromEntries(requests.map(r=>[r.deviceId,r]));if(body.success)this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);}
-      job.results = Object.fromEntries(parsed.map(r => [r.deviceId,r])); job.state = body.success ? 'succeeded' : 'failed';
+      job.results = Object.fromEntries(parsed.map(r => [r.deviceId,r])); job.state = body.success ? 'succeeded' : job.action==='resource-release'?'uncertain':'failed';
       job.error = typeof body.error === 'string' ? body.error : undefined; this.save(job);
       if(body.success && ['canary','promote'].includes(job.action) && job.resetPermissions){
         const macs=pipelineTargets().flatMap(t=>t.devices).filter(d=>d.platform==='mac'&&job.deviceIds.includes(d.deviceId));
