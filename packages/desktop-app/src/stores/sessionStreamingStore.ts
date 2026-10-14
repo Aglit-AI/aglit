@@ -499,6 +499,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         const awaitingUserMessage =
           summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
         get().markSessionActive(summary.id, {
+          // Global history reads bind this owner through the target's verified channel.
+          deviceId: typeof context?.deviceId === 'string' && context.deviceId.trim()
+            ? context.deviceId.trim() : undefined,
           executionStatus,
           agentId: summary.agentId,
           agentName: summary.agentName,
