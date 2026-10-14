@@ -3796,7 +3796,7 @@ const path = require('path');
     # verified candidate's Electron ASAR loader, as the embedded desktop API does.
     $packedWsProbe = @'
 const path = require('node:path');
-const fs = require('node:fs');
+const fs = require('original-fs');
 const archive = process.env.AGLIT_READINESS_APP_ASAR;
 if (!path.isAbsolute(archive || '') || !fs.statSync(archive).isFile()) throw new Error('Invalid candidate ASAR');
 const ws = require(path.join(archive, 'node_modules', 'ws'));
