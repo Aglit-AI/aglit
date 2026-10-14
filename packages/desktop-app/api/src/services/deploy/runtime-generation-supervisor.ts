@@ -2245,13 +2245,13 @@ export class RuntimeGenerationSupervisor {
       const agentId = await service.resolveCanaryAgent();
       const sdkPort = this.options.stableMainPort;
       if (!sdkPort) return { state: 'unknown' };
-      const response = await fetch(`http://127.0.0.1:${sdkPort}/customer-guest/session-authority`, {
+      const response = await fetch(`http://127.0.0.1:${sdkPort}/customer-guest/session-job-state`, {
         method: 'POST', redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
         body: JSON.stringify({ sessionId }), signal: AbortSignal.timeout(8000),
       });
-      // This route uses one generic denial for terminal, held and foreign sessions.
-      // A 403/transport failure is never proof of completion or revocation.
+      // Only a positive closed state response proves terminal/cancelled work.
+      // A generic 403/transport failure remains unknown and retains affinity.
       if (!response.ok || !response.body) { await response.body?.cancel(); return { state: 'unknown' }; }
       const reader = response.body.getReader();
       let body = '', size = 0;
@@ -2261,8 +2261,13 @@ export class RuntimeGenerationSupervisor {
           body += Buffer.from(chunk.value).toString('utf8'); }
       } finally { await reader.cancel().catch(() => undefined); }
       const scope = JSON.parse(body);
-      if (!scope || Object.keys(scope).sort().join(',') !== 'local_installation_id,sessionId' || scope.sessionId !== sessionId ||
-          typeof scope.local_installation_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
+      if (!scope || Object.keys(scope).sort().join(',') !== 'kind,local_installation_id,sessionId,state' ||
+          scope.kind !== 'customer-local-session-job-state-v1' || scope.sessionId !== sessionId ||
+          !['active', 'held', 'completed', 'cancelled'].includes(scope.state) ||
+          typeof scope.local_installation_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
+      if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      if (scope.state === 'completed') return { state: 'inactive' };
+      if (scope.state === 'cancelled') return { state: 'revoked' };
       const records = await readProviderInvocationRegistry(PathManager.getActiveProviderInvocationsDir());
       const generations = await Promise.all(Object.values(this.state.generations)
         .filter(generation => generation.pid && isPidAlive(generation.pid))
