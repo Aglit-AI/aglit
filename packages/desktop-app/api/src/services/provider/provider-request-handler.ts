@@ -1162,37 +1162,10 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return provider?.trim().toLowerCase() === 'alibaba' ? 'qwen' : undefined;
 };
 
-const preferGeminiFlashPreviewModel = (
-  provider: Provider | null | undefined,
+const normalizeRequestedProviderModel = (
+  _provider: Provider | null | undefined,
   model: string | null | undefined
-): string | null => {
-  if (typeof model !== 'string') {
-    return model ?? null;
-  }
-  const trimmed = model.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (provider !== 'gemini') {
-    return trimmed;
-  }
-  const normalized = trimmed.toLowerCase();
-  if (
-    normalized === 'gemini-3-flash' ||
-    normalized === 'models/gemini-3-flash' ||
-    normalized === 'preview/gemini-3-flash'
-  ) {
-    return 'gemini-3-flash-preview';
-  }
-  if (
-    normalized === 'gemini-3-pro' ||
-    normalized === 'models/gemini-3-pro' ||
-    normalized === 'preview/gemini-3-pro'
-  ) {
-    return 'gemini-3-pro-preview';
-  }
-  return trimmed;
-};
+): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
 const isOllamaRouteAvailable = async (
   systemSettingsService?: SystemSettingsService
@@ -4683,13 +4656,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      const preferredChatModel = preferGeminiFlashPreviewModel(
+      const preferredChatModel = normalizeRequestedProviderModel(
         effectiveProviderForAgent,
         effectiveModelForAgent
       );
       if (preferredChatModel !== effectiveModelForAgent) {
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Remapped Gemini model ${effectiveModelForAgent ?? '<default>'} -> ${preferredChatModel ?? '<default>'}`
+          `ℹ️ [ProviderInvocationRouter] Normalized model ${effectiveModelForAgent ?? '<default>'} -> ${preferredChatModel ?? '<default>'}`
         );
       }
       effectiveModelForAgent = preferredChatModel;
@@ -4707,7 +4680,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveProviderForAgent,
         effectiveModelForAgent
       );
-      const preferredResolvedChatModel = preferGeminiFlashPreviewModel(
+      const preferredResolvedChatModel = normalizeRequestedProviderModel(
         effectiveProviderForAgent,
         resolvedChatModel
       );
@@ -5070,7 +5043,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionModel = effectiveModelForAgent;
       }
 
-      const preferredVisionModel = preferGeminiFlashPreviewModel(
+      const preferredVisionModel = normalizeRequestedProviderModel(
         effectiveVisionProvider,
         effectiveVisionModel
       );
@@ -5080,7 +5053,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionProvider,
         effectiveVisionModel
       );
-      const preferredResolvedVisionModel = preferGeminiFlashPreviewModel(
+      const preferredResolvedVisionModel = normalizeRequestedProviderModel(
         effectiveVisionProvider,
         resolvedVisionModel
       );

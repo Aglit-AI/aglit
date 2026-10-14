@@ -105,37 +105,10 @@ export const canEnableCodexNativeSearchForTest = (params: {
   params.hasSearchAccess &&
   Boolean(params.nativeSearchBinaryPath);
 
-const preferGeminiFlashPreviewModel = (
-  provider: Provider | string | null | undefined,
+const normalizeRequestedProviderModel = (
+  _provider: Provider | string | null | undefined,
   model: string | null | undefined
-): string | null => {
-  if (typeof model !== 'string') {
-    return model ?? null;
-  }
-  const trimmed = model.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (provider !== 'gemini' && provider !== 'google') {
-    return trimmed;
-  }
-  const normalized = trimmed.toLowerCase();
-  if (
-    normalized === 'gemini-3-flash' ||
-    normalized === 'models/gemini-3-flash' ||
-    normalized === 'preview/gemini-3-flash'
-  ) {
-    return 'gemini-3-flash-preview';
-  }
-  if (
-    normalized === 'gemini-3-pro' ||
-    normalized === 'models/gemini-3-pro' ||
-    normalized === 'preview/gemini-3-pro'
-  ) {
-    return 'gemini-3-pro-preview';
-  }
-  return trimmed;
-};
+): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
 import {
   ActiveSessionSnapshot,
@@ -6433,9 +6406,9 @@ export class ChatOrchestratorService {
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
-    const preferredRequestedModel = preferGeminiFlashPreviewModel(provider, rawRequestedModel);
+    const preferredRequestedModel = normalizeRequestedProviderModel(provider, rawRequestedModel);
     const requestedModel = preferredRequestedModel
-      ? preferGeminiFlashPreviewModel(
+      ? normalizeRequestedProviderModel(
           provider,
           resolveProviderModelSelection(provider, preferredRequestedModel) ??
             preferredRequestedModel
@@ -6726,9 +6699,6 @@ export class ChatOrchestratorService {
     if (requestedModel) {
       invocationEnv.AGLIT_MODEL = requestedModel;
       switch (provider) {
-        case 'gemini':
-          invocationEnv.GEMINI_MODEL = requestedModel;
-          break;
         case 'claude':
           invocationEnv.ANTHROPIC_MODEL = requestedModel;
           break;
@@ -6888,9 +6858,6 @@ export class ChatOrchestratorService {
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }
-    if (request.disableTools && provider === 'gemini') {
-      configEnv.AGLIT_GEMINI_DISABLE_TOOLS = '1';
-    }
     if (request.disableTools && provider === 'grok') {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
     }
@@ -6936,9 +6903,6 @@ export class ChatOrchestratorService {
     if (requestedModel) {
       configEnv.AGLIT_MODEL = requestedModel;
       switch (provider) {
-        case 'gemini':
-          configEnv.GEMINI_MODEL = requestedModel;
-          break;
         case 'claude':
           configEnv.ANTHROPIC_MODEL = requestedModel;
           break;

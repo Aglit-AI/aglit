@@ -16,7 +16,6 @@ export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 const GIZMO_AGENT_ID = 'gizmo-agent';
 
 export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
-  'seed_custom_web_gemini',
   'seed_custom_web_grok',
   'seed_custom_web_linkedin',
   'seed_custom_web_facebook',
@@ -27,7 +26,7 @@ export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
  * Voice Intent Classifier Agent
  *
  * Used by the voice websocket service to classify incoming speech
- * and correct ASR errors. Uses Gemini 2.0 Flash for fast classification.
+ * and correct ASR errors. Uses the configured Aglit model route for classification.
  */
 export const VOICE_INTENT_CLASSIFIER_AGENT: AgentConfig = {
   id: VOICE_INTENT_CLASSIFIER_AGENT_ID,
@@ -72,8 +71,8 @@ Respond with ONLY a JSON object (no markdown, no explanation):
   "reason": "brief 5-10 word explanation"
 }`,
   providerSettings: {
-    chatProvider: 'gemini',
-    chatModel: 'gemini-2.0-flash', // Fast model for classification
+    chatProvider: 'aglit',
+    chatModel: 'smart-auto'
   },
   introductionPhrases: [],
   examplePhrases: [],
@@ -139,8 +138,8 @@ Rules:
 - If the user asks to do something else, reject and include that request as reason.
 - No markdown and no extra fields.`,
   providerSettings: {
-    chatProvider: 'gemini',
-    chatModel: 'gemini-2.0-flash',
+    chatProvider: 'aglit',
+    chatModel: 'smart-auto',
   },
   introductionPhrases: [],
   examplePhrases: [],

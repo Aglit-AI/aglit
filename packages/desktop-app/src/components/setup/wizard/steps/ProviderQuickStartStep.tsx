@@ -11,7 +11,7 @@ import {
   setupInlineLinkClass,
 } from '../SetupStepPrimitives';
 
-type GeminiQuickStartStepProps = {
+type ProviderQuickStartStepProps = {
   provider: Provider;
   requiresAuth: boolean;
   isReady: boolean;
@@ -22,7 +22,7 @@ type GeminiQuickStartStepProps = {
   onRetryStart: () => void;
 };
 
-export function GeminiQuickStartStep({
+export function ProviderQuickStartStep({
   provider,
   requiresAuth,
   isReady,
@@ -31,14 +31,14 @@ export function GeminiQuickStartStep({
   deviceCode,
   verificationUrl,
   onRetryStart,
-}: GeminiQuickStartStepProps) {
+}: ProviderQuickStartStepProps) {
   const { t } = useTypedTranslation();
   const providerLabel = providerDisplayLabel(provider);
 
   return (
     <SetupStepCard className="border-cyan-500/20 bg-cyan-500/[0.04]">
       <SetupStepLayout
-        title={t('setupWizard.steps.geminiQuickStart.connectTitle', { provider: providerLabel })}
+        title={t('setupWizard.steps.providerQuickStart.connectTitle', { provider: providerLabel })}
         headerAction={
           requiresAuth ? (
             <button
@@ -48,20 +48,20 @@ export function GeminiQuickStartStep({
               className={setupInlineLinkClass}
             >
               {isLaunching
-                ? t('setupWizard.steps.geminiQuickStart.actions.launching')
-                : t('setupWizard.steps.geminiQuickStart.actions.retryLaunch')}
+                ? t('setupWizard.steps.providerQuickStart.actions.launching')
+                : t('setupWizard.steps.providerQuickStart.actions.retryLaunch')}
             </button>
           ) : undefined
         }
         summary={
           <SetupStepBanner tone={isReady ? 'success' : 'warning'}>
             {isReady
-              ? t('setupWizard.steps.geminiQuickStart.status.ready', { provider: providerLabel })
+              ? t('setupWizard.steps.providerQuickStart.status.ready', { provider: providerLabel })
               : requiresAuth
-                ? t('setupWizard.steps.geminiQuickStart.status.incompleteAuth', {
+                ? t('setupWizard.steps.providerQuickStart.status.incompleteAuth', {
                     provider: providerLabel,
                   })
-                : t('setupWizard.steps.geminiQuickStart.status.incompleteNoAuth', {
+                : t('setupWizard.steps.providerQuickStart.status.incompleteNoAuth', {
                     provider: providerLabel,
                   })}
           </SetupStepBanner>
@@ -69,13 +69,13 @@ export function GeminiQuickStartStep({
       >
         <p className="text-slate-300">
           {requiresAuth
-            ? t('setupWizard.steps.geminiQuickStart.description.requiresAuth', {
+            ? t('setupWizard.steps.providerQuickStart.description.requiresAuth', {
                 provider: providerLabel,
               })
-            : t('setupWizard.steps.geminiQuickStart.description.noAuthRequired', {
+            : t('setupWizard.steps.providerQuickStart.description.noAuthRequired', {
                 provider: providerLabel,
               })}{' '}
-          {t('setupWizard.steps.geminiQuickStart.description.settingsHint')}
+          {t('setupWizard.steps.providerQuickStart.description.settingsHint')}
         </p>
 
         {errorMessage ? <SetupStepBanner tone="warning">{errorMessage}</SetupStepBanner> : null}
