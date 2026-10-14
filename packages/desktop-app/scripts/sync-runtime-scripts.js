@@ -10,11 +10,6 @@ const distDir = resolveElectronDistDir({ packageDir });
 const runtimeScriptsDir = path.join(distDir, 'desktop-app', 'scripts');
 
 const filesToCopy = [
-  // Desktop app bundled helpers
-  {
-    source: path.join(packageDir, 'scripts', 'install-podman.js'),
-    target: path.join(runtimeScriptsDir, 'install-podman.js'),
-  },
   // API scripts
   {
     source: path.join(packageDir, 'api', 'scripts', 'audio_preprocessing.py'),

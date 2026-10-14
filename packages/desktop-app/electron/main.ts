@@ -660,7 +660,6 @@ const WINDOWS_POWERSHELL =
 
 const ADDITIONAL_BINARY_PATHS = [
   '/usr/local/bin',
-  '/opt/podman/bin',
   '/opt/homebrew/bin',
   path.join(getUserDataPathEarly(), 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
@@ -7510,7 +7509,7 @@ if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
 const shouldStartElectronApp =
   isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
 
-// Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
+// Dependencies (python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
 
 let runtimeEnsurePromise: Promise<boolean> | null = null;
@@ -11959,7 +11958,7 @@ if (shouldRunRuntimeSupervisor) {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
   (async () => {
-    // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
+    // Dependencies (ffmpeg, whisper, piper, etc.) are now managed through
     // Settings → Dependencies dialog instead of auto-installing at startup
     await ensureRuntime('node');
 

@@ -6,7 +6,7 @@ import path from 'path';
 import { StringDecoder } from 'string_decoder';
 import { PathManager } from '../../utils/path-manager';
 import { resolveCodexNativeCommand } from './codex-native-command';
-import { isNativeUnrestrictedProfileGrant, type NativeIoPolicyGrant } from './native-io-policy';
+import { isNativeVmGrant, type NativeIoPolicyGrant } from './native-io-policy';
 
 export interface NativeExecOptions {
   cwd: string;
@@ -23,7 +23,6 @@ export interface NativeExecOptions {
   /** Backend policy only; never copied from tool arguments. */
   networkAccess?: boolean;
   /** Only callers whose command is already enclosed in a managed container. */
-  externalSandbox?: boolean;
 }
 export interface NativeExecResult { exitCode: number; stdout: string; stderr: string; outputTruncated?: boolean; outputDeliveryFailed?: boolean }
 export interface NativeTerminal {
@@ -187,12 +186,11 @@ export class CodexNativeIoService implements NativeIoBackend {
   private policy(options: NativeExecOptions, command: string[]): object {
     if (!path.isAbsolute(options.cwd)) throw new Error('Native execution requires an absolute authorized cwd');
     if (options.policyGrant !== undefined) {
-      if (!isNativeUnrestrictedProfileGrant(options.policyGrant, (command.length === 3 && command[0] === this.nativeCommand && command[1] === '--codex-run-as-apply-patch') || (command.length === 1 && command[0] === this.applyPatchAlias))) throw new Error('Invalid native execution policy receipt');
+      if (!isNativeVmGrant(options.policyGrant, (command.length === 3 && command[0] === this.nativeCommand && command[1] === '--codex-run-as-apply-patch') || (command.length === 1 && command[0] === this.applyPatchAlias))) throw new Error('Invalid native execution policy receipt');
       return { type: 'dangerFullAccess' };
     }
     const roots = options.writableRoots || [];
     if (roots.some(root => !path.isAbsolute(root))) throw new Error('Native writable roots must be absolute');
-    if (options.externalSandbox) return { type: 'externalSandbox', networkAccess: options.networkAccess ? 'enabled' : 'restricted' };
     return roots.length ? { type: 'workspaceWrite', writableRoots: roots, networkAccess: options.networkAccess === true,
       excludeSlashTmp: true, excludeTmpdirEnvVar: true } : { type: 'readOnly', networkAccess: options.networkAccess === true };
   }
