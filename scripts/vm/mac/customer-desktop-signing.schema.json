@@ -1,0 +1,873 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed current customer desktop helper signing and receipt admission",
+  "description": "Sign only the three actual8988 compiler outputs. Preserve the unchanged a02 six-helper signed receipt and files with original source provenance. No account, credential, identity, command, artifact adoption, VM or readiness input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "toolingSourceCommit",
+    "packetDirectory",
+    "reusedBootstrapDirectory"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-desktop-signing-input-v1"
+    },
+    "toolingSourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "packetDirectory": {
+      "type": "string",
+      "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+    },
+    "reusedBootstrapDirectory": {
+      "const": "/Users/admin/.aglit-ai/purgeable-artifacts/customer-bootstrap-a02b74ef-34c1-42e0-82b1-293214a0c47a"
+    }
+  },
+  "$defs": {
+    "compileBindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "customer-tart-channel",
+        "customer-mac-vnc-client",
+        "customer-tart-lifetime"
+      ],
+      "properties": {
+        "customer-tart-channel": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "compileSourceCommit",
+            "compilerReceiptSha256",
+            "sourcePath",
+            "sourceGitBlob",
+            "sourceBytes",
+            "sourceSha256",
+            "unsignedBytes",
+            "unsignedSha256",
+            "codePrefixSha256",
+            "entitlementsAbsent"
+          ],
+          "properties": {
+            "compileSourceCommit": {
+              "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+            },
+            "compilerReceiptSha256": {
+              "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+            },
+            "sourcePath": {
+              "const": "packages/desktop-app/electron/customer-tart-channel.swift"
+            },
+            "sourceGitBlob": {
+              "const": "fa8fe5ef354591c67a05fe043da6c217a0c8c88c"
+            },
+            "sourceBytes": {
+              "const": 11851
+            },
+            "sourceSha256": {
+              "const": "5c233b4309944c1fb4e5e272747fe4cee75587757d3b0b932ecaa6eda089f28a"
+            },
+            "unsignedBytes": {
+              "const": 93816
+            },
+            "unsignedSha256": {
+              "const": "8e6d78467af9cacde429da24962609ee8d786e491dc059a4f51200bcc00b00ee"
+            },
+            "codePrefixSha256": {
+              "const": "4af6d5bd0e897c1c786df2e45b306cab69d29600367f899e2cf98ea752eac4b4"
+            },
+            "entitlementsAbsent": {
+              "const": true
+            }
+          }
+        },
+        "customer-mac-vnc-client": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "compileSourceCommit",
+            "compilerReceiptSha256",
+            "sourcePath",
+            "sourceGitBlob",
+            "sourceBytes",
+            "sourceSha256",
+            "unsignedBytes",
+            "unsignedSha256",
+            "codePrefixSha256",
+            "entitlementsAbsent"
+          ],
+          "properties": {
+            "compileSourceCommit": {
+              "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+            },
+            "compilerReceiptSha256": {
+              "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+            },
+            "sourcePath": {
+              "const": "packages/desktop-app/electron/customer-mac-vnc-client.swift"
+            },
+            "sourceGitBlob": {
+              "const": "27a0274a6912d5c66fca15909260b6eae216475e"
+            },
+            "sourceBytes": {
+              "const": 30667
+            },
+            "sourceSha256": {
+              "const": "574e0b592de80d3ea0fc956527ac99d5b2c9b4b5c8cb5dacf5051aa8a63c99ed"
+            },
+            "unsignedBytes": {
+              "const": 201560
+            },
+            "unsignedSha256": {
+              "const": "43bc27eab31061cf931c50bb9293a7cb61006a4aa8db782580b65d27e97b9c4b"
+            },
+            "codePrefixSha256": {
+              "const": "143c3eba83e495dc70b84f2fa05ba56665cda92c9707a35c6aae91f1d708c2a9"
+            },
+            "entitlementsAbsent": {
+              "const": true
+            }
+          }
+        },
+        "customer-tart-lifetime": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "compileSourceCommit",
+            "compilerReceiptSha256",
+            "sourcePath",
+            "sourceGitBlob",
+            "sourceBytes",
+            "sourceSha256",
+            "unsignedBytes",
+            "unsignedSha256",
+            "codePrefixSha256",
+            "entitlementsAbsent"
+          ],
+          "properties": {
+            "compileSourceCommit": {
+              "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+            },
+            "compilerReceiptSha256": {
+              "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+            },
+            "sourcePath": {
+              "const": "packages/desktop-app/electron/customer-tart-lifetime.swift"
+            },
+            "sourceGitBlob": {
+              "const": "a72b6f23e345b1ca65da7a3283390ae458c816c4"
+            },
+            "sourceBytes": {
+              "const": 22688
+            },
+            "sourceSha256": {
+              "const": "29c03252292edd9390d2bf6b3a97324b36c02d9ec677ac8e339f3fec3029c8b4"
+            },
+            "unsignedBytes": {
+              "const": 142248
+            },
+            "unsignedSha256": {
+              "const": "2868bca6fdc60b19c27134c54fa6d2efebc0e9873e33d274ca52368cc1016cd9"
+            },
+            "codePrefixSha256": {
+              "const": "40339bd01629ed74db5bd0ecce81168a78b492cff4a4b3452c301b916c02a57c"
+            },
+            "entitlementsAbsent": {
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    "sourceContext": {
+      "const": [
+        {
+          "path": "packages/desktop-app/electron/customer-mac-factory-consumer.schema.json",
+          "gitBlob": "fb20d7472adec84fd0a035d6c17a99a0ab08d8fe",
+          "bytes": 20376,
+          "sha256": "8f2325aadfa8a3fddaea22f348d0e8fc2a8c65c3ff60cca85fd81fd429a46a9a"
+        },
+        {
+          "path": "packages/desktop-app/electron/customer-mac-desktop-continuation.schema.json",
+          "gitBlob": "1cd9d9c5cb8f38df0a01a738991e76cee65e2912",
+          "bytes": 13843,
+          "sha256": "b66a747e19cb38fb5fa34a0325b75188ba58ba85d7839ad6d115bec6104a125a"
+        },
+        {
+          "path": "packages/desktop-app/electron/customer-tart-bootstrap-transport.schema.json",
+          "gitBlob": "17d804e583e40efe7021ec7120e8942f4dd3d405",
+          "bytes": 1942,
+          "sha256": "ad9c18a74523f336980e531b475513d72019489438679aaae7e296dfa79c57d8"
+        },
+        {
+          "path": "packages/desktop-app/electron/customer-tart-lifetime.schema.json",
+          "gitBlob": "f0b8bee99f9bdd1e2567f22c5d6dc904db536675",
+          "bytes": 2330,
+          "sha256": "0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf"
+        },
+        {
+          "path": "scripts/deploy/customer-mac-factory-bundle.schema.json",
+          "gitBlob": "61b2344b9ff459f694bc5a3ec333a08d9b702441",
+          "bytes": 1556,
+          "sha256": "94b0ca9da35b9df119802578109c42a8aef61749f4ca6d0e4d69c34ee10bd8b7"
+        }
+      ]
+    },
+    "reusedBootstrap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receiptSha256",
+        "receiptBytes",
+        "toolingSourceCommit",
+        "binaries"
+      ],
+      "properties": {
+        "receiptSha256": {
+          "const": "cd4d66108cb4a23401668d69d9f01c67f30d9d31d0fa486282b323dbc6f1cf0d"
+        },
+        "receiptBytes": {
+          "const": 5940
+        },
+        "toolingSourceCommit": {
+          "const": "a228b7a1995c5cfb9d144963b4513c4039613277"
+        },
+        "binaries": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "customer-guest-enrollment",
+            "tart-guest-agent",
+            "customer-restore-image",
+            "customer-guest-desktop-observer",
+            "customer-mac-vnc-client",
+            "customer-tart-channel"
+          ],
+          "properties": {
+            "customer-guest-enrollment": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arm64",
+                "sha256",
+                "size"
+              ],
+              "properties": {
+                "arm64": {
+                  "const": "2db0b4585702d3b860dccb3bf575f43b1ab48f4b"
+                },
+                "sha256": {
+                  "const": "3e9d219e02266984b3431ca91e757ef8d96af687a0e6b0decb99408ba2a4bf99"
+                },
+                "size": {
+                  "const": 450544
+                }
+              }
+            },
+            "tart-guest-agent": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arm64",
+                "sha256",
+                "size",
+                "x86_64"
+              ],
+              "properties": {
+                "arm64": {
+                  "const": "fb4b1a74ea0412ed3926e4407e25c670096562a4"
+                },
+                "sha256": {
+                  "const": "e894010fb7861b522fa4adeb800e0a9328c788c5b107e1ce49dd53d78823fc88"
+                },
+                "size": {
+                  "const": 25839474
+                },
+                "x86_64": {
+                  "const": "76d1064fe1fb29341672f8905f3ce31fc5acb271"
+                }
+              }
+            },
+            "customer-restore-image": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arm64",
+                "sha256",
+                "size"
+              ],
+              "properties": {
+                "arm64": {
+                  "const": "0c6574586be6e58c5ac136a2ab2fc998b930b072"
+                },
+                "sha256": {
+                  "const": "9611d2dc41c84c2ec46add963fff224c88eaa479b0d18bf2e06a2e04a5455e00"
+                },
+                "size": {
+                  "const": 84208
+                }
+              }
+            },
+            "customer-guest-desktop-observer": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arm64",
+                "sha256",
+                "size"
+              ],
+              "properties": {
+                "arm64": {
+                  "const": "d2e82b1ee682dc2dd9cf0e2fb2633a253c9f638e"
+                },
+                "sha256": {
+                  "const": "51b351c0301d8280b42944eff04d6680a216406b164e498d6f52d6910d1d5223"
+                },
+                "size": {
+                  "const": 214000
+                }
+              }
+            },
+            "customer-mac-vnc-client": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arm64",
+                "sha256",
+                "size"
+              ],
+              "properties": {
+                "arm64": {
+                  "const": "f2b14ecaa33c6f63a6b907ca1c863d9fd2204675"
+                },
+                "sha256": {
+                  "const": "e5c8ebd6eefc8f887f2031765b9ddf99fb1049468990df7cfea25894fae7d77a"
+                },
+                "size": {
+                  "const": 217424
+                }
+              }
+            },
+            "customer-tart-channel": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "arm64",
+                "sha256",
+                "size"
+              ],
+              "properties": {
+                "arm64": {
+                  "const": "64f97e7b6b8539a07fee6da6d174b09900b07466"
+                },
+                "sha256": {
+                  "const": "38cfb8711666f0bf18c1e6a5029969f239dcf76255d50c91a14b4589f0374465"
+                },
+                "size": {
+                  "const": 104480
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "helper": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "size",
+        "arm64"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 134217728
+        },
+        "arm64": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "helpers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "customer-tart-channel",
+        "customer-mac-vnc-client",
+        "customer-tart-lifetime"
+      ],
+      "properties": {
+        "customer-tart-channel": {
+          "$ref": "#/$defs/helper"
+        },
+        "customer-mac-vnc-client": {
+          "$ref": "#/$defs/helper"
+        },
+        "customer-tart-lifetime": {
+          "$ref": "#/$defs/helper"
+        }
+      }
+    },
+    "selectedHelpers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "customer-tart-channel",
+        "customer-mac-vnc-client",
+        "customer-tart-lifetime",
+        "customer-guest-desktop-observer"
+      ],
+      "properties": {
+        "customer-tart-channel": {
+          "$ref": "#/$defs/helper"
+        },
+        "customer-mac-vnc-client": {
+          "$ref": "#/$defs/helper"
+        },
+        "customer-tart-lifetime": {
+          "$ref": "#/$defs/helper"
+        },
+        "customer-guest-desktop-observer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "arm64",
+            "sha256",
+            "size"
+          ],
+          "properties": {
+            "arm64": {
+              "const": "d2e82b1ee682dc2dd9cf0e2fb2633a253c9f638e"
+            },
+            "sha256": {
+              "const": "51b351c0301d8280b42944eff04d6680a216406b164e498d6f52d6910d1d5223"
+            },
+            "size": {
+              "const": 214000
+            }
+          }
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signing-plan"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/compileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    },
+    "admission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signing-admitted"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/compileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        }
+      }
+    },
+    "signed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "nativeUid",
+        "nativeModel",
+        "developerIdRequirement",
+        "hardenedRuntime",
+        "secureTimestamp",
+        "entitlementsAbsent",
+        "strictNativeSignatureVerified",
+        "codePrefixesVerified",
+        "helpers",
+        "selectedHelpers",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signed"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/compileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "nativeUid": {
+          "const": 501
+        },
+        "nativeModel": {
+          "const": "VirtualMac2,1"
+        },
+        "developerIdRequirement": {
+          "const": "=anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
+        },
+        "hardenedRuntime": {
+          "const": true
+        },
+        "secureTimestamp": {
+          "const": true
+        },
+        "entitlementsAbsent": {
+          "const": true
+        },
+        "strictNativeSignatureVerified": {
+          "const": true
+        },
+        "codePrefixesVerified": {
+          "const": true
+        },
+        "helpers": {
+          "$ref": "#/$defs/helpers"
+        },
+        "selectedHelpers": {
+          "$ref": "#/$defs/selectedHelpers"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    },
+    "admitted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "nativeUid",
+        "nativeModel",
+        "developerIdRequirement",
+        "hardenedRuntime",
+        "secureTimestamp",
+        "entitlementsAbsent",
+        "strictNativeSignatureVerified",
+        "codePrefixesVerified",
+        "helpers",
+        "selectedHelpers",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible",
+        "signingReceiptSha256",
+        "signingReceiptBytes"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signatures-admitted"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "8988763d8a4b19fa0839312d2d20f02bcc7eb341"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "5447345dabd7cfe30779c2e9fe70213df8d1fcf80b9f1ee5c2ad77c75c2a9a27"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/compileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "nativeUid": {
+          "const": 501
+        },
+        "nativeModel": {
+          "const": "VirtualMac2,1"
+        },
+        "developerIdRequirement": {
+          "const": "=anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
+        },
+        "hardenedRuntime": {
+          "const": true
+        },
+        "secureTimestamp": {
+          "const": true
+        },
+        "entitlementsAbsent": {
+          "const": true
+        },
+        "strictNativeSignatureVerified": {
+          "const": true
+        },
+        "codePrefixesVerified": {
+          "const": true
+        },
+        "helpers": {
+          "$ref": "#/$defs/helpers"
+        },
+        "selectedHelpers": {
+          "$ref": "#/$defs/selectedHelpers"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "signingReceiptSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "signingReceiptBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "stage",
+        "category",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signing-not-completed"
+        },
+        "stage": {
+          "type": "string",
+          "pattern": "^(input|platform|queue|source|packet|reuse|staging|admission|unlock|signing|result|consumer)$"
+        },
+        "category": {
+          "type": "string",
+          "pattern": "^(guard|schema|source|custody|platform|deadline|queue|compiler|progress|unlock|signature)$"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    }
+  }
+}
