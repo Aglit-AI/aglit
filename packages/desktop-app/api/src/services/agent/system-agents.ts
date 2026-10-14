@@ -16,7 +16,7 @@ export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 const GIZMO_AGENT_ID = 'gizmo-agent';
 
 export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
-  'seed_website_grok',
+  'seed_custom_web_grok',
   'seed_custom_web_linkedin',
   'seed_custom_web_facebook',
   'seed_custom_web_udio',

@@ -729,7 +729,7 @@ Download handling (when applicable): trigger download in-page, then use native w
 };
 
 const YELP_SKILL_PRESET: SeedSkillPreset = {
-  id: 'seed_website_yelp',
+  id: 'seed_custom_web_yelp',
   name: 'Yelp',
   description:
     'Direct UI runbook for Yelp actions including restaurant search, result validation, and dish/review extraction.',
@@ -784,7 +784,7 @@ const YELP_SKILL_PRESET: SeedSkillPreset = {
 };
 
 const DOORDASH_SKILL_PRESET: SeedSkillPreset = {
-  id: 'seed_website_doordash',
+  id: 'seed_custom_web_doordash',
   name: 'DoorDash',
   description:
     'Direct UI runbook for DoorDash actions including restaurant matching, checklist/cart preparation, and honest add-to-cart verification.',
@@ -1030,7 +1030,7 @@ const TADAI_SKILL_PRESET: SeedSkillPreset = {
 
 const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
   {
-    id: 'seed_website_chatgpt',
+    id: 'seed_custom_web_chatgpt',
     name: 'ChatGPT',
     description:
       'Direct UI runbook for ChatGPT actions including login, conversation search, new chat, prompting, image generation, image editing, and settings navigation.',
@@ -1222,7 +1222,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
     ],
   },
   {
-    id: 'seed_website_google_search_console',
+    id: 'seed_custom_web_google_search_console',
     name: 'Google Search Console',
     description:
       'Direct UI runbook for Google Search Console property navigation, sitemap submission, and URL inspection workflows.',
@@ -1285,7 +1285,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
     ],
   },
   {
-    id: 'seed_website_reddit',
+    id: 'seed_custom_web_reddit',
     name: 'Reddit',
     description:
       'Direct UI runbook for Reddit opening, searching, subreddit navigation, and popular-feed browsing.',
@@ -1455,7 +1455,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
     ],
   },
   {
-    id: 'seed_website_google',
+    id: 'seed_custom_web_google',
     name: 'Google',
     description: 'Seeded Google actions.',
     kind: 'website',
@@ -1546,7 +1546,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
     ],
   },
   {
-    id: 'seed_website_google_analytics',
+    id: 'seed_custom_web_google_analytics',
     name: 'Google Analytics',
     description: 'Google Analytics Advisor read-only ask workflow for GA4 metrics/reporting.',
     kind: 'website',
@@ -1705,7 +1705,7 @@ If verification fails, keep draft state and report exact failure point.`,
     ],
   },
   {
-    id: 'seed_website_google_calendar',
+    id: 'seed_custom_web_google_calendar',
     name: 'Google Calendar',
     description: 'Google Calendar scheduling and invite workflows.',
     kind: 'website',
@@ -1881,7 +1881,7 @@ Default sheet target was a shared docs.google.com spreadsheet URL; this skill ke
     ],
   },
   {
-    id: 'seed_website_youtube',
+    id: 'seed_custom_web_youtube',
     name: 'YouTube',
     description: 'Seeded YouTube actions.',
     kind: 'website',
@@ -2480,7 +2480,7 @@ Default sheet target was a shared docs.google.com spreadsheet URL; this skill ke
 
 const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_amazon',
+    id: 'seed_custom_web_amazon',
     name: 'Amazon',
     website: 'amazon.com',
     tags: ['shopping', 'retail'],
@@ -2494,14 +2494,14 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     },
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_blockchain_explorer',
+    id: 'seed_custom_web_blockchain_explorer',
     name: 'Blockchain Explorer',
     website: 'blockchain.com',
     tags: ['crypto', 'blockchain'],
     actions: ['get_transactions', 'get_address_info'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_claude',
+    id: 'seed_custom_web_claude',
     name: 'Claude',
     website: 'claude.ai',
     tags: ['ai', 'assistant'],
@@ -2515,7 +2515,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     ],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_cloudflare',
+    id: 'seed_custom_web_cloudflare',
     name: 'Cloudflare',
     website: 'cloudflare.com',
     tags: ['infra', 'devops'],
@@ -2536,63 +2536,63 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     ],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_cnn',
+    id: 'seed_custom_web_cnn',
     name: 'CNN',
     website: 'cnn.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_bbc',
+    id: 'seed_custom_web_bbc',
     name: 'BBC',
     website: 'bbc.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_reuters',
+    id: 'seed_custom_web_reuters',
     name: 'Reuters',
     website: 'reuters.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_apnews',
+    id: 'seed_custom_web_apnews',
     name: 'AP News',
     website: 'apnews.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_nytimes',
+    id: 'seed_custom_web_nytimes',
     name: 'New York Times',
     website: 'nytimes.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_washingtonpost',
+    id: 'seed_custom_web_washingtonpost',
     name: 'Washington Post',
     website: 'washingtonpost.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_nbcnews',
+    id: 'seed_custom_web_nbcnews',
     name: 'NBC News',
     website: 'nbcnews.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_cbsnews',
+    id: 'seed_custom_web_cbsnews',
     name: 'CBS News',
     website: 'cbsnews.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_abcnews',
+    id: 'seed_custom_web_abcnews',
     name: 'ABC News',
     website: 'abcnews.go.com',
     tags: ['news'],
@@ -2606,7 +2606,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     actions: ['open', 'search', 'open_space', 'open_page'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_crunchyroll',
+    id: 'seed_custom_web_crunchyroll',
     name: 'Crunchyroll',
     website: 'crunchyroll.com',
     tags: ['streaming', 'anime'],
@@ -2685,7 +2685,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     },
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_facebook_friends',
+    id: 'seed_custom_web_facebook_friends',
     name: 'Facebook Friends',
     website: 'facebook.com',
     tags: ['social', 'friends'],
@@ -2706,14 +2706,14 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     },
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_foxnews',
+    id: 'seed_custom_web_foxnews',
     name: 'Fox News',
     website: 'foxnews.com',
     tags: ['news'],
     actions: ['latest_news', 'get_news_stores', 'get_news_article', 'get_news_articles'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_gemini',
+    id: 'seed_custom_web_gemini',
     name: 'Gemini',
     website: 'gemini.google.com',
     tags: ['ai', 'assistant'],
@@ -2738,7 +2738,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     ],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_grok',
+    id: 'seed_custom_web_grok',
     name: 'Grok',
     website: 'grok.com',
     tags: ['ai', 'assistant'],
@@ -2767,7 +2767,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     actions: ['open', 'view_projects', 'search_issues', 'open_issue'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_linear',
+    id: 'seed_custom_web_linear',
     name: 'Linear',
     website: 'linear.app',
     tags: ['project', 'issue-tracking'],
@@ -2801,21 +2801,21 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     ],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_netflix',
+    id: 'seed_custom_web_netflix',
     name: 'Netflix',
     website: 'netflix.com',
     tags: ['streaming'],
     actions: ['open', 'search', 'play', 'always_play', 'stop_always_play'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_notion',
+    id: 'seed_custom_web_notion',
     name: 'Notion',
     website: 'notion.so',
     tags: ['notes', 'workspace'],
     actions: ['open', 'search', 'open_page', 'new_page', 'google_login_assist'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_open_evidence',
+    id: 'seed_custom_web_open_evidence',
     name: 'OpenEvidence',
     website: 'openevidence.com',
     tags: ['research', 'medical'],
@@ -2829,7 +2829,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     actions: ['open', 'open_workspace', 'open_channel', 'search'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_smarttv_crunchyroll',
+    id: 'seed_custom_web_smarttv_crunchyroll',
     name: 'Smart TV Crunchyroll',
     website: 'crunchyroll.com',
     tags: ['smart-tv', 'streaming', 'anime'],
@@ -2852,7 +2852,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     ],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_weather',
+    id: 'seed_custom_web_weather',
     name: 'Weather',
     website: 'weather.com',
     tags: ['forecast'],
@@ -2866,7 +2866,7 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     actions: ['open', 'search'],
   }),
   createBasicWebsiteSeedSkill({
-    id: 'seed_website_yahoo',
+    id: 'seed_custom_web_yahoo',
     name: 'Yahoo',
     website: 'yahoo.com',
     tags: ['news', 'finance', 'email'],
