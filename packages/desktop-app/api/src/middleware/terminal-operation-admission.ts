@@ -67,6 +67,7 @@ export async function admitLocalTerminalOperation(req: Request, target: { window
 /** Called after encrypted remote-channel and registered runtime/workspace admission. */
 export async function admitRemoteTerminalOperation(req: Request, target: { windowId: string; operation: TerminalOperation; setup?: boolean },
   scope: { deviceId: string; workspaceId: string; authorizedAgentId: string; actorEmail: string }): Promise<void> {
+  if (target.setup) throw new Error('Setup terminals require the authenticated local operator transport');
   if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !scope.actorEmail ||
       !scope.workspaceId || !scope.authorizedAgentId) throw new Error('Authenticated remote viewer required');
   await bindStoredTerminal(req, target, 'remote-viewer', scope.deviceId, scope.authorizedAgentId, scope.actorEmail);
