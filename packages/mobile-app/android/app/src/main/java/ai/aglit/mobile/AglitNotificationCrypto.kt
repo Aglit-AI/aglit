@@ -25,13 +25,48 @@ object AglitNotificationCrypto {
   private const val ENCRYPTED_PAYLOAD_ALGORITHM = "AES-256-GCM"
   private const val GCM_TAG_BITS = 128
 
+  fun verifyAndDecrypt(context: android.content.Context, encrypted: JSONObject, recordReplay: Boolean = false): JSONObject? = try {
+    if (!EncryptionKeyStore.notificationTrustAllowed(context)) null else {
+      val auth = encrypted.getJSONObject("authentication")
+      val trust = EncryptionKeyStore.getNotificationTrust(context)
+      val account = auth.getString("recipientAccountHash")
+      val source = auth.getString("sourceDeviceId")
+      val created = auth.getLong("createdAt")
+      val expires = auth.getLong("expiresAt")
+      val now = System.currentTimeMillis()
+      val messageId = auth.getString("messageId")
+      java.util.UUID.fromString(messageId)
+      if (auth.getInt("version") != 1 || trust == null || trust.optString("activeAccountHash") != account ||
+          EncryptionKeyStore.getNotificationKeyFingerprint(context) != auth.getString("recipientKeyFingerprint") ||
+          created > now + 60000 || expires <= now || expires <= created || expires - created > 86400000) null
+      else {
+        val pem = trust.getJSONObject("anchors").getString(source)
+        val keyBytes = Base64.decode(pem.lines().filter { !it.startsWith("-----") }.joinToString(""), Base64.DEFAULT)
+        val key = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(keyBytes))
+        val envelope = encrypted.getJSONObject("envelope")
+        val sender = encrypted.getString("senderPublicKey")
+        val canonical = listOf("aglit-notification-v1", source, account, auth.getString("recipientKeyFingerprint"),
+          created.toString(), expires.toString(), messageId, sender, envelope.getString("nonce"), envelope.getString("ciphertext")).joinToString("\n")
+        val verifier = java.security.Signature.getInstance("SHA256withRSA")
+        verifier.initVerify(key); verifier.update(canonical.toByteArray(Charsets.UTF_8))
+        if (!verifier.verify(Base64.decode(auth.getString("signature"), Base64.DEFAULT))) null
+        else {
+          val privateKey = EncryptionKeyStore.getPrivateKey(context)
+          val decrypted = privateKey?.let { decryptPayload(it, sender, envelope) }
+          if (decrypted == null || (recordReplay && !EncryptionKeyStore.recordNotificationProof(context, "$account\n$source\n$messageId", expires))) null
+          else decrypted.put("encryptedPayload", encrypted).put("_aglitVerifiedAccountHash", account)
+        }
+      }
+    }
+  } catch (_: Exception) { null }
+
   fun decryptPayload(
     privateKeyBase64: String,
     senderPublicKeyBase64: String,
     envelope: JSONObject
   ): JSONObject? {
     return try {
-      if (envelope.optString("algorithm") != ENCRYPTED_PAYLOAD_ALGORITHM) {
+      if (!envelope.optBoolean("_aglitEncrypted") || envelope.optString("algorithm") != ENCRYPTED_PAYLOAD_ALGORITHM) {
         return null
       }
       val nonceBase64 = envelope.optString("nonce")

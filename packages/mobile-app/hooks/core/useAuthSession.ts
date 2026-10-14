@@ -158,6 +158,7 @@ export function useAuthSession(props: any) {
     encryptionKeysRef,
     derivedAesKeyRef,
     sharedKeychainModule,
+    beforeClearAuthState,
     buildAuthHeaders,
     fetchWithRetry,
     userEmail,
@@ -213,6 +214,11 @@ export function useAuthSession(props: any) {
 
   const clearAuthState = useCallback(
     async (message?: string) => {
+      // Revoke account-bound endpoint notification keys while the signing and
+      // remote-session material are still available.
+      if (typeof beforeClearAuthState === 'function') {
+        await beforeClearAuthState();
+      }
       refreshTokenRef.current = null;
       accessExpiryRef.current = null;
       publicSessionIdRef.current = null;
@@ -253,6 +259,7 @@ export function useAuthSession(props: any) {
     },
     [
       accessExpiryRef,
+      beforeClearAuthState,
       cancelPendingChatSchedule,
       clearRefreshTimer,
       closeChatModal,

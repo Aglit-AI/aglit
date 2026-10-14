@@ -5653,14 +5653,10 @@ export class AgentManagementService {
           // Instead, we poll for approval and return the result directly.
 
           // Send push notification for tool approval
-          // Re-check autoApproveTools before sending notification to handle race conditions
-          // where agent mode was enabled after our initial check
-          // Check in-memory cache first (faster), then fall back to disk
-          // Use cached session config for auto-approve check
-          // Note: cachedSessionConfig was read earlier in this request
-          const skipPushNotification =
-            !credentialConsumption &&
-            (sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true);
+          // Use the effective approval policy computed for this request. Consumer
+          // modes override legacy autoApproveTools; rereading that raw flag here
+          // can suppress notification for an approval that is actually pending.
+          const skipPushNotification = !credentialConsumption && sessionAutoApprove;
 
           if (skipPushNotification) {
             console.log(
@@ -5679,12 +5675,12 @@ export class AgentManagementService {
               hasDisplayName: !!tool.displayName,
               toolReason: normalizedToolReason,
             });
-            const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
-              captureNotificationApprovalImage
-            );
-            if (
-              this.toolApprovalService.getPendingApproval(pendingEntry.id)?.status === 'pending'
-            ) {
+            // Approval execution must not wait for image capture or an unavailable
+            // OS push relay. Delivery remains bounded, audited and independently caught.
+            void (async () => {
+              const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
+                captureNotificationApprovalImage
+              );
               await this.sendToolApprovalPushNotification(
                 agentId,
                 agentConfig.name || 'Agent',
@@ -5698,7 +5694,9 @@ export class AgentManagementService {
                 notificationToolArgs,
                 notificationApprovalImage ?? undefined
               );
-            }
+            })().catch(error => {
+              console.warn('[AgentManagementService] Approval notification delivery failed:', error);
+            });
           }
         }
 
@@ -10633,13 +10631,18 @@ export class AgentManagementService {
       return;
     }
 
-    // Relay credentials are optional for publishing authorized in-app attention.
-    const accessToken = await this.getCurrentUserAccessToken();
-
     try {
+      // Relay credentials are optional for publishing authorized in-app attention.
+      const accessToken = await this.getCurrentUserAccessToken();
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId,
       });
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const isStillPending = () => {
+        const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);
+        return entry?.status === 'pending' && entry.agentId === agentId && entry.sessionId === sessionId;
+      };
+      if (!isStillPending()) return;
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
         agentId,
@@ -10654,8 +10657,9 @@ export class AgentManagementService {
           appIcon,
           toolArgs,
           approvalImage,
-          ...(await this.resolveNotificationTaskContext(sessionId)),
+          ...taskContext,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
+          isStillPending,
         }
       );
 

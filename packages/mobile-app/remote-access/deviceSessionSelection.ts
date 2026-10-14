@@ -39,6 +39,7 @@ export type RemoteSessionRecord = {
   sessionToken: string;
   serverPublicKey?: string;
   verifiedIdentityFingerprint?: string;
+  verifiedIdentityPublicKey?: string;
   verifiedAccountId?: string;
 };
 
