@@ -14,6 +14,15 @@ const path = require('path');
 const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+
+async function authorizePipelineRelease() {
+  if (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
+  if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+    throw new Error('Pipeline release authorization is required before store changes');
+  }
+  await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+}
+
 const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
 
 const EXPO_PUBLIC_ENV_MAPPINGS = Object.freeze({
@@ -1347,7 +1356,7 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
   }
 }
 
-function uploadToAppStore(ipaPath) {
+async function uploadToAppStore(ipaPath) {
   // Also validate upload-only artifacts, including externally re-signed IPAs.
   const artifact = assertExportedIpaApnsEnvironment(ipaPath);
   log('Uploading to App Store Connect...');
@@ -1357,6 +1366,7 @@ function uploadToAppStore(ipaPath) {
   // Cloud builds may advance their build number without rewriting this checkout.
   const { bundleId, version, build } = artifact;
   if (ascUploadConfig) {
+    await authorizePipelineRelease();
     log(`Using App Store Connect API key upload auth (key=${ascUploadConfig.keyId})`);
     if (appStoreConnectAppId) {
       runUploadCommand(
@@ -1395,6 +1405,10 @@ function uploadToAppStore(ipaPath) {
     return artifact;
   }
 
+  if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
+    throw new Error('Pipeline iOS upload requires App Store Connect API key authentication');
+  }
+
   // Fallback to Apple ID credentials for environments without an ASC API key file.
   if (!process.env.APPLE_ID || !process.env.APPLE_APP_SPECIFIC_PASSWORD) {
     error('Missing App Store Connect upload credentials in environment:');
@@ -1406,6 +1420,7 @@ function uploadToAppStore(ipaPath) {
   const appPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
 
   // Use xcrun altool (Xcode command line tool) to upload
+  await authorizePipelineRelease();
   runUploadCommand(
     `xcrun altool --upload-app \
       --type ios \
@@ -1603,6 +1618,9 @@ function appendQuery(url, params) {
 }
 
 async function ascRequest(token, pathOrUrl, options = {}) {
+  if (!['GET', 'HEAD'].includes(String(options.method || 'GET').toUpperCase())) {
+    await authorizePipelineRelease();
+  }
   const url = pathOrUrl.startsWith('https://') ? pathOrUrl : `${ASC_BASE_URL}${pathOrUrl}`;
   const response = await fetch(url, {
     ...options,
@@ -3193,7 +3211,7 @@ async function main() {
       // Upload and Apple processing must not occupy the shared CPU build slot.
       requestHeavyDeployLeaseRelease('local heavy work complete');
       if (!submitOnly) {
-        const uploadedArtifact = uploadToAppStore(ipaPath);
+        const uploadedArtifact = await uploadToAppStore(ipaPath);
         newVersion = uploadedArtifact.version;
         newBuild = uploadedArtifact.build;
       }
