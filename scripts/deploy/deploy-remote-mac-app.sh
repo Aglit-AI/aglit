@@ -7497,23 +7497,11 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # A compatible live controller can promote application generations while its
-                # own update remains deferred. Only a missing safety contract or drift in
-                # its loaded canonical bundle requires adoption before promotion.
-                publisher_fingerprint_changed = (
-                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
-                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
-                )
-                # Explicit maintenance adopts changed controller bytes even when the publisher
-                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
-                # Publisher protocol updates also require the matching controller before promotion.
                 controller_adopted_before_promotion = False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    supervisor_fingerprint_changed and (
-                        allow_active_webrtc_promotion
-                        or (not supervisor_bootstrap_verified and publisher_fingerprint_changed)
-                    )
-                ):
+                # Readiness behavior is controller-owned. Adopt changed verified controller
+                # bytes before checking a new generation, even when publisher code is unchanged.
+                # The normal restart contract retains active generations and defers pinned work.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
@@ -12816,23 +12804,11 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # A compatible live controller can promote application generations while its
-                # own update remains deferred. Only a missing safety contract or drift in
-                # its loaded canonical bundle requires adoption before promotion.
-                publisher_fingerprint_changed = (
-                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
-                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
-                )
-                # Explicit maintenance adopts changed controller bytes even when the publisher
-                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
-                # Publisher protocol updates also require the matching controller before promotion.
                 controller_adopted_before_promotion = False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    supervisor_fingerprint_changed and (
-                        allow_active_webrtc_promotion
-                        or (not supervisor_bootstrap_verified and publisher_fingerprint_changed)
-                    )
-                ):
+                # Readiness behavior is controller-owned. Adopt changed verified controller
+                # bytes before checking a new generation, even when publisher code is unchanged.
+                # The normal restart contract retains active generations and defers pinned work.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
