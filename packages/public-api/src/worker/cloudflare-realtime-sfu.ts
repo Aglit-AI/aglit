@@ -1,3 +1,4 @@
+import { requestRealtimeDirectory } from './realtime-directory';
 import { createHash } from 'node:crypto';
 import {
   closeRealtimeSessionState,
@@ -155,6 +156,8 @@ export type CloudflareRealtimeEnv = CloudflareRealtimeConfigEnv &
 
 export type CloudflareRealtimeSessionRecord = {
   realtimeSessionId: string;
+  /** Monotonic authoritative revision, used only to order directory projections. */
+  stateRevision?: number;
   participantId: string;
   participantRole: CloudflareRealtimeParticipantRole;
   participantSubject: string;
@@ -435,6 +438,12 @@ export const storeCloudflareRealtimeSession = async (
 ): Promise<void> => {
   // Complete the globally consistent write before exposing this session to another caller.
   record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
+  if (env.REALTIME_SESSION_STATE) {
+    await completeRealtimeSessionMirrors(env, record, requestRealtimeDirectory(env, {
+      deviceId: record.deviceId, streamId: record.streamId,
+    }, {action:'upsert',records:[record]}), options);
+    return;
+  }
   const serialized = JSON.stringify(record);
   // Consistent session reads use the Durable Object. Keep only discovery mirrors
   // current; legacy/unbound environments still require the per-session KV copy.
@@ -472,6 +481,12 @@ export const createCloudflareRealtimeSession = async (
 ): Promise<void> => {
   // Complete the globally consistent write before exposing this session to another caller.
   record = await writeRealtimeSessionState(env, record, options.dataChannelMutation);
+  if (env.REALTIME_SESSION_STATE) {
+    await completeRealtimeSessionMirrors(env, record, requestRealtimeDirectory(env, {
+      deviceId: record.deviceId, streamId: record.streamId,
+    }, {action:'upsert',records:[record]}), options);
+    return;
+  }
   const serialized = JSON.stringify(record);
   const writes = [
     env.USER_SESSIONS.put(sessionKey(record.realtimeSessionId), serialized, {
@@ -562,6 +577,11 @@ export const deleteCloudflareRealtimeSession = async (
 ): Promise<void> => {
   const record = await loadCloudflareRealtimeSession(env, realtimeSessionId);
   await closeRealtimeSessionState(env, realtimeSessionId);
+  if (env.REALTIME_SESSION_STATE && record) {
+    await requestRealtimeDirectory(env, {deviceId:record.deviceId,streamId:record.streamId}, {action:'close',sessionId:realtimeSessionId});
+    await evictCachedRealtimeSession(realtimeSessionId);
+    return;
+  }
   const deletes: Promise<void>[] = [env.USER_SESSIONS.delete(sessionKey(realtimeSessionId))];
   if (record) {
     deletes.push(env.USER_SESSIONS.delete(scopeMembershipKey(record, realtimeSessionId)));
@@ -594,7 +614,21 @@ export const deleteCloudflareRealtimeSession = async (
   });
 };
 
-export const listCloudflareRealtimeSessionsForScope = async (
+const directoryRecords = async (env: CloudflareRealtimeEnv, scope: CloudflareRealtimeScope, source: boolean): Promise<CloudflareRealtimeSessionRecord[] | null> => {
+  const snapshot = await requestRealtimeDirectory(env, scope, {action:'read',source});
+  if (!snapshot) return null;
+  if (snapshot.initialized) return snapshot.records;
+  // This bounded compatibility import runs once, including for an empty legacy scope.
+  const legacy = source ? await readRealtimeSourceScope(env, scope) : await listLegacyCloudflareRealtimeSessionsForScope(env, scope);
+  const current = (await Promise.all(legacy.slice(0, REALTIME_SCOPE_READ_LIMIT).map(record =>
+    loadCloudflareRealtimeSession(env, record.realtimeSessionId)))).filter((record):record is CloudflareRealtimeSessionRecord => Boolean(record));
+  await requestRealtimeDirectory(env, scope, {action:'import',source,records:current});
+  return (await requestRealtimeDirectory(env, scope, {action:'read',source}))!.records;
+};
+export const listCloudflareRealtimeSessionsForScope = async (env:CloudflareRealtimeEnv, scope:CloudflareRealtimeScope):Promise<CloudflareRealtimeSessionRecord[]> =>
+  (await directoryRecords(env,scope,false)) ?? listLegacyCloudflareRealtimeSessionsForScope(env,scope);
+
+const listLegacyCloudflareRealtimeSessionsForScope = async (
   env: CloudflareRealtimeEnv,
   scope: CloudflareRealtimeScope
 ): Promise<CloudflareRealtimeSessionRecord[]> => {
@@ -661,6 +695,15 @@ export const listCloudflareRealtimeSessionsForSourceScope = (
   env: CloudflareRealtimeEnv,
   scope: CloudflareRealtimeSourceScope
 ): Promise<CloudflareRealtimeSessionRecord[]> => {
+  if (env.REALTIME_SESSION_STATE) return (async () => {
+    const records = await directoryRecords(env, scope, true);
+    for (const candidate of records ?? []) {
+      if (!hasReadyLocalPublisherTrack(candidate)) continue;
+      const current = await loadCloudflareRealtimeSession(env, candidate.realtimeSessionId);
+      if (current && hasReadyLocalPublisherTrack(current) && sourceScopeMatches(current,scope) && hasValidPublisherLease(current)) return [current];
+    }
+    return [];
+  })();
   const activeKey = buildCloudflareRealtimeSourceActiveKey(scope);
   const scans = getSourceScans(env);
   const existingScan = scans.get(activeKey);

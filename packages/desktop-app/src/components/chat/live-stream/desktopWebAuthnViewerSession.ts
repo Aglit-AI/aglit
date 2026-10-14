@@ -15,7 +15,7 @@ import {
 } from './desktopWebAuthnClient';
 
 export type DesktopWebAuthnViewerState = {
-  phase: 'off' | 'connecting' | 'ready' | 'review' | 'working';
+  phase: 'off' | 'connecting' | 'ready' | 'working';
   message: string | null;
   request: Pick<DesktopWebAuthnRequest, 'requestId' | 'operation' | 'origin'> | null;
 };
@@ -67,7 +67,7 @@ export class DesktopWebAuthnViewerSession {
     if (this.disposed) return;
     const request = this.pending?.request;
     this.options.onState({
-      phase: this.pending ? (this.pending.processing ? 'working' : 'review') : this.ready ? 'ready' : 'connecting',
+      phase: this.pending ? 'working' : this.ready ? 'ready' : 'connecting',
       message,
       request: request
         ? { requestId: request.requestId, operation: request.operation, origin: request.origin }
@@ -200,7 +200,10 @@ export class DesktopWebAuthnViewerSession {
         }, request.timeoutMs),
       };
       this.pending = pending;
-      this.publish();
+      // The viewer explicitly enabled forwarding for this authenticated stream.
+      // Send the real website challenge directly to its browser/provider prompt;
+      // do not insert another Aglit credential-consent dialog.
+      this.performPendingRequest();
     } catch (error) {
       this.replyError(message.requestId, toError(error));
       this.publish('The remote website did not provide a valid HTTPS passkey request.');
@@ -215,7 +218,7 @@ export class DesktopWebAuthnViewerSession {
     }
   }
 
-  approve(): void {
+  private performPendingRequest(): void {
     const pending = this.pending;
     if (!pending || pending.processing || !this.hasConsent() || !this.ready) return;
     pending.processing = true;

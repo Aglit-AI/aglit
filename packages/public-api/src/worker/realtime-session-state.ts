@@ -1,3 +1,4 @@
+import { handleRealtimeDirectory, pruneRealtimeDirectory } from './realtime-directory';
 import type { DurableObjectNamespace, DurableObjectState, KVNamespace } from '@cloudflare/workers-types';
 import { handleDeviceTelemetryState } from './device-telemetry-state';
 import type { CloudflareRealtimeSessionRecord } from './cloudflare-realtime-sfu';
@@ -33,6 +34,7 @@ export class RealtimeSessionState {
   private async handleRequest(request: Request): Promise<Response> {
     // Owner-partitioned telemetry objects use a separate name prefix and SQL
     // table; existing session objects and their lifecycle remain unchanged.
+    if (new URL(request.url).pathname === '/directory') return handleRealtimeDirectory(this.ctx, request);
     if (new URL(request.url).pathname.startsWith('/telemetry/')) {
       return handleDeviceTelemetryState(this.ctx, this.env, request);
     }
@@ -64,7 +66,7 @@ export class RealtimeSessionState {
         return new Response('Session is closed', { status: 409 });
       }
       const currentChannels = previous?.record ? previous.record.dataChannels : record.dataChannels;
-      const next = { ...record };
+      const next = { ...record, stateRevision: (previous?.record?.stateRevision ?? 0) + 1 };
       if (currentChannels !== undefined || mutation) {
         const removedIds = new Set(mutation?.removeIds ?? []);
         next.dataChannels = mergeCloudflareRealtimeDataChannels(
@@ -78,7 +80,7 @@ export class RealtimeSessionState {
         record: next,
         expiresAt: Date.now() + SESSION_TTL_MS,
       });
-      await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
+      if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
       return Response.json(next);
     } else if (request.method === 'DELETE') {
       // A tombstone prevents a cached KV record from reviving a closed session.
@@ -89,12 +91,18 @@ export class RealtimeSessionState {
     } else {
       return new Response('Method not allowed', { status: 405 });
     }
-    await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
+    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + RETENTION_MS);
     return new Response(null, { status: 204 });
   }
 
   async alarm(): Promise<void> {
-    await this.ctx.storage.deleteAll();
+    if([...this.ctx.storage.sql.exec("SELECT name FROM sqlite_master WHERE type='table' AND name='realtime_directory'")].length) return pruneRealtimeDirectory(this.ctx);
+    const state=await this.ctx.storage.get<SessionState>(STATE_KEY);
+    // Keep the expired-record marker through the legacy KV TTL. Active updates
+    // extend retention without rewriting the alarm row on every track/lease update.
+    const retainUntil=state ? state.expiresAt + (state.record ? SESSION_TTL_MS : 0) : 0;
+    if(retainUntil>Date.now())await this.ctx.storage.setAlarm(retainUntil);
+    else await this.ctx.storage.deleteAll();
   }
 }
 

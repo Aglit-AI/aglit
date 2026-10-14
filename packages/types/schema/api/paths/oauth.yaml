@@ -91,3 +91,54 @@
             application/json:
               schema:
                 $ref: '#/components/schemas/DeleteAccountResponse'
+
+  /oauth/google/workspace-token:
+    get:
+      operationId: getGoogleWorkspaceToken
+      x-aglit-reject-unknown-query: true
+      summary: Resolve a connected Google Workspace token for an authenticated local SDK caller
+      tags: [OAuth]
+      security:
+        - localSdkAuthorization: []
+      parameters:
+        - name: scopes
+          in: query
+          schema:
+            type: string
+        - name: email
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Scoped token resolution; local SDK credential required
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                  accessToken:
+                    type: string
+                  accountEmail:
+                    type: string
+                  scopes:
+                    type: array
+                    items: { type: string }
+                  reason:
+                    type: string
+                  message:
+                    type: string
+                  tokenScopes:
+                    type: array
+                    items: { type: string }
+                  accounts:
+                    type: array
+                    items: { type: string }
+        '401':
+          description: Local SDK authorization required
+        '403':
+          description: Local access required

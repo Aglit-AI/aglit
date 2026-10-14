@@ -26,9 +26,10 @@ if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
+let runnerConnection;
 let stopping=false;const ownedChildren=new Set(),idleWaiters=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
-function stop(){stopping=true;for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
+function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
 function pause(ms){
  if(stopping)return Promise.resolve();
  return new Promise(resolve=>{
@@ -37,6 +38,7 @@ function pause(ms){
  });
 }
 async function api(body){
+ if(runnerConnection?.ready)return runnerConnection.request(body);
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await response.json();if(!response.ok){const error=Error(data.error||'Pipeline request failed');error.status=response.status;throw error;}return data;
 }
@@ -535,6 +537,10 @@ async function execute(job){
  try{
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
+  if(!process.argv.includes('--once')){
+   const {PipelineRunnerConnection}=require('./pipeline-runner-connection.cjs');
+   runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
+  }
   if(watching){await watchDevices();return;}
   let lastRetentionAt=0;
   const retainIdleCandidates=async()=>{
@@ -542,20 +548,25 @@ async function execute(job){
    lastRetentionAt=Date.now();
    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
   };
-  let sourceTimer;
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
   };
-  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);}
+  let sourceTimer,retentionTimer;
+  let runnerBusy=false;
+  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy)void retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));},3600000);}
   try{
   while(!stopping){
+   if(runnerConnection)await runnerConnection.waitForWake();
+   if(stopping)break;
    try{
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
+    let claimed;do{
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);if(job){runnerBusy=true;try{await execute(job).catch(error=>console.error(error.message));}finally{runnerBusy=false;}}else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
+    }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){console.error(String(error.message).slice(0,500));}
-   if(process.argv.includes('--once'))break;await pause(5000);
+   if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);}
- }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();}
+ }finally{runnerConnection?.close();fs.closeSync(fd);fs.unlinkSync(lock);}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

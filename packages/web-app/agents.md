@@ -12,9 +12,4 @@ Validation:
 
 - Run `pnpm run check:action-tools` after generation to confirm action coverage against each `spec.openapi.json`.
 
-MCP compatibility for AI web tools (`custom_web_chatgpt`, `custom_web_gemini`, `custom_web_grok`):
-
-- Keep runtime schemas flat for MCP/tool-calling reliability.
-- Input schema must stay: `action`, `prompt`, `fileAssetPaths`, `tabId`.
-- Output schema must stay: `response`, `attachments`.
-- Per-action contracts must be emitted in `action-schemas.generated.json` as explicit `inputSchema` + `outputSchema` pairs.
+Website-only workflows use `p1_codex_browser` (or `p1_codex_computer` for native apps). Do not add standalone website wrappers for search engines, news sites, or model chat websites. Custom tools are reserved for API-backed automation such as Gmail, Drive, Docs, Sheets and Slides.
