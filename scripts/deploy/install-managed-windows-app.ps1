@@ -2867,9 +2867,6 @@ requires_openai_auth = false
     )
     $missingChecks = New-Object System.Collections.Generic.List[string]
     foreach ($relativePath in $requiredChecks) {
-      # Standard Electron releases may keep this pure JavaScript module in ASAR.
-      # Accept that layout only after the staged executable actually loads it.
-      if ($fullAppBundle -and $fullAppAsarWebSocketVerified -and $relativePath -eq 'ws\package.json') { continue }
       if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
         $missingChecks.Add($relativePath) | Out-Null
       }
@@ -2900,6 +2897,8 @@ requires_openai_auth = false
     )
     $missingChecks = New-Object System.Collections.Generic.List[string]
     foreach ($relativePath in $requiredChecks) {
+      # Standard releases may keep ws in ASAR; its actual candidate probe must pass first.
+      if ($fullAppBundle -and $fullAppAsarWebSocketVerified -and $relativePath -eq 'ws\package.json') { continue }
       if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
         $missingChecks.Add($relativePath) | Out-Null
       }
