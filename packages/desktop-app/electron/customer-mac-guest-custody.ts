@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isIP } from 'node:net';
 import { promisify } from 'node:util';
-import { dialog, shell } from 'electron';
+import { dialog, shell, safeStorage } from 'electron';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
@@ -73,6 +73,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     this.root = path.join(deps.profile, 'customer-local-native-guests-v2');
     this.factory = new CustomerMacFactoryConsumer({ storage: deps.storage, profile: deps.profile, appBundle: deps.appBundle,
       localPrincipal: () => this.owner(), verifyPublisher: () => this.verifyPublisher(),
+      protectedStorage: safeStorage,
       tartExecutable: (vmId, live, signal) => this.ensureTartRuntime(vmId, live, signal),
       progress: status => this.report(status), signal: this.cancellation.signal });
     this.poll = setInterval(() => {

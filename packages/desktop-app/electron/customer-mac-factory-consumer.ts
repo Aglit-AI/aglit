@@ -10,6 +10,9 @@ import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession,
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
   type CustomerMacFactoryCatalog, type FactoryRequestBinding } from './customer-mac-factory-contract';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
+import { CustomerMacDesktopCredentialStore, desktopStableOwner,
+  type CustomerMacDesktopContext, type CustomerMacDesktopEnrollment } from './customer-mac-desktop-credential-store';
+import type { MacProtectedStorage } from './local-account-key-store';
 
 const namespace = 'customer-mac-factory-clones-v1';
 const unavailable = () => new Error('Mini computer setup is unavailable in this app release. Install the latest Aglit app and retry.');
@@ -23,6 +26,8 @@ export interface CustomerMacFactoryConsumerDependencies {
   storage: Pick<FileStorageManager, 'get' | 'put'>; profile: string; appBundle: string;
   localPrincipal(): Promise<CustomerLocalOsPrincipal>;
   verifyPublisher(): Promise<void>;
+  /** Ready native Electron safeStorage; no renderer or key material is accepted. */
+  protectedStorage: MacProtectedStorage;
   tartExecutable(vmId: string, assertLive: () => Promise<void>, signal: AbortSignal): Promise<string>;
   progress(status: { vmId: string; phase: string; downloadedBytes?: number }): void;
   signal: AbortSignal;
@@ -33,6 +38,8 @@ export class CustomerMacFactoryConsumer {
   private readonly root: string;
   private child?: ChildProcess;
   private credential?: Buffer;
+  private readonly desktopCredentials: CustomerMacDesktopCredentialStore;
+  private desktop?: { context: CustomerMacDesktopContext; enrolled: CustomerMacDesktopEnrollment };
   private ownedRecord?: Record;
   private operationOwner?: Readonly<CustomerLocalOsPrincipal>;
   private readonly cancellation = new AbortController();
@@ -48,6 +55,7 @@ export class CustomerMacFactoryConsumer {
   private readonly onAbort = () => { void this.revokePending(); };
   constructor(private readonly deps: CustomerMacFactoryConsumerDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-factory-v1');
+    this.desktopCredentials = new CustomerMacDesktopCredentialStore(deps.profile, deps.protectedStorage);
     this.signal = AbortSignal.any([deps.signal, this.cancellation.signal]);
     this.pendingPoll = setInterval(() => {
       if (!this.pending || this.pendingChecking) return;
@@ -324,7 +332,20 @@ export class CustomerMacFactoryConsumer {
       }
       const enrollment = { ...base, requestNonce: randomBytes(32).toString('hex'), expectedSerial: identity.actualSerial as string };
       this.credential = Buffer.from(randomBytes(48).toString('base64url'));
-      const proof = parseCustomerMacFactoryProof(await rpc('enroll', enrollment, { guestPassword: this.credential.toString('utf8'), sshPublicKey: clientKey }), 'enroll', catalog, enrollment, clientKey);
+      const desktopContext: CustomerMacDesktopContext = { owner, catalog, binding: {
+        kind: 'aglit-customer-mac-desktop-binding-v1', owner: desktopStableOwner(owner), vmId, restoreId,
+        catalogSha256: admitted.sha256, factoryId: catalog.manifest.factoryId, workerSourceCommit: catalog.manifest.workerSourceCommit,
+        cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, actualMac: clone.mac,
+        actualSerial: enrollment.expectedSerial, sshClientPublicKey: clientKey, enrollmentNonce: enrollment.requestNonce,
+      } };
+      // Seal the one fresh credential durably before exposing it to the guest.
+      // An uncertain result preserves this reservation; it never permits re-enrollment.
+      await this.desktopCredentials.reserve(desktopContext, this.credential, () => channel());
+      const rawProof = await rpc('enroll', enrollment, { guestPassword: this.credential.toString('utf8'), sshPublicKey: clientKey });
+      const proof = parseCustomerMacFactoryProof(rawProof, 'enroll', catalog, enrollment, clientKey);
+      const enrolled = await this.desktopCredentials.bindEnrollment(desktopContext, rawProof, () => channel());
+      this.desktop = { context: desktopContext, enrolled };
+      this.credential?.fill(0); this.credential = undefined;
       const hostKey = proof.sshHostPublicKey as string; const key = hostKey.split(' ')[1];
       const blob = Buffer.from(key, 'base64');
       if (blob.length !== 51 || blob.toString('base64') !== key || blob.readUInt32BE(0) !== 11 ||
@@ -355,15 +376,20 @@ export class CustomerMacFactoryConsumer {
       throw error;
     } finally { this.busy = false; this.operationOwner = undefined; }
   }
-  /** Reserved native GUI handoff: never IPC, argv, environment, file, log or automatic login.
-   * No caller currently consumes this. Completion still requires independent native proof. */
+  /** Reserved native GUI handoff: no plaintext file, IPC, argv, environment or log.
+   * The sealed native reservation survives app loss; adoption still requires separate proof. */
   async withGuiCredential(consume: (credential: Readonly<Buffer>) => Promise<void>): Promise<void> {
     const record = this.parseRecord(await this.deps.storage.get(namespace, 'current'));
     await this.scope(record.owner);
-    if (record.state !== 'account-enrolled' || !this.credential) throw new Error('Original pending native GUI credential unavailable');
-    const credential = this.credential;
-    try { await this.pending?.assertLive(); await consume(credential); await this.scope(record.owner); }
-    finally { credential.fill(0); if (this.credential === credential) this.credential = undefined; }
+    if (record.state !== 'account-enrolled' || !this.desktop || !this.pending)
+      throw new Error('Original pending native GUI credential unavailable');
+    const desktop = this.desktop; const pending = this.pending;
+    const live = async () => {
+      if (this.desktop !== desktop || this.pending !== pending) throw new Error('Original native GUI handoff revoked');
+      await pending.assertLive();
+    };
+    await this.desktopCredentials.withCredential(desktop.context, desktop.enrolled, live, consume);
+    await this.scope(record.owner);
   }
   /** Native original-operation capability; a persisted ID cannot target another process. */
   async cancelOwnedSetup(): Promise<boolean> {
@@ -400,6 +426,7 @@ export class CustomerMacFactoryConsumer {
     if (this.revoking) return this.revoking;
     this.revoked = true; clearInterval(this.pendingPoll);
     const pending = this.pending; this.pending = undefined;
+    this.desktop = undefined;
     this.credential?.fill(0); this.credential = undefined;
     this.revoking = (async () => {
       let cleanupFailed = false;

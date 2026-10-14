@@ -80,15 +80,25 @@ receipt or recording. SSH private identity files are newly generated and owner-o
 ED25519 host-key blob/fingerprint is checked directly from the challenged receipt;
 there is no keyscan trust decision or copied known-host entry.
 
-The pending GUI credential lives only in native memory until the reserved
-`withGuiCredential` callback or disposal, then mutable buffers are zeroed. JavaScript
-string serialization temporarily creates garbage-collected copies; this is not a
-claim that the JS heap is cryptographically wiped. No IPC/renderer caller has that
-callback, and no GUI consumer has been implemented or invoked. App loss therefore
-does not automatically recover/reset that password, adopt an interrupted clone or
-repeat enrollment. Native first-login recovery needs its own reviewed operation.
-This app-restart/credential-loss recovery remains unresolved; no restart readiness
-or automatic password-reset behavior is claimed.
+Before the single enrollment, native custody supplies ready Electron safeStorage
+to the separate desktop credential store. It seals the fresh credential into an
+owner-private AES-GCM reservation bound to the actual owner, catalog, cloned
+config/VZ identity, challenged serial, client key and original enrollment nonce.
+The store independently parses the raw successful 50d proof before appending the
+enrolled binding. The consumer then wipes its enrollment buffer. No plaintext
+password or reusable factory credential is written to a request, artifact or
+receipt. The store's encrypted vault key uses the existing native safeStorage
+implementation; an unavailable protected store fails before enrollment.
+
+The reserved `withGuiCredential` callback decrypts only within a live original
+owner/child scope and zeroes its mutable callback buffer afterward. It is never an
+IPC/renderer operation. Cancellation and app disposal revoke memory access while
+preserving the owner's sealed recovery entry. JavaScript string serialization
+temporarily creates garbage-collected copies; this is not a claim that the JS heap
+is cryptographically wiped. This integration does not yet implement app-restart
+adoption, uncertain-result status recovery, GUI sign-in or an automatic password
+reset. Those need separate reviewed native operations; no restart readiness is
+claimed merely because the credential can be sealed.
 
 After creation returns, an independent native monitor continues checking the
 original owner/session, host and private directories, installed catalog/publisher,
