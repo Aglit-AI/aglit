@@ -212,9 +212,11 @@ export class LocalMacGuestController {
     let enrolled: LocalMacGuestOptions;
     try {
       if (generation !== this.generation) throw new Error('Customer guest activation revoked');
-      if (!this.resolveTart) throw new Error('Verified native Tart installation required');
-      this.tartExecutable = await this.resolveTart();
-      if (!path.isAbsolute(this.tartExecutable)) throw new Error('Verified native Tart installation required');
+      if (!activation.ownedVm) {
+        if (!this.resolveTart) throw new Error('Verified native Tart installation required');
+        this.tartExecutable = await this.resolveTart();
+        if (!path.isAbsolute(this.tartExecutable)) throw new Error('Verified native Tart installation required');
+      }
       enrolled = validateLocalMacGuestOptions(activation.options);
       if (Object.keys(options).some(key => options[key as keyof LocalMacGuestOptions] !== enrolled[key as keyof LocalMacGuestOptions]))
         throw new Error('Guest settings do not match authenticated enrollment');
@@ -309,40 +311,47 @@ export class LocalMacGuestController {
           (process.getuid && stat.uid !== process.getuid()))
         throw new Error('Guest SSH trust files must be private and owned by the host user');
     }
-    const metadata = JSON.parse(runTart(['get', options.vmId, '--format', 'json'], this.tartExecutable)) as Record<
-      string,
-      unknown
-    >;
-    await this.assertActivation(generation);
-    if (!isTartVmRunning(metadata)) {
-      // A fresh customer must complete owner login in the real guest app/browser.
-      // Keep that guest desktop visible even when its earlier setup window closed.
-      this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId], {
-        stdio: 'ignore',
-      });
-      this.guestProcess.on('error', () =>
-        this.setStatus({
-          mode: 'local',
-          state: 'error',
-          vmId: options.vmId,
-          error: 'Tart guest exited',
-        })
-      );
-      this.guestProcess.once('exit', () => {
-        if (generation === this.generation) this.revoke();
-      });
-    }
     let guestIp = '';
-    for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (this.activation!.ownedVm) {
+      // Main-only native capability retains the original factory child/private
+      // home. Never resolve, run or stop another Tart process by a claimed name.
+      guestIp = await this.activation!.ownedVm.privateAddress(this.cancellation!.signal);
       await this.assertActivation(generation);
-      try {
-        guestIp = runTart(['ip', options.vmId], this.tartExecutable);
-        if (net.isIP(guestIp) && (guestIp.startsWith('192.168.') || guestIp.startsWith('10.')))
-          break;
-      } catch {}
-      await new Promise(resolve => setTimeout(resolve, 1000));
+    } else {
+      const metadata = JSON.parse(runTart(['get', options.vmId, '--format', 'json'], this.tartExecutable)) as Record<
+        string,
+        unknown
+      >;
+      await this.assertActivation(generation);
+      if (!isTartVmRunning(metadata)) {
+        // A fresh customer must complete owner login in the real guest app/browser.
+        // Keep that guest desktop visible even when its earlier setup window closed.
+        this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId], {
+          stdio: 'ignore',
+        });
+        this.guestProcess.on('error', () =>
+          this.setStatus({
+            mode: 'local',
+            state: 'error',
+            vmId: options.vmId,
+            error: 'Tart guest exited',
+          })
+        );
+        this.guestProcess.once('exit', () => {
+          if (generation === this.generation) this.revoke();
+        });
+      }
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        await this.assertActivation(generation);
+        try {
+          guestIp = runTart(['ip', options.vmId], this.tartExecutable);
+          if (net.isIP(guestIp) && (guestIp.startsWith('192.168.') || guestIp.startsWith('10.')))
+            break;
+        } catch {}
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
     }
-    if (!net.isIP(guestIp) || !(guestIp.startsWith('192.168.') || guestIp.startsWith('10.'))) {
+    if (net.isIP(guestIp) !== 4 || !(guestIp.startsWith('192.168.') || guestIp.startsWith('10.'))) {
       throw new Error('Tart guest did not obtain a private vmnet address');
     }
     const sshOptions = customerGuestSshOptions(options);

@@ -19,6 +19,12 @@ export interface CustomerGuestActivation {
   close(): Promise<void>;
   /** Synchronous cancellation notification; returns an owned unsubscribe callback. */
   onRevoked(revoke: () => void): () => void;
+  /** Main-only original factory lifecycle; never caller VM home/process input. */
+  readonly ownedVm?: CustomerGuestOwnedVm;
+}
+export interface CustomerGuestOwnedVm {
+  privateAddress(signal: AbortSignal): Promise<string>;
+  stopOriginal(): Promise<void>;
 }
 export interface CustomerGuestAuthority {
   resolve(options: Readonly<LocalMacGuestOptions>): Promise<CustomerGuestActivation>;
@@ -33,6 +39,11 @@ export interface CustomerGuestArtifact {
 /** Fixed SSH policy, shared by controller and native activation validation. */
 export function customerGuestSshOptions(options: Readonly<LocalMacGuestOptions>): string[] {
   return [
+    '-F', '/dev/null', '-T', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'IdentityAgent=none',
+    '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no',
+    // No ambient forwarding configuration is read. Source-owned callers may add
+    // their fixed -L/-R tunnel, so do not clear command-line forwarding here.
+    '-o', 'ForwardAgent=no',
     '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'StrictHostKeyChecking=yes',
     '-o', `UserKnownHostsFile=${options.sshKnownHostsFile}`,
     '-o', `IdentityFile=${options.sshIdentityFile}`, '-o', 'IdentitiesOnly=yes',

@@ -190,6 +190,40 @@ qualification fields. Worker proof checks still use the exact original receipt
 schema and actual native challenge bindings. The pure schema-validator export
 consumes trusted compiled rules; it does not establish owner or release authority.
 
+## Native runtime handoff
+
+`runtimeHandoff()` returns a main-only retained capability after actual coordinator
+success. The enrollment and first-desktop SHA values originate from the original
+accepted in-memory proof/checkpoint serialization, and current private files must
+match them. A fresh worker status challenge and pinned signed observer recheck the
+original nonce/GUID/client/server keys, cold boot UUID, desktop session, token,
+volume owner and OS protections. Persisted IDs or digest metadata cannot reconstruct
+this capability after process loss.
+
+Custody publishes a separate `customer-local-factory-runtime-v1` enrollment only
+from that exact live capability plus the same installed signed App archive. Its
+factory provenance is distinct; no IPSW journal or substitute restore SHA is
+written. Owner/physical host/session, current record, revision/expiry, live child,
+keys, provenance and App artifact are rechecked before activation. The ordinary
+account-copy, guest App/browser/bootstrap and model activation paths are reused.
+Provider selection is enabled by the resulting native enrollment projection, not
+by a desktop progress flag. Browser/runtime/model-copy readiness still requires
+its own actual native outcome.
+
+Factory activation carries a private native VM lifecycle capability. The local
+controller obtains the original VM's private address through its original Tart home
+and retains the same child; it does not run `get`, `run`, `ip` or `stop` in a default
+Tart namespace or start another child. Shared command/tunnel SSH uses the generated
+private identity and exact host pin, with ambient SSH configuration and agent
+forwarding disabled. Source-owned forwarding remains available to the API/model
+transports; specialized observer SSH permits no forwarding.
+
+Stop, cancellation or App loss clears the one-use original capability. Its sealed
+credential and VM are preserved, but reactivation, expiry renewal and App-restart
+adoption are not implemented by this checkpoint. Existing native Legacy IPSW guests
+retain their original restore/enrollment lifecycle. No metadata fallback, password
+reset or fresh enrollment replay is a recovery mechanism.
+
 ## Remaining native acceptance
 
 This source is not a factory export, qualification record or distributable release.

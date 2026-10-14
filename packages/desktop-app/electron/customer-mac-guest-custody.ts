@@ -1,5 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { CustomerMacFactoryConsumer } from './customer-mac-factory-consumer';
+import { canonicalDesktopJson } from './customer-mac-desktop-credential-store';
+import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime, type CustomerMacFactoryRuntimeProvenance } from './customer-mac-factory-runtime-handoff';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +31,13 @@ interface StoredEnrollment extends NativeCustomerGuestEnrollment {
   identitySha256: string;
   knownHostsSha256: string;
   installedAsarSha256: string;
+  restoreSha256: string;
 }
+interface StoredFactoryEnrollment extends NativeCustomerGuestEnrollment {
+  kind: 'customer-local-factory-runtime-v1'; factoryProvenance: Readonly<CustomerMacFactoryRuntimeProvenance>;
+  installedAsarSha256: string; restoreSha256?: never;
+}
+const factoryRuntimeNamespace = 'customer-local-factory-runtime-v1';
 export interface CustomerMacGuestCustodyDependencies {
   storage: FileStorageManager;
   profile: string;
@@ -69,6 +77,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private installedDigest?: string;
   private readonly poll: ReturnType<typeof setInterval>;
   private readonly factory: CustomerMacFactoryConsumer;
+  private factoryIssued?: { runtime: NativeCustomerMacFactoryRuntime; saved: StoredFactoryEnrollment };
+  private factoryIssuing?: Promise<StoredFactoryEnrollment | undefined>;
   constructor(private readonly deps: CustomerMacGuestCustodyDependencies) {
     this.root = path.join(deps.profile, 'customer-local-native-guests-v2');
     this.factory = new CustomerMacFactoryConsumer({ storage: deps.storage, profile: deps.profile, appBundle: deps.appBundle,
@@ -269,7 +279,9 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       await this.verifyPublisher(true);
       // Qualified installed factory only. Existing legacy receipts remain readable;
       // absence does not fall back to manual OS/account/SSH setup.
-      return await this.factory.create();
+      const created = await this.factory.create();
+      if (!await this.ensureFactoryEnrollment()) throw new Error('Original factory desktop requires native runtime handoff');
+      return created;
     } finally { this.busy = false; this.activeScope = undefined; }
   }
   private async restore(vmId: string) {
@@ -389,6 +401,56 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       return { vmId, enrolled: true };
     } finally { this.busy = false; }
   }
+  private ensureFactoryEnrollment(): Promise<StoredFactoryEnrollment | undefined> {
+    if (this.factoryIssuing) return this.factoryIssuing;
+    this.factoryIssuing = (async () => {
+      if (this.factoryIssued) { await this.assertFactoryLive(this.factoryIssued.saved); return this.factoryIssued.saved; }
+      const runtime = await this.factory.runtimeHandoff();
+      if (!runtime) return undefined;
+      await runtime.assertLive(); await this.scope(runtime.owner, runtime.owner.hostBinding);
+      // Persisted metadata cannot adopt a lost native child or overwrite a prior activation.
+      if (await this.deps.storage.get<unknown>(factoryRuntimeNamespace, runtime.vmId))
+        throw new Error('The original factory activation is preserved; native recovery is still required');
+      const artifact = await this.appArtifact(); await runtime.assertLive();
+      const saved: StoredFactoryEnrollment = { kind: 'customer-local-factory-runtime-v1', owner: runtime.owner,
+        hostEnrollmentId: runtime.owner.hostBinding, restoreId: runtime.restoreId, revision: randomUUID(),
+        options: Object.freeze(validateLocalMacGuestOptions(runtime.options)), artifact: Object.freeze({ ...artifact }),
+        publisherTeamId: team, expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        factoryProvenance: validateCustomerMacFactoryRuntimeProvenance(runtime.provenance), installedAsarSha256: this.installedDigest! };
+      await this.scope(runtime.owner, runtime.owner.hostBinding); await runtime.assertLive();
+      if (await this.deps.storage.get<unknown>(factoryRuntimeNamespace, runtime.vmId)) throw new Error('Original factory enrollment changed before publication');
+      await this.deps.storage.put(factoryRuntimeNamespace, runtime.vmId, saved);
+      this.factoryIssued = { runtime, saved }; await this.assertFactoryLive(saved); return saved;
+    })();
+    void this.factoryIssuing.catch(() => undefined);
+    return this.factoryIssuing.finally(() => { this.factoryIssuing = undefined; });
+  }
+  private async assertFactoryLive(saved: StoredFactoryEnrollment) {
+    const issued = this.factoryIssued;
+    if (!issued || issued.saved !== saved || saved.kind !== 'customer-local-factory-runtime-v1' || saved.restoreSha256 !== undefined ||
+        !Number.isSafeInteger(saved.expiresAt) || Date.now() >= saved.expiresAt || saved.publisherTeamId !== team ||
+        saved.options.vmId !== issued.runtime.vmId || saved.restoreId !== issued.runtime.restoreId ||
+        !sameOwner(saved.owner, issued.runtime.owner) || canonicalDesktopJson(saved.options) !== canonicalDesktopJson(issued.runtime.options) ||
+        canonicalDesktopJson(validateCustomerMacFactoryRuntimeProvenance(saved.factoryProvenance)) !== canonicalDesktopJson(issued.runtime.provenance))
+      throw new Error('Original live factory enrollment required; stopped or expired VMs remain preserved');
+    await this.scope(saved.owner, saved.hostEnrollmentId); await issued.runtime.assertLive();
+    const current = await this.deps.storage.get<unknown>(factoryRuntimeNamespace, issued.runtime.vmId);
+    if (canonicalDesktopJson(current) !== canonicalDesktopJson(saved)) throw new Error('Original factory activation metadata changed');
+    await this.verifyPublisher();
+    if (saved.installedAsarSha256 !== this.installedDigest || saved.artifact.file !== path.resolve(saved.artifact.file) ||
+        !saved.artifact.file.startsWith(this.root + path.sep) || await this.digest(saved.artifact.file, true) !== saved.artifact.sha256)
+      throw new Error('Original factory publisher artifact changed');
+    await issued.runtime.assertLive(); await this.scope(saved.owner, saved.hostEnrollmentId);
+  }
+  async ownedVm(enrollment: NativeCustomerGuestEnrollment) {
+    if (enrollment.factoryProvenance === undefined) return undefined;
+    await this.assertLive(enrollment); const issued = this.factoryIssued;
+    if (!issued) throw new Error('Original owned factory VM required');
+    return Object.freeze({
+      privateAddress: async (signal: AbortSignal) => { await this.assertLive(enrollment); return issued.runtime.privateAddress(signal); },
+      stopOriginal: () => issued.runtime.stopOriginal(),
+    });
+  }
   /** Immutable restore receipt stays bound to its original native OS session; new capability
    * requires the same local OS owner, original physical host, and native consent. */
   private async ensureCurrentSession(vmId: string) {
@@ -429,6 +491,12 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   /** Called only by the explicit activation action, never background polling or metadata. */
   async renew(): Promise<void> {
+    if (await this.factory.current()) {
+      const saved = await this.ensureFactoryEnrollment();
+      if (!saved) throw new Error('The original factory VM is preserved; native restart recovery is not yet available');
+      await this.assertFactoryLive(saved);
+      return;
+    }
     const vmId = await this.currentVm();
     const { owner, host } = await this.restore(vmId);
     const saved = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
@@ -462,6 +530,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     } finally { this.busy = false; }
   }
   private async currentVm(): Promise<string> {
+    const factory = await this.factory.current();
+    if (factory) return factory.vmId;
     const owner = await this.owner();
     const host = await readNativePhysicalHostBinding(this.deps.profile);
     const saved = await this.deps.storage.get<{ vmId: string; owner: CustomerLocalOsPrincipal; host: string }>(namespace, 'current');
@@ -469,11 +539,17 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       throw new Error('Create a new VM in this setup first');
     this.pendingVm = saved.vmId; return saved.vmId;
   }
-  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
+  async current(): Promise<{ state: 'new' | 'creating' | 'setup' | 'enrolled'; vmId?: string; phase?: string; downloadedBytes?: number; renewalRequired?: boolean; setupMethod?: 'factory'; factoryCheckpoint?: 'preparing' | 'account-enrolled' | 'desktop-verified' | 'interrupted'; configuration?: { state: 'installed' | 'bootstrapping' | 'waiting-for-login' | 'ready' | 'error'; agentId?: string } }> {
     const owner = await this.owner();
     if (this.busy && this.activeScope && this.progress) return { state: 'creating', ...this.progress, setupMethod: 'factory' };
     const factory = await this.factory.current();
-    if (factory) return factory;
+    if (factory) {
+      if (factory.state === 'creating' || factory.factoryCheckpoint !== 'desktop-verified') return factory;
+      const issued = await this.ensureFactoryEnrollment();
+      if (!issued) return { ...factory, phase: 'The original mini computer is preserved; native restart recovery is still required' };
+      await this.assertFactoryLive(issued);
+      return { ...factory, state: 'enrolled', configuration: this.configurationStates.get(issued.revision) };
+    }
     const saved = await this.deps.storage.get<unknown>(namespace, 'current');
     if (!saved) return { state: 'new' };
     const vmId = await this.currentVm();
@@ -487,12 +563,22 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   async options() { await this.renew(); return (await this.resolve(await this.currentVm())).options; }
   async resolve(vmId: string): Promise<NativeCustomerGuestEnrollment> {
     if (vmId !== await this.currentVm()) throw new Error('Only the native current VM can be activated');
+    if (await this.factory.current()) {
+      const saved = await this.ensureFactoryEnrollment();
+      if (!saved) throw new Error('Original live factory runtime capability required');
+      await this.assertFactoryLive(saved);
+      return Object.freeze({ ...saved, owner: Object.freeze({ ...saved.owner }), options: Object.freeze({ ...saved.options }), artifact: Object.freeze({ ...saved.artifact }), factoryProvenance: Object.freeze({ ...saved.factoryProvenance }) });
+    }
     const stored = await this.deps.storage.get<StoredEnrollment>(namespace, vmId);
     if (!stored || stored.kind !== 'customer-local-native-guest-v2') throw new Error('Complete fresh VM enrollment first');
     await this.assertLive(stored);
     return Object.freeze({ ...stored, owner: Object.freeze({ ...stored.owner }), options: Object.freeze({ ...stored.options }), artifact: Object.freeze({ ...stored.artifact }) });
   }
   async assertLive(enrollment: NativeCustomerGuestEnrollment): Promise<void> {
+    if (enrollment.factoryProvenance !== undefined) {
+      if (!this.factoryIssued || canonicalDesktopJson(enrollment) !== canonicalDesktopJson(this.factoryIssued.saved)) throw new Error('Original issued factory runtime enrollment required');
+      await this.assertFactoryLive(this.factoryIssued.saved); return;
+    }
     await this.scope(enrollment.owner, enrollment.hostEnrollmentId);
     const saved = await this.deps.storage.get<StoredEnrollment>(namespace, enrollment.options.vmId);
     if (!saved || saved.kind !== 'customer-local-native-guest-v2' || saved.revision !== enrollment.revision ||
@@ -507,10 +593,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   }
   async confirmActivation(enrollment: NativeCustomerGuestEnrollment) {
     await this.assertLive(enrollment);
+    if (enrollment.factoryProvenance && await this.factory.runtimeHandoff() !== this.factoryIssued?.runtime)
+      throw new Error('Original factory desktop must be reverified before activation');
     await this.verifyPublisher(true);
     const result = await dialog.showMessageBox({ type: 'question', buttons: ['Cancel', 'Finish setup'], defaultId: 0, cancelId: 0,
       message: 'Set up Aglit inside your mini computer?', detail: `Install the verified Aglit app into ${enrollment.options.vmId}. Any selected AI accounts are copied only after a separate confirmation. Anywhere Access stays off. This grants no control of your physical Mac.` });
     await this.assertLive(enrollment);
+    if (enrollment.factoryProvenance && await this.factory.runtimeHandoff() !== this.factoryIssued?.runtime)
+      throw new Error('Original factory desktop changed during confirmation');
     await this.verifyPublisher(true);
     return result.response === 1;
   }
@@ -546,7 +636,8 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         if (!signal.aborted && this.modelTransports.get(enrollment.revision) === transport) {
           this.configurationStates.set(enrollment.revision, { state: 'error' });
           // A reachable dashboard is insufficient when owner/model setup failed.
-          // Revoke this activation so Stop/Activate can establish a new transport.
+          // Revoke the failed transport. Legacy guests can renew normally;
+          // factory guests need native recovery after the one-use child stops.
           this.revokeVm(enrollment.options.vmId);
         }
       });
