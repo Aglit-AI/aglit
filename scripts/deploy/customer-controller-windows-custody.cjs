@@ -77,6 +77,7 @@ if($r.operation -ceq 'file'){
     if($kind -and !@($rows|Where-Object {$_.kind -ceq $kind}).Count){if($process.ExecutablePath -ine $r.file){throw 'Original wrapper interpreter required'};$proof=[AglitControllerBuildCustody]::Read($process.ExecutablePath,$sid,$false,134217728);if($proof.identity -cne $interpreter.identity -or $proof.sha256 -cne $interpreter.sha256 -or $proof.bytes -ne $interpreter.bytes){throw 'Wrapper interpreter changed'};$rows+=@([pscustomobject]@{kind=$kind;pid=[int]$process.ProcessId;parent=[int]$process.ParentProcessId;birth=[long]([DateTimeOffset]$process.CreationDate).ToUnixTimeMilliseconds();script=[string]$parts[1]})}
    }
   }
+  if($rows.Count -eq 2){break}
   $current=[int]$process.ParentProcessId
  }
  if($rows.Count -ne 2){throw 'Actual queue ancestors required'}
