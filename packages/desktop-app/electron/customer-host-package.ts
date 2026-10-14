@@ -98,7 +98,11 @@ export function isCustomerHostPackage(runtime: {
     const entry = JSON.parse(fs.readFileSync(entryPath, 'utf8'));
     // This packaged marker selects a private profile only (Windows may be unsigned). It grants no
     // owner, device, guest, inference or publishing authority.
-    const expected: Record<string, unknown> = {
+    const expected: Record<string, unknown> = entry?.kind === 'aglit-customer-controller-entry-v1' ? {
+      kind: 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
+      anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
+      setupAuthentication: 'native-local-os-owner', hostTaskRuntime: false,
+    } : {
       kind: 'aglit-customer-host-entry', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, hostLeaseMounted: true,
       sessionRevocationMounted: true, protectedAccountsMounted: true,
@@ -111,6 +115,12 @@ export function isCustomerHostPackage(runtime: {
   } catch {
     return false;
   }
+}
+/** Package selection only, after the ordinary packaged/native profile checks. */
+export function isCustomerControllerPackage(resourcesPath: string): boolean {
+  if (!isCustomerHostPackage({ packaged: true, platform: process.platform, resourcesPath })) return false;
+  try { return JSON.parse(fs.readFileSync(path.join(resourcesPath, 'customer-host-entry.json'), 'utf8')).kind === 'aglit-customer-controller-entry-v1'; }
+  catch { return false; }
 }
 export function hasManagedCustomerEnvironment(): boolean {
   return (

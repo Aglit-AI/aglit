@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { readCustomerGuestLocalOwner } from '../../user/customer-guest-local-owner';
+import { CustomerWindowsInferenceCustody } from '../../../../../electron/customer-windows-inference-custody';
 
 type PrivateConnection = { baseUrl: string; token: string; connectionId: string } &
   ({ version: 1 } | { version: 2; purpose: 'inference' | 'browser-only' });
@@ -23,6 +24,53 @@ export interface CustomerWindowsNativeBrowserRegistration {
   resolveBrowserClient(request: CustomerWindowsNativeBrowserRequest): Promise<CustomerNativeBrowserClient>;
 }
 let windowsBrowserRegistration: CustomerWindowsNativeBrowserRegistration | undefined;
+async function boundedPrivateJson(response: Response) {
+  if (!response.ok || !response.body) throw new Error('Private guest response unavailable');
+  const reader = response.body.getReader(), chunks: Uint8Array[] = []; let length = 0;
+  try { while (true) { const item = await reader.read(); if (item.done) break; length += item.value.length;
+    if (length > 4096) throw new Error('Bounded private guest response required'); chunks.push(item.value); }
+    try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('Closed private guest response required'); }
+  } finally { await reader.cancel().catch(() => undefined); for (const bytes of chunks) bytes.fill(0); }
+}
+/** Generation-local client only. The installed native broker retains inference
+ * ownership; this reader authenticates the original SID/VM/protected profile,
+ * private connection and actual current guest SDK session independently. */
+async function windowsPrivateBroker(profile: string, sessionId: string, signal: AbortSignal) {
+  const owner = readCustomerGuestLocalOwner();
+  if (!owner || owner.kind !== 'customer-windows-local-guest-owner-v1' || !session.test(sessionId) || signal.aborted ||
+      ['AGLIT_MANAGED_DEVICE', 'AGLIT_MANAGED_RUNTIME'].some(k => process.env[k] === '1') || process.env.AGLIT_MANAGED_DEVICE_ID)
+    throw new Error('Original native Windows guest required');
+  const custody = new CustomerWindowsInferenceCustody(profile, owner);
+  const privateJson = (file: string) => { const bytes = custody.read(file, 16384); try { return JSON.parse(bytes.toString('utf8')); }
+    catch { throw new Error('Closed protected Windows guest record required'); } finally { bytes.fill(0); } };
+  const assertOwner = () => { if (signal.aborted) throw new Error('Windows guest browser revoked'); custody.assertOwner(); custody.prove(profile, true); };
+  const read = (): PrivateConnection => { assertOwner(); const value = privateJson(path.win32.join(profile, 'customer-model-transport.json'));
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'baseUrl,connectionId,purpose,token,version' ||
+        value.version !== 2 || !['inference', 'browser-only'].includes(value.purpose) || value.baseUrl !== 'http://127.0.0.1:49281' ||
+        typeof value.token !== 'string' || !/^[a-f0-9]{64}$/.test(value.token) || typeof value.connectionId !== 'string' || !uuid.test(value.connectionId))
+      throw new Error('Protected original Windows broker connection required');
+    return Object.freeze(value); };
+  const connection = read();
+  const authorize = async () => { assertOwner(); const cfg = privateJson(path.win32.join(profile, 'ipc', 'sdk-ipc.json'));
+    if (typeof cfg.token !== 'string' || !cfg.token || cfg.token.length > 16384 || /[\r\n]/.test(cfg.token)) throw new Error('Private Windows SDK required');
+    const response = await fetch('http://127.0.0.1:49117/customer-guest/session-authority', { method: 'POST', redirect: 'error',
+      headers: { 'content-type': 'application/json', 'x-aglit-sdk-authorization': cfg.token }, body: JSON.stringify({ sessionId }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
+    const result = await boundedPrivateJson(response); assertOwner();
+    if (!result || Object.keys(result).sort().join(',') !== 'local_installation_id,sessionId' || result.local_installation_id !== owner.installationId || result.sessionId !== sessionId ||
+        JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual original Windows session revoked'); };
+  const assertLive = async () => { await authorize(); const response = await fetch(connection.baseUrl + '/health', { redirect: 'error',
+    headers: { authorization: 'Bearer ' + connection.token }, signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]) });
+    const health = await boundedPrivateJson(response); assertOwner();
+    if (!health || Object.keys(health).sort().join(',') !== 'accountId,authMode,brokerReady,connectionId,enrollmentRevision,installationId,kind,model,nativeBrowser,ok,provider,vmId' ||
+        health.kind !== 'customer-windows-guest-model-service-v1' || health.brokerReady !== true || health.ok !== true || health.authMode !== 'customer-local-owner' || health.nativeBrowser !== true ||
+        health.connectionId !== connection.connectionId || ['installationId', 'vmId', 'enrollmentRevision'].some(k => health[k] !== owner[k as keyof typeof owner]) ||
+        !uuid.test(health.accountId) || !['codex', 'grok', 'gemini', 'claude'].includes(health.provider) || typeof health.model !== 'string' || !/^[A-Za-z0-9._:/-]{1,128}$/.test(health.model) ||
+        JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Actual selected Windows browser worker unavailable');
+    await authorize(); };
+  const assertConnection = () => { assertOwner(); if (JSON.stringify(read()) !== JSON.stringify(connection)) throw new Error('Original Windows broker connection replaced'); };
+  return Object.freeze({ connection, assertOwner, assertConnection, authorize, assertLive });
+}
 /** Native main composition only. Never mount registration as IPC, HTTP, env or JSON config. */
 export function registerCustomerWindowsNativeBrowserResolver(registration: CustomerWindowsNativeBrowserRegistration): () => void {
   if (process.platform !== 'win32' || windowsBrowserRegistration || !registration ||
@@ -36,7 +84,8 @@ export function registerCustomerWindowsNativeBrowserResolver(registration: Custo
 export async function assertCustomerNativeBrowserSession(profile: string, sessionId: string, signal: AbortSignal) {
   if (process.platform === 'win32') {
     const registration = windowsBrowserRegistration;
-    if (process.env.AGLIT_LOCAL_GUEST !== '1' || !registration || !session.test(sessionId) || signal.aborted)
+    if (!registration) { const broker = await windowsPrivateBroker(profile, sessionId, signal); await broker.authorize(); return; }
+    if (process.env.AGLIT_LOCAL_GUEST !== '1' || !session.test(sessionId) || signal.aborted)
       throw new Error('Held Windows guest browser session authority required');
     await registration.assertGuestSession({ profile, sessionId, signal });
     if (windowsBrowserRegistration !== registration || signal.aborted) throw new Error('Windows browser session authority revoked');
@@ -82,7 +131,15 @@ export async function resolveCustomerNativeBrowserClient(deps: {
 }): Promise<CustomerNativeBrowserClient> {
   if (process.platform === 'win32') {
     const registration = windowsBrowserRegistration;
-    if (process.env.AGLIT_LOCAL_GUEST !== '1' || !registration || !session.test(deps.sessionId) || deps.signal.aborted)
+    if (!registration) {
+      await deps.assertGuestSession(); const broker = await windowsPrivateBroker(deps.profile, deps.sessionId, deps.signal);
+      const assertLive = async () => { await deps.assertGuestSession(); await broker.assertLive(); await deps.assertGuestSession(); broker.assertOwner(); };
+      await assertLive();
+      return Object.freeze({ proxyBaseUrl: broker.connection.baseUrl + '/backend-api/codex', assertLive,
+        headers(affinityId: string) { broker.assertConnection(); if (!session.test(affinityId)) throw new Error('Actual Windows browser affinity required');
+          return Object.freeze({ authorization: 'Bearer ' + broker.connection.token, 'x-aglit-guest-session-id': deps.sessionId, 'x-aglit-session-id': affinityId }); } });
+    }
+    if (process.env.AGLIT_LOCAL_GUEST !== '1' || !session.test(deps.sessionId) || deps.signal.aborted)
       throw new Error('Held Windows guest browser connection required');
     await deps.assertGuestSession();
     const client = await registration.resolveBrowserClient(deps);

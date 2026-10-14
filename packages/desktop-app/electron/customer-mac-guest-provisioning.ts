@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import type { LocalMacGuestOptions } from './local-mac-guest';
 import type { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
+import { parseCustomerGuestBaseline, type CustomerGuestBaseline } from './customer-guest-baseline-contract';
 
 /** Resolved by authenticated native custody, never from renderer settings or setup leases. */
 export interface CustomerGuestActivation {
@@ -34,6 +35,7 @@ export interface CustomerGuestAuthority {
 export interface CustomerGuestArtifact {
   file: string;
   sha256: string;
+  nativeBaseline?: CustomerGuestBaseline;
 }
 
 /** Fixed SSH policy, shared by controller and native activation validation. */
@@ -138,10 +140,12 @@ export async function restoreCustomerMacGuest(
 }
 
 /** Fixed guest-side install/start program. No account/SDK/provider credentials are transferred. */
-export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117): string {
+export function customerGuestInstallCommand(vmId: string, teamId: string, archiveSha256: string, apiPort = 49117, nativeBaseline?: CustomerGuestBaseline): string {
   if (!name.test(vmId) || !/^[A-Z0-9]{10}$/.test(teamId) ||
       !/^[a-f0-9]{64}$/.test(archiveSha256) || !Number.isInteger(apiPort) || apiPort < 1 || apiPort > 65535)
     throw new Error('Invalid guest install attestation');
+  const baseline = nativeBaseline && parseCustomerGuestBaseline(nativeBaseline);
+  if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
   const label = 'ai.aglit.customer-guest.' + vmId;
   return [
     'set -eu',
@@ -168,6 +172,21 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     'bundle="$stage/Aglit AI.app"',
     '/usr/bin/codesign --verify --deep --strict -R ' + shellQuote('=anchor apple generic and certificate leaf[subject.OU] = "' + teamId + '"') + ' "$bundle"',
     'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$bundle/Contents/Info.plist")" = ai.aglit.desktop',
+    ...(baseline ? [
+      'test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$bundle/Contents/Info.plist")" = ' + shellQuote(baseline.version),
+      'native="$bundle/Contents/Resources/app.asar.unpacked"',
+      'info="$native/dist-electron/desktop-app/build-info.json"',
+      'test -f "$info"; test ! -L "$info"',
+      ...Object.entries({ gitCommit: baseline.sourceCommit, fingerprint: baseline.baselineFingerprint,
+        runtimeReleaseKeyId: baseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: baseline.runtimeReleaseFeedUrl }).map(([field, value]) =>
+        'test "$(/usr/bin/plutil -extract ' + field + ' raw -o - "$info")" = ' + shellQuote(value)),
+      'test "$(/usr/bin/plutil -extract dirty raw -o - "$info")" = false',
+      'git="$native/dist-electron/runtime/git/bin/git"; test -f "$git"; test ! -L "$git"; test -x "$git"',
+      'test "$(/usr/bin/shasum -a 256 "$git" | /usr/bin/cut -d " " -f 1)" = ' + shellQuote(baseline.portableGitSha256),
+      '/usr/bin/codesign --verify --strict "$git"',
+      'test -f "$native/dist-electron/desktop-app/electron/runtime-supervisor.js"',
+      'test -f "$native/dist-electron/desktop-app/electron/customer-mac-model-admission.js"',
+    ] : []),
     'executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$bundle/Contents/Info.plist")"',
     'case "$executable" in ""|*/*|*..*) exit 1;; esac',
     'installed="$root/Aglit AI.app"',
@@ -187,6 +206,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert Label -string ' + shellQuote(label) + ' "$plist"',
     '/usr/bin/plutil -insert ProgramArguments -json "[]" "$plist"',
     '/usr/bin/plutil -insert ProgramArguments.0 -string "$installed/Contents/MacOS/$executable" "$plist"',
+    ...(baseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables -json "{}" "$plist"',
     ...Object.entries({
       SERVER_PORT: String(apiPort),
@@ -205,6 +225,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
       AGLIT_DEPLOY_GENERATION_ID: '',
       AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT: '',
     }).map(([key, value]) => '/usr/bin/plutil -insert EnvironmentVariables.' + key + ' -string ' + shellQuote(value) + ' "$plist"'),
+    ...(baseline ? ['/usr/bin/plutil -insert EnvironmentVariables.PATH -string "$installed/Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_USER_DATA_PATH -string "$root/profile" "$plist"',
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_ELECTRON_USER_DATA_PATH -string "$root/profile" "$plist"',
     '/usr/bin/plutil -insert RunAtLoad -bool YES "$plist"',
@@ -229,7 +250,7 @@ export async function installCustomerGuestApp(
   // Destination and SSH args are built by the controller from enrolled settings, not shell payloads.
   if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}@(10\.|192\.168\.)[0-9.]+$/.test(destination))
     throw new Error('Customer guest requires enrolled private SSH transport');
-  const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort);
+  const command = customerGuestInstallCommand(vmId, teamId, appArchive.sha256, apiPort, appArchive.nativeBaseline);
   await assertLive();
   const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'aglit-customer-app-'));
   try {

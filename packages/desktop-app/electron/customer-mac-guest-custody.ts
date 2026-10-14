@@ -13,6 +13,8 @@ import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession,
 import { readNativePhysicalHostBinding } from '../api/src/services/user/local-host-hardware';
 import { CustomerGuestRestoreJournal } from './customer-guest-restore-journal';
 import { installCustomerTartRuntime } from './customer-tart-runtime';
+import { isCustomerControllerPackage } from './customer-host-package';
+import { acquireCustomerGuestBaseline } from './customer-guest-baseline';
 import type { NativeCustomerGuestCustody, NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
 import {
@@ -39,7 +41,7 @@ interface StoredFactoryEnrollment extends NativeCustomerGuestEnrollment {
 }
 const factoryRuntimeNamespace = 'customer-local-factory-runtime-v1';
 export interface CustomerMacGuestCustodyDependencies {
-  storage: FileStorageManager;
+  storage: Pick<FileStorageManager, 'get' | 'put'>;
   profile: string;
   /** Native app.getAppPath()/process.resourcesPath resolution, never a request field. */
   appBundle: string;
@@ -247,6 +249,15 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     await this.privateDirectory(this.root);
     if (!this.artifact) {
       const directory = await fs.promises.mkdtemp(path.join(this.root, 'publisher-'));
+      if (isCustomerControllerPackage(path.join(this.deps.appBundle, 'Contents/Resources'))) {
+        // A thin host is never a guest runtime artifact. Acquire the separately
+        // enrolled immutable native baseline; no whole-controller copy fallback.
+        const owner = await this.owner();
+        this.artifact = await acquireCustomerGuestBaseline(directory,
+          () => this.scope(owner, owner.hostBinding), this.cancellation.signal);
+        await this.verifyPublisher(true);
+        return this.artifact;
+      }
       const file = path.join(directory, 'Aglit.zip');
       await this.command('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', this.deps.appBundle, file], 180000);
       await fs.promises.chmod(file, 0o600);

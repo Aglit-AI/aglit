@@ -16,6 +16,11 @@ const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
   'codex-native-preflight': path.join(electronDir, 'codex-native-preflight.ts'),
   'customer-mac-factory-package-admission': path.join(electronDir, 'customer-mac-factory-package-admission.ts'),
+  'customer-mac-model-admission': path.join(electronDir, 'customer-mac-model-selection-contract.ts'),
+  // Separately compiled updateable provider closure. Native supervisor imports
+  // only the fixed guest-service adapter, never these generation entrypoints.
+  'customer-mac-guest-worker': path.join(electronDir, 'customer-mac-guest-worker.ts'),
+  'customer-windows-guest-worker': path.join(electronDir, 'customer-windows-guest-worker.ts'),
   'conversation-search-worker': path.join(
     packageDir,
     'api',
