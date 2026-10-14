@@ -903,7 +903,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   ]);
 
   useEffect(() => {
-    if (!webRtcUnavailableMessage || webRtcConnected) {
+    if (!webRtcUnavailableMessage || webRtcConnected || webRtcBootstrapping) {
       automaticRepairAttemptRef.current = 0;
       return;
     }
@@ -913,7 +913,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       void handleRetryWebRtcConnection();
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [handleRetryWebRtcConnection, webRtcConnected, webRtcUnavailableMessage]);
+  }, [handleRetryWebRtcConnection, webRtcBootstrapping, webRtcConnected, webRtcUnavailableMessage]);
 
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
