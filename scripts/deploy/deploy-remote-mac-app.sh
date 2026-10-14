@@ -5138,6 +5138,38 @@ for attempt in attempts:
                 response_body = json.loads(error.read().decode())
             except Exception:
                 pass
+        if isinstance(error, urllib.error.HTTPError) and isinstance(response_body, dict):
+            # Preserve bounded diagnostics privately; arbitrary backend error text is never echoed.
+            # Promotion rollback can reap the failed candidate before an operator reads status.
+            try:
+                import pathlib
+                import re
+                diagnostic_root = pathlib.Path.home() / ".aglit-ai/deploy/diagnostics"
+                diagnostic_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                diagnostic_id = str(payload.get("generationId") or "")
+                if diagnostic_root.is_symlink() or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", diagnostic_id):
+                    raise ValueError("Invalid private diagnostic destination")
+                secrets = [promotion_sdk_token]
+                secrets.extend(value for key, value in os.environ.items()
+                    if re.search(r"TOKEN|SECRET|PASSWORD|PRIVATE_KEY", key, re.I) and len(value) >= 4)
+                def private_detail(value):
+                    text = value if isinstance(value, str) else ""
+                    for secret in secrets:
+                        if secret:
+                            text = text.replace(secret, "[redacted]")
+                    return text[:2000]
+                failed = response_body.get("generation")
+                failed = failed if isinstance(failed, dict) else {}
+                diagnostic = {"generationId": diagnostic_id, "status": error.code,
+                    "error": private_detail(response_body.get("error")),
+                    "message": private_detail(response_body.get("message")),
+                    "lastError": private_detail(failed.get("lastError"))}
+                fd = os.open(diagnostic_root / (diagnostic_id + ".json"),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as handle:
+                    json.dump(diagnostic, handle)
+            except Exception:
+                pass
         ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
         completed_drain_error = (isinstance(error, urllib.error.HTTPError) and error.code == 409
                 and response_body.get("error") == "generation_cleanup_incomplete"
@@ -10463,6 +10495,38 @@ for attempt in attempts:
         if isinstance(error, urllib.error.HTTPError):
             try:
                 response_body = json.loads(error.read().decode())
+            except Exception:
+                pass
+        if isinstance(error, urllib.error.HTTPError) and isinstance(response_body, dict):
+            # Preserve bounded diagnostics privately; arbitrary backend error text is never echoed.
+            # Promotion rollback can reap the failed candidate before an operator reads status.
+            try:
+                import pathlib
+                import re
+                diagnostic_root = pathlib.Path.home() / ".aglit-ai/deploy/diagnostics"
+                diagnostic_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                diagnostic_id = str(payload.get("generationId") or "")
+                if diagnostic_root.is_symlink() or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", diagnostic_id):
+                    raise ValueError("Invalid private diagnostic destination")
+                secrets = [promotion_sdk_token]
+                secrets.extend(value for key, value in os.environ.items()
+                    if re.search(r"TOKEN|SECRET|PASSWORD|PRIVATE_KEY", key, re.I) and len(value) >= 4)
+                def private_detail(value):
+                    text = value if isinstance(value, str) else ""
+                    for secret in secrets:
+                        if secret:
+                            text = text.replace(secret, "[redacted]")
+                    return text[:2000]
+                failed = response_body.get("generation")
+                failed = failed if isinstance(failed, dict) else {}
+                diagnostic = {"generationId": diagnostic_id, "status": error.code,
+                    "error": private_detail(response_body.get("error")),
+                    "message": private_detail(response_body.get("message")),
+                    "lastError": private_detail(failed.get("lastError"))}
+                fd = os.open(diagnostic_root / (diagnostic_id + ".json"),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as handle:
+                    json.dump(diagnostic, handle)
             except Exception:
                 pass
         ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
