@@ -454,7 +454,15 @@ async function execute(job){
    await authorize();
    const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
    const probeJob=initialRunnerState==='idle'?job:{...job,verifyLegacyController:false};
-   const probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,probeJob)));
+   let probes=await Promise.allSettled(job.deviceIds.map(id=>deviceInventory(id,probeJob)));
+   // A slow/offline peer must not age healthy reads out of the freshness gate.
+   // Renew only successful stale observations, always read-only: never repeat
+   // guarded controller adoption or infer an unavailable peer's outcome.
+   probes=await Promise.all(probes.map(async(probe,index)=>{
+    if(probe.status!=='fulfilled'||Date.now()-probe.value.observedAt<=15000)return probe;
+    try{return {status:'fulfilled',value:await deviceInventory(job.deviceIds[index],{...probeJob,verifyLegacyController:false})};}
+    catch(reason){return {status:'rejected',reason};}
+   }));
    const devices=[];
    for(let i=0;i<probes.length;i++){
     const probe=probes[i],deviceId=job.deviceIds[i];
