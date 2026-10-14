@@ -123,8 +123,24 @@ async function requireQueue() {
     const file = path.join(root, `aglit-low-resource-${process.getuid()}-${slot}.lock/owner.json`);
     if (!fs.existsSync(file)) continue;
     const begin = held.length;
-    try { const fd = hold(file, { maximum: 65536 }); const owner = JSON.parse(read(fd));
-      if (Number.isSafeInteger(owner.pid) && ancestors.has(owner.pid)) { process.kill(owner.pid, 0); admitted = true; }
+    try {
+      const fd = hold(file, { maximum: 65536 }); const one = Buffer.alloc(1); let cursor = 0;
+      // The shared runner writes pid first. Consume only that field, stopping
+      // at its comma; never read/decode another job's command arguments.
+      const next = () => {
+        if (cursor >= 64 || fs.readSync(fd, one, 0, 1, cursor++) !== 1) reject();
+        return one[0];
+      };
+      const space = value => { while ([9, 10, 13, 32].includes(value)) value = next(); return value; };
+      if (space(next()) !== 123 || space(next()) !== 34) reject();
+      for (const expected of [112, 105, 100, 34]) if (next() !== expected) reject();
+      if (space(next()) !== 58) reject();
+      let value = space(next()); let digits = '';
+      if (value < 49 || value > 57) reject();
+      while (value >= 48 && value <= 57) { digits += String.fromCharCode(value); value = next(); }
+      if (space(value) !== 44) reject(); stable();
+      const ownerPid = Number(digits);
+      if (Number.isSafeInteger(ownerPid) && ancestors.has(ownerPid)) { process.kill(ownerPid, 0); admitted = true; }
     } finally { for (const item of held.splice(begin)) fs.closeSync(item.fd); }
   }
   if (!admitted) reject();
