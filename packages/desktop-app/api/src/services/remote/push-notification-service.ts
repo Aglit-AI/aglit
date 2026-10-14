@@ -11,7 +11,6 @@ import type {
   PushNotificationService as PushService,
   RegisteredPushDevice,
 } from '@aglit-ai/types';
-import { execSync } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -105,9 +104,6 @@ function compactSignedNativePayload(input: Record<string, unknown>, bodyBudget =
   return compact;
 }
 
-// Bundle ID for the mobile app (must match app.json)
-// Loaded from env (set in root .env.shared), falls back to production value
-const MOBILE_BUNDLE_ID = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
 
 interface EncryptedEnvelope {
   _aglitEncrypted: true;
@@ -458,102 +454,6 @@ const encryptPayloadWithDevicePublicKey = (
     },
   };
 };
-
-/**
- * Get all booted iOS simulator UDIDs
- */
-function getBootedSimulatorUdids(): string[] {
-  if (os.platform() !== 'darwin') {
-    return [];
-  }
-
-  try {
-    const output = execSync('xcrun simctl list devices booted -j', {
-      encoding: 'utf8',
-      timeout: 5000,
-    });
-    const data = JSON.parse(output) as {
-      devices: Record<string, Array<{ udid: string; state: string }>>;
-    };
-    const udids: string[] = [];
-
-    for (const devices of Object.values(data.devices)) {
-      for (const device of devices) {
-        if (device.state === 'Booted') {
-          udids.push(device.udid);
-        }
-      }
-    }
-
-    return udids;
-  } catch (error) {
-    console.warn('🔔 [PushNotificationService] Failed to get booted simulators:', error);
-    return [];
-  }
-}
-
-/**
- * Send a push notification to a simulator using xcrun simctl push
- */
-function sendSimulatorPush(
-  simulatorUdid: string,
-  payload: PushNotificationPayload
-): { success: boolean; error?: string } {
-  try {
-    // Create APNs-style payload for simctl
-    const apnsPayload = {
-      aps: {
-        alert: {
-          title: payload.title,
-          body: payload.body,
-        },
-        sound: 'default',
-        'mutable-content': 1,
-        // Category for actionable notifications - MUST be set for iOS to show action buttons
-        ...(payload.category ? { category: payload.category } : {}),
-      },
-      // Custom data
-      ...payload.data,
-      type: payload.type,
-      // Include actionable flag
-      ...(payload.actionable !== undefined ? { actionable: payload.actionable } : {}),
-      // Include image URL for rich notifications (processed by Notification Service Extension)
-      ...(payload.imageUrl ? { imageUrl: payload.imageUrl } : {}),
-    };
-
-    // Write payload to temp file (simctl push requires a file)
-    const tempFile = path.join(os.tmpdir(), `aglit-push-${Date.now()}.json`);
-    console.log(
-      `🔔 [PushNotificationService] Simulator push payload:`,
-      JSON.stringify(apnsPayload, null, 2)
-    );
-    fs.writeFileSync(tempFile, JSON.stringify(apnsPayload, null, 2));
-
-    try {
-      // Send push notification via simctl
-      execSync(`xcrun simctl push "${simulatorUdid}" "${MOBILE_BUNDLE_ID}" "${tempFile}"`, {
-        encoding: 'utf8',
-        timeout: 10000,
-      });
-
-      console.log(
-        `✅ [PushNotificationService] Sent simulator push to ${simulatorUdid.slice(0, 8)}...`
-      );
-      return { success: true };
-    } finally {
-      // Clean up temp file
-      try {
-        fs.unlinkSync(tempFile);
-      } catch {
-        // Ignore cleanup errors
-      }
-    }
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    console.error(`❌ [PushNotificationService] Simulator push failed:`, errorMessage);
-    return { success: false, error: errorMessage };
-  }
-}
 
 /**
  * Push Notification Service
@@ -1366,8 +1266,8 @@ export class PushNotificationService {
   /**
    * Send a push notification to all of a user's devices
    *
-   * When simulator delivery is explicitly enabled on macOS, uses xcrun simctl push
-   * instead of the APNs relay (which requires real device tokens).
+   * Native delivery uses endpoint-enrolled keys and signed recipient ciphertext.
+   * Simulator delivery is unsupported and returns an explicit failure.
    *
    * In production, calls the cloud /me/push/send endpoint which authenticates
    * via access token, reads device tokens from KV storage, and sends via APNs.
@@ -1485,39 +1385,15 @@ export class PushNotificationService {
       return deliveryResults;
     };
 
-    // Simulator delivery is opt-in. Development otherwise follows the relay path below.
+    // Native delivery requires an endpoint-enrolled physical installation. Never
+    // send the construction-only envelope through a simulator or plaintext fallback.
     if (shouldUseSimulatorPushDelivery()) {
-      const simulatorUdids = getBootedSimulatorUdids();
-
-      if (simulatorUdids.length === 0) {
-        console.log(
-          `🔔 [PushNotificationService] Dev mode: No booted simulators found for push notifications`
-        );
-        return auditAndReturn(results, 'simulator', 'no_booted_simulators');
-      }
-
-      console.log(
-        `🔔 [PushNotificationService] Dev mode: Sending notification to ${simulatorUdids.length} booted simulator(s)`
-      );
-
-      const devPayload = preparePrivatePushPayload(payload, sensitivePayload).outer;
-
-      for (const udid of simulatorUdids) {
-        const result = sendSimulatorPush(udid, devPayload);
-        results.push({
-          deviceId: `simulator_${udid.slice(0, 8)}`,
-          success: result.success,
-          error: result.error,
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      auditTargets = simulatorUdids.map(udid => ({
-        deviceId: `simulator_${udid.slice(0, 8)}`,
-        platform: 'ios-simulator',
-        service: 'simctl',
-      }));
-      return auditAndReturn(results, 'simulator');
+      return auditAndReturn([{
+        deviceId: 'native-enrollment-required',
+        success: false,
+        error: 'Signed notification delivery requires an enrolled physical device',
+        timestamp: new Date().toISOString(),
+      }], 'blocked', 'native_signed_notification_enrollment_required');
     }
 
     try {

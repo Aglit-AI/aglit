@@ -38,8 +38,8 @@ export function preparePrivatePushPayload(
     outer: {
       type: payload.type,
       title: 'Aglit AI',
-      // A minimal alert invokes the native decryption extension. Useful text is
-      // inside ciphertext; do not ship a generic instruction as user content.
+      // Construction-only envelope: native delivery must add endpoint-signed
+      // recipient ciphertext before forwarding this minimal extension trigger.
       body: ' ',
       actionable: false,
       autoDismiss: payload.autoDismiss,
@@ -56,16 +56,4 @@ export function preparePrivatePushPayload(
       ...sensitive,
     },
   };
-}
-
-/** Relay-provided push keys are not verified device identities. Every platform
- * receives only a wakeup; private details and approvals load in the verified app. */
-export function createPrivatePushDeliveries(
-  payload: PushNotificationPayload,
-  devices: readonly { deviceId: string; status: string }[]
-): Array<{ deviceId: string; payload: PushNotificationPayload }> {
-  const { outer } = preparePrivatePushPayload(payload);
-  return devices
-    .filter((device) => device.status === 'active')
-    .map((device) => ({ deviceId: device.deviceId, payload: outer }));
 }
