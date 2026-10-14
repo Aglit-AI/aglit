@@ -65,8 +65,15 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   let session: ClientHttp2Session | undefined; let request: ClientHttp2Stream | undefined; let relay: Duplex | undefined;
   let stopped = false; let completed = false; let successful = false; let killTimer: ReturnType<typeof setTimeout> | undefined;
   const close = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
+  let interrupt!: (reason: Error) => void;
+  const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject; });
+  void interrupted.catch(() => {});
+  const bounded = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, interrupted]);
   const terminate = () => {
     if (stopped) return; stopped = true;
+    // Deadline/cancellation must wake pending pipe/stream/close waits even when
+    // an unresponsive native child never emits another event after a signal.
+    interrupt(failed());
     request?.close(http2.constants.NGHTTP2_CANCEL); session?.destroy(); relay?.destroy(); child.stdin?.end();
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     killTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
@@ -76,7 +83,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   const frames: Buffer[] = []; const output: Buffer[] = []; let buffered = Buffer.alloc(0);
   child.on('error', terminate); child.stdin?.on('error', terminate);
   try {
-    const admission = await new Promise<Record<string, unknown>>((resolve, reject) => {
+    const admission = await bounded(new Promise<Record<string, unknown>>((resolve, reject) => {
       const stream = child.stdio[3] as Readable; const parts: Buffer[] = []; let size = 0;
       stream.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 512) { terminate(); reject(failed()); } else parts.push(chunk); });
       stream.once('error', () => reject(failed())); child.once('close', () => reject(failed()));
@@ -89,8 +96,8 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
         } catch { reject(failed()); }
         finally { for (const part of parts) part.fill(0); }
       });
-    });
-    void admission; await options.assertLive();
+    }));
+    void admission; await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     relay = Duplex.from({ readable: child.stdout!, writable: child.stdin! });
     // createConnection is mandatory and returns this relay once; authority never opens DNS/TCP.
@@ -133,15 +140,15 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     frames.push(frame({ command: { name: wire.workerCommand, args: wire.workerArgs, interactive: true, tty: false } }));
     frames.push(frame({ standardInput: { data: options.input } })); frames.push(frame({ standardInput: {} }));
     for (const body of frames) {
-      await options.assertLive(); if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
-      await new Promise<void>((resolve, reject) => request!.write(body, error => { body.fill(0); error ? reject(failed()) : resolve(); }));
+      await bounded(options.assertLive()); if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
+      await bounded(new Promise<void>((resolve, reject) => request!.write(body, error => { body.fill(0); error ? reject(failed()) : resolve(); })));
     }
-    request.end(); await result; await options.assertLive();
+    request.end(); await bounded(result); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     session.close(); relay.end();
-    const native = await close;
+    const native = await bounded(close);
     if (native.code !== 0 || native.signal !== null || stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
-    await options.assertLive();
+    await bounded(options.assertLive());
     const bytes = Buffer.concat(output); if (bytes.length > 65536) { bytes.fill(0); throw failed(); }
     try { successful = true; return bytes.toString('utf8').trim(); } finally { bytes.fill(0); }
   } catch { throw failed(); }
