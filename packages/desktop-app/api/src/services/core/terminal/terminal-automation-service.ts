@@ -1755,15 +1755,6 @@ export class TerminalService {
 
       const duration = Date.now() - startTime;
 
-      // Update command entry with results
-      commandEntry.rawOutput = execResult.output;
-      commandEntry.output = sanitizeTerminalOutput(execResult.output, commandEntry.command);
-      commandEntry.error = execResult.error;
-      commandEntry.exitCode = execResult.exitCode;
-      commandEntry.duration = duration;
-      commandEntry.outputTruncated = execResult.outputTruncated;
-      commandEntry.outputDeliveryFailed = execResult.outputDeliveryFailed || commandEntry.outputDeliveryFailed;
-
       await this.processTerminalChunk(session, execResult.output, commandEntry.id);
 
       const flushEvents = session.streamParser.flush(commandEntry.id);
@@ -1774,6 +1765,16 @@ export class TerminalService {
       session.activeCommandStarted = false;
       session.activeCommandCreatedAt = undefined;
       session.streamParser.setLastCommand(undefined);
+
+      // Update command entry with results
+      commandEntry.rawOutput = execResult.output;
+      commandEntry.output = sanitizeTerminalOutput(execResult.output, commandEntry.command);
+      commandEntry.error = execResult.error;
+      commandEntry.exitCode = execResult.exitCode;
+      commandEntry.duration = duration;
+      commandEntry.outputTruncated = execResult.outputTruncated;
+      commandEntry.outputDeliveryFailed = execResult.outputDeliveryFailed || commandEntry.outputDeliveryFailed;
+
 
       // Save command to session folder
       await this.saveCommandExecution(session, commandEntry);
