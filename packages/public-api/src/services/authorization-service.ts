@@ -461,6 +461,7 @@ export const createAuthorizationService = (env: {
 
 export class AuthorizationService {
   private sessions: KVNamespace;
+  private readonly newSessionTokenRecords = new Set<string>();
   private readonly sessionSigningKey: string | null;
   private readonly SESSION_DURATION = 24 * 60 * 60 * 1000; // 24 hours
   private readonly SESSION_COOKIE_NAME = 'aglit_session_id';
@@ -1443,6 +1444,8 @@ export class AuthorizationService {
     }
 
     cacheSessionValidation(this.sessions, session);
+    this.newSessionTokenRecords.add(sessionId);
+    if (this.newSessionTokenRecords.size > 32) this.newSessionTokenRecords.delete(this.newSessionTokenRecords.values().next().value!);
 
     console.log('✅ [AuthService] Created session:', {
       sessionId: sessionId.substring(0, 8) + '...',
@@ -1652,8 +1655,21 @@ export class AuthorizationService {
     const ttlSeconds = Math.max(1, Math.floor(ttlMillis / 1000));
     const canonicalSessionId = this.canonicalSessionId(sessionId);
 
+    // Session sync often repeats identical OAuth material and the same absolute
+    // expiry. Keep the existing expiry instead of issuing a paid no-op write.
+    // Read shared state: an isolate's old token must never mask a rotation/logout.
+    const key = `${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`;
+    try {
+      // A freshly generated random session cannot have a token record yet. Its
+      // first login write keeps the existing single-storage-operation path.
+      const previous = this.newSessionTokenRecords.delete(canonicalSessionId)
+        ? null : await this.sessions.get<SessionTokenRecord>(key, 'json');
+      if (previous && previous.accessToken === record.accessToken &&
+          previous.refreshToken === record.refreshToken && previous.expiresAt === record.expiresAt &&
+          expiresAt && expiresAt.getTime() > Date.now()) return;
+    } catch { /* Preserve persistence when the optimization read is unavailable. */ }
     await this.sessions.put(
-      `${this.SESSION_TOKEN_PREFIX}${canonicalSessionId}`,
+      key,
       JSON.stringify(record),
       {
         expirationTtl: ttlSeconds,
