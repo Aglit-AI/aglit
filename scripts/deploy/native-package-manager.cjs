@@ -17,7 +17,7 @@ function nativePackageManager(name, {
   try { directories.push(...findShims().map(shim => path.win32.dirname(shim))); } catch {}
   const relative = name === 'npm'
     ? ['node_modules/npm/bin/npm-cli.js']
-    : ['node_modules/pnpm/bin/pnpm.cjs', 'node_modules/corepack/dist/pnpm.js'];
+    : ['node_modules/pnpm/bin/pnpm.cjs', 'node_modules/pnpm/bin/pnpm.mjs', 'node_modules/corepack/dist/pnpm.js'];
   const candidates = directories.flatMap(directory => relative.map(entry => path.win32.join(directory, entry)));
   const inherited = env.npm_execpath;
   if (inherited && relative.some(entry => inherited.replace(/\\/g, '/').endsWith(entry))) candidates.unshift(inherited);
