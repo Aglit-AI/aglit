@@ -29,7 +29,6 @@ import {
   CONTAINER_USERNAME,
   resolveSharedCliPaths,
 } from './container-paths';
-import { DesktopService } from './desktop-automation-service';
 import { TerminalSecurityOptions } from './terminal/terminal-automation-service';
 import { withWindowsHideExec } from '../../utils/subprocess';
 
@@ -159,13 +158,6 @@ export interface ContainerBackend {
     agentVersion?: string | number | null
   ): Promise<ContainerSession>;
   executeCommand(session: ContainerSession, command: string, options?: ContainerCommandOptions): Promise<ContainerExecutionResult>;
-  openTerminalWindow(
-    session: ContainerSession,
-    profileName: string,
-    sessionId: string,
-    securityOptions?: ContainerSecurityOptions,
-    autoRunCommand?: string
-  ): Promise<void>;
   destroySession(
     agentId: string,
     sessionId: string,
@@ -222,6 +214,52 @@ export class PodmanContainerBackend implements ContainerBackend {
     throw new Error('Installed Podman executable unavailable');
   }
 
+  private containerExecCleanupScript(token: string): string {
+    const dir = `/tmp/aglit-exec-${token}`;
+    return `d=${shellQuote(dir)}; [ ! -d "$d" ] || /bin/busybox touch "$d/cancel"; if [ -f "$d/group" ]; then
+      p=$(/bin/busybox cat "$d/group"); case "$p" in ''|*[!0-9]*) exit 1;; esac
+      if [ -r "/proc/$p/environ" ] && /bin/busybox tr '\\000' '\\n' < "/proc/$p/environ" | /bin/busybox grep -Fx ${shellQuote(`AGLIT_CONTAINER_EXEC_TOKEN=${token}`)} >/dev/null; then
+        /bin/busybox kill -KILL -- "-$p" || exit 1
+      elif [ -d "/proc/$p" ]; then exit 1; fi
+    fi`;
+  }
+
+  private containerExecSupervisor(token: string, shellSteps: string, timeoutMs: number): string {
+    const dir = `/tmp/aglit-exec-${token}`;
+    const cleanup = this.containerExecCleanupScript(token);
+    const seconds = Math.max(1, Math.ceil(timeoutMs / 1000));
+    const worker = `printf '%s' "$$" > ${shellQuote(`${dir}/group`)}; [ ! -f ${shellQuote(`${dir}/cancel`)} ] || exit 125; /bin/sh -lc ${shellQuote(shellSteps)} & child=$!; wait "$child"; status=$?; printf '%s' "$status" > ${shellQuote(`${dir}/status`)}; /bin/busybox kill -KILL -- "-$$"`;
+    return `umask 077; d=${shellQuote(dir)}; [ -d "$d" ] && [ ! -f "$d/cancel" ] || exit 125
+      export AGLIT_CONTAINER_EXEC_TOKEN=${shellQuote(token)}
+      /bin/busybox setsid /bin/sh -c ${shellQuote(worker)} & runner=$!
+      (/bin/busybox sleep ${seconds}; printf '%s' 124 > "$d/status"; ${cleanup}) & watchdog=$!
+      wait "$runner"; /bin/busybox kill "$watchdog" 2>/dev/null || :
+      status=$(/bin/busybox cat "$d/status" 2>/dev/null); ${cleanup}
+      /bin/busybox rm -rf "$d"
+      case "$status" in ''|*[!0-9]*) exit 125;; esac; exit "$status"`;
+  }
+
+  /** Prove group cleanup in this runtime before any user command can run. */
+  private async verifyContainerExecCleanup(executable: string, session: ContainerSession): Promise<void> {
+    const token = randomUUID();
+    const dir = `/tmp/aglit-probe-${token}`;
+    const worker = `printf '%s' "$$" > ${shellQuote(`${dir}/group`)}; /bin/busybox sleep 30 & child=$!; printf '%s' "$child" > ${shellQuote(`${dir}/child`)}; wait "$child"`;
+    const script = `umask 077; d=${shellQuote(dir)}; /bin/busybox mkdir "$d" || exit 125
+      /bin/busybox setsid /bin/sh -c ${shellQuote(worker)} & runner=$!
+      n=0; while [ ! -s "$d/child" ] && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
+      p=$(/bin/busybox cat "$d/group" 2>/dev/null); child=$(/bin/busybox cat "$d/child" 2>/dev/null)
+      case "$p:$child" in *[!0-9:]*|:*) /bin/busybox kill "$runner" 2>/dev/null; /bin/busybox rm -rf "$d"; exit 125;; esac
+      /bin/busybox kill -KILL -- "-$p" || exit 125
+      wait "$runner" 2>/dev/null; n=0
+      while [ -d "/proc/$child" ] && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
+      [ ! -d "/proc/$child" ]; status=$?; /bin/busybox rm -rf "$d"; exit "$status"`;
+    const result = await getCodexNativeIoService().exec(
+      [executable, 'exec', '--user', session.user.userSpec, session.containerId, '/bin/sh', '-c', script],
+      { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
+    );
+    if (result.exitCode !== 0) throw new Error('Container process-group cleanup capability unavailable; user command was not executed');
+  }
+
   private commandSessionSnapshot(session: ContainerSession): string {
     return JSON.stringify([session.agentId, session.sessionId, session.containerId,
       session.workingDirectory, session.runtime, session.agentVersion, session.user]);
@@ -243,9 +281,6 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly defaultIdleContainerTimeoutMs = 30 * 60 * 1000;
   private readonly idleContainerTimeoutMs = this.resolveIdleContainerTimeoutMs();
   private idleReconcileInterval: NodeJS.Timeout | null = null;
-  constructor(
-    private readonly desktopService: DesktopService = container.resolve(DesktopService)
-  ) {}
 
   private normalizeAgentVersion(agentVersion?: string | number | null): string {
     if (agentVersion === null || agentVersion === undefined) {
@@ -2030,12 +2065,39 @@ export class PodmanContainerBackend implements ContainerBackend {
       const shellSteps = [pathExport, changeDir, command].filter(Boolean).join(' && ');
       // The host receives fixed argv; user shell syntax is interpreted only inside
       // the already managed container. Never use this capability for host commands.
-      const result = await getCodexNativeIoService().exec(
-        [this.resolveCommandPodmanExecutable(), 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-lc', shellSteps],
-        { timeoutMs: options.timeoutMs, abortSignal: options.abortSignal,
-          onOutput: options.onOutput, outputBytesCap: options.outputBytesCap,
-          cwd: process.cwd(), externalSandbox: true, networkAccess: true }
+      const executable = this.resolveCommandPodmanExecutable();
+      if (options.abortSignal?.aborted) throw new Error('Container execution was cancelled before startup');
+      const timeoutMs = options.timeoutMs ?? 120000;
+      if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('Container timeout must be positive and finite');
+      await this.verifyContainerExecCleanup(executable, session);
+      if (options.abortSignal?.aborted) throw new Error('Container execution was cancelled before user command');
+      const token = randomUUID();
+      const prepared = await getCodexNativeIoService().exec(
+        [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c',
+          `umask 077; /bin/busybox mkdir ${shellQuote(`/tmp/aglit-exec-${token}`)}`],
+        { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
       );
+      if (prepared.exitCode !== 0) throw new Error('Container execution control directory unavailable');
+      let result;
+      try {
+        if (options.abortSignal?.aborted) throw new Error('Container execution was cancelled before user command');
+        const refreshed = await this.resolveCommandPolicy(session.agentId, receipt.profileId);
+        if (refreshed.policy !== receipt.policy) throw new Error('Container terminal profile changed during startup');
+        result = await getCodexNativeIoService().exec(
+          [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c', this.containerExecSupervisor(token, shellSteps, timeoutMs)],
+          { timeoutMs: timeoutMs + 10000, abortSignal: options.abortSignal,
+            onOutput: options.onOutput, outputBytesCap: options.outputBytesCap,
+            cwd: process.cwd(), externalSandbox: true, networkAccess: true }
+        );
+      } finally {
+        // A killed Podman client does not stop container children. Cleanup uses
+        // the per-call group token, never a shared container/session kill.
+        const cleanup = await getCodexNativeIoService().exec(
+          [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c', this.containerExecCleanupScript(token)],
+          { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
+        );
+        if (cleanup.exitCode !== 0) throw new Error('Owned container execution cleanup failed');
+      }
       const duration = Date.now() - startTime;
 
       return {
@@ -2058,63 +2120,6 @@ export class PodmanContainerBackend implements ContainerBackend {
         duration,
       };
     }
-  }
-
-  async openTerminalWindow(
-    session: ContainerSession,
-    _profileName: string,
-    _sessionId: string,
-    securityOptions?: ContainerSecurityOptions,
-    autoRunCommand?: string
-  ): Promise<void> {
-    // Ensure allowlist is applied before opening interactive shell
-    await this.configureCommandAllowlist(session.containerId, securityOptions, session.user);
-
-    const restrictionKey = `${session.containerId}:${session.user.username}`;
-    const restricted = this.restrictedSessions.has(restrictionKey);
-    const pathExport = restricted
-      ? `export PATH=${session.user.sandboxBinDir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
-      : '';
-
-    // If autoRunCommand is provided, translate host paths to container paths
-    let shellCommand = autoRunCommand || 'exec bash';
-    if (autoRunCommand) {
-      const { PathManager } = require('../../utils/path-manager');
-
-      // Get host paths
-      const nodeExecutable = PathManager.getNodeExecutablePath();
-      const claudeCliPath = PathManager.getClaudeCliPath();
-      const codexCliPath = PathManager.getCodexCliPath();
-
-      // Get basenames
-      const claudeCliBasename = path.basename(claudeCliPath);
-      const codexCliBasename = path.basename(codexCliPath);
-
-      // Replace host paths with container paths
-      // Node.js is installed in the container, so use 'node' from PATH
-      // Claude CLI and Codex CLI are mounted at /usr/local/{cli-name}/
-      shellCommand = autoRunCommand
-        .replace(nodeExecutable, 'node')
-        .replace(claudeCliPath, `/usr/local/claude-cli/${claudeCliBasename}`)
-        .replace(codexCliPath, `/usr/local/codex-cli/${codexCliBasename}`);
-
-      console.log(`[PodmanBackend] Translated command for container:`);
-      console.log(`   Host: ${autoRunCommand}`);
-      console.log(`   Container: ${shellCommand}`);
-    }
-
-    // If there's a command to run, run it then drop into shell. Otherwise just start the shell.
-    // The 'exec /bin/sh' at the end ensures that after the command exits (or Ctrl+C), you stay in the container
-    const changeDir = session.workingDirectory ? `cd ${shellQuote(session.workingDirectory)}` : '';
-    const innerParts = [pathExport, changeDir, shellCommand, 'exec /bin/sh'].filter(Boolean);
-    const innerCommand = innerParts.join(' && ');
-    const attachCommand = `podman exec -it --user ${session.user.userSpec} ${session.containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
-
-    const hostCommand = attachCommand;
-
-    await this.desktopService.openTerminalWindow({ initialCommand: hostCommand });
-
-    console.log(`[PodmanBackend] Opened terminal window for container: ${session.containerId}`);
   }
 
   async destroySession(
