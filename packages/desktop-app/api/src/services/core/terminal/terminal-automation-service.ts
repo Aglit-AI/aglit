@@ -1519,42 +1519,8 @@ export class TerminalService {
         }
       }
 
-      if (executionMode === 'container' && !options.deferPty) {
-        try {
-          const warmContainer = await this.warmSessionManager.claimSession(
-            sessionId,
-            normalizedAgentId,
-            resolvedAgentVersion ?? null
-          );
-          if (warmContainer) {
-            warmContainer.isActive = true;
-            warmContainer.workingDirectory = session.workingDirectory;
-            session.containerSession = warmContainer;
-            options.containerRuntime = warmContainer.runtime;
-            if (warmContainer.agentVersion !== undefined) {
-              session.agentVersion = warmContainer.agentVersion;
-            }
-            console.log(
-              `${this.runtimeEmoji(warmContainer.runtime)} [TerminalService] Adopted pre-warmed container ${warmContainer.containerId} for session ${sessionId}`
-            );
-            try {
-              this.ensurePty(session, options);
-            } catch (ptyError) {
-              console.warn(
-                `⚠️ [TerminalService] Failed to initialize container PTY for session ${sessionId}:`,
-                ptyError instanceof Error ? ptyError.message : ptyError
-              );
-            }
-          } else {
-            console.log(
-              `🥶 [TerminalService] No warm container available for session ${sessionId} (agent: ${normalizedAgentId})`
-            );
-          }
-        } catch (error) {
-          console.warn('⚠️ [TerminalService] Failed to claim pre-warmed container:', error);
-        }
-      }
-
+      // Resolve pooled containers through backend.createSession so every owned
+      // terminal receives a fresh canonical policy receipt before reuse.
       // If container mode, create container session immediately before opening terminal
       if (executionMode === 'container' && !session.containerSession && !options.deferPty) {
         try {
