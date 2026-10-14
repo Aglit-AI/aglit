@@ -1,3 +1,4 @@
+import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery';
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
@@ -21,8 +22,10 @@ export async function github(env: PipelineEnv, path: string, init: RequestInit =
 class Conflict extends Error {}
 export class PipelineState {
   private policies:PipelinePolicies;
+  private runnerSockets:PipelineRunnerSockets;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
+    this.runnerSockets=new PipelineRunnerSockets(ctx, env);
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
@@ -253,6 +256,43 @@ export class PipelineState {
     }
   }
   async fetch(request: Request): Promise<Response> {
+    if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
+      return this.runnerSockets.connect(request);
+    const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string}} | null;
+    const result = await this.handleRequest(request);
+    if(result.ok && ['claim','claim-build','heartbeat','authorize'].includes(payload?.body?.action ?? '')) await this.scheduleRunnerWake();
+    if (result.ok && payload && (['command','control'].includes(payload.operation ?? '') ||
+        ['complete','maintenance-observe'].includes(payload.body?.action ?? '') ||
+        payload.body?.action === 'observe' && this.active().some(job => job.state === 'queued'))) {
+      await this.runnerSockets.notify();
+      await this.scheduleRunnerWake();
+    }
+    return result;
+  }
+  async webSocketMessage(socket: import('@cloudflare/workers-types').WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await this.runnerSockets.message(socket, message, (operation, body) => this.fetch(new Request('https://pipeline.internal/', {
+      method:'POST', body:JSON.stringify({operation,body}),
+    })));
+  }
+  webSocketClose(socket: import('@cloudflare/workers-types').WebSocket, code:number): void { socket.close(code===1000?1000:1001); }
+  webSocketError(socket: import('@cloudflare/workers-types').WebSocket): void { socket.close(1011, 'Reconnect runner'); }
+  private async scheduleRunnerWake(): Promise<void> {
+    const now=Date.now();
+    const times=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM policies LIMIT 20')]
+      .flatMap(row => (JSON.parse(row.data).steps ?? []) as Array<{type:string;notBefore?:number}>)
+      .filter(step => step.type==='not-before' && Number.isSafeInteger(step.notBefore) && step.notBefore!>now)
+      .map(step => step.notBefore!);
+    times.push(...this.active().filter(job=>job.state==='running'&&(job.leaseExpiresAt??0)>now).map(job=>job.leaseExpiresAt!));
+    const next=times.length?Math.min(...times):null;
+    if (await this.ctx.storage.getAlarm() !== next) {
+      if (next) await this.ctx.storage.setAlarm(next); else await this.ctx.storage.deleteAlarm();
+    }
+  }
+  private expireRunnerLeases(): void {
+    for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) <= Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
+  }
+  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.runnerSockets.notify(); await this.scheduleRunnerWake(); }
+  private async handleRequest(request: Request): Promise<Response> {
     try {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
       if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
@@ -261,7 +301,7 @@ export class PipelineState {
         const active=this.active();const visible=new Map([...history,...active,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
         const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
-        const connected=resourceSource&&Date.now()-resourceSource.checkedAt<=180000?resourceSource.resourceAdapters??[]:[];
+        const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
         return Response.json({ flows, policies:this.policies.all(), teams: pipelineTargets(), jobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>JSON.parse(r.data)), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
@@ -388,7 +428,7 @@ export class PipelineState {
         const nativePlatform=body.platform??'mac';
         const matchesPlatform=(candidate:PipelineJob)=>candidate.action==='resource-release'?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
-        for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) < Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
+        this.expireRunnerLeases();
         let job: PipelineJob | undefined;
         if (body.action === 'claim-build') {
           if(body.jobId!==undefined){
@@ -474,7 +514,7 @@ export class PipelineState {
           if (typeof entry.name !== 'string' || !/^[a-z0-9-]+$/.test(entry.name) || typeof entry.sourceDigest !== 'string' || !/^[a-f0-9]{40}$/.test(entry.sourceDigest)) throw new Error('Invalid package digest');
         }
         strictObject(body.build.modes,['mac','win','linux']);
-        if (!Object.values(body.build.modes).every(mode => ['fast-patch','full'].includes(String(mode)))) throw new Error('Invalid payload modes');
+        if (!Object.values(body.build.modes).every(mode => ['fast-patch','full','runtime'].includes(String(mode)))) throw new Error('Invalid payload modes');
         job.build = body.build as PipelineJob['build'];
       }
       if (body.success && job.action === 'build' && !job.build?.receiptDigest) throw new Conflict('A sealed candidate receipt is required');

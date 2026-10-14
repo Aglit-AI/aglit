@@ -498,7 +498,7 @@ const isAllowedCorsOrigin = (origin: string | undefined): origin is string => {
 
 // Runner ingress remains private; human routes use verified Allen authentication below.
 app.use('*',async(c,next)=>{
-  if(c.req.path === '/api/pipeline/runner'&&!await isPipelineIngress(c.req.raw,c.env)){
+  if(['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(c.req.path)&&!await isPipelineIngress(c.req.raw,c.env)){
     c.header('Cache-Control','private, no-store');return c.json({error:'Not found'},404);
   }
   return next();
@@ -528,6 +528,8 @@ app.use('*', async (c, next) => {
 
   await next();
 
+  // Upgrade responses retain the Durable Object socket and immutable headers.
+  if(c.res.status===101)return;
   // Add CORS headers to response
   if (isAllowed) {
     ensureMutableResponse(c);
@@ -555,14 +557,14 @@ app.use('*', createRemoteRequestMiddleware());
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (isPipelineRequest(url,c.req.path)) {
-    c.header('Cache-Control', 'private, no-store');
+    if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
     if (url.hostname === 'pipeline.aglit.ai' && url.pathname === '/') return c.redirect('/pipeline', 302);
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
     // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
     if (url.hostname === 'pipeline.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
-    if (url.pathname === '/api/pipeline/runner') {
-      if (!await isPipelineRunner(c.req.raw,c.env)) return c.json({error:'Runner authentication required'},401);
+    if (['/api/pipeline/runner','/api/pipeline/runner/connection'].includes(url.pathname)) {
+      if (!await isPipelineRunner(c.req.raw,c.env)) { c.header('Cache-Control','private, no-store');return c.json({error:'Runner authentication required'},401); }
       return next();
     }
     ensureUserManagementAuthServices(c as never);
@@ -610,6 +612,7 @@ app.use('*', async (c, next) => {
 
 app.use('*', async (c, next) => {
   await next();
+  if(c.res.status===101)return;
   ensureMutableResponse(c);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
     if (!c.res.headers.has(key)) {
@@ -737,7 +740,10 @@ app.route('/api/push', pushNotificationApp);
 app.route('/api/models', modelsApp);
 
 validatePublicApiRouteSpecCoverage({
-  topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+  topLevelRouteKeys: [
+    ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+    ...pipelineApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
+  ],
   serviceConfigs: [
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],

@@ -260,6 +260,23 @@ paths:
         '400': { description: Unknown or invalid inputs }
         '403': { description: Verified Allen actor and same-origin request required }
         '409': { description: Stale policy revision or release }
+  /api/pipeline/runner/connection:
+    get:
+      operationId: pipeline_runner_connection
+      x-websocket-client-message: { $ref: '#/components/schemas/PipelineRunnerSocketRequest' }
+      x-websocket-server-message: { $ref: '#/components/schemas/PipelineRunnerSocketEvent' }
+      description: Authenticated private runner wakeups and strict runner RPCs over a hibernating WebSocket. Requires the existing runner and private ingress credentials.
+      security: [{ pipelineRunnerToken: [] }]
+      parameters:
+        - in: query
+          name: channel
+          required: true
+          schema: { type: string, enum: [commands, builds, inventory] }
+      responses:
+        '101': { description: Authorized runner connection upgraded }
+        '400': { description: Invalid channel or upgrade }
+        '401': { description: Runner authentication required }
+        '503': { description: Runner connection limit or storage unavailable }
   /api/pipeline/runner:
     post:
       operationId: pipeline_runner
@@ -3969,6 +3986,29 @@ components:
               operationState: { type: string, enum: [idle, active, unknown] }
               reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable, controller-guard-rejected] }
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
+    PipelineRunnerSocketRequest:
+      type: object
+      additionalProperties: false
+      required: [type, id, body]
+      properties:
+        type: { type: string, const: request }
+        id: { type: string, format: uuid }
+        body: { $ref: '#/components/schemas/PipelineRunnerRequest' }
+    PipelineRunnerSocketEvent:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, const: wake }
+        - type: object
+          additionalProperties: false
+          required: [type, id, status, body]
+          properties:
+            type: { type: string, const: response }
+            id: { type: string, format: uuid }
+            status: { type: integer, minimum: 200, maximum: 599 }
+            body: { type: object, additionalProperties: true }
     PipelineRunnerRequest:
       oneOf:
         - type: object
@@ -4095,6 +4135,7 @@ components:
                     enum:
                       - fast-patch
                       - full
+                      - runtime
             reconciliation: { $ref: '#/components/schemas/PipelineReconciliation' }
             maintenance:
               type: array

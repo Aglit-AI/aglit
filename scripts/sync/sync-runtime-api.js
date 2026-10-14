@@ -244,6 +244,7 @@ const extractOperations = (paths, allSpecs, context) => {
             security: (resolvedOperation.security || methods.security || []).flatMap(requirement =>
               Object.keys(requirement || {})
             ),
+            rejectUnknownQuery: resolvedOperation['x-aglit-reject-unknown-query'] === true,
             parameters: resolvedOperation.parameters || [],
             requestBody: resolvedOperation.requestBody,
             responses: resolvedOperation.responses,
@@ -272,6 +273,7 @@ const extractOperations = (paths, allSpecs, context) => {
         security: (op.security || methods.security || []).flatMap(requirement =>
           Object.keys(requirement || {})
         ),
+        rejectUnknownQuery: op['x-aglit-reject-unknown-query'] === true,
         parameters: op.parameters || [],
         requestBody: op.requestBody,
         responses: op.responses,
@@ -718,6 +720,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  params: readonly string[];');
   lines.push('  /** Query parameter names */');
   lines.push('  queryParams: readonly string[];');
+  lines.push('  rejectUnknownQuery: boolean;');
   lines.push('  /** OpenAPI security scheme names required by this operation */');
   lines.push('  security: readonly string[];');
   lines.push('  /** Authoritative inline JSON request schema for private transport validation. */');
@@ -744,6 +747,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    expressPath: '${expressPath}',`);
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
+    lines.push(`    rejectUnknownQuery: ${op.rejectUnknownQuery === true},`);
     const inlineBodySchema = op.requestBody?.content?.['application/json']?.schema;
     if (inlineBodySchema && !inlineBodySchema.$ref) lines.push(`    requestBodySchema: ${JSON.stringify(inlineBodySchema)},`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);

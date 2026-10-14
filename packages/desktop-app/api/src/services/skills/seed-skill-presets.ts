@@ -191,7 +191,7 @@ const SECTION_ROWS_RETURN_FORMAT = `{
 }`;
 
 const CHATGPT_SHARED_GUIDANCE = [
-  'Prefer `custom_web_chatgpt` first only for explicitly ChatGPT-specific tasks when that tool is available. For provider-native image generation/editing requests, use `imagegen` first and treat ChatGPT as a fallback only when imagegen is unavailable or blocked.',
+  'Use `p1_codex_browser` for explicitly ChatGPT-specific website tasks. For provider-native image generation/editing requests, use `imagegen` first and treat ChatGPT as a fallback only when imagegen is unavailable or blocked.',
   'Reuse the current ChatGPT tab when possible. Stay in the same conversation or Images workspace unless the page is clearly broken.',
   'Work in Chrome when possible. ChatGPT upload flows, images mode, and Google account chooser handling are most stable there.',
   'Treat login gates, consent dialogs, and plan or upsell prompts separately. Clear only obvious consent UI; do not accept upgrade prompts unless the user asked for that.',
@@ -203,7 +203,7 @@ const CHATGPT_SHARED_GUIDANCE = [
   'For uploads, click the visible add/upload/attach/photo control first so the real file input is mounted before selecting a file.',
   'After a file select, verify attachment evidence exists before submitting: a mounted file input with `files.length > 0`, an attachment chip, a thumbnail, or a pending upload indicator.',
   'For image output through ChatGPT fallback, do not treat an in-progress placeholder as success. Wait for the assistant turn and the final image element or downloadable asset.',
-  'ChatGPT image generation and edits often take a while. If `custom_web_chatgpt` already returned a `windowId` or tab, keep checking that same returned tab/window for the final image before declaring failure or starting a duplicate fallback flow.',
+  'ChatGPT image generation and edits often take a while. If native browser control already returned a tab, keep checking that same returned tab/window for the final image before declaring failure or starting a duplicate fallback flow.',
 ].join('\n');
 
 const CHATGPT_PROMPT_GUIDANCE = [
@@ -700,7 +700,7 @@ Search query templates:
 };
 
 const createBasicWebsiteSeedSkill = (spec: BasicWebsiteSeedSpec): SeedSkillPreset => {
-  const slug = spec.id.replace(/^seed_custom_web_/, '');
+  const slug = spec.id.replace(/^seed_(?:custom_web|website)_/, '');
   const normalizedTags = Array.from(new Set([slug, ...(spec.tags || [])]));
   return {
     id: spec.id,
@@ -737,7 +737,7 @@ const YELP_SKILL_PRESET: SeedSkillPreset = {
   website: 'yelp.com',
   tags: ['yelp', 'reviews', 'food', 'restaurants', 'local-search'],
   content: [
-    'Prefer `custom_web_yelp` first. Use this skill when browser recovery or manual page inspection is needed to continue a Yelp search without drifting to the wrong tab or the wrong restaurant.',
+    'Use `p1_codex_browser` for Yelp website actions. Use this skill when browser recovery or manual page inspection is needed to continue a Yelp search without drifting to the wrong tab or the wrong restaurant.',
     'Keep using the same Yelp tab once a result list or restaurant detail page is opened. Do not scrape some other active tab in the same browser window.',
     'Never accept a restaurant as the result unless the visible page title, URL slug, and heading all plausibly match the intended place.',
     'When handing a restaurant choice to DoorDash, carry forward the exact restaurant title, URL, and strongest dish names from Yelp so the next step stays grounded.',
@@ -792,7 +792,7 @@ const DOORDASH_SKILL_PRESET: SeedSkillPreset = {
   website: 'doordash.com',
   tags: ['doordash', 'delivery', 'food', 'cart', 'restaurant'],
   content: [
-    'Prefer `custom_web_doordash` first. Use this skill when browser recovery or manual verification is needed to keep DoorDash pinned to the correct restaurant tab.',
+    'Use `p1_codex_browser` for DoorDash website actions. Use this skill when browser recovery or manual verification is needed to keep DoorDash pinned to the correct restaurant tab.',
     'Keep using the same DoorDash restaurant tab once a store page is opened. Do not scrape whichever tab is merely active in that browser window.',
     'Never claim an item was added to cart unless the returned data or visible cart evidence shows a real item addition. A checklist-only result is not the same as add-to-cart success.',
     'If DoorDash is signed out, blocked, or cannot confidently add anything, return an honest checklist-only result and keep the task incomplete instead of inventing cart success.',
@@ -1049,7 +1049,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
       'search',
     ],
     content: [
-      'Prefer `custom_web_chatgpt` first only for explicitly ChatGPT-specific tasks. For generic image generation/editing, provider-native `imagegen` is the first choice when exposed by the provider; use this ChatGPT skill only as a fallback or recovery path.',
+      'Use `p1_codex_browser` for explicitly ChatGPT-specific website tasks. For generic image generation/editing, provider-native `imagegen` is the first choice when exposed by the provider; use this ChatGPT skill only as a fallback or recovery path.',
       CHATGPT_SHARED_GUIDANCE,
       'Prefer these page targets by action: `https://chatgpt.com/` for asking and image generation/editing, existing conversation URLs for follow-up work, and the ChatGPT sidebar or search UI for conversation lookup.',
       'If the current ChatGPT tab is already on the right conversation or workspace, continue there rather than opening a new tab.',
@@ -1126,7 +1126,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           CHATGPT_PROMPT_GUIDANCE,
           'Prefer ChatGPT Images mode when visible before submitting the prompt.',
           'After submit, wait for the final generated image to appear. Ignore interim placeholders, progress text, or partial thumbnails.',
-          'If `custom_web_chatgpt` already returned a `windowId` or tab, inspect that same returned tab/window while the image is still rendering instead of switching to a separate flow too early.',
+          'If native browser control already returned a tab, inspect that same returned tab/window while the image is still rendering instead of switching to a separate flow too early.',
           'Return the strongest final image URL or downloaded image artifact only after the image is clearly complete.',
         ].join('\n'),
         tags: ['chatgpt', 'image', 'generate', 'text-to-image', 'create'],
@@ -1140,7 +1140,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           CHATGPT_IMAGE_UPLOAD_GUIDANCE,
           'After the image is attached, enter the edit prompt in the main composer. For cleanup or 3D-prep requests, be explicit about removing the background, isolating the subject, preserving the full body, and keeping the framing centered when applicable.',
           'Submit only after attachment verification succeeds.',
-          'Edits can take a while. If `custom_web_chatgpt` already returned a `windowId` or tab, keep checking that same returned tab/window before assuming the edit failed.',
+          'Edits can take a while. If native browser control already returned a tab, keep checking that same returned tab/window before assuming the edit failed.',
           'After submit, wait for the final edited image to appear and prefer a real downloaded file or final image URL over a thumbnail-only result.',
         ].join('\n'),
         tags: [

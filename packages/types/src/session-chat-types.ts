@@ -187,7 +187,7 @@ type AttachmentIdentity = Partial<
 export interface ToolPresentation {
   /** Backend-selected visual body; diagnostics remain in the audited tool result. */
   previewKind?: 'live_stream';
-  /** Canonical tool identifier (for example: p1_browser, custom_web_google) */
+  /** Canonical tool identifier (for example: p1_browser, custom_web_google_sheets) */
   resolvedToolId: string;
   /** Human-friendly display label for the tool (for example: Google, Photos) */
   displayName: string;

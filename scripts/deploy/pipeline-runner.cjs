@@ -7,6 +7,7 @@ const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
+const {executeRuntimeJob,runtimeConfig}=require('./pipeline-runtime-release.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
@@ -25,9 +26,10 @@ if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
+let runnerConnection;
 let stopping=false;const ownedChildren=new Set(),idleWaiters=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
-function stop(){stopping=true;for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
+function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
 function pause(ms){
  if(stopping)return Promise.resolve();
  return new Promise(resolve=>{
@@ -36,6 +38,7 @@ function pause(ms){
  });
 }
 async function api(body){
+ if(runnerConnection?.ready)return runnerConnection.request(body);
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await response.json();if(!response.ok){const error=Error(data.error||'Pipeline request failed');error.status=response.status;throw error;}return data;
 }
@@ -68,9 +71,10 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='runtime-update'?'runtime-update':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(config.repo)}:{}),
+  ...(job?.action==='runtime-update'?{runtimeRelease:job.runtimeRelease,generationId:job.generationId}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const safeGuestErrors=['Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
@@ -124,7 +128,7 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:input.action==='runtime-update'?1260000:['rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
  if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
@@ -421,6 +425,15 @@ async function execute(job){
    return;
   }
   let build;
+  const runtime = await executeRuntimeJob({ config, job, platform: buildPlatform,
+    devicePlatforms: Object.fromEntries(Object.entries(registered).map(([id, value]) => [id, value.platform])),
+    candidate, run, authorize, deviceInventory });
+  if (runtime) {
+    await authorize();
+    await api({ action:'complete', jobId:job.id, lease:job.lease, success:true,
+      results:runtime.results, ...(runtime.build?{build:runtime.build}:{}) });
+    return;
+  }
   if(job.action==='reconcile'){
    await authorize();
    const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
@@ -459,6 +472,14 @@ async function execute(job){
     env.AGLIT_RELEASE_DIR=c.workspace.outputs;
     env.AGLIT_DEPLOY_WORK_DIR=c.workspace.cache;
     // The committed-source launcher installs the exact filtered dependency tree once.
+    const runtimeSettings = runtimeConfig(config);
+    if (runtimeSettings) {
+      // One ordinary native bootstrap enrolls the runtime key. Later compatible
+      // jobs take the application-only branch above.
+      env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY = runtimeSettings.publicKey;
+      env.AGLIT_RUNTIME_RELEASE_FEED_URL = runtimeSettings.feedUrl || '';
+      env.AGLIT_BUILD_RUNTIME_RELEASE = '1';
+    }
     const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
     if(capacityGrant){
      env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
@@ -516,6 +537,10 @@ async function execute(job){
  try{
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
+  if(!process.argv.includes('--once')){
+   const {PipelineRunnerConnection}=require('./pipeline-runner-connection.cjs');
+   runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
+  }
   if(watching){await watchDevices();return;}
   let lastRetentionAt=0;
   const retainIdleCandidates=async()=>{
@@ -523,20 +548,25 @@ async function execute(job){
    lastRetentionAt=Date.now();
    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
   };
-  let sourceTimer;
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
   };
-  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);}
+  let sourceTimer,retentionTimer;
+  let runnerBusy=false;
+  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy)void retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));},3600000);}
   try{
   while(!stopping){
+   if(runnerConnection)await runnerConnection.waitForWake();
+   if(stopping)break;
    try{
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
+    let claimed;do{
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);if(job){runnerBusy=true;try{await execute(job).catch(error=>console.error(error.message));}finally{runnerBusy=false;}}else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
+    }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){console.error(String(error.message).slice(0,500));}
-   if(process.argv.includes('--once'))break;await pause(5000);
+   if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);}
- }finally{fs.closeSync(fd);fs.unlinkSync(lock);}
+  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();}
+ }finally{runnerConnection?.close();fs.closeSync(fd);fs.unlinkSync(lock);}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

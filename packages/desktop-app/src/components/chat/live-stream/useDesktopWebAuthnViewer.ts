@@ -34,7 +34,6 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
     return () => window.removeEventListener('aglit-native-webauthn-ready', refresh);
   }, []);
   const [enabled, setEnabled] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
   const [state, setState] = useState<DesktopWebAuthnViewerState>(OFF);
   const sessionRef = useRef<DesktopWebAuthnViewerSession | null>(null);
   const consentRef = useRef<{ scope: string; auth: string } | null>(null);
@@ -42,11 +41,11 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
   currentScopeRef.current = scopeKey;
   const unavailableReason = getDesktopWebAuthnUnavailableReason();
 
-  const revoke = useCallback((message = 'Passkey forwarding is off.') => {
+  const revoke = useCallback((message: string | null = null) => {
     consentRef.current = null;
     const session = sessionRef.current;
     sessionRef.current = null;
-    session?.dispose(message);
+    session?.dispose(message || 'Passkey forwarding is off.');
     setEnabled(false);
     setState({ ...OFF, message });
   }, []);
@@ -85,7 +84,6 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
         onState: next => {
           if (sessionRef.current !== session) return;
           setState(next);
-          if (next.request || next.message) setPanelOpen(true);
         },
         onRevoked: message => {
           if (sessionRef.current !== session) return;
@@ -93,7 +91,6 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
           consentRef.current = null;
           setEnabled(false);
           setState({ ...OFF, message });
-          setPanelOpen(true);
         },
       });
       sessionRef.current = session;
@@ -106,7 +103,6 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
 
   useEffect(() => {
     revoke();
-    setPanelOpen(false);
     return () => {
       consentRef.current = null;
       const session = sessionRef.current;
@@ -160,19 +156,15 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
 
   return {
     enabled: enabled && consentIsCurrent(),
-    panelOpen,
     state,
     unavailableReason,
     attachPeer,
     enable,
     disable: revoke,
-    openPanel: () => setPanelOpen(true),
-    closePanel: () => {
-      sessionRef.current?.reject();
-      setPanelOpen(false);
+    toggle: () => {
+      if (enabled) revoke();
+      else enable();
     },
-    approve: () => sessionRef.current?.approve(),
-    reject: () => sessionRef.current?.reject(),
   };
 };
 

@@ -1629,6 +1629,9 @@ paths:
         '401': { description: Missing private SDK credential or live OAuth owner }
         '403': { description: Foreign, held, terminal or nonlocal guest session }
         '503': { description: Guest session authority unavailable }
+  /oauth/google/workspace-token:
+    $ref: 'api.openapi.yaml#/paths/~1oauth~1google~1workspace-token'
+
   /setup/terminal:
     post:
       operationId: createSetupTerminal

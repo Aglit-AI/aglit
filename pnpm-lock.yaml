@@ -1350,21 +1350,6 @@ importers:
         specifier: ^4.123.0
         version: 4.123.0
 
-  packages/web-model-providers:
-    dependencies:
-      '@modelcontextprotocol/sdk':
-        specifier: ^1.30.0
-        version: 1.30.0(zod@4.4.3)
-    devDependencies:
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: link:../types
-      '@types/node':
-        specifier: ^20.19.39
-        version: 20.19.39
-      typescript:
-        specifier: ^5.3.3
-        version: 5.9.3
 
 packages:
 

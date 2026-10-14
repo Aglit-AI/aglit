@@ -54,7 +54,7 @@ import {
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
 import managedDeviceRegistryRaw from '../managed-device-registry.json';
-import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './managed-device-viewer-access';
+import { isManagedDeviceViewerAuthorizedWithTeamAccess, authorizedManagedDeviceIds } from './managed-device-viewer-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
 
@@ -2992,13 +2992,18 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const records = new Map<string, ScopedRemoteDeviceRecord>();
       const devices = new Map<string, DeviceRegistration>();
       const decisions = new Map<string, boolean>();
+      let catalogPolicy: Set<string> | undefined;
+      const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
+        const managedIds = ids.filter(id => MANAGED_DEVICE_REGISTRY_BY_ID.has(id.toLowerCase()));
+        if (managedIds.length) catalogPolicy = await authorizedManagedDeviceIds(env, managedIds, viewer.email ?? '');
+      };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         const managed = MANAGED_DEVICE_REGISTRY_BY_ID.has(deviceId.toLowerCase());
         let record: ScopedRemoteDeviceRecord | null = null;
         const ownedDevice = owned?.devices?.find(device => remoteDeviceIdsMatch(device.deviceId, deviceId));
         const allowed = managed
-          ? await isManagedDeviceViewerAuthorizedWithTeamAccess(env, deviceId, viewer.email)
+          ? (catalogPolicy ? catalogPolicy.has(deviceId.toLowerCase()) : await isManagedDeviceViewerAuthorizedWithTeamAccess(env, deviceId, viewer.email))
           : Boolean((record = ownedDevice ?? await loadScopedSharedDeviceForUser(env, userId, deviceId) ??
               await loadCompanyScopedSharedDeviceForEmailDomain(env, viewer.email, deviceId)) && record.enabled !== false && !isHiddenHostRuntimeTarget(record));
         decisions.set(deviceId, allowed);
@@ -3044,6 +3049,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
           const candidates = mergeUniqueDevicesById([...(scoped ?? []), ...(indexedGlobals ?? [])]
             .map(scopedRemoteDeviceToDeviceRegistration)
             .filter((device): device is DeviceRegistration => Boolean(device)));
+          await prepareCatalogPolicy(candidates.map(candidate => candidate.deviceId));
           for (const candidate of candidates) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
         } else {
           const target = devices.get(deviceId!);
@@ -3057,6 +3063,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         if ((deviceId && !belongs(deviceId)) || (!member && !visible.length)) return c.json({ error: 'device_forbidden' }, 403);
       } else {
         if (needsDeviceCatalog) {
+          await prepareCatalogPolicy((owned?.devices ?? []).map(candidate => candidate.deviceId));
           for (const candidate of owned?.devices ?? []) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
         }
       }

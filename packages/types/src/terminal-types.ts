@@ -19,7 +19,7 @@ export type { TerminalProfile, TerminalSession, TerminalSecuritySettings, Termin
 // Legacy alias retained for backwards compatibility (all properties optional)
 export type TerminalSandboxSettings = Partial<Pick<
   TerminalSecuritySettings,
-  'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands' | 'containerRuntime'
+  'allowedReadDirectories' | 'allowedWriteDirectories' | 'allowedCommands'
 >>;
 
 // Terminal command execution request
