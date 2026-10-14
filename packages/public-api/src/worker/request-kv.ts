@@ -1,0 +1,93 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type { MiddlewareHandler } from 'hono';
+import type { KVNamespace } from '@cloudflare/workers-types';
+
+const READ_BINDINGS = new Set(['SCOPED_REMOTE_DEVICES', 'USER_REGISTRY', 'USER_TUNNELS']);
+const BINDINGS = [...READ_BINDINGS, 'USER_SESSIONS'];
+const PREFIXES = new Set(['workspace-device', 'user', 'user_public', 'company-membership',
+  'company-membership-index', 'aglit-reference-by-id', 'session-token', 'session-revoke', 'remote-session-device', 'device-session-token', 'challenge-device',
+  'email-session-refresh', 'remote-desktop-realtime-session', 'remote-desktop-realtime-scope', 'remote-desktop-realtime-scope-state',
+  'remote-desktop-realtime-source-scope', 'remote-desktop-realtime-source-active', 'email-login']);
+type Operation = 'get' | 'getWithMetadata' | 'put' | 'delete' | 'list';
+type ReadCache = Map<string, Promise<unknown>>;
+type Scope = { reads: Map<object, ReadCache>; counts: Map<string, number>; closed: boolean };
+const scopes = new AsyncLocalStorage<Scope>();
+// Stable wrapper identity preserves the existing auth/profile isolate caches. Values
+// live only in AsyncLocalStorage for one request, never across principals or requests.
+const wrappers = new WeakMap<object, Map<string, KVNamespace>>();
+const wrappedBindings = new WeakMap<object, string>();
+
+function count(scope: Scope, binding: string, operation: string, key: unknown): void {
+  const prefix = typeof key === 'string' ? key.split(':', 1)[0] : '';
+  const label = [binding, operation, PREFIXES.has(prefix) ? prefix : 'other'].join('/');
+  scope.counts.set(label, (scope.counts.get(label) ?? 0) + 1);
+}
+function bindingWrapper(kv: KVNamespace, binding: string): KVNamespace {
+  if (wrappedBindings.get(kv) === binding) return kv;
+  let byName = wrappers.get(kv);
+  if (!byName) wrappers.set(kv, byName = new Map());
+  const existing = byName.get(binding); if (existing) return existing;
+  const wrapped = new Proxy(kv, { get(target, property) {
+    const original = Reflect.get(target, property, target);
+    if (typeof original !== 'function') return original;
+    if (!['get', 'getWithMetadata', 'put', 'delete', 'list'].includes(String(property))) return original.bind(target);
+    return async (...args: unknown[]) => {
+      const scope = scopes.getStore(), operation = property as Operation;
+      if (!scope || scope.closed) return Reflect.apply(original, target, args);
+      let cache = scope.reads.get(wrapped);
+      if (!cache) scope.reads.set(wrapped, cache = new Map());
+      // Mutations invalidate both before and after I/O; a racing older fill must
+      // never overwrite a subsequent read's result, including after write failure.
+      if (operation === 'put' || operation === 'delete') {
+        cache.clear(); count(scope, binding, operation, args[0]);
+        try { return await Reflect.apply(original, target, args); } finally { cache.clear(); }
+      }
+      const options = args[1];
+      const type = options === undefined ? 'text' : typeof options === 'string' ? options :
+        options && typeof options === 'object' ? (options as { type?: string }).type ?? 'text' : '';
+      const simple = options === undefined || typeof options === 'string' ||
+        options && typeof options === 'object' && Object.keys(options).every(key => key === 'type' || key === 'cacheTtl');
+      // Streams and metadata-bearing reads retain the original one-shot behavior.
+      if (operation !== 'get' || !READ_BINDINGS.has(binding) || !simple || !['text','json'].includes(type)) {
+        count(scope, binding, operation, args[0]); return Reflect.apply(original, target, args);
+      }
+      const key = JSON.stringify([args[0], type, typeof options === 'object' ? (options as { cacheTtl?: number })?.cacheTtl : null]);
+      let pending = cache.get(key);
+      if (!pending) {
+        count(scope, binding, operation, args[0]);
+        pending = Promise.resolve().then(() => Reflect.apply(original, target, args));
+        if (cache.size < 64) {
+          cache.set(key, pending);
+          const entry = pending;
+          void pending.then(value => {
+            const size = typeof value === 'string' ? value.length : JSON.stringify(value)?.length ?? 0;
+            if (size > 65536 && cache!.get(key) === entry) cache!.delete(key);
+          }, () => { if (cache!.get(key) === entry) cache!.delete(key); });
+        }
+      } else count(scope, binding, 'deduplicated', args[0]);
+      const result = await pending;
+      return type === 'json' ? structuredClone(result) : result;
+    };
+  } }) as KVNamespace;
+  byName.set(binding, wrapped); wrappedBindings.set(wrapped, binding); return wrapped;
+}
+
+/** No authorization TTL: each HTTP request starts with a fresh authoritative read. */
+export const requestKvMiddleware = (): MiddlewareHandler => async (c, next) => {
+  if (scopes.getStore() && !scopes.getStore()!.closed) return next();
+  const scope: Scope = { reads: new Map(), counts: new Map(), closed: false };
+  const env = { ...c.env };
+  for (const name of BINDINGS) if (env[name]) env[name] = bindingWrapper(env[name], name);
+  c.env = env;
+  return scopes.run(scope, async () => {
+    try { await next(); } finally {
+      scope.closed = true;
+      const writes = [...scope.counts.keys()].some(key => key.includes('/put/'));
+      if (scope.counts.size && Math.random() < (writes ? 0.1 : 0.01)) {
+        // Fixed labels only: never keys, values, tokens, user IDs, emails or URLs.
+        console.warn('[CloudflareKVRequest]', JSON.stringify({ sampleRate: writes ? 0.1 : 0.01, operations: Object.fromEntries(scope.counts) }));
+      }
+      scope.reads.clear();
+    }
+  });
+};
