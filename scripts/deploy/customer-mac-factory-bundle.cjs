@@ -1,0 +1,92 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+const schema = require('./customer-mac-factory-bundle.schema.json');
+const publisher = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"';
+const rows = Object.freeze([
+  ['customer-mac-factory.json', 'catalogSha256', 'catalogBytes'],
+  ['customer-tart-channel', 'transportHelperSha256', 'transportHelperBytes'],
+  ['customer-mac-vnc-client', 'vncHelperSha256', 'vncHelperBytes'],
+  ['customer-guest-desktop-observer', 'observerSha256', 'observerBytes'],
+]);
+const denied = () => new Error('Qualified Mac factory catalog and signed native package resources required');
+const stamp = s => [s.dev,s.ino,s.uid,s.gid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+function directory(file) {
+  const s = fs.lstatSync(file);
+  if (!s.isDirectory() || s.isSymbolicLink() || s.uid !== process.getuid?.() ||
+      (s.mode & 0o022) || fs.realpathSync(file) !== file) throw denied();
+}
+function read(file, expectedBytes, expectedSha256) {
+  directory(path.dirname(file));
+  const named = fs.lstatSync(file);
+  if (!named.isFile() || named.isSymbolicLink() || named.nlink !== 1 || named.uid !== process.getuid?.() ||
+      (named.mode & 0o022) || named.size !== expectedBytes || fs.realpathSync(file) !== file) throw denied();
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    if (stamp(fs.fstatSync(fd)) !== stamp(named)) throw denied();
+    const bytes = Buffer.alloc(expectedBytes + 1); let at = 0;
+    while (at < bytes.length) { const n = fs.readSync(fd,bytes,at,bytes.length-at,at); if (!n) break; at += n; }
+    const content = bytes.subarray(0,at);
+    if (at !== expectedBytes || (expectedSha256 !== undefined &&
+        createHash('sha256').update(content).digest('hex') !== expectedSha256) ||
+        stamp(fs.fstatSync(fd)) !== stamp(named) || stamp(fs.lstatSync(file)) !== stamp(named)) throw denied();
+    return content;
+  } finally { fs.closeSync(fd); }
+}
+function nativeHelper(file) {
+  const verify = spawnSync('/usr/bin/codesign', ['--verify','--strict','--all-architectures','-R',publisher,file],
+    { encoding: 'utf8', timeout: 15000, maxBuffer: 65536 });
+  const display = spawnSync('/usr/bin/codesign', ['-dv','--verbose=4',file],
+    { encoding: 'utf8', timeout: 15000, maxBuffer: 65536 });
+  const arch = spawnSync('/usr/bin/lipo', ['-archs',file],
+    { encoding: 'utf8', timeout: 15000, maxBuffer: 1024 });
+  if (verify.error || verify.status !== 0 || display.error || display.status !== 0 ||
+      arch.error || arch.status !== 0 || arch.stdout.trim() !== 'arm64' ||
+      !/\bflags=0x[0-9a-f]+\(.*\bruntime\b/i.test(display.stderr || '')) throw denied();
+}
+function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
+  if (process.platform !== 'darwin' || process.arch !== 'arm64' || typeof manifestPath !== 'string' ||
+      !path.isAbsolute(manifestPath) || path.basename(manifestPath) !== 'customer-mac-factory-bundle.json' ||
+      typeof parsers?.parseFactoryJson !== 'function' || typeof parsers?.parseCustomerMacFactoryCatalog !== 'function') throw denied();
+  const size = fs.lstatSync(manifestPath).size;
+  if (size < 1 || size > 65536) throw denied();
+  const manifestBytes = read(manifestPath, size);
+  const manifest = parsers.parseFactoryJson(manifestBytes.toString('utf8'));
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) ||
+      Object.keys(manifest).length !== schema.required.length || schema.required.some(key => !Object.hasOwn(manifest,key))) throw denied();
+  for (const [key,rule] of Object.entries(schema.properties)) {
+    const value = manifest[key];
+    if ((Object.hasOwn(rule,'const') && value !== rule.const) ||
+        (rule.type === 'string' && (typeof value !== 'string' || !new RegExp(rule.pattern).test(value))) ||
+        (rule.type === 'integer' && (!Number.isSafeInteger(value) || value < rule.minimum || value > rule.maximum))) throw denied();
+  }
+  if (manifest.sourceCommit !== sourceCommit) throw denied();
+  const parent = path.dirname(manifestPath);
+  const snapshots = rows.map(([leaf,digest,bytes]) => ({
+    from: path.join(parent,leaf), to: leaf, bytes: manifest[bytes], sha256: manifest[digest],
+  }));
+  const catalogBytes = read(snapshots[0].from,snapshots[0].bytes,snapshots[0].sha256);
+  const catalog = parsers.parseCustomerMacFactoryCatalog(catalogBytes.toString('utf8'));
+  if (catalog.transportHelperSha256 !== manifest.transportHelperSha256 ||
+      catalog.desktopPayload.vncHelperSha256 !== manifest.vncHelperSha256 ||
+      catalog.desktopPayload.observerSha256 !== manifest.observerSha256 ||
+      catalog.desktopPayload.observerBytes !== manifest.observerBytes) throw denied();
+  const assertSource = () => {
+    if (!read(manifestPath,manifestBytes.length).equals(manifestBytes)) throw denied();
+    for (const row of snapshots) { read(row.from,row.bytes,row.sha256); if (row.to !== rows[0][0]) nativeHelper(row.from); }
+  };
+  assertSource();
+  return Object.freeze({
+    resources: Object.freeze(snapshots.map(({from,to}) => Object.freeze({from,to}))),
+    assertSource,
+    verifyCopied(resources) {
+      for (const row of snapshots) {
+        const file = path.join(resources,row.to); read(file,row.bytes,row.sha256);
+        if (row.to !== rows[0][0]) nativeHelper(file);
+      }
+    },
+  });
+}
+module.exports = { admitCustomerMacFactoryBundle };

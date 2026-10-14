@@ -41,6 +41,15 @@ const config = {
   },
 };
 
+// Factory qualification has a separate signed build entry. Keep its source and
+// compiled directory out of ordinary customer/managed application file graphs.
+if (!Array.isArray(config.files)) config.files = [];
+const qualificationExclusion = '!**/customer-factory-qualification/**';
+if (!config.files.includes(qualificationExclusion)) config.files.push(qualificationExclusion);
+if ((config.extraResources || []).some(resource => resource?.to === 'customer-mac-factory-qualification.json')) {
+  throw new Error('Factory qualification input cannot be a normal application resource');
+}
+
 // Every shared customer/managed bundle copies the same prepared extension.
 // beforePack materializes this fresh task snapshot; afterPack verifies its exact
 // receipt and resources before signing. Never modify the tracked source manifest.

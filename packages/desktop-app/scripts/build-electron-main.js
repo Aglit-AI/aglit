@@ -15,6 +15,7 @@ const outDir = path.join(distDir, 'desktop-app', 'electron');
 const controlPlaneOnly = process.argv.includes('--control-plane-only');
 const entryPoints = {
   'codex-native-preflight': path.join(electronDir, 'codex-native-preflight.ts'),
+  'customer-mac-factory-package-admission': path.join(electronDir, 'customer-mac-factory-package-admission.ts'),
   'conversation-search-worker': path.join(
     packageDir,
     'api',

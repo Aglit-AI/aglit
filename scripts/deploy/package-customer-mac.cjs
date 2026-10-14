@@ -109,6 +109,13 @@ async function packageCustomerMac(options) {
     entry.version !== options.version
   )
     throw new Error("Frozen source/version do not match the customer app");
+  const { admitCustomerMacFactoryBundle } = require('./customer-mac-factory-bundle.cjs');
+  const factoryParsers = require(path.join(repoRoot,
+    'packages/desktop-app/dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js'));
+  const factoryBundle = admitCustomerMacFactoryBundle(
+    process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST, entry.sourceCommit, factoryParsers,
+  );
+  factoryBundle.verifyCopied(path.join(app,'Contents/Resources'));
   const plist = path.join(app, "Contents/Info.plist");
   const bundleId = command("/usr/libexec/PlistBuddy", [
     "-c",

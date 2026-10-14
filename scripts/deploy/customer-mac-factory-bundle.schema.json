@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglit.ai/schemas/customer-mac-factory-bundle-v1.json",
+  "description": "Build-only pins for the actual qualified factory catalog and signed native resources. This manifest grants no runtime authority and does not manufacture qualification.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "sourceCommit", "catalogSha256", "catalogBytes", "transportHelperSha256", "transportHelperBytes", "vncHelperSha256", "vncHelperBytes", "observerSha256", "observerBytes"],
+  "properties": {
+    "kind": { "const": "aglit-customer-mac-factory-bundle-v1" },
+    "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "catalogSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "catalogBytes": { "type": "integer", "minimum": 1, "maximum": 65536 },
+    "transportHelperSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "transportHelperBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+    "vncHelperSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "vncHelperBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 },
+    "observerSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "observerBytes": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+  }
+}

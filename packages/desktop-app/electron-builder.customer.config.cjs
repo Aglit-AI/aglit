@@ -92,6 +92,15 @@ if (
 }
 
 const base = require("./electron-builder.config.cjs");
+const { admitCustomerMacFactoryBundle } = require('../../scripts/deploy/customer-mac-factory-bundle.cjs');
+const factoryParsers = require('./dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js');
+const factoryBundle = admitCustomerMacFactoryBundle(
+  process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST, entry.sourceCommit, factoryParsers,
+);
+if ((base.extraResources || []).some(resource => typeof resource === 'object' &&
+    factoryBundle.resources.some(row => row.to === resource.to))) {
+  throw new Error('Duplicate customer Mac factory package resource');
+}
 const nativeDirectory = path.join(__dirname, '.build', 'customer-restore');
 fs.mkdirSync(nativeDirectory, { recursive: true });
 const restoreHelper = path.join(nativeDirectory, 'customer-restore-image');
@@ -129,6 +138,7 @@ module.exports = {
   forceCodeSigning: true,
   asar: true,
   beforePack: async (context) => {
+    factoryBundle.assertSource();
     const hook = typeof base.beforePack === 'function'
       ? base.beforePack : require(path.resolve(__dirname, base.beforePack));
     await hook(context);
@@ -137,9 +147,16 @@ module.exports = {
       throw new Error("Packaging changed the frozen customer release source");
     }
   },
+  afterPack: async (context) => {
+    const hook = typeof base.afterPack === 'function'
+      ? base.afterPack : require(path.resolve(__dirname, base.afterPack));
+    await hook(context);
+    factoryBundle.verifyCopied(path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents/Resources'));
+  },
   directories: { ...base.directories, output },
   extraResources: [
     ...(base.extraResources || []),
+    ...factoryBundle.resources,
     { from: entryPath, to: "customer-host-entry.json" },
     { from: restoreHelper, to: "customer-restore-image" },
     { from: path.join(__dirname, 'resources/PrivacyInfo.xcprivacy'), to: "PrivacyInfo.xcprivacy" },

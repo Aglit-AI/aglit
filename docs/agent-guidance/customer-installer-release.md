@@ -84,6 +84,13 @@ transpiled from the reviewed source and returned Mac15,13 with
 `native-physical-host` provenance from sysctl. VirtualMac and unknown families
 remain rejected. This observation read no accounts and created no VM.
 
+The subsequent read-only native Apple restore-catalog query failed. A bounded
+diagnostic retry returned native exit 1 with the helper's fixed public
+`Apple restore image unavailable or invalid` error. The unchanged helper's
+post-operation custody check passed. No restore URL or image download, VM or
+account access was obtained from either attempt. This is an unresolved native
+catalog result, not a successful download or installation.
+
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
 factory catalog for new setup, keeps original-clone custody and guards cleanup
@@ -131,6 +138,45 @@ authorization while using the upstream local runtime for other native browser
 sessions. Both passed targeted Node syntax compilation and independent guard
 review. This is branch preparation, not merging the PR or publishing a release.
 Full download-to-VM, account reuse and AI browser video acceptance remain open.
+
+Reviewed source now connects the private first desktop and same-clone cold
+restart to retained native factory handoff proof digests. The separate build-only
+qualification entry shares those operations without accepting manufactured
+qualification hashes or enabling a customer fallback. Its actual run and a
+qualified factory/catalog remain absent. Stop/app-loss recovery is not implemented
+for this one-use live capability; preserved IDs cannot recreate runtime authority.
+
+The common Chrome packaging source is integrated. An actual owned stage/copy/
+verification at source6405 passed through its preparation and verification
+functions using the same packager object: version `1.2.67.149`, 17 files,
+96,521 bytes, receipt SHA-256
+`1fa4208b3912249cafbdadd55d64a925a17a2abbf7211ae7f998537a695472e0`.
+The source schema escaping was already correct; an initial concern came from
+serialized tool output. This is helper/resource observation, not a full
+electron-builder run or installer acceptance.
+
+Normal Mac package wiring now requires the actual qualified factory catalog and
+three native helpers, validates them with the canonical compiled catalog parser,
+and checks their source and copied byte/signature pins before signing. The older
+configuration mapped none of these required resources. A defensive common file
+exclusion also keeps the separate factory-qualification directory out of normal
+customer/managed application graphs. These source changes do not supply missing
+qualified material or establish a working installer.
+The pure package parser entry actually compiled through the finite queue using
+desktop's exact lock-pinned esbuild 0.23.1. Only four registry SHA-512-verified
+compiler dependency leaves were installed in the owned cache, with no lifecycle
+script. The real bundle has exactly three source inputs and exports only the
+canonical JSON/catalog parsers: 14,048 bytes, SHA-256
+`2ee3d9da23d9245071e6b44c27f5a2fcba6fd306d7850be7557f98aa8ad5cf73`.
+The native compiler service stopped afterward. Five changed CJS build/package
+leaves and the new authoritative bundle schema passed targeted syntax checks.
+No native helper admission, copied factory resource or full App package was run.
+
+Read-only original Agle readiness confirmed UID501, VirtualMac2,1, its original
+Tailscale identity and existing valid Aglit Developer ID. Its private-key usability
+was not probed. The real build lease was occupied by a live UID501 node process;
+that owner's work was left untouched. No source transfer, keychain unlock,
+signing or release occurred in this readiness check.
 
 The reviewed upstream merge through 024ca0dab is now checkpointed on this isolated
 draft branch. Runtime schema conflict resolution retains both protected customer
