@@ -171,7 +171,8 @@ export class CodexComputerService {
       // Only access prompts for this exact already-approved registry execution.
       // Native filesystem/network grants and unknown request kinds remain denied.
       const access =
-        (meta.connector_id === 'browser-use' && meta.tool_name === 'access_browser_origin' &&
+        (meta.connector_id === 'browser-use' &&
+          ['access_browser_origin', 'access_browser_origin_with_raw_cdp'].includes(meta.tool_name) &&
           typeof meta.tool_params?.origin === 'string') ||
         (!runtime.browserOnly && meta.connector_id === 'computer-use' &&
           ['get_app_state', 'click', 'drag', 'scroll', 'select_text', 'set_value',
@@ -191,6 +192,7 @@ export class CodexComputerService {
         browserConnector: meta.connector_id === 'browser-use',
         computerConnector: meta.connector_id === 'computer-use',
         browserOriginTool: meta.tool_name === 'access_browser_origin',
+        browserRawCdpTool: meta.tool_name === 'access_browser_origin_with_raw_cdp',
         computerAppStateTool: meta.tool_name === 'get_app_state', access, approved: Boolean(approved),
       });
       if (!approved) runtime.deniedRequest = { method: String(message.method),
