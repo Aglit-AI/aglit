@@ -15,9 +15,7 @@ const outputPath = path.join(distDesktopDir, 'build-info.json');
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
 const runtimeReleaseFeed = (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL || '').trim();
 if (runtimeReleaseKey) {
-  if (crypto.createPublicKey(runtimeReleaseKey).asymmetricKeyType !== 'ed25519') {
-    throw new Error('Runtime release verification key must be Ed25519');
-  }
+  require('../api/src/services/deploy/runtime-release.cjs').publicKey(runtimeReleaseKey);
 }
 if (runtimeReleaseFeed) {
   if (!runtimeReleaseKey) throw new Error('Runtime release feed requires an enrolled verification key');

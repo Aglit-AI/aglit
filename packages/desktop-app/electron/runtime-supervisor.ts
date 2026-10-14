@@ -13,6 +13,8 @@ import {
 } from '../api/src/services/deploy/runtime-generation-supervisor';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
+import { startCustomerMacGuestService } from './customer-mac-guest-service.native';
+import { startCustomerWindowsGuestService } from './customer-windows-guest-service.native';
 import {
   buildDesktopDisplayMediaSelection,
   createDisplayMediaReply,
@@ -210,7 +212,16 @@ app
       process.env.AGLIT_RUNTIME_MODE === 'development' && process.env.NODE_ENV !== 'production'
         ? path.join(__dirname, 'main.js')
         : undefined;
+    // The flag selects composition, not authority. Both native factories require
+    // the sealed original guest OS owner before acquiring their singleton broker.
+    if (process.env.AGLIT_LOCAL_GUEST === '1' && !['darwin', 'win32'].includes(process.platform)) {
+      throw new Error('Customer guest supervisor requires a supported native guest');
+    }
+    const customerGuestServiceFactory = process.env.AGLIT_LOCAL_GUEST === '1'
+      ? process.platform === 'darwin' ? startCustomerMacGuestService : startCustomerWindowsGuestService
+      : undefined;
     supervisor = new RuntimeGenerationSupervisor({
+      customerGuestServiceFactory,
       stableMainPort: Number(process.env.SERVER_PORT || 49117),
       ...(developmentEntryPath
         ? {
