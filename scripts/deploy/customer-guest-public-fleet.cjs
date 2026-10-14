@@ -8,10 +8,10 @@ function derivePublicFleetExclusions(bytes){
  const rows=JSON.parse(bytes);
  if(!Array.isArray(rows)||rows.length<1||rows.length>100)throw Error('Actual public registry required');
  const publicKeys=rows.map(row=>{const text=row?.deviceIdentity?.publicKey;
-  if(typeof text!=='string'||text.length>16384||!text.startsWith('-----BEGIN PUBLIC KEY-----'))throw Error('Public RSA registry key required');
+  if(typeof text!=='string'||text.length>16384||!text.startsWith('-----BEGIN PUBLIC KEY-----')||text.includes('PRIVATE KEY'))throw Error('Public RSA registry key required');
   const key=createPublicKey(text);if(key.asymmetricKeyType!=='rsa')throw Error('Public RSA registry key required');
   const pem=key.export({type:'spki',format:'pem'}).toString();
-  if(!new RegExp(schema.properties.publicKeys.items.pattern).test(pem))throw Error('Canonical public RSA SPKI required');return pem;
+  if(!new RegExp(schema.properties.publicKeys.items.pattern).test(pem)||text.trim()!==pem.trim())throw Error('Canonical public RSA SPKI required');return pem;
  }).sort();
  if(new Set(publicKeys).size!==publicKeys.length)throw Error('Duplicate registry RSA keys');
  return Buffer.from(JSON.stringify({kind:schema.properties.kind.const,publicKeys})+'\n');

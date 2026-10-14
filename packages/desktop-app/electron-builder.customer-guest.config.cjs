@@ -20,7 +20,8 @@ const fleetStage=path.join(fleetParent,'customer-guest-public-fleet-'+randomUUID
 const fleetPath=path.join(fleetStage,'customer-fleet-public-keys.json');fs.writeFileSync(fleetPath,fleet.bytes,{flag:'wx',mode:0o400});
 const verifyInputs=()=>{native.frozen(source);enrollment.assertCurrent();git.assertCurrent();fleet.assertCurrent();const staged=native.held(fleetPath,262144);try{if(!staged.bytes.equals(fleet.bytes))throw Error('Public guest exclusions changed');staged.assertCurrent();}finally{staged.close();}};
 const app=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app');
-const before=require('./scripts/before-pack.js'),after=require('./scripts/after-pack.js'),notarize=require('./scripts/notarize.js').default;
+const before=require('./scripts/before-pack.js'),after=require('./scripts/after-pack.js');
+const {sealMacNativeProvenance}=require('./scripts/utils/seal-mac-native-provenance');
 const desktopRequire=createRequire(path.join(__dirname,'package.json'));
 const builderRequire=createRequire(desktopRequire.resolve('electron-builder/package.json'));
 if(desktopRequire('electron-builder/package.json').version!=='26.15.3'||builderRequire('app-builder-lib/package.json').version!=='26.15.3')throw Error('Lock-pinned native Mac builder required');
@@ -33,5 +34,9 @@ module.exports={...config,forceCodeSigning:true,extraResources:[...(config.extra
  await signing.sign({...options,ignore:native.signingIgnore(native.resources(options.app),options.ignore)});
  native.verifyCopiedGit(options.app,expected);native.verifyCopiedFleet(options.app);verifyInputs();
 }},beforePack:async context=>{verifyInputs();await before(context);verifyInputs();},afterPack:async context=>{verifyInputs();await after(context);native.verifyCopiedGit(app(context),expected);native.verifyCopiedFleet(app(context));verifyInputs();},afterSign:async context=>{
- verifyInputs();native.verifyCopiedGit(app(context),expected);await notarize(context);native.verifyCopiedGit(app(context),expected);native.buildInfo(app(context),source,enrollment.value);verifyInputs();
+ verifyInputs();native.verifyCopiedGit(app(context),expected);
+ // Bind final capture-helper bytes and re-seal only the outer App. This guest
+ // baseline never submits notarytool; the separate host controller does that.
+ sealMacNativeProvenance(app(context),path.join(__dirname,'entitlements.mac.plist'),process.env.CSC_KEYCHAIN);
+ native.verifyCopiedGit(app(context),expected);native.buildInfo(app(context),source,enrollment.value);verifyInputs();
 }};

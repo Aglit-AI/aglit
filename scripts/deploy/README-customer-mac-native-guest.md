@@ -48,10 +48,11 @@ checks their bytes/signatures before and after signing, and carries only the
 canonical public fleet-key exclusion export. Existing Chrome hooks verify their
 source/tree/count receipt. The inherited native provenance hook binds final
 signed screen helper bytes before recomputing the final fingerprint and sealing
-the outer App. Notarization uses the existing Keychain profile, never credentials
-in source, argv or environment.
+the outer App. This guest baseline is signed once; it does not submit a full-App
+notarization. The separate host controller owns notarization through its existing
+Keychain profile. No credentials enter this tooling's source, argv or environment.
 
-After signing, stapling and Gatekeeper acceptance, invoke
+After strict Developer ID/hardened-runtime signing and final native sealing, invoke
 `package-customer-mac-native-guest.cjs` with one protected input matching
 `customer-mac-native-guest.schema.json` inside the actual queues. Supply the real
 reviewed immutable GitHub release URL, source commit, final App, public
@@ -62,6 +63,14 @@ fresh App namespace. It creates a new streamed-hash ZIP and derives
 and final archive bytes. Failed partials stay unqualified; no publication or VM
 activation occurs here.
 
+The existing customer guest installer verifies the exact downloaded ZIP SHA and
+strict Developer ID App signature before launching its supervisor through the
+original guest's launch agent. It does not require a notarization receipt or
+change Gatekeeper/quarantine policy. This source boundary does not prove Apple's
+actual cold-launch behavior: if the fresh VM blocks the signed guest, record that
+native failure and resolve it without disabling OS verification or stripping
+quarantine to force launch.
+
 Native compilation, signing, descriptor production, distribution, fresh VM
-setup, imported-account inference and real browser control remain separate
+launch/setup, imported-account inference and real browser control remain separate
 acceptance gates. This tooling does not mark any of them ready from source alone.
