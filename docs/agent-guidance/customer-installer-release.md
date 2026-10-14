@@ -181,11 +181,49 @@ recheck capacity against the actual Apple image response rather than reuse the
 earlier larger free-space observation. No obsolete installer was deleted.
 
 The new Windows candidate's exact public source pack and corrected driver passed
-native admission on the original trusted `allens-windows` builder. Its one helper
-preparation job is still waiting behind a live competing canonical build lease.
-That owner was not stopped or altered; source materialization, dependencies and
-the new candidate build have not started. The existing sourceea55 NSIS remains
-the earlier packaging baseline, not proof of the new Windows setup flow.
+native admission on the original trusted `allens-windows` builder. After the
+competing canonical build finished, the mandatory task-worktree helper completed
+with native exit zero from the retained imported source pack. A nonexistent
+explicit `.nvmrc` include had blocked its first preparation attempt before any
+worktree was created; the corrected input contains only actual needed source
+paths. The source-only seed and partial transfers were preserved, and the pack
+was not transferred again. The materialized sourcecf9 checkout is genuinely clean.
+Task package-manager bootstrap then exposed a Windows batch quoting error and a
+hardcoded entry-path assumption. The corrected batch call exited zero and installed
+the owned official pnpm 12.6.0 package. That package declares its executable as
+the extensionless `pnpm` leaf, rather than `bin/pnpm.cjs`. Skipping that package's
+installer lifecycle leaves a shell placeholder that Windows cannot execute;
+the vendor requires replacing it with the native executable. The isolated
+manager lifecycle, actual executable version checks and frozen workspace
+dependency installation remain pending.
+Failed tooling namespaces and logs are preserved. No source or lockfile was
+rewritten, and the new candidate build has not started. The existing sourceea55
+NSIS remains the earlier packaging baseline, not proof of the new setup flow.
+
+The recovery launcher's next actual attempt preserved the native failing boundary:
+the heavy queue returned 137 before admission. Both owned progress ledgers are
+empty, no credential was sent, and the retained DMG still has its original size
+and SHA-256. That exit alone does not establish memory pressure: the inner
+guardian also kills its own group when a guard fails. A bounded public-only
+diagnostic now exercises its actual main path, with the driver physically cut
+before admission, Keychain unlock and finalizer execution. No private retry or
+artifact mutation has followed that failure.
+
+The corrected never-first-boot prerequisite is separately integrated from source
+`50d773a69276c4f04cf6e2b0718bf5bf9066a4bf`. Its six new leaves leave the frozen
+app and legacy workers unchanged. Independent source review, Python AST and JSON
+parsing passed. A real owned absent-key probe showed Apple's `sshd -T` exits one
+before host keys exist; effective policy validation now follows native key and
+account creation, while exact policy bytes and signatures are admitted first.
+The new two-file Swift worker then compiled with exit zero on the authorized
+current Mac15,13 through the actual heavy and finite queues, using Apple Swift
+6.3.3 and target arm64 macOS 14. The compiler output is 434,776 bytes, SHA-256
+`619f315f6c51e79c30fba4b72d1ad5dfcbbb15e2331e74e0e8a2b38fdbcb7c0d`;
+its receipt binds both Swift sources and the enrollment schema. It has no
+Developer ID signature and has never been executed or installed. Offline disk
+writes, first native account, GUI login, SecureToken/volume ownership, cold reboot,
+factory consumer integration, account reuse and browser-action acceptance remain
+unverified. These compilation results do not admit a distributable VM image.
 
 ### Earlier build and SSH validation findings — October 13, 2026
 
