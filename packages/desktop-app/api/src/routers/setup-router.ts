@@ -610,7 +610,7 @@ async function startSetupTerminalSession(params: {
   const teamId = await getConfiguredTeamId(storageManager);
   if (!teamId) throw new Error('Configured team is required for a setup terminal');
   const agentId = await resolveInitSessionAgentId(agentManagementService, storageManager, null, teamId);
-  if (!agentId) throw new Error('Installed team primary agent is required for setup');
+  if (!agentId || !(await agentManagementService.getAgent(agentId, { skipProviderHydration: true }))) throw new Error('Installed team primary agent is required for setup');
   const initialized = await initializeAgentSession({ agentId, purpose: 'setup-terminal',
     context: 'setup-terminal', userInitiated: true }, {
     agentManagementService, storageManager,
