@@ -2815,7 +2815,8 @@ function MarketingHomePage() {
             <small>AN AI COMPUTER OF ITS OWN</small>
             <h2>A mini computer for Mac and Windows.</h2>
             <p>
-              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 PC.
+              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 PC
+              with an Intel or AMD processor.
               Your AI can use its browser, files, and apps while you keep working on your own computer.
             </p>
           </div>
