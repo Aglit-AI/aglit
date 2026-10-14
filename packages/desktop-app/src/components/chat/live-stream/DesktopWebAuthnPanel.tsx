@@ -33,7 +33,7 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
       <div className="flex items-start justify-between gap-3">
         <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold">
           <KeyRound className="h-5 w-5 shrink-0" aria-hidden="true" />
-          Security keys & passkeys
+          {request ? 'Security keys & passkeys' : 'Security-key forwarding'}
         </h2>
         <button
           type="button"
@@ -68,15 +68,18 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
       ) : (
         <div className="mt-4 space-y-3">
           <p className="text-sm text-slate-200">
-            Use a passkey or FIDO2 security key on this device for websites in the remote desktop.
+            With forwarding enabled, choose “Use a passkey” or “Security key” on the website in the remote desktop.
+            When its request arrives here, choose “Continue on this device” to open your device’s credential prompt.
           </p>
           {unavailableReason ? <p className="text-sm text-amber-200">{unavailableReason}</p> : null}
           <p role="status" className="text-sm text-slate-300">
             {state.message || (state.phase === 'connecting'
               ? 'Connecting the private passkey channel…'
-              : enabled
-                ? 'Enabled for this stream. You approve each website request. Disconnecting turns forwarding off.'
-                : 'Forwarding is off. Enabling reconnects this stream with a private passkey channel.')}
+              : state.phase === 'ready'
+                ? 'Waiting for a website request. No security-key prompt is open yet. Disconnecting turns forwarding off.'
+                : enabled
+                  ? 'Waiting for the private connection…'
+                  : 'Forwarding is off. Enable it to receive this stream’s website requests.')}
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             {enabled ? (
