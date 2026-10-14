@@ -46,3 +46,15 @@ oauth-tokens.json
 /agents/**
 /AGENTS.md
 /scripts/deploy/**
+
+# Unsigned cloud compilation uses this reviewed source recipe and public receipt.
+!/.eas/
+!/.eas/build/
+!/.eas/build/fido-unsigned.yml
+!/.eas/unsigned-release.json
+**/*.p8
+**/unsigned-output/**
+!/packages/mobile-app/.eas/
+!/packages/mobile-app/.eas/build/
+!/packages/mobile-app/.eas/build/fido-unsigned.yml
+!/packages/mobile-app/.eas/unsigned-release.json
