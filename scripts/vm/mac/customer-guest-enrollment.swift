@@ -113,8 +113,11 @@ func createGuest(_ node: ODNode, _ input: [String: String]) throws -> String {
     try record.verifyPassword(input["guestPassword"]!); try record.authenticationAllowed()
     let admin = try node.record(withRecordType: kODRecordTypeGroups, name: "admin", attributes: [kODAttributeTypePrimaryGroupID])
     try require(try admin.values(forAttribute: kODAttributeTypePrimaryGroupID) as? [String] == ["80"])
-    try admin.addMemberRecord(record); try require(try admin.isMemberRecord(record))
-    let generated = try record.values(forAttribute: kODAttributeTypeGeneratedUID) as? [String]
+    try admin.addMemberRecord(record)
+    // The SDK imports this BOOL-with-NSError API as throwing Void. Membership
+    // rejection follows its error convention, rather than a nonexistent Bool.
+    try admin.isMemberRecord(record)
+    let generated = try record.values(forAttribute: kODAttributeTypeGUID) as? [String]
     try require(generated?.count == 1 && UUID(uuidString: generated![0]) != nil)
     try require(mkdir(accountHome, 0o700) == 0 && chown(accountHome, 501, 20) == 0)
     let parent = open(accountHome, O_RDONLY | O_DIRECTORY | O_NOFOLLOW); try require(parent >= 0); defer { close(parent) }
@@ -193,9 +196,9 @@ func status(_ custody: Custody, _ input: [String: String], _ manifest: [String: 
     for key in ["factoryId", "ownerVmId", "workerSourceCommit"] { try require(saved[key] as? String == input[key]) }
     for key in ["workerSha256", "guestAgentSourceCommit", "guestAgentSha256", "factoryRecipeSha256"] { try require(saved[key] as? String == manifest[key]) }
     try require(saved["actualMac"] as? String == mac && saved["actualSerial"] as? String == serial)
-    let node = try localNode(); let record = try node.record(withRecordType: kODRecordTypeUsers, name: "aglit", attributes: [kODAttributeTypeUniqueID, kODAttributeTypeGeneratedUID])
+    let node = try localNode(); let record = try node.record(withRecordType: kODRecordTypeUsers, name: "aglit", attributes: [kODAttributeTypeUniqueID, kODAttributeTypeGUID])
     try require(try record.values(forAttribute: kODAttributeTypeUniqueID) as? [String] == ["501"])
-    let guid = try record.values(forAttribute: kODAttributeTypeGeneratedUID) as? [String]
+    let guid = try record.values(forAttribute: kODAttributeTypeGUID) as? [String]
     try require(guid?.count == 1 && guid![0].lowercased() == saved["guestGeneratedUid"] as? String)
     try record.authenticationAllowed()
     let (key, fingerprint) = try currentHostKey(custody)

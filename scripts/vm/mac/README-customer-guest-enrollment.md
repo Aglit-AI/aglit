@@ -161,6 +161,17 @@ the root-private receipt; do not promote that past claim into a fresh password
 verification. Root must review actual cold-clone evidence before
 any runtime integration, factory export or customer promotion.
 
+## Source validation
+
+Independent static review covered the effect, private transport, publisher and
+failure cleanup contract. The two Swift sources compile with Apple Swift 6.3.3,
+`-parse-as-library`, target `arm64-apple-macos14.0`, on Darwin 25.5.0 arm64 through
+the actual finite-work queue with a private output/module cache. The SDK uses
+`kODAttributeTypeGUID`; its Cocoa membership check is imported as throwing `Void`,
+including rejection when the native Boolean result is false. No worker was run,
+signed, installed or admitted. The native output formats and factory/clone/account,
+crypto, GUI, SSH, OAuth and browser behavior still require actual guest evidence.
+
 ## Primary references
 
 - [Vendor RPC/wrapper implementation](https://raw.githubusercontent.com/openai/tart-guest-agent/main/internal/rpc/exec.go)
