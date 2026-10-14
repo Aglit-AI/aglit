@@ -89,3 +89,21 @@ The native removal scope is the failed job's distinct source path. Same-source n
 use their own worktree and cannot consume it; the shared machine lease blocks competing
 local build materialization during collection. Cursor pagination rotates past protected
 historical jobs so the oldest 100 cannot permanently starve later failed owners.
+
+## Successful owning-build output cleanup
+
+After native archive admission, the owning runner removes only its exact external
+`jobs/<job>/outputs` installer staging directory. The sealed receipt is
+`candidates/<job>/payload/receipt.json`, not a file at the candidate root. Cleanup
+binds its SHA/digest to the exact job, admitted archive and owning build manifest,
+and rechecks receipt bytes immediately before removal. Source, `build.json`, sealed
+candidate archive/receipt and admitted release remain intact. The adjacent
+`build-output-retention.json` records preserved/removed disposition and real before/after
+free bytes; concurrent writers and APFS sharing mean logical size is not netfree.
+This applies only to the current owning build after its child exits and admission
+validation passes. It does not authorize independent historical output or archive purge.
+
+Fresh bounded macOS process/open-file inventories preserve output on any observed
+reference, stderr, timeout or incomplete inventory. Platforms without a supported
+output-reference guard preserve output and record that reason; this does not invalidate
+the already admitted archive. Output retention is auxiliary to release admission.
