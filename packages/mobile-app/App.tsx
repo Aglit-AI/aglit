@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { PublicApiClientError } from '@aglit-ai/public-api-client';
+import { readMobileNativeDeviceRequest, type NativeDeviceAssetContext } from './utils/mobileNativeDeviceAssetRead';
 import type WebView from 'react-native-webview';
 
 import {
@@ -23,6 +24,7 @@ import {
   generateECDHKeyPair,
   generateEd25519KeyPair,
   generateNonce,
+  getManagedDeviceIdentityFingerprint,
   isEncryptedEnvelope,
   prepareEncryptedRemoteSessionRequest,
   readRemoteSessionJsonResponse,
@@ -131,7 +133,7 @@ import { useMobileRemoteSelectionStore } from './stores/mobile-remote-selection-
 import { mobileAppStyles as styles } from './styles/mobileAppStyles';
 import type { ActiveChatTarget } from './types/mobileApp';
 import { injectSafeMobileJavaScript } from './utils/mobileInjectedJavaScript';
-import { verifyMobileDeviceIdentity } from './utils/mobileDeviceIdentity';
+import { verifyMobileDeviceIdentity, mobileDeviceIdentityStorageKey } from './utils/mobileDeviceIdentity';
 import { resolveMobileLaunchTarget, serializeMobileReopenTarget } from './utils/mobileReopenTarget';
 import {
   matchesNotificationChatScope,
@@ -283,10 +285,14 @@ async function requestRemoteAuthenticate(
     headers?: Record<string, string>;
     body?: unknown;
     credentials?: 'omit' | 'same-origin' | 'include';
+    signal?: AbortSignal;
   }
 ): Promise<Response> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
+  const abort = () => controller.abort();
+  options.signal?.addEventListener('abort', abort, { once: true });
+  if (options.signal?.aborted) controller.abort();
   try {
     return await fetch(
       remoteRuntimeClient.url(
@@ -311,6 +317,7 @@ async function requestRemoteAuthenticate(
     );
   } finally {
     clearTimeout(timeout);
+    options.signal?.removeEventListener('abort', abort);
   }
 }
 
@@ -2470,7 +2477,121 @@ function AppContent(): React.JSX.Element {
       return repairMobileWebRemoteSessionAuthViaBindings(reason);
     },
   });
+  const nativeDeviceReadContextRef = useRef<NativeDeviceAssetContext>(null!);
+  nativeDeviceReadContextRef.current = {
+    scopeId: nativeSessionScopeRef.current.scopeId,
+    accountId: hasSession && userEmail ? userEmail.trim().toLowerCase() : null,
+    deviceIds: remoteDevices.map(device => device.deviceId),
+    sessions: remoteSessionByDeviceRef.current,
+    signing: signingKeysRef.current,
+    encryption: encryptionKeysRef.current,
+    headers: buildAuthHeaders(),
+    runtimeBaseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
+  };
+  const getNativeDeviceReadContext = useCallback((): NativeDeviceAssetContext => ({
+      ...nativeDeviceReadContextRef.current,
+      scopeId: nativeSessionScopeRef.current.scopeId,
+      accountId: nativeSessionScopeRef.current.accountId,
+      sessions: remoteSessionByDeviceRef.current,
+      signing: signingKeysRef.current,
+      encryption: encryptionKeysRef.current,
+    }), []);
+  const nativeDeviceRefreshRef = useRef(new Map<string, Promise<void>>());
+  const onNativeDeviceRead = useCallback(async (message: unknown) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    const getRequestContext = () => ({ ...getNativeDeviceReadContext(), signal: controller.signal });
+    try {
+    const target = message as { deviceId?: unknown; scopeId?: unknown };
+    const originalSession = typeof target?.deviceId === 'string'
+      ? remoteSessionByDeviceRef.current[target.deviceId] : null;
+    try { return await readMobileNativeDeviceRequest(message, getRequestContext); }
+    catch (error) {
+      // The reader has already validated the complete bounded contract before any 401.
+      if ((error as { status?: unknown })?.status !== 401 || typeof target.deviceId !== 'string') throw error;
+    }
+    const deviceId = target.deviceId;
+    const captured = getNativeDeviceReadContext();
+    const assertCurrent = () => {
+      if (controller.signal.aborted) throw Object.assign(new Error('Native device read timed out'), { status: 408 });
+      const current = getNativeDeviceReadContext();
+      if (!captured.accountId || current.accountId !== captured.accountId ||
+          current.scopeId !== captured.scopeId || target.scopeId !== captured.scopeId ||
+          !current.deviceIds.includes(deviceId) || current.signing !== captured.signing ||
+          current.encryption !== captured.encryption) throw Object.assign(new Error('Native device refresh scope changed'), { status: 403 });
+    };
+    assertCurrent();
+    if (remoteSessionByDeviceRef.current[deviceId] === originalSession || !remoteSessionByDeviceRef.current[deviceId]) {
+      const key = JSON.stringify([captured.accountId, deviceId, captured.scopeId]);
+      let pending = nativeDeviceRefreshRef.current.get(key);
+      if (!pending) {
+        pending = (async () => {
+          const signing = captured.signing;
+          const encryption = captured.encryption;
+          const clientInstanceId = clientInstanceIdRef.current;
+          if (!signing?.privateKeyBase64 || !signing.publicKeyBase64 ||
+              !encryption?.privateKeyBase64 || !encryption.publicKeyBase64 || !clientInstanceId) {
+            throw Object.assign(new Error('Native client keys unavailable'), { status: 403 });
+          }
+          const oldPin = await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(captured.accountId!, deviceId));
+          assertCurrent();
+          const managedPin = getManagedDeviceIdentityFingerprint(deviceId);
+          if ((!oldPin && !managedPin) || (oldPin && !/^[0-9a-f]{64}$/.test(oldPin)) ||
+              (managedPin && oldPin && managedPin !== oldPin)) throw Object.assign(new Error('Device pairing required'), { status: 403 });
+          const headers: Record<string, string> = { ...buildAuthHeaders(), 'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest', 'X-Aglit-Client-Instance': clientInstanceId };
+          for (const name of Object.keys(headers)) {
+            if (name.toLowerCase() === 'x-aglit-remote-session' || name.toLowerCase() === 'x-aglit-encrypted' ||
+                name.toLowerCase().startsWith('x-aglit-request-')) delete headers[name as keyof typeof headers];
+          }
+          let response: Response;
+          try { response = await requestRemoteAuthenticate(deviceId, { headers, credentials: 'include', signal: controller.signal, body: {
+            deviceLabel: 'Mobile Device', clientInstanceId,
+            signingPublicKey: signing.publicKeyBase64,
+            signingKeyAlgorithm: signing.algorithm ?? inferSigningAlgorithm(signing.publicKeyBase64),
+            encryptionPublicKey: encryption.publicKeyBase64,
+          } }); } catch (error) {
+            assertCurrent();
+            throw Object.assign(new Error('Native device authentication transport failed'), {
+              status: error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name) ? 408 : error instanceof TypeError ? 503 : 403,
+            });
+          }
+          assertCurrent();
+          if (!response.ok) throw Object.assign(new Error('Device authentication failed'), { status: response.status });
+          const payload = await response.json();
+          assertCurrent();
+          if (!payload?.authenticated || !payload.sessionId || !payload.sessionToken || !payload.serverEncryptionPublicKey ||
+              payload.authenticatedEmail?.trim().toLowerCase() !== captured.accountId) {
+            throw Object.assign(new Error('Verified device bootstrap required'), { status: 403 });
+          }
+          const fingerprint = await verifyMobileDeviceIdentity({
+            accountId: captured.accountId!, proof: payload.deviceIdentityProof,
+            expected: { deviceId, sessionId: payload.sessionId, sessionToken: payload.sessionToken,
+              authenticatedEmail: captured.accountId!, clientEncryptionPublicKey: encryption.publicKeyBase64,
+              clientSigningPublicKey: signing.publicKeyBase64, serverEncryptionPublicKey: payload.serverEncryptionPublicKey },
+            isScopeCurrent: () => { try { assertCurrent(); return true; } catch { return false; } },
+          });
+          assertCurrent();
+          persistRemoteSessionMap({ ...remoteSessionByDeviceRef.current, [deviceId]: {
+            sessionId: payload.sessionId, sessionToken: payload.sessionToken,
+            serverPublicKey: payload.serverEncryptionPublicKey,
+            verifiedAccountId: captured.accountId!, verifiedIdentityFingerprint: fingerprint,
+            verifiedIdentityPublicKey: payload.deviceIdentityProof.identityPublicKey,
+          } });
+        })();
+        nativeDeviceRefreshRef.current.set(key, pending);
+        void pending.finally(() => {
+          if (nativeDeviceRefreshRef.current.get(key) === pending) nativeDeviceRefreshRef.current.delete(key);
+        }).catch(() => {});
+      }
+      await pending;
+    }
+    assertCurrent();
+    return await readMobileNativeDeviceRequest(message, getRequestContext);
+    } finally { clearTimeout(timer); }
+  }, [getNativeDeviceReadContext, buildAuthHeaders, persistRemoteSessionMap]);
   const { handleWebViewMessage } = useMobileChatWebViewBridge({
+    onNativeDeviceRead,
     chatWebViewRef,
     nativeSessionScopeRef,
     renderedChatTargetKey: mobileWebChatStableTargetKey,

@@ -359,6 +359,25 @@ flowchart LR
 Employee bootstrap errors retain the shared employee selector and recovery page on web and embedded mobile. Error recovery must not mount the failed runtime or grant runtime readiness; selecting another employee restarts the existing scoped authorization flow.
 
 Remote bootstrap repair must verify the device proof with the existing signed-in account and selected device. Pass the same account/device identity scope used by scoped remote requests; never infer the trusted account from a claimed response email. A missing local account or selected device remains an authentication failure.
+
+Native background reads for other employees use version 1 of the bounded device-read bridge, rather than creating browser-private-key scoped connections. Its canonical inputs are `packages/types/schema/mobile-native-device-asset-read.schema.json` (the root device's latest desktop thumbnail only) and `mobile-native-device-recent-chats.schema.json` (finite `LIST_CHATS` queries). Unknown fields, target/query ambiguity, missing account/device access, and identity-pin mismatch are denied before network work. Requester email is a display filter and never an authorization principal.
+
+The native owner verifies the account's current device catalog and local pin, then uses that target's native-held session and existing native keys. Missing sessions or one 401 may refresh through the canonical authenticate/proof-verification protocol; 403 is terminal. Background repair never generates keys, pairs a personal device, switches the selected employee, or changes its active token/AES context. Scope, keys, catalog, session and pin are rechecked before returning nonce/status-authenticated results. New native bundles advertise bridge version 1; older bundles retain selected-device behavior and fail fast for unavailable off-selected capabilities.
+
+Reads allow four concurrent operations with bounded queue admission and cancellation, a 20-second client budget and 15-second native budget. Images are capped at 4 MiB and encrypted response text at 8 MiB. When the native fetch implementation exposes a stream, the reader enforces the cap during reading. Without streaming, the cap applies after `text()` allocation; it is not a strict network-memory bound. Physical-phone validation must cover that transport, fresh-session refresh, employee switching and logout isolation.
+
+```mermaid
+sequenceDiagram
+  participant Web as Shared WebView
+  participant Native as Native device-read owner
+  participant Device as Target runtime
+  Web->>Native: Typed thumbnail or Recent read
+  Native->>Native: Account, catalog, pin and scope checks
+  Native->>Device: Target-specific signed/encrypted request
+  Device-->>Native: Nonce/status-bound encrypted response
+  Native->>Native: Recheck scope and pin; enforce result bounds
+  Native-->>Web: Image bytes or Recent JSON
+```
 # Homepage downloads
 
 The public homepage has two actions: **Download** and **Console**. Download selects

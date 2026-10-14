@@ -1,7 +1,9 @@
 import {
   getNativeRemoteDeviceId,
   isNativeRemoteSessionContext,
+  requestNativeDeviceAssetRead,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
+import { isDeviceLatestFrameRequest } from './deviceLatestFrame';
 
 /** Durable proof reads must not inherit the selected chat's retained runtime generation. */
 export const fetchDeviceScopedMedia = async (
@@ -14,8 +16,23 @@ export const fetchDeviceScopedMedia = async (
   const deviceId = target.searchParams.get('deviceId');
   if (deviceId && isNativeRemoteSessionContext() && target.pathname.includes('/session-assets/')) {
     const nativeDeviceId = getNativeRemoteDeviceId();
-    if (!nativeDeviceId || deviceId !== selectedDeviceId || deviceId !== nativeDeviceId) {
-      throw new Error('Switch to this verified device in the native app before loading its media.');
+    if (!nativeDeviceId || selectedDeviceId !== nativeDeviceId) {
+      throw new Error('Native media device scope is unavailable.');
+    }
+    if (deviceId !== nativeDeviceId) {
+      if (!isDeviceLatestFrameRequest(path)) {
+        throw new Error('Switch to this verified device in the native app before loading its media.');
+      }
+      const assetPath = target.pathname.startsWith('/session-assets/')
+        ? `/remote-access/api${target.pathname}`
+        : target.pathname;
+      const image = await requestNativeDeviceAssetRead({
+        deviceId,
+        path: `${assetPath}${target.search}`,
+        signal,
+      });
+      const bytes = Uint8Array.from(atob(image.dataBase64), character => character.charCodeAt(0));
+      return new Response(bytes, { headers: { 'Content-Type': image.contentType } });
     }
     // Use the already selected native channel; scoped browser connections cannot access its vault.
     // The caller's runtime request still verifies the account, channel scope and asset authorization.
