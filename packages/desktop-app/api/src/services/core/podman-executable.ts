@@ -1,9 +1,30 @@
-import { statSync } from 'fs';
+import { accessSync, constants, statSync } from 'fs';
 import * as path from 'path';
 
 let resolvedWindowsExecutable: string | null = null;
 /** Backend-owned installed Podman resolution shared by interactive and command paths. */
 export function resolvePodmanExecutable(): string {
+  if (process.platform === 'darwin') {
+    const candidates = new Set<string>();
+    for (const configured of [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH]) {
+      const value = configured?.trim().replace(/^"+|"+$/g, '');
+      if (!value || !path.isAbsolute(value)) continue;
+      candidates.add(path.basename(value) === 'podman' ? value : path.join(value, 'podman'));
+    }
+    for (const entry of (process.env.PATH || '').split(path.delimiter)) {
+      if (entry.trim() && path.isAbsolute(entry.trim())) candidates.add(path.join(entry.trim(), 'podman'));
+    }
+    // The macOS installer places its client here without guaranteeing GUI PATH.
+    candidates.add('/opt/podman/bin/podman');
+    for (const candidate of candidates) {
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        accessSync(candidate, constants.X_OK);
+        return candidate;
+      } catch { /* Continue through configured paths, PATH, then installer fallback. */ }
+    }
+    return 'podman';
+  }
   if (process.platform !== 'win32') return 'podman';
   if (resolvedWindowsExecutable) return resolvedWindowsExecutable;
     const explicitCandidates = [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH];
