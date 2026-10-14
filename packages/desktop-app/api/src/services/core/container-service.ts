@@ -283,6 +283,11 @@ export class PodmanContainerBackend implements ContainerBackend {
       p=$(/bin/busybox cat "$d/group" 2>/dev/null); child=$(/bin/busybox cat "$d/child" 2>/dev/null)
       case "$p" in ''|*[!0-9]*) fail_probe;; esac
       case "$child" in ''|*[!0-9]*) fail_probe;; esac
+      [ "$p" -gt 1 ] && [ "$child" -gt 1 ] || fail_probe
+      [ -r "/proc/$child/environ" ] || fail_probe
+      /bin/busybox tr '\\000' '\\n' < "/proc/$child/environ" | /bin/busybox grep -Fx ${shellQuote(`AGLIT_CONTAINER_EXEC_TOKEN=${token}`)} >/dev/null || fail_probe
+      child_group=$(/bin/busybox sed 's/.*) //' "/proc/$child/stat" | /bin/busybox awk '{print $3}')
+      [ "$child_group" = "$p" ] || fail_probe
       (${cleanup}) || fail_probe
       wait "$runner" 2>/dev/null; n=0
       while [ -d "/proc/$child" ] && ! /bin/busybox grep -q '^State:.*Z' "/proc/$child/status" && [ "$n" -lt 20 ]; do /bin/busybox sleep 0.05; n=$((n+1)); done
