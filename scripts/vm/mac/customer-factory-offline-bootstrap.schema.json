@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Public inputs for Data-only never-first-boot factory bootstrap",
+  "description": "No credentials, arbitrary mountpoint, disk device, account, command or URL inputs. The original dedicated factory directory is derived from a genuine fresh creation receipt; all disk/config/NVRAM bytes and source/artifact digests must match independently reviewed inputs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "toolingSourceCommit",
+    "factoryDirectory",
+    "factoryBirthSha256",
+    "factoryPreparationSha256",
+    "diskSha256",
+    "configurationSha256",
+    "nvramSha256",
+    "workerBinary",
+    "workerSha256",
+    "workerSourceCommit",
+    "guestAgentBinary",
+    "guestAgentSha256",
+    "tartApplication",
+    "tartExecutableSha256"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-mac-offline-bootstrap-input-v2"
+    },
+    "toolingSourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "factoryDirectory": {
+      "type": "string",
+      "pattern": "^/[^\\\\\\\"\\u0000-\\u001f]+$"
+    },
+    "factoryBirthSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "factoryPreparationSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "diskSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "configurationSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "nvramSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "workerBinary": {
+      "type": "string",
+      "pattern": "^/[^\\\\\\\"\\u0000-\\u001f]+$"
+    },
+    "workerSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "workerSourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "guestAgentBinary": {
+      "type": "string",
+      "pattern": "^/[^\\\\\\\"\\u0000-\\u001f]+$"
+    },
+    "guestAgentSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "tartApplication": {
+      "type": "string",
+      "pattern": "^/[^\\\\\\\"\\u0000-\\u001f]+$"
+    },
+    "tartExecutableSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  },
+  "$defs": {
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "state",
+        "toolingSourceCommit",
+        "factoryId",
+        "vmName",
+        "beforeDiskSha256",
+        "afterDiskSha256",
+        "configurationSha256",
+        "nvramSha256",
+        "factoryVZIdentifierSha256",
+        "dataVolumeUUID",
+        "volumeGroupUUID",
+        "factoryRecipeSha256",
+        "files",
+        "normalBootPerformed",
+        "accountCreated",
+        "cryptoUserPresent",
+        "nativeSecurityVerified",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "coldCloneProven",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-offline-bootstrap-v2"
+        },
+        "state": {
+          "const": "installed-offline"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "factoryId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "vmName": {
+          "type": "string",
+          "pattern": "^aglit-customer-factory-[0-9a-f-]{36}$"
+        },
+        "beforeDiskSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "afterDiskSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "configurationSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "nvramSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "factoryVZIdentifierSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "dataVolumeUUID": {
+          "type": "string",
+          "pattern": "^[A-Fa-f0-9-]{36}$"
+        },
+        "volumeGroupUUID": {
+          "type": "string",
+          "pattern": "^[A-Fa-f0-9-]{36}$"
+        },
+        "factoryRecipeSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "accountCreated": {
+          "const": false
+        },
+        "cryptoUserPresent": {
+          "const": false
+        },
+        "nativeSecurityVerified": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "coldCloneProven": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "normalBootPerformed": {
+          "const": false
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "toolingSourceCommit",
+        "normalBootPerformed",
+        "nativeSecurityVerified",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "coldCloneProven",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "distributionEligible",
+        "state"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-offline-bootstrap-v2"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "normalBootPerformed": {
+          "const": false
+        },
+        "nativeSecurityVerified": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "coldCloneProven": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "state": {
+          "const": "plan-only"
+        }
+      }
+    }
+  }
+}
