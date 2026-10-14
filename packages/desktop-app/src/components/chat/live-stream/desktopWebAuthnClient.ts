@@ -101,7 +101,7 @@ export const readDesktopWebAuthnRequest = (
   };
 };
 
-/** Called synchronously from the user's Allow click so browser activation is retained. */
+/** Forward a real website challenge; the browser/provider owns credential approval. */
 export const performDesktopWebAuthnRequest = (
   request: DesktopWebAuthnRequest,
   signal: AbortSignal
