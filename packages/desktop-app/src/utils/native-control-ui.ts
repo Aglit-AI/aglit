@@ -49,7 +49,7 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
       code = `var ${variable} = await cua.createBrowserTab("chrome",${JSON.stringify(args.url)},{sessionName:"🌐 Chat stream"});`;
     } else throw new Error('An exact tab or HTTP(S) URL is required.');
   } else {
-    if (!['focus', 'view', 'open'].includes(args.action)) throw new Error('Unsupported app UI operation.');
+    if (!['focus', 'view', 'open', 'capture'].includes(args.action)) throw new Error('Unsupported app UI operation.');
     if (args.display != null || !args.appId || args.appId === 'desktop') {
       throw new Error('Select an exact application window for native control.');
     }

@@ -1,7 +1,7 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
 import { TEMPLATE_PROFILE_IDS } from '../profiles/profile-ids';
 
-const CLOUDFLARE_TOOL_IDS: ToolId[] = ['p1_browser', 'p1_terminal', 'p1_file'];
+const CLOUDFLARE_TOOL_IDS: ToolId[] = ['p1_codex_browser', 'p1_terminal', 'p1_file'];
 
 export const TEMPLATE_CLOUDFLARE_SECURITY_AGENT: AgentConfig = {
   id: 'template-cloudflare-security-agent',
@@ -29,7 +29,7 @@ export const TEMPLATE_CLOUDFLARE_SECURITY_AGENT: AgentConfig = {
   },
   providerSettings: {},
   toolIdToAgentSpecificToolContext: {
-    p1_browser: {
+    p1_codex_browser: {
       customDescription: 'Browser access is restricted to Cloudflare and Linear.',
       requires_approval: true,
     },
