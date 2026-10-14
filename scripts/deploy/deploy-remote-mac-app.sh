@@ -1023,6 +1023,70 @@ fi
   run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc $quoted_command"
 }
 
+# Delta transport reconstructs the complete signed installer bundle in an owned
+# staging directory. It never patches or activates a serving generation.
+try_verified_bundle_delta_transfer() {
+  local expected_cdhash source_bundle_id expected_build_hash source_info
+  local cache_q incoming_q incoming_path stage_root_q target_q baseline_status
+  expected_cdhash="$(codesign -dv --verbose=4 "$SOURCE_APP" 2>&1 | awk -F= '/^CDHash=/{print $2;exit}')"
+  source_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE_APP/Contents/Info.plist" 2>/dev/null)"
+  [[ "$expected_cdhash" =~ ^[a-fA-F0-9]{40}$ ]] || return 1
+  [[ "$source_bundle_id" =~ ^[a-zA-Z0-9.-]+$ ]] || return 1
+  codesign --verify --deep --strict "$SOURCE_APP" >/dev/null 2>&1 || return 1
+  source_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
+  [[ -f "$source_info" ]] || source_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+  [[ -f "$source_info" ]] || return 1
+  expected_build_hash="$(shasum -a 256 "$source_info" | awk '{print $1}')"
+  cache_q="$(shell_quote "$host_payload_cache_root")"
+  target_q="$(shell_quote "$host_payload_app")"
+  incoming_path="$DEPLOY_ROOT/$deploy_id/.transport-delta-$host_payload_name"
+  incoming_q="$(shell_quote "$incoming_path")"
+  stage_root_q="$(shell_quote "$DEPLOY_ROOT/$deploy_id")"
+  if ! baseline_status="$(run_host_shell "
+    set -e
+    test ! -L $cache_q
+    test -d $target_q && test ! -L $target_q
+    codesign --verify --deep --strict $target_q >/dev/null 2>&1
+    baseline_id=\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $target_q/Contents/Info.plist)
+    test \"\$baseline_id\" = '$source_bundle_id'
+    test ! -e $incoming_q && test ! -L $incoming_q
+    mkdir -p $stage_root_q
+    test ! -L $stage_root_q
+    # APFS cloning preserves the verified baseline without editing its files.
+    cp -cR $target_q $incoming_q
+    printf 'ready\\n'
+  ")"; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  [[ "$baseline_status" == "ready" ]] || return 1
+  echo "Transfer mode: delta-preferred; reconstructing complete signed bundle from verified host cache."
+  if ! "${RSYNC_BASE_CMD[@]}" -a --delete --checksum --no-whole-file --partial --stats \
+      --timeout="${AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60}" \
+      "$SOURCE_APP/" "${TAILSCALE_HOST}:$(printf '%q' "$incoming_path")/"; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  if ! run_host_shell "
+    set -e
+    codesign --verify --deep --strict $incoming_q >/dev/null 2>&1
+    actual_cdhash=\$(codesign -dv --verbose=4 $incoming_q 2>&1 | awk -F= '/^CDHash=/{print \$2;exit}')
+    test \"\$actual_cdhash\" = '$expected_cdhash'
+    info=$incoming_q/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json
+    if [ ! -f \"\$info\" ]; then info=$incoming_q/Contents/Resources/app/dist-electron/desktop-app/build-info.json; fi
+    actual_build_hash=\$(shasum -a 256 \"\$info\" | awk '{print \$1}')
+    test \"\$actual_build_hash\" = '$expected_build_hash'
+    rm -rf $target_q
+    mv $incoming_q $target_q
+    touch $target_q
+  "; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  echo "Delta transport verified against source signature and build metadata; normal guest admission remains required."
+  return 0
+}
+
 copy_full_bundle_to_host_cache() {
   local reason="${1:-full bundle}"
   local source_parent
@@ -1043,6 +1107,11 @@ copy_full_bundle_to_host_cache() {
   local local_archive
   local extract_root
   local extract_root_q
+
+  if [[ "${AGLIT_MANAGED_PREFER_DELTA_TRANSFER:-0}" == "1" ]]; then
+    if try_verified_bundle_delta_transfer; then return 0; fi
+    echo "Delta transfer unavailable or verification failed; falling back to complete verified archive transport."
+  fi
 
   source_parent="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
   source_name="$(basename "$SOURCE_APP")"
@@ -1351,9 +1420,6 @@ else
     if [[ -d "$source_runtime_root/node_modules/undici" ]]; then
       runtime_delta_entries+=(node_modules/undici)
     fi
-    if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
-      runtime_delta_entries+=(node_modules/node-pty)
-    fi
     for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
       if [[ -d "$codex_native_dir" ]] && copy_codex_component "node_modules/@openai/$(basename "$codex_native_dir")"; then
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
@@ -1424,12 +1490,6 @@ else
           mkdir -p \"\$target_parent/node_modules\"
           rm -rf \"\$target_parent/node_modules/undici\"
           mv \"\$incoming_dir/node_modules/undici\" \"\$target_parent/node_modules/undici\"
-        fi
-        if [ -d \"\$incoming_dir/node_modules/node-pty\" ]; then
-          mkdir -p \"\$target_parent/node_modules\"
-          rm -rf \"\$target_parent/node_modules/node-pty\"
-          mv \"\$incoming_dir/node_modules/node-pty\" \"\$target_parent/node_modules/node-pty\"
-          rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
         workspace_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_bundled_workspaces*' -print -quit)
         if [ -n \"\$workspace_delta_dir\" ]; then
@@ -3073,9 +3133,6 @@ def build_http_payload():
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
         runtime_entries.append(os.path.join('node_modules', 'undici'))
-    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
-    if os.path.isdir(node_pty_package):
-        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     run(
         [
             'tar',
@@ -4241,12 +4298,6 @@ if [ -d "$temp_unpack_root/node_modules/undici" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
   rm -rf "$target_unpacked_parent/node_modules/undici"
   mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
-fi
-if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
-  mkdir -p "$target_unpacked_parent/node_modules"
-  rm -rf "$target_unpacked_parent/node_modules/node-pty"
-  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
-  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
 for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do
@@ -8416,9 +8467,6 @@ def build_http_payload():
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
         runtime_entries.append(os.path.join('node_modules', 'undici'))
-    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
-    if os.path.isdir(node_pty_package):
-        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     run(
         [
             'tar',
@@ -9582,12 +9630,6 @@ if [ -d "$temp_unpack_root/node_modules/undici" ]; then
   mkdir -p "$target_unpacked_parent/node_modules"
   rm -rf "$target_unpacked_parent/node_modules/undici"
   mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
-fi
-if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
-  mkdir -p "$target_unpacked_parent/node_modules"
-  rm -rf "$target_unpacked_parent/node_modules/node-pty"
-  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
-  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
 for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do

@@ -34,10 +34,6 @@ const {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
   collectProviderRuntimeDependencyClosure,
 } = require('./utils/provider-runtime-deps');
-const {
-  resolveNodePtyPackagePath,
-  stagePatchedNodePtyRuntimeSources,
-} = require('./fix-node-pty-debug');
 
 function lowerDeployProcessPriority() {
   if (process.env.AGLIT_DEPLOY_LOWER_PRIORITY !== '1') {
@@ -324,7 +320,6 @@ const MANAGED_WINDOWS_ELECTRON_RUNTIME_ENTRY_PACKAGES = [
   'better-sqlite3',
   'cloudflared',
   'electron',
-  'node-pty',
   'semver',
   'sharp',
   '@img/sharp-win32-x64',
@@ -336,7 +331,6 @@ const MANAGED_WINDOWS_REQUIRED_ELECTRON_RUNTIME_FILES = [
   path.join('better-sqlite3', 'lib', 'index.js'),
   path.join('better-sqlite3', 'build', 'Release', 'better_sqlite3.node'),
   path.join('cloudflared', 'bin', 'cloudflared.exe'),
-  path.join('node-pty', 'package.json'),
   path.join('sharp', 'package.json'),
   path.join('ws', 'package.json'),
   path.join('@img', 'sharp-win32-x64', 'package.json'),
@@ -372,13 +366,12 @@ const MANAGED_WINDOWS_UNPACKED_ROOT_EXCLUDED_PACKAGES = new Set([
   'cloudflared',
   'electron',
   'fsevents',
-  'node-pty',
+  'node-pty', // Retired direct Electron PTY must not re-enter the root payload.
   'sharp',
 ]);
 const MANAGED_WINDOWS_RUNTIME_REPAIR_PACKAGES = [
   'better-sqlite3',
   'cloudflared',
-  'node-pty',
   'sharp',
   'ws',
   '@img/sharp-win32-x64',
@@ -387,7 +380,6 @@ const MANAGED_WINDOWS_RUNTIME_REPAIR_PACKAGES = [
 const MANAGED_WINDOWS_HOST_NATIVE_RUNTIME_REPAIR_PACKAGES = new Set([
   'better-sqlite3',
   'cloudflared',
-  'node-pty',
 ]);
 const MANAGED_MAC_TARGET_ARCH = (process.env.AGLIT_MANAGED_MAC_ARCH || process.arch).trim();
 const MANAGED_MAC_CODEX_NATIVE_ARCH =
@@ -816,8 +808,7 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
-  'packages/desktop-app/scripts/fix-node-pty-debug.js',
-  'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
+  'packages/desktop-app/scripts/codex-io-readiness.js',
   'packages/desktop-app/scripts/deploy.js',
   'packages/shared-ui/',
   'packages/sdk/',
@@ -849,9 +840,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
-  'packages/desktop-app/scripts/fix-node-pty-debug.js',
-  'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
   'packages/desktop-app/scripts/sync-public-company-assets.js',
+  'packages/desktop-app/scripts/codex-io-readiness.js',
   'packages/desktop-app/scripts/deploy.js',
   'packages/chrome-extension/',
   'scripts/deploy/deploy-remote-mac-app.sh',
@@ -4603,7 +4593,7 @@ function isManagedMacBundleBootstrapCapable(appPath) {
 async function validateManagedMacBundle({ releaseDir }) {
   assertNoBundledEnvFiles({ releaseDir });
   await assertNoPersonalIdentifiers({ releaseDir });
-  assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
+  assertManagedMacBundleNativeIoStarts(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleStorageWorkerStarts(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleSdkLoads(getManagedMacAppPath(releaseDir));
   assertManagedMacBundleCodexStarts(getManagedMacAppPath(releaseDir));
@@ -4628,7 +4618,7 @@ function assertManagedMacBundleCodexStarts(appPath) {
 }
 
 function assertManagedMacBundleSdkLoads(appPath) {
-  const runtime = resolveManagedMacPtyRuntime(appPath);
+  const runtime = resolveManagedMacNodeRuntime(appPath);
   if (!runtime) throw new Error('Managed macOS bundle has no standalone Node runtime');
   const sdkPath = path.resolve(
     path.dirname(runtime.nodePath), '../../node_modules/@aglit-ai/sdk/dist/index.js'
@@ -4649,65 +4639,39 @@ function assertManagedMacBundleSdkLoads(appPath) {
   success('Managed macOS packaged Chat SDK load check passed');
 }
 
-function resolveManagedMacPtyRuntime(appPath) {
+function resolveManagedMacNodeRuntime(appPath) {
   const resourcesPath = path.join(appPath, 'Contents', 'Resources');
   const candidates = [
     {
       nodePath: path.join(resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
-      nodePtyPath: path.join(resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty'),
+      modulesPath: path.join(resourcesPath, 'app.asar.unpacked', 'node_modules'),
     },
     {
       nodePath: path.join(resourcesPath, 'app', 'dist-electron', 'runtime', 'node'),
-      nodePtyPath: path.join(resourcesPath, 'app', 'node_modules', 'node-pty'),
+      modulesPath: path.join(resourcesPath, 'app', 'node_modules'),
     },
   ];
   return candidates.find(
-    candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.nodePtyPath)
+    candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.modulesPath)
   );
 }
 
-function assertManagedMacBundlePtySpawns(appPath) {
-  const runtime = resolveManagedMacPtyRuntime(appPath);
-  if (!runtime) {
-    throw new Error(
-      `Managed macOS bundle is missing its PTY validation runtime under ${path.join(
-        appPath,
-        'Contents',
-        'Resources'
-      )}`
-    );
-  }
-  const { nodePath, nodePtyPath } = runtime;
-
-  const validationSource = [
-    'const pty = require(process.argv[1]);',
-    "const terminal = pty.spawn('/bin/zsh', ['-f'], {",
-    "  name: 'xterm-256color', cols: 80, rows: 24, cwd: '/tmp',",
-    "  env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },",
-    '});',
-    "let output = '';",
-    "terminal.onData(chunk => { output += chunk; if (output.includes('AGLIT_PTY_OK')) { terminal.kill(); } });",
-    "terminal.onExit(() => process.exit(output.includes('AGLIT_PTY_OK') ? 0 : 1));",
-    "terminal.write('echo AGLIT_PTY_OK\\r');",
-    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 12000);",
-  ].join('\n');
-  const result = spawnSync(nodePath, ['-e', validationSource, nodePtyPath], {
-    encoding: 'utf8',
-    timeout: 20000,
-    stdio: ['ignore', 'pipe', 'pipe'],
+function assertManagedMacBundleNativeIoStarts(appPath) {
+  const runtime = resolveManagedMacNodeRuntime(appPath);
+  if (!runtime) throw new Error('Managed macOS bundle has no native I/O admission runtime');
+  const source = fs.readFileSync(path.join(__dirname, 'codex-io-readiness.js'), 'utf8') +
+    '\ncheckNativeIo(process.argv[1]).then(() => console.log("AGLIT_NATIVE_IO_READY")).catch(error => { console.error(error.message); process.exitCode = 1; });';
+  const result = spawnSync(runtime.nodePath, ['-e', source, runtime.modulesPath], {
+    encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'],
   });
-  if (result.status !== 0) {
-    throw new Error(
-      `Managed macOS bundle cannot spawn a PTY (exit=${String(result.status)}): ${String(
-        result.stderr || result.stdout || result.error?.message || result.signal || 'unknown error'
-      ).trim()}`
-    );
+  if (result.status !== 0 || !String(result.stdout).includes('AGLIT_NATIVE_IO_READY')) {
+    throw new Error(`Packaged native Codex I/O admission failed: ${String(result.stderr || result.error?.message || result.status).trim()}`);
   }
-  success('Managed macOS packaged PTY spawn check passed');
+  success('Managed macOS packaged native Codex PTY check passed');
 }
 
 function assertManagedMacBundleStorageWorkerStarts(appPath) {
-  const runtime = resolveManagedMacPtyRuntime(appPath);
+  const runtime = resolveManagedMacNodeRuntime(appPath);
   if (!runtime) throw new Error('Managed macOS bundle has no standalone Node runtime');
   const workerPath = path.join(
     path.dirname(runtime.nodePath),
@@ -6279,19 +6243,6 @@ async function prepareManagedMacFastPayload({
     // Runtime-only rollout must update provider binaries as well as bundled JS.
     copyManagedMacUnpackedRootNodeModules(unpackedDir);
     validateManagedMacUnpackedRootNodeModules(unpackedDir);
-    const nodePtyPackagePath = resolveNodePtyPackagePath();
-    if (!nodePtyPackagePath) {
-      throw new Error(
-        'Managed macOS runtime delta could not resolve the installed node-pty package.'
-      );
-    }
-    const stagedNodePtyPaths = stagePatchedNodePtyRuntimeSources(
-      nodePtyPackagePath,
-      path.join(unpackedDir, 'node_modules', 'node-pty')
-    );
-    if (!stagedNodePtyPaths.some(filePath => filePath.endsWith('lib/unixTerminal.js'))) {
-      throw new Error('Managed macOS runtime delta is missing patched node-pty runtime output.');
-    }
     syncManagedWorkspaceResources(resourcesDir, {
       changedFiles,
       preserveUnchanged: true,
@@ -11926,8 +11877,48 @@ async function main() {
         throw new Error('Pipeline archive production requires the committed-source build boundary');
       }
       const releaseDir = getReleaseDir();
-      if (path.resolve(releaseDir) !== path.join(path.dirname(path.resolve(pipelineCandidateDir)), 'build-artifacts')) {
-        throw new Error('Pipeline installer output must be isolated beside its candidate');
+      const candidatePayload = path.resolve(pipelineCandidateDir);
+      const candidateJobRoot = path.dirname(candidatePayload);
+      const releaseId = path.basename(candidateJobRoot);
+      const stateDirectory = path.dirname(path.dirname(candidateJobRoot));
+      const expectedCandidatePayload = path.join(stateDirectory, 'candidates', releaseId, 'payload');
+      const { buildWorkspace } = require('../../../scripts/deploy/pipeline-build-workspace.cjs');
+      const build = buildWorkspace({ stateDirectory }, releaseId);
+      if (candidatePayload !== expectedCandidatePayload || path.resolve(releaseDir) !== build.outputs) {
+        throw new Error('Pipeline installer output must use its isolated build workspace');
+      }
+      // The runner creates a private per-job workspace and records the expected output
+      // directory before starting this child. Reject path aliases and replaced roots so
+      // installer packaging cannot write through a symlink or into a shared release dir.
+      const candidateRootStat = fs.lstatSync(candidateJobRoot);
+      const buildRootStat = fs.lstatSync(build.root);
+      const buildManifestStat = fs.lstatSync(build.manifest);
+      const buildManifest = JSON.parse(fs.readFileSync(build.manifest, 'utf8'));
+      let candidatePayloadIsSafe = true;
+      try {
+        const payloadStat = fs.lstatSync(candidatePayload);
+        candidatePayloadIsSafe = payloadStat.isDirectory() && !payloadStat.isSymbolicLink() &&
+          fs.realpathSync(candidatePayload) === candidatePayload;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      let buildOutputIsSafe = true;
+      try {
+        const outputStat = fs.lstatSync(build.outputs);
+        buildOutputIsSafe = outputStat.isDirectory() && !outputStat.isSymbolicLink() &&
+          fs.realpathSync(build.outputs) === build.outputs;
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
+      if (!candidateRootStat.isDirectory() || candidateRootStat.isSymbolicLink() ||
+          fs.realpathSync(candidateJobRoot) !== candidateJobRoot ||
+          !buildRootStat.isDirectory() || buildRootStat.isSymbolicLink() ||
+          fs.realpathSync(build.root) !== build.root ||
+          !buildManifestStat.isFile() || buildManifestStat.isSymbolicLink() ||
+          buildManifest.jobId !== releaseId || buildManifest.source !== process.env.AGLIT_DEPLOY_SOURCE_COMMIT ||
+          buildManifest.outputs !== build.outputs || buildManifest.state !== 'preparing' ||
+          !candidatePayloadIsSafe || !buildOutputIsSafe) {
+        throw new Error('Pipeline installer output workspace failed its private-path check');
       }
       const version = getCurrentVersion();
       await packageInstallers({ noSign, version });

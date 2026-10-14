@@ -59,12 +59,16 @@ function hasExpectedSignature(targetPath, identity) {
   }
   const verify = spawnSync('codesign', ['--verify', '--strict', '--verbose=2', targetPath], {
     encoding: 'utf8',
+    timeout: 15000,
+    killSignal: 'SIGKILL',
   });
   if (verify.error) {
     return false;
   }
   const details = spawnSync('codesign', ['-dv', '--verbose=4', targetPath], {
     encoding: 'utf8',
+    timeout: 15000,
+    killSignal: 'SIGKILL',
   });
   if (details.error || details.status !== 0) {
     return false;
@@ -113,7 +117,18 @@ function signIfConfigured(targetPath, label = 'helper') {
     identity,
     targetPath,
   ];
-  const result = spawnSync('codesign', codesignArgs, { stdio: 'inherit' });
+  // Bound the native keychain prompt so an unattended signing request cannot
+  // hold the machine-wide release lease indefinitely. Never admit an unsigned result.
+  const result = spawnSync('codesign', codesignArgs, {
+    stdio: 'inherit',
+    timeout: 300000,
+    killSignal: 'SIGKILL',
+  });
+  if (result.error?.code === 'ETIMEDOUT') {
+    throw new Error(
+      `Signing ${label} timed out after five minutes. Retry the Pipeline build with the assigned guest available to approve the matching keychain prompt.`
+    );
+  }
   if (result.error) {
     throw new Error(`Failed to launch codesign: ${result.error.message}`);
   }

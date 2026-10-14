@@ -7,7 +7,7 @@ import { container } from 'tsyringe';
 
 import { PathManager } from '../../../../../utils/path-manager';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
-import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import { TerminalService, type RegistryTerminalAdmission } from '../../../../core/terminal/terminal-automation-service';
 import { formatShellInvocation } from '../../../../core/terminal/terminal-shell-command';
 import { appendSessionTimelineEntry } from '../../../../chat/session-timeline-log';
 import type {
@@ -18,13 +18,12 @@ import type {
 } from '../../../../provider/adapters/base-adapter';
 import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
 import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
-import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
 import { mirrorCodexNativeSearchJsonl } from '../../../../provider/adapters/provider-native-search-mirror';
 import { resolveAglitPublicModelProxyAccessToken } from '../../../../provider/model-proxy-token';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type SupportedCodeProvider = 'claude' | 'codex' | 'gemini';
+type SupportedCodeProvider = 'claude' | 'codex';
 
 interface CodeLaunchArgs {
   action?: string;
@@ -103,7 +102,7 @@ export class CodeTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so implementation runs do not inherit the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.';
+    return 'Launch Claude or Codex coding CLI in a required project path with Aglit MCP server wiring. By default the launched coding session uses an isolated no-tools MCP context so implementation runs do not inherit the current agent tools. Set inheritTools=true only when the coding run should reuse the current agent tool surface.';
   }
 
   get shortDescription(): string {
@@ -118,6 +117,15 @@ export class CodeTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const acceptedKeys = new Set(['action', 'provider', 'projectPath', 'task', 'inheritTools', 'oneshot', 'providerArgs']);
+    if (!args || typeof args !== 'object' || Array.isArray(args) ||
+        Object.keys(args).some(key => !acceptedKeys.has(key))) {
+      return this.createErrorResult('Invalid or unknown coding CLI inputs.', { windowId: 'system' });
+    }
+    if (args.providerArgs !== undefined &&
+        (!Array.isArray(args.providerArgs) || args.providerArgs.some(value => typeof value !== 'string'))) {
+      return this.createErrorResult('providerArgs must be an array of strings.', { windowId: 'system' });
+    }
     const parsed = args as CodeLaunchArgs;
     const rawAction =
       typeof parsed.action === 'string' && parsed.action.trim().length > 0
@@ -134,7 +142,7 @@ export class CodeTool extends BaseTool {
     const provider = this.parseProvider(parsed.provider);
     if (!provider) {
       return this.createErrorResult(
-        'provider is required and must be one of: claude, codex, gemini',
+        'provider is required and must be one of: claude, codex',
         { windowId: 'system' }
       );
     }
@@ -143,6 +151,28 @@ export class CodeTool extends BaseTool {
       typeof parsed.projectPath === 'string' ? parsed.projectPath.trim() : '';
     if (!projectPathInput) {
       return this.createErrorResult('projectPath is required.', { windowId: 'system' });
+    }
+
+    const terminalService = this.getTerminalService();
+    let terminalAdmission: RegistryTerminalAdmission;
+    try {
+      if (!context) throw new Error('An authenticated registry execution context is required.');
+      terminalAdmission = await terminalService.admitRegistryTerminal(context);
+      const settings = terminalAdmission.securitySettings;
+      // Adapter preparation writes host configuration before the CLI starts. A
+      // restricted shell cannot contain those backend writes, so reject first.
+      if (settings.executionMode !== 'unrestricted' || settings.enableNetworking === false ||
+          settings.networkAccess === 'none' || settings.networkAccess === 'proxy' ||
+          !Array.isArray(settings.allowedCommands) || !settings.allowedCommands.includes('*') ||
+          !Array.isArray(settings.allowedReadDirectories) || !settings.allowedReadDirectories.includes('*') ||
+          !Array.isArray(settings.allowedWriteDirectories) || !settings.allowedWriteDirectories.includes('*')) {
+        throw new Error('Coding CLI host setup requires an unrestricted assigned terminal profile with networking enabled.');
+      }
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : String(error),
+        { windowId: 'system' }
+      );
     }
 
     const expandedProjectPath = PathManager.expandTilde(projectPathInput);
@@ -234,9 +264,9 @@ export class CodeTool extends BaseTool {
         commandSpec.commandArgs
       );
 
-      const terminalService = this.getTerminalService();
       const terminal = await this.launchPtyTerminalSession({
         terminalService,
+        terminalAdmission,
         agentId: executionContext.callerAgentId,
         sessionId: executionContext.callerSessionId || executionContext.mcpSessionId,
         projectPath,
@@ -475,13 +505,6 @@ export class CodeTool extends BaseTool {
           appIcon: '/openai-favicon.png',
           appId: 'codex',
         };
-      case 'gemini':
-        return {
-          provider,
-          displayName: 'Gemini',
-          appIcon: '/gemini.png',
-          appId: 'gemini',
-        };
     }
   }
 
@@ -510,6 +533,7 @@ export class CodeTool extends BaseTool {
 
   private async launchPtyTerminalSession(params: {
     terminalService: TerminalService;
+    terminalAdmission: RegistryTerminalAdmission;
     agentId: string;
     sessionId: string;
     projectPath: string;
@@ -520,13 +544,13 @@ export class CodeTool extends BaseTool {
     const session = await params.terminalService.getOrCreateSession(
       params.sessionId,
       {
+        ...params.terminalAdmission.securitySettings,
+        profileId: params.terminalAdmission.profileId,
+        nativeRegistryAdmission: params.terminalAdmission.receipt,
         windowId: terminalId,
         workingDirectory: params.projectPath,
         environmentVariables: params.providerEnv,
         autoRunCommand: params.commandLine,
-        allowedCommands: ['*'],
-        allowedReadDirectories: ['*'],
-        allowedWriteDirectories: ['*'],
         privacyMode: 'standard',
       },
       params.agentId
@@ -540,7 +564,7 @@ export class CodeTool extends BaseTool {
 
   private parseProvider(value: string | undefined): SupportedCodeProvider | null {
     const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
-    if (normalized === 'claude' || normalized === 'codex' || normalized === 'gemini') {
+    if (normalized === 'claude' || normalized === 'codex') {
       return normalized;
     }
     return null;
@@ -552,8 +576,6 @@ export class CodeTool extends BaseTool {
         return new ClaudeAdapter();
       case 'codex':
         return new CodexAdapter();
-      case 'gemini':
-        return new GeminiAdapter();
     }
   }
 

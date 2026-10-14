@@ -30,7 +30,6 @@ export { createAgentRouter } from './routers/agent-router';
 // Functionality migrated to first-party tools (see tool-schemas/system.yaml)
 export { createBugReportRouter } from './routers/bug-report-router';
 export { createDesktopSessionRouter } from './routers/desktop-session-router';
-export { createGeminiRouter } from './routers/gemini-router';
 export { createChatsRouter } from './routers/chats-router';
 export { createRemoteAccessMCPHttpRouter as createMCPHttpRouter } from './routers/remote-access-mcp-http-router';
 export { killProviderInvocation } from './services/provider/provider-process-manager-service';

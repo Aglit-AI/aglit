@@ -17,7 +17,6 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import stripJsonComments from 'strip-json-comments';
 import { container } from 'tsyringe';
 import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
@@ -658,73 +657,6 @@ export function createSystemRouter(
     };
   };
 
-  const ensureGeminiSettings = (configDir: string): void => {
-    try {
-      const settingsPath = path.join(configDir, 'settings.json');
-      let settings: Record<string, any> = {};
-      if (fs.existsSync(settingsPath)) {
-        settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-      }
-      const selectedType = settings?.security?.auth?.selectedType;
-      if (!selectedType) {
-        settings.security = {
-          ...(settings.security ?? {}),
-          auth: {
-            ...(settings.security?.auth ?? {}),
-            selectedType: 'oauth-personal',
-          },
-        };
-        fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
-      }
-    } catch (error) {
-      console.warn('⚠️ [System] Failed to ensure Gemini settings.json auth:', error);
-    }
-  };
-
-  const ensureGeminiCredentials = (
-    geminiConfigDir: string
-  ): { hasCredentials: boolean; evidencePaths: string[] } => {
-    const evidencePaths: string[] = [];
-    const oauthPath = path.join(geminiConfigDir, 'oauth_creds.json');
-
-    if (fs.existsSync(oauthPath)) {
-      try {
-        const raw = fs.readFileSync(oauthPath, 'utf8');
-        const parsed = raw ? JSON.parse(raw) : null;
-        const tokenLike =
-          (parsed as any)?.refresh_token ||
-          (parsed as any)?.access_token ||
-          (parsed as any)?.token ||
-          (parsed as any)?.id_token;
-        if (tokenLike) {
-          ensureGeminiSettings(geminiConfigDir);
-          evidencePaths.push(`oauth_creds.json in ${geminiConfigDir}`);
-          return { hasCredentials: true, evidencePaths };
-        }
-      } catch (error) {
-        console.warn(
-          '⚠️ [System] Failed to parse Gemini oauth_creds.json during login check:',
-          error
-        );
-      }
-    }
-
-    return { hasCredentials: false, evidencePaths };
-  };
-
-  const determineGeminiLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
-    const evidencePaths: string[] = [];
-
-    const geminiConfigDir = PathManager.getGeminiConfigDir();
-    const result = ensureGeminiCredentials(geminiConfigDir);
-    evidencePaths.push(...result.evidencePaths);
-
-    return {
-      loggedIn: result.hasCredentials,
-      evidencePaths,
-    };
-  };
-
   const determineQwenLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
     const authEvidencePaths: string[] = [];
     const runtimeHints: string[] = [];
@@ -1007,7 +939,7 @@ export function createSystemRouter(
         const snapshot: CliStatusSnapshot = {
           codex: determineCodexLoginStatus(),
           claude: determineClaudeCodeLoginStatus(),
-          gemini: determineGeminiLoginStatus(),
+          gemini: { loggedIn: false, evidencePaths: [] },
           qwen: determineQwenLoginStatus(),
           grok: determineGrokLoginStatus(),
           copilot: determineCopilotLoginStatus(),
@@ -1180,34 +1112,6 @@ export function createSystemRouter(
     handler: getCliAuthStatusHandler,
   });
 
-  const checkGeminiCredentialsHandler = createTypedHandler<
-    '/system/setup/providers/gemini/credentials',
-    'get'
-  >(async (_req, res) => {
-    try {
-      const geminiConfigDir = PathManager.getGeminiConfigDir();
-      const exists = ensureGeminiCredentials(geminiConfigDir).hasCredentials;
-
-      res.json({
-        success: true,
-        data: {
-          exists,
-        },
-      });
-    } catch (error) {
-      res.status(500).json({
-        success: false,
-        error: 'Failed to check Gemini credentials',
-      });
-    }
-  });
-
-  baseRouter.registerRoute({
-    path: '/setup/providers/gemini/credentials',
-    method: 'GET',
-    handler: checkGeminiCredentialsHandler,
-  });
-
   const setupClaudeCliHandler = createTypedHandler<'/system/setup-claude-cli', 'post'>(
     async (_req, res) => {
       try {
@@ -1311,40 +1215,6 @@ export function createSystemRouter(
     handler: setupCodexCliHandler,
   });
 
-  async function ensureGeminiAlternateBufferDisabled() {
-    try {
-      const geminiDir = PathManager.getGeminiConfigDir();
-      const settingsPath = path.join(geminiDir, 'settings.json');
-      await fs.promises.mkdir(geminiDir, { recursive: true });
-
-      let settings: Record<string, any> = {};
-      if (fs.existsSync(settingsPath)) {
-        try {
-          const raw = await fs.promises.readFile(settingsPath, 'utf8');
-          settings = JSON.parse(stripJsonComments(raw)) ?? {};
-        } catch (error) {
-          console.warn('⚠️ [System] Unable to parse Gemini CLI settings, recreating file:', error);
-          settings = {};
-        }
-      }
-
-      const previous = settings?.ui?.useAlternateBuffer;
-      if (previous === false) {
-        return;
-      }
-
-      settings.ui = {
-        ...(settings.ui ?? {}),
-        useAlternateBuffer: false,
-      };
-
-      await fs.promises.writeFile(settingsPath, JSON.stringify(settings, null, 2));
-      console.log('✅ [System] Disabled Gemini alternate buffer rendering for CLI compatibility');
-    } catch (error) {
-      console.warn('⚠️ [System] Failed to disable Gemini alternate buffer:', error);
-    }
-  }
-
   const launchConnectorTerminalHandler = async (req: Request, res: Response) => {
     try {
       const { providerId } = req.params;
@@ -1358,10 +1228,10 @@ export function createSystemRouter(
       }
 
       const normalizedProvider = providerId?.toLowerCase();
-      if (!['claude-code', 'codex', 'gemini-code', 'qwen-code'].includes(normalizedProvider)) {
+      if (!['claude-code', 'codex', 'qwen-code'].includes(normalizedProvider)) {
         return res.status(400).json({
           success: false,
-          error: 'providerId must be "claude-code", "codex", "gemini-code", or "qwen-code"',
+          error: 'providerId must be "claude-code", "codex", or "qwen-code"',
         });
       }
 
@@ -1380,14 +1250,6 @@ export function createSystemRouter(
       const codexCliPath = (() => {
         try {
           return PathManager.getCodexCliPath();
-        } catch {
-          return null;
-        }
-      })();
-
-      const geminiCliPath = (() => {
-        try {
-          return PathManager.getGeminiCliPath();
         } catch {
           return null;
         }
@@ -1412,9 +1274,6 @@ export function createSystemRouter(
         return `"${escaped}"`;
       };
 
-      if (normalizedProvider === 'gemini-code') {
-        await ensureGeminiAlternateBufferDisabled();
-      }
 
       const buildScript = (): string | null => {
         const lines: string[] = ['set -e'];
@@ -1426,15 +1285,6 @@ export function createSystemRouter(
         lines.push(`NODE_PATH=${quote(nodeExecutable)}`);
         lines.push(`MCP_PATH=${quote(mcpStandalonePath)}`);
         lines.push(`AGENT_ID=${quote(agentId)}`);
-        if (normalizedProvider === 'gemini-code') {
-          const geminiConfigDir = PathManager.getGeminiConfigDir();
-          const geminiHomeDir = path.dirname(geminiConfigDir);
-          lines.push(`export GEMINI_CONFIG_DIR=${quote(geminiConfigDir)}`);
-          lines.push(`export GEMINI_HOST_CONFIG_DIR=${quote(geminiConfigDir)}`);
-          lines.push(`export HOME=${quote(geminiHomeDir)}`);
-          lines.push(`export GEMINI_CLI_HOME=${quote(geminiHomeDir)}`);
-        }
-
         lines.push('');
 
         const buildCliScript = (
@@ -1466,7 +1316,7 @@ export function createSystemRouter(
         const codexMcpRemove = 'run_cli mcp remove $SERVER_NAME';
         const codexMcpAdd =
           'run_cli mcp add $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
-        // Claude, Gemini, and Qwen use --scope user with NAME after COMMAND
+        // Claude and Qwen use --scope user with NAME after COMMAND
         const standardMcpRemove = 'run_cli mcp remove --scope user $SERVER_NAME';
         const standardMcpAdd =
           'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
@@ -1481,11 +1331,6 @@ export function createSystemRouter(
             return null;
           }
           buildCliScript('Codex', codexCliPath, codexMcpRemove, codexMcpAdd);
-        } else if (normalizedProvider === 'gemini-code') {
-          if (!geminiCliPath) {
-            return null;
-          }
-          buildCliScript('Gemini', geminiCliPath, standardMcpRemove, standardMcpAdd);
         } else if (normalizedProvider === 'qwen-code') {
           if (!qwenCliPath) {
             return null;
@@ -3444,10 +3289,7 @@ export function createSystemRouter(
           'codex'
         );
 
-        installationInfo.geminiCliPath = resolveCliPathWithFallback(
-          () => PathManager.getGeminiCliPath(),
-          'gemini'
-        );
+        installationInfo.geminiCliPath = null;
 
         try {
           installationInfo.qwenCliPath = PathManager.getQwenCliPath();

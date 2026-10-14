@@ -185,6 +185,40 @@ if (buildApiDirectToDistElectron) {
   }
 }
 
+// These shared worker modules are imported by the desktop API. Bundle their
+// local source/JSON closure into the same relative layout as the compiled API;
+// copying TypeScript source would leave packaged Node unable to load them.
+try {
+  const sharedWorkerEntries = [
+    'team-access-catalog',
+    'team-access-bootstrap',
+    'team-welcome-email',
+    'third-party-api/device-signature-auth',
+  ];
+  const sharedWorkerRoot = path.resolve(packageDir, '../public-api/src/worker');
+  const sharedWorkerOutput = path.resolve(packageDir, 'dist-electron/public-api/src/worker');
+  fs.rmSync(sharedWorkerOutput, { recursive: true, force: true });
+  require('esbuild').buildSync({
+    entryPoints: sharedWorkerEntries.map(entry => path.join(sharedWorkerRoot, `${entry}.ts`)),
+    outbase: sharedWorkerRoot,
+    outdir: sharedWorkerOutput,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+    packages: 'external',
+    sourcemap: false,
+    logLevel: 'info',
+  });
+  for (const resource of ['registered-device-catalog.json', 'managed-device-registry.json']) {
+    fs.copyFileSync(path.join(sharedWorkerRoot, resource), path.join(sharedWorkerOutput, resource));
+  }
+  console.log('[build-api] Shared worker runtime dependency closure bundled.');
+} catch (error) {
+  console.error('[build-api] Failed to package shared worker runtime dependencies', error);
+  process.exit(1);
+}
+
 try {
   execSync('node scripts/write-build-info.js', {
     cwd: packageDir,

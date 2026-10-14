@@ -87,7 +87,10 @@ components:
       name: x-aglit-sdk-authorization
       description:
         Private localhost SDK credential. Routing identifiers and loopback headers do not grant
-        access.
+        access. Terminal controls preserve the authenticated local SDK operator boundary and
+        require a request-private receipt for the stored terminal owner, persisted chat and
+        current runtime. The operator principal is never an employee impersonation or a grant
+        to widen the terminal profile.
 
   schemas:
     ApprovalOversightContext:
@@ -1468,6 +1471,338 @@ components:
 # =============================================================================
 
 paths:
+  /setup/terminal:
+    post:
+      operationId: createSetupTerminal
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                command: { type: string }
+                cwd: { type: string }
+                environment:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /setup/dependencies/bootstrap:
+    post:
+      operationId: bootstrapSetupDependencies
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /setup/providers/{providerId}/login-terminal:
+    post:
+      operationId: launchSetupProviderLogin
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [login, relogin] }
+                testCliPath: { type: string, description: Development-only fixture CLI path }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /setup/terminal/{windowId}/stream:
+    get:
+      operationId: streamSetupTerminal
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /setup/terminal/{windowId}/history:
+    get:
+      operationId: readSetupTerminalHistory
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: sessionId
+          in: query
+          schema: { type: string, minLength: 1 }
+        - name: tailBytes
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2000000 }
+        - name: maxLines
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20000 }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /setup/terminal/{windowId}/input:
+    post:
+      operationId: inputSetupTerminal
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [data]
+              properties:
+                data: { type: string }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /setup/terminal/{windowId}/resize:
+    post:
+      operationId: resizeSetupTerminal
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cols, rows]
+              properties:
+                cols: { type: integer, minimum: 1, maximum: 1000 }
+                rows: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/terminal:
+    post:
+      operationId: createSetupTerminalSystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                command: { type: string }
+                cwd: { type: string }
+                environment:
+                  type: object
+                  additionalProperties: { type: string }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/dependencies/bootstrap:
+    post:
+      operationId: bootstrapSetupDependenciesSystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/providers/{providerId}/login-terminal:
+    post:
+      operationId: launchSetupProviderLoginSystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: providerId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mode: { type: string, enum: [login, relogin] }
+                testCliPath: { type: string, description: Development-only fixture CLI path }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/terminal/{windowId}/stream:
+    get:
+      operationId: streamSetupTerminalSystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/terminal/{windowId}/history:
+    get:
+      operationId: readSetupTerminalHistorySystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: sessionId
+          in: query
+          schema: { type: string, minLength: 1 }
+        - name: tailBytes
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 2000000 }
+        - name: maxLines
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 20000 }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/terminal/{windowId}/input:
+    post:
+      operationId: inputSetupTerminalSystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [data]
+              properties:
+                data: { type: string }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
+  /system/setup/terminal/{windowId}/resize:
+    post:
+      operationId: resizeSetupTerminalSystem
+      summary: Authenticated operator setup terminal operation
+      description: Uses the persisted device-bound setup chat and canonical team primary profile. IDs never grant authorization.
+      security: [{ localSdk: [] }]
+      tags: [Session]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [cols, rows]
+              properties:
+                cols: { type: integer, minimum: 1, maximum: 1000 }
+                rows: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        '200': { description: Authorized setup operation completed }
+        '400': { description: Unknown or malformed inputs }
+        '401': { description: Missing authenticated local operator }
+        '403': { description: Setup or terminal scope denied }
   /local-host-session:
     post:
       operationId: controlCustomerHostSession
@@ -3831,10 +4166,80 @@ paths:
   # ---------------------------------------------------------------------------
   # Terminal Sessions
   # ---------------------------------------------------------------------------
+  /terminal/sessions/{windowId}/stream:
+    get:
+      operationId: streamTerminalSessionPublic
+      summary: Stream an authorized stored terminal's live output or replay
+      description: |
+        Requires the existing authenticated local SDK operator or an authenticated remote
+        viewer admitted to this runtime/device. Consolidated middleware resolves the stored
+        terminal owner and persisted canonical chat before reconnecting any native process.
+        Window, agent and chat IDs are selectors, never authorization.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
+      tags: [Streaming]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: agentId
+          in: query
+          description: Optional selector; must match the stored terminal owner and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: sessionId
+          in: query
+          description: Optional selector; must match the persisted canonical chat and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          description: Optional selector; must match this authenticated runtime and never grants authority.
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Authorized terminal output events
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { description: Missing authenticated operator or remote viewer }
+        '403': { description: Terminal, actor, chat or runtime scope denied }
+    post:
+      operationId: streamTerminalSessionPublicPost
+      summary: Stream an authorized stored terminal through encrypted POST transport
+      description: Same consolidated stored-terminal ownership admission as the GET stream.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
+      tags: [Streaming]
+      parameters:
+        - name: windowId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: agentId
+          in: query
+          description: Optional selector; must match the stored terminal owner and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: sessionId
+          in: query
+          description: Optional selector; must match the persisted canonical chat and never grants authority.
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          description: Optional selector; must match this authenticated runtime and never grants authority.
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Authorized terminal output events
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { description: Missing authenticated operator or remote viewer }
+        '403': { description: Terminal, actor, chat or runtime scope denied }
+
   /terminal/sessions/{windowId}/input:
     post:
       operationId: sendTerminalInputPublic
       summary: Send input to a terminal session
+      description: Requires consolidated authenticated operator/viewer admission to the stored terminal owner and persisted canonical chat on this runtime. Routing IDs never grant authority.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
       tags: [Session]
       parameters:
         - name: windowId
@@ -3848,14 +4253,23 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 input:
                   type: string
+                data:
+                  type: string
+                  description: Compatibility alias; provide exactly one input field
                 waitForOutput:
                   type: boolean
                 sessionId:
                   type: string
-              required: [input]
+                  minLength: 1
+                agentId: { type: string, minLength: 1 }
+                deviceId: { type: string, minLength: 1 }
+              oneOf:
+                - required: [input]
+                - required: [data]
       responses:
         '200':
           description: Terminal input accepted
@@ -3868,6 +4282,8 @@ paths:
     post:
       operationId: resizeTerminalSessionPublic
       summary: Resize a terminal session
+      description: Requires consolidated authenticated operator/viewer admission to the stored terminal owner and persisted canonical chat on this runtime. Routing IDs never grant authority.
+      security: [{ localSdk: [] }, { oauth: [], twoFactor: [], requestSigning: [] }]
       tags: [Session]
       parameters:
         - name: windowId
@@ -3881,11 +4297,19 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 cols:
                   type: integer
+                  minimum: 1
+                  maximum: 1000
                 rows:
                   type: integer
+                  minimum: 1
+                  maximum: 1000
+                sessionId: { type: string, minLength: 1 }
+                agentId: { type: string, minLength: 1 }
+                deviceId: { type: string, minLength: 1 }
               required: [cols, rows]
       responses:
         '200':

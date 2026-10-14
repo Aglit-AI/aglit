@@ -4358,6 +4358,18 @@ textarea:focus {
   unicode-bidi: bidi-override;
 }
 
+/* Connection status occupies only the visible space above the floating composer,
+   including when WKWebView moves the dock for the native keyboard. */
+@media (max-width: 960px) {
+  .aglit-new-chat-desktop-frame:not(.is-chat-open):not(.is-mobile-stream-expanded)
+    .aglit-new-chat-stream-stage.is-employee-connecting {
+    flex: 0 1 var(--aglit-new-chat-loading-height, 100%) !important;
+    height: var(--aglit-new-chat-loading-height, 100%) !important;
+    max-height: var(--aglit-new-chat-loading-height, 100%) !important;
+    min-height: 0;
+  }
+}
+
 html.aglit-mobile-webview-embed .aglit-new-chat-desktop-frame:not(.has-stream-surface),
 html.aglit-mobile-webview-embed
   .aglit-new-chat-desktop-frame:not(.has-stream-surface)
@@ -4411,7 +4423,7 @@ html.aglit-mobile-webview-embed
     .aglit-new-chat-desktop-frame.has-stream-surface:not(.is-remote-launched-desktop):not(
       .is-chat-open
     ):not(.is-mobile-stream-expanded)
-    .aglit-new-chat-stream-stage {
+    .aglit-new-chat-stream-stage:not(.is-employee-connecting) {
     flex: 0 0 var(--aglit-new-chat-stream-keyboard-height, auto) !important;
     height: var(--aglit-new-chat-stream-keyboard-height, auto) !important;
     max-height: var(--aglit-new-chat-stream-keyboard-height, none) !important;

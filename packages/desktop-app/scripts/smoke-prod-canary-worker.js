@@ -10,7 +10,7 @@
  * - AGLIT_SMOKE_SERVER_PORT
  *
  * Optional env:
- * - AGLIT_SMOKE_OAUTH_PROVIDERS (default: gemini,claude,codex)
+ * - AGLIT_SMOKE_OAUTH_PROVIDERS (default: claude,codex)
  * - AGLIT_SMOKE_OAUTH_PROVIDER (legacy single-provider override)
  * - AGLIT_SMOKE_OAUTH_MODE (default: relogin)
  * - AGLIT_SMOKE_OAUTH_TIMEOUT_MS
@@ -35,13 +35,11 @@
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E (default: 1)
  * - AGLIT_SMOKE_PROVIDER_CHAT_ATTEMPTS / AGLIT_SMOKE_<PROVIDER>_CHAT_ATTEMPTS
  * - AGLIT_SMOKE_PROVIDER_CHAT_TIMEOUT_MS / AGLIT_SMOKE_<PROVIDER>_CHAT_TIMEOUT_MS
- * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS / AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (legacy fallback)
  * - AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY (default: 1)
  * - AGLIT_SMOKE_REQUIRE_SECURITY_PROFILE_CANARY (default: 1)
  * - AGLIT_SMOKE_REQUIRE_IDLE_CONTAINER_EVICTION_CANARY (default: 1)
  * - AGLIT_SMOKE_SECURITY_CANARY_ONLY=1 (run only security profile canary + checks)
  * - AGLIT_SMOKE_TERMINAL_CONTAINER_RUNTIME (optional: podman override for security canary)
- * - AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1
  * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
  * - AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1
  * - AGLIT_SMOKE_REQUIRE_NATIVE_HOST_MANIFEST_STABILITY (default: 1)
@@ -61,13 +59,11 @@ const FALLBACK_PROVIDER_AUTH_SEQUENCES = {
   login: {
     claude: ['', '', '', '', '/login', ''],
     codex: ['', '/login', 'login'],
-    gemini: ['', '', '/auth', ''],
     qwen: ['', '', '', '/auth', ''],
   },
   relogin: {
     claude: ['', '', '', '', '/login', ''],
     codex: ['', '/logout', '', '/login', 'login'],
-    gemini: ['', '', '/auth', ''],
     qwen: ['', '', '', '/auth', ''],
   },
 };
@@ -511,114 +507,6 @@ function readTextFileSafe(filePath) {
   } catch {
     return '';
   }
-}
-
-function getGeminiAuthArtifactMtimeMs(smokeUserData) {
-  if (!smokeUserData) {
-    return 0;
-  }
-  const dirs = [path.join(smokeUserData, '.gemini')];
-  const files = ['oauth_creds.json', 'google_accounts.json'];
-  let latestMtime = 0;
-  for (const dir of dirs) {
-    for (const file of files) {
-      latestMtime = Math.max(latestMtime, getFileMtimeMs(path.join(dir, file)));
-    }
-  }
-  return latestMtime;
-}
-
-function getSmokeGeminiCliPathHint() {
-  const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
-  if (!resourcesRoot) {
-    return '';
-  }
-  try {
-    return path.join(
-      path.resolve(resourcesRoot),
-      'app.asar.unpacked',
-      'node_modules',
-      '@google',
-      'gemini-cli',
-      'dist',
-      'index.js'
-    );
-  } catch {
-    return '';
-  }
-}
-
-function listGeminiCliProcesses() {
-  if (process.platform === 'win32') {
-    return [];
-  }
-  const hintPath = getSmokeGeminiCliPathHint();
-  try {
-    const result = spawnSync('ps', ['-axo', 'pid=,args='], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    if (result.status !== 0 || typeof result.stdout !== 'string') {
-      return [];
-    }
-    return result.stdout
-      .split('\n')
-      .map(line => line.trim())
-      .filter(Boolean)
-      .map(line => {
-        const match = line.match(/^(\d+)\s+(.+)$/);
-        if (!match) return null;
-        const pid = Number(match[1]);
-        const args = match[2];
-        if (!Number.isInteger(pid) || pid <= 0 || !args) {
-          return null;
-        }
-        return { pid, args };
-      })
-      .filter(Boolean)
-      .filter(
-        entry =>
-          entry.args.includes('@google/gemini-cli/dist/index.js') ||
-          entry.args.includes('@google/gemini-cli/bundle/gemini.js')
-      )
-      .filter(entry => !hintPath || entry.args.includes(hintPath));
-  } catch {
-    return [];
-  }
-}
-
-function getGeminiCliProcessCount() {
-  return listGeminiCliProcesses().length;
-}
-
-async function terminateGeminiCliProcesses(reason = 'cleanup') {
-  if (process.platform === 'win32') {
-    return 0;
-  }
-  const processes = listGeminiCliProcesses();
-  if (processes.length === 0) {
-    return 0;
-  }
-  console.warn(
-    `[smoke-prod-canary-worker] WARN: terminating ${processes.length} Gemini CLI process(es) after ${reason}: ${processes
-      .map(entry => entry.pid)
-      .join(', ')}`
-  );
-  for (const entry of processes) {
-    try {
-      process.kill(entry.pid, 'SIGTERM');
-    } catch {}
-  }
-  await sleep(800);
-  const survivors = listGeminiCliProcesses().filter(entry =>
-    processes.some(processInfo => processInfo.pid === entry.pid)
-  );
-  for (const entry of survivors) {
-    try {
-      process.kill(entry.pid, 'SIGKILL');
-    } catch {}
-  }
-  return processes.length;
 }
 
 function extractJsonText(result) {
@@ -1339,10 +1227,10 @@ async function canConnectTcp({ host, port, timeoutMs = 1500 }) {
   });
 }
 
-async function runNodePtySetupCanary({ local }) {
-  const marker = `AGLIT_NODE_PTY_CANARY_${Date.now()}`;
+async function runCodexNativeTerminalSetupCanary({ local }) {
+  const marker = `AGLIT_CODEX_TERMINAL_CANARY_${Date.now()}`;
   const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
-  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_NODE_PTY_TIMEOUT_MS', 15_000);
+  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_CODEX_TERMINAL_TIMEOUT_MS', 15_000);
   const markerRegex = new RegExp(`(?:^|\\n)${escapeRegExp(marker)}(?:\\n|$)`);
 
   let windowId = '';
@@ -1356,12 +1244,12 @@ async function runNodePtySetupCanary({ local }) {
           ? terminalData.sessionId
           : '';
     if (!candidateWindowId) {
-      fail('node-pty canary could not resolve setup terminal windowId');
+      fail('native Codex terminal canary could not resolve setup terminal windowId');
     }
     windowId = candidateWindowId;
   } catch (error) {
     fail(
-      `node-pty canary failed to create setup terminal: ${error && error.message ? error.message : String(error)}`
+      `native Codex terminal canary failed to create setup terminal: ${error && error.message ? error.message : String(error)}`
     );
   }
 
@@ -1372,7 +1260,7 @@ async function runNodePtySetupCanary({ local }) {
     });
   } catch (error) {
     fail(
-      `node-pty canary failed to write terminal input for ${windowId}: ${error && error.message ? error.message : String(error)}`
+      `native Codex terminal canary failed to write terminal input for ${windowId}: ${error && error.message ? error.message : String(error)}`
     );
   }
 
@@ -1390,10 +1278,10 @@ async function runNodePtySetupCanary({ local }) {
         const ttyCheck = await verifySetupTerminalTty({ local, windowId, timeoutMs });
         if (!ttyCheck.ok) {
           fail(
-            `node-pty canary did not provide interactive stdin/stdout tty (windowId=${windowId}). detail="${ttyCheck.detail}"`
+            `native Codex terminal canary did not provide interactive stdin/stdout tty (windowId=${windowId}). detail="${ttyCheck.detail}"`
           );
         }
-        ok(`node-pty setup terminal canary passed (${windowId})`);
+        ok(`native Codex terminal setup terminal canary passed (${windowId})`);
         return;
       }
     } catch {
@@ -1403,7 +1291,7 @@ async function runNodePtySetupCanary({ local }) {
   }
 
   fail(
-    `node-pty canary timed out waiting for terminal output marker in setup history (windowId=${windowId})`
+    `native Codex terminal canary timed out waiting for terminal output marker in setup history (windowId=${windowId})`
   );
 }
 
@@ -1591,9 +1479,6 @@ function extractUrlsFromRawTerminalText(value) {
 
 function getProviderOAuthHostHints(providerId) {
   switch ((providerId || '').toLowerCase()) {
-    case 'google':
-    case 'gemini':
-      return ['accounts.google.com', 'codeassist.google.com', 'oauth2.googleapis.com'];
     case 'openai':
     case 'codex':
       return ['chatgpt.com', 'auth.openai.com', 'openai.com'];
@@ -1626,19 +1511,6 @@ function collectProviderOauthPromptEvidence(providerId, historyText, matchedUrl)
     return { sawGooglePrompt, sawAuthorizePrompt };
   }
 
-  if (normalizedProvider === 'gemini') {
-    const sawGooglePrompt =
-      /login\s*with\s*google/i.test(text) ||
-      /how\s*would\s*you\s*like\s*to\s*authenticate/i.test(text) ||
-      /opening\s*authentication\s*page\s*in\s*your\s*browser/i.test(text) ||
-      /continue\s*with\s*google/i.test(text);
-    const sawAuthorizePrompt =
-      hasMatchedUrl ||
-      /authorize|oauth|accounts\.google\.com|codeassist\.google\.com|opening\s*authentication\s*page\s*in\s*your\s*browser|do\s*you\s*want\s*to\s*continue\?\s*\[y\/n\]/i.test(
-        text
-      );
-    return { sawGooglePrompt, sawAuthorizePrompt };
-  }
 
   if (normalizedProvider === 'codex') {
     const sawGooglePrompt = false;
@@ -1696,9 +1568,7 @@ function normalizeOAuthProviderId(value) {
   if (!normalized) {
     return '';
   }
-  if (normalized === 'google') {
-    return 'gemini';
-  }
+  if (normalized === 'google' || normalized === 'gemini' || normalized === 'antigravity') return '';
   if (normalized === 'openai') {
     return 'codex';
   }
@@ -1712,7 +1582,6 @@ function normalizeOAuthProviderId(value) {
 }
 
 const SUPPORTED_PROVIDER_SHELL_CANARY_IDS = new Set([
-  'gemini',
   'codex',
   'claude',
   'qwen',
@@ -1831,7 +1700,7 @@ async function resolveProviderShellCanaryProviders({ local, setupHost, setupPort
     );
   }
 
-  return parseProviderIdList('', 'gemini,codex,claude');
+  return parseProviderIdList('', 'codex,claude');
 }
 
 async function cleanupSetupTerminalWindow({ local, windowId }) {
@@ -1871,8 +1740,6 @@ async function runProviderShellLaunchCanary({ local, setupHost, setupPort }) {
   for (const providerId of providers) {
     let windowId = '';
     let launchCommand = '';
-    const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
-    const geminiProcessBaselineCount = isGeminiProvider ? getGeminiCliProcessCount() : 0;
     try {
       const loginResponse = await launchProviderLoginTerminal({
         local,
@@ -1915,18 +1782,6 @@ async function runProviderShellLaunchCanary({ local, setupHost, setupPort }) {
     });
 
     await cleanupSetupTerminalWindow({ local, windowId });
-    if (isGeminiProvider) {
-      const settleDeadline = Date.now() + 2500;
-      while (Date.now() < settleDeadline) {
-        if (getGeminiCliProcessCount() <= geminiProcessBaselineCount) {
-          break;
-        }
-        await sleep(200);
-      }
-      if (getGeminiCliProcessCount() > geminiProcessBaselineCount) {
-        await terminateGeminiCliProcesses('provider shell launch canary cleanup');
-      }
-    }
 
     if (scan.matched) {
       const preview = normalizeTerminalText(scan.content || '').slice(-1200);
@@ -2319,7 +2174,6 @@ function resolveProviderOAuthKickoffCommands(providerId, mode) {
 
 async function sendProviderOAuthKickoffSequence({ local, windowId, providerId, mode }) {
   const normalizedProvider = normalizeOAuthProviderId(providerId);
-  const isGeminiLike = normalizedProvider === 'google' || normalizedProvider === 'gemini';
   const isClaudeLike = normalizedProvider === 'anthropic' || normalizedProvider === 'claude';
   const lineBreak = isClaudeLike ? '\r' : process.platform === 'win32' ? '\r\n' : '\r';
   const commands = resolveProviderOAuthKickoffCommands(providerId, mode);
@@ -2337,14 +2191,6 @@ async function sendProviderOAuthKickoffSequence({ local, windowId, providerId, m
     }
   }
 
-  if (!isClaudeLike && isGeminiLike && process.platform === 'win32') {
-    await sleep(baseDelayMs + commands.length * stepDelayMs + 700);
-    try {
-      await writeSetupTerminalInput({ local, windowId, data: lineBreak });
-    } catch {
-      // Ignore trailing enter send failure.
-    }
-  }
 }
 
 async function maybeHandleClaudeLoginPrompts({ local, windowId, plainHistory, state }) {
@@ -2404,9 +2250,6 @@ function getProviderAuthResetPaths(providerId, smokeUserData) {
   if (!smokeUserData) {
     return [];
   }
-  if (normalizedProvider === 'gemini') {
-    return [path.join(smokeUserData, '.gemini')];
-  }
   if (normalizedProvider === 'claude') {
     return [path.join(smokeUserData, 'claude'), path.join(smokeUserData, '.claude')];
   }
@@ -2432,9 +2275,6 @@ function getHostProviderAuthResetPaths(providerId) {
   const normalizedProvider = normalizeOAuthProviderId(providerId);
   const homeDir = os.homedir();
   if (!homeDir) {
-    return [];
-  }
-  if (normalizedProvider === 'gemini') {
     return [];
   }
   if (normalizedProvider === 'claude') {
@@ -2550,9 +2390,6 @@ async function fetchCliAuthStatusSnapshot({ local, setupHost, setupPort }) {
 function isProviderLoggedInFromCliSnapshot(providerId, snapshot) {
   const status = unwrapResponseBody(snapshot) || {};
   const normalizedProvider = normalizeOAuthProviderId(providerId);
-  if (normalizedProvider === 'gemini') {
-    return Boolean(status.geminiCodeLoggedIn);
-  }
   if (normalizedProvider === 'claude') {
     return Boolean(status.claudeCodeLoggedIn);
   }
@@ -2579,9 +2416,6 @@ function listLoggedInProvidersFromCliSnapshot(snapshot) {
   }
   if (status.qwenLoggedIn) {
     providers.push('qwen');
-  }
-  if (status.geminiCodeLoggedIn) {
-    providers.push('gemini');
   }
   if (status.copilotLoggedIn) {
     providers.push('copilot');
@@ -2621,7 +2455,7 @@ function resolveControllerProviderForOauthChat({ providerId, explicitProviderRaw
     };
   }
 
-  const fallbackOrder = ['codex', 'claude', 'qwen', 'gemini'];
+  const fallbackOrder = ['codex', 'claude', 'qwen'];
   for (const candidate of fallbackOrder) {
     if (candidate === targetProvider) {
       continue;
@@ -2647,9 +2481,6 @@ function resolveControllerProviderForOauthChat({ providerId, explicitProviderRaw
 function getProviderEvidencePaths(providerId, snapshot) {
   const status = unwrapResponseBody(snapshot) || {};
   const normalizedProvider = normalizeOAuthProviderId(providerId);
-  if (normalizedProvider === 'gemini') {
-    return Array.isArray(status.geminiCodeEvidencePaths) ? status.geminiCodeEvidencePaths : [];
-  }
   if (normalizedProvider === 'claude') {
     return Array.isArray(status.claudeCodeEvidencePaths) ? status.claudeCodeEvidencePaths : [];
   }
@@ -3558,16 +3389,14 @@ async function runProviderHelloCanary({ agentId, providerId, smokeUserData }) {
   if (!normalizedProvider) {
     fail(`provider hello canary requires a provider id (received "${providerId || ''}")`);
   }
-  const legacyAttempts = getEnvInteger('AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS', 3, { min: 1, max: 10 });
-  const legacyTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS', 180_000);
-  const attempts = getProviderHelloCanaryEnvInt(normalizedProvider, 'ATTEMPTS', legacyAttempts, {
+  const attempts = getProviderHelloCanaryEnvInt(normalizedProvider, 'ATTEMPTS', 3, {
     min: 1,
     max: 10,
   });
   const timeoutMs = getProviderHelloCanaryEnvTimeout(
     normalizedProvider,
     'TIMEOUT_MS',
-    legacyTimeoutMs
+    180_000
   );
   const providerLabel = normalizedProvider.charAt(0).toUpperCase() + normalizedProvider.slice(1);
   const marker = `SMOKE_PROVIDER_HELLO_${normalizedProvider.toUpperCase()}_${Date.now()}`;
@@ -3705,9 +3534,6 @@ async function runProviderHelloCanary({ agentId, providerId, smokeUserData }) {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       lastFailureMessage = errorMessage;
-      await terminateGeminiCliProcesses(
-        `${providerLabel} hello attempt ${attempt}/${attempts} failure`
-      );
       if (attempt < attempts) {
         console.warn(
           `[smoke-prod-canary-worker] WARN: ${providerLabel} hello attempt ${attempt}/${attempts} failed: ${errorMessage}`
@@ -3767,7 +3593,7 @@ async function runProviderSetupBootstrapChatCanary({ agentId, providerIds }) {
     }
     uniqueProviders.push(normalized);
   }
-  const providerList = uniqueProviders.length > 0 ? uniqueProviders : ['codex', 'claude', 'gemini'];
+  const providerList = uniqueProviders.length > 0 ? uniqueProviders : ['codex', 'claude'];
   const providerListLabel = providerList.join(', ');
 
   const explicitProviderRaw = String(process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim();
@@ -3789,7 +3615,7 @@ async function runProviderSetupBootstrapChatCanary({ agentId, providerIds }) {
     message: prompt,
     await_response: true,
     x_aglit_ai_tool_reason:
-      'Smoke: create chat to bootstrap Codex/Claude/Gemini setup and verify one command execution',
+      'Smoke: create chat to bootstrap Codex/Claude setup and verify one command execution',
   };
   if (providerOverride) {
     args.provider = providerOverride;
@@ -5122,8 +4948,6 @@ async function main() {
   const agentId = 'root-agent';
   const skipCustomCanary = (process.env.AGLIT_SMOKE_SKIP_CUSTOM_CANARY || '').trim() === '1';
   const approvalCanaryOnly = (process.env.AGLIT_SMOKE_APPROVAL_CANARY_ONLY || '').trim() === '1';
-  const geminiChatCanaryOnly =
-    (process.env.AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY || '').trim() === '1';
   const securityCanaryOnly = (process.env.AGLIT_SMOKE_SECURITY_CANARY_ONLY || '').trim() === '1';
   const createChatQaOnly = (process.env.AGLIT_SMOKE_CREATE_CHAT_QA_ONLY || '').trim() === '1';
   const skipCreateChatCanary =
@@ -5179,7 +5003,7 @@ async function main() {
 
     const oauthOnlyProviders = parseProviderIdList(
       process.env.AGLIT_SMOKE_OAUTH_CANARY_PROVIDERS,
-      process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'gemini,claude'
+      process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'claude'
     );
     const oauthLlmTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
     if (oauthOnlyProviders.length === 0) {
@@ -5266,10 +5090,10 @@ async function main() {
     process.exit(0);
   }
 
-  if (!geminiChatCanaryOnly) {
-    // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
-    ok('starting node-pty setup canary');
-    await runNodePtySetupCanary({ local });
+  {
+    // Canary for terminal PTY: verifies native Codex owns execution and terminal IO works in the running app.
+    ok('starting native Codex terminal setup canary');
+    await runCodexNativeTerminalSetupCanary({ local });
     ok('starting windows terminal GPU canary');
     await runWindowsTerminalGpuCanary({ local });
     ok('starting tool approval lifecycle canary');
@@ -5282,8 +5106,6 @@ async function main() {
       } catch {}
       process.exit(0);
     }
-  } else {
-    ok('AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1 set; skipping PTY/approval/voice/custom canaries');
   }
 
   // Canary for provider shell launch wiring: catch shell-specific command invocation issues.
@@ -5297,7 +5119,7 @@ async function main() {
   // Canary for provider OAuth login flow: verify setup terminal reaches OAuth and confirms login.
   const oauthProviders = parseProviderIdList(
     process.env.AGLIT_SMOKE_OAUTH_PROVIDERS,
-    process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'gemini,claude,codex'
+    process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'claude,codex'
   );
   if (oauthProviders.length === 0) {
     fail(
@@ -5329,13 +5151,6 @@ async function main() {
   await runBrowserYahooCanary({ agentId });
   ok('starting security profile canary');
   await runSecurityProfileCanary({ agentId, local });
-  if (geminiChatCanaryOnly) {
-    ok('PASS');
-    try {
-      closeLocalSdkIpcConnections();
-    } catch {}
-    process.exit(0);
-  }
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {

@@ -43,7 +43,6 @@ export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom'>;
 export const AGLIT_ROUTABLE_PROVIDERS: AglitRouteTarget[] = [
   'claude',
   'codex',
-  'gemini',
   'grok',
   'copilot',
   'qwen',
@@ -54,7 +53,6 @@ export const DEFAULT_AGLIT_ROUTE_TARGETS: AglitRouteTarget[] = [
   'codex',
   'grok',
   'claude',
-  'gemini',
   'copilot',
 ];
 

@@ -209,9 +209,8 @@ module.exports = async function beforePack(context) {
     process.exit(1);
   }
 
-  // Fix node-pty LICENSE missing in monorepo
+  // Select the target provider platform packages
   const projectRoot = path.join(__dirname, '..', '..', '..');
-  const nodePtyLicense = path.join(projectRoot, 'node_modules', 'node-pty', 'LICENSE');
   const packageNodeModules = path.join(__dirname, '..', 'node_modules');
   const targetArch = normalizeElectronBuilderArch(context.arch) || process.arch;
   pruneNonTargetProviderVariants({
@@ -219,30 +218,6 @@ module.exports = async function beforePack(context) {
     targetPlatform: context.electronPlatformName,
     targetArch,
   });
-
-  if (fs.existsSync(nodePtyLicense)) {
-    // Ensure node_modules/node-pty exists in package directory
-    const targetDir = path.join(packageNodeModules, 'node-pty');
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
-    }
-
-    const targetLicense = path.join(targetDir, 'LICENSE');
-    if (!fs.existsSync(targetLicense)) {
-      log('📄 Copying node-pty LICENSE to fix monorepo issue...');
-      fs.copyFileSync(nodePtyLicense, targetLicense);
-      log('✅ LICENSE file copied');
-    }
-
-    const nodeGypBinDir = path.join(targetDir, 'build', 'node_gyp_bins');
-    const pythonShimPath = path.join(nodeGypBinDir, 'python3');
-    if (!fs.existsSync(pythonShimPath)) {
-      fs.mkdirSync(nodeGypBinDir, { recursive: true });
-      fs.writeFileSync(pythonShimPath, '#!/bin/sh\nexec /usr/bin/python3 "$@"\n', 'utf8');
-      fs.chmodSync(pythonShimPath, 0o755);
-      log('✅ Seeded node-pty node_gyp_bins/python3 shim');
-    }
-  }
 
   // Copy @aglit-ai packages to node_modules for MCP server
   startTimer('copy @aglit-ai packages');
@@ -340,10 +315,7 @@ module.exports = async function beforePack(context) {
     { name: '@img/sharp-libvips-win32-x64', required: process.platform === 'win32' },
     { name: '@img/sharp-win32-x64', required: process.platform === 'win32' },
     { name: 'better-sqlite3', required: true },
-    { name: 'node-pty', required: true },
     { name: 'ws', required: process.platform === 'win32' },
-    { name: '@google/gemini-cli', required: true },
-    { name: '@google/gemini-cli-core', required: true },
     { name: '@ffmpeg-installer/ffmpeg', required: true },
     { name: '@xenova/transformers', required: true },
     { name: '@anthropic-ai/claude-code', required: true },
@@ -376,7 +348,7 @@ module.exports = async function beforePack(context) {
   log(`  Resolving provider runtime closure (${providerClosure.packages.length} packages)...`);
   for (const resolvedPackage of providerClosure.resolved) {
     // A provider can depend on a different version of an app-level runtime
-    // package (Gemini currently has an optional node-pty 1.0 dependency).
+    // package (Qwen may retain an optional node-pty 1.0 dependency).
     // Its nested copy is preserved with the provider package; never flatten it
     // over the explicitly selected top-level runtime version.
     if (directRuntimePackageNames.has(resolvedPackage.name)) {
@@ -838,15 +810,9 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
 
 function validateCriticalBundledDeps({ packageNodeModules }) {
   const packageRoot = path.join(__dirname, '..');
-  const geminiCliEntrypoints = [
-    path.join(packageNodeModules, '@google', 'gemini-cli', 'dist', 'index.js'),
-    path.join(packageNodeModules, '@google', 'gemini-cli', 'bundle', 'gemini.js'),
-  ];
-
   const requiredPaths = [
     path.join(packageNodeModules, 'sharp', 'package.json'),
     path.join(packageNodeModules, '@img', 'colour', 'package.json'),
-    path.join(packageNodeModules, '@google', 'gemini-cli-core', 'package.json'),
     path.join(packageNodeModules, '@ffmpeg-installer', 'ffmpeg', 'package.json'),
     path.join(packageRoot, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
     path.join(
@@ -862,11 +828,6 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
   ];
 
   const missing = requiredPaths.filter(candidate => !fs.existsSync(candidate));
-  if (!geminiCliEntrypoints.some(candidate => fs.existsSync(candidate))) {
-    missing.unshift(
-      `${path.join(packageNodeModules, '@google', 'gemini-cli')} (expected dist/index.js or bundle/gemini.js)`
-    );
-  }
   if (missing.length > 0) {
     throw new Error(
       `Critical bundled dependencies are missing:\n${missing.join('\n')}\n` +

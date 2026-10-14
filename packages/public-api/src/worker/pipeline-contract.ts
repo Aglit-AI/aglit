@@ -9,10 +9,10 @@ export type PipelineObservation = components['schemas']['PipelineObservation'];
 export function parseObservation(value: unknown): PipelineObservation {
   strictObject(value,['deviceId','checkedAt','status','reason','computerMetrics','health']);
   if(value.computerMetrics!==undefined)parseComputerMetrics(value.computerMetrics);
-  if(value.health!==undefined)parseDeviceHealth(value.health);
+  const health=value.health!==undefined?parseDeviceHealth(value.health):undefined;
   if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||!['available','unavailable','not-configured'].includes(String(value.status))||!['none','inventory-endpoint-missing','host-key-rejected','ssh-authentication-failed','device-identity-mismatch','transport-timeout','guest-control-failed','collector-not-configured'].includes(String(value.reason))||
     (value.status==='available'?value.reason!=='none':value.status==='not-configured'?value.reason!=='collector-not-configured':['none','collector-not-configured'].includes(String(value.reason))))throw Error('Invalid observation');
-  return value as PipelineObservation;
+  return {...value,...(health?{health}:{})} as PipelineObservation;
 }
 export function parseMaintenanceCompletion(value:unknown):components['schemas']['PipelineMaintenanceCompletion'] {
   strictObject(value,['deviceId','taskId','runId','checkedAt','state','reason','diskFreeBytes','minimumFreeBytes']);
@@ -35,16 +35,23 @@ export function pipelineCleanupCompleted(job: components['schemas']['PipelineJob
 }
 export const idPattern = /^[A-Za-z0-9._-]{1,128}$/;
 export function parseDeviceHealth(value:unknown):components['schemas']['PipelineDeviceHealth'] {
-  strictObject(value,['checkedAt','supervisorReachable','guardedRollback','supervisorPid','activeGenerationId','generationId','healthCheckedAt','mainHealthy','remoteHealthy','state','reason']);
+  strictObject(value,['checkedAt','supervisorReachable','guardedRollback','supervisorPid','activeGenerationId','generationId','healthCheckedAt','mainHealthy','remoteHealthy','publicAliasCheckedAt','publicAliasHealthy','publicAliasGenerationId','state','reason']);
+  // Older listeners do not probe the public alias. Accept their payload during
+  // rollout, but downgrade their loopback-only green result to unknown.
+  const legacyAliasFieldsMissing=!Object.hasOwn(value,'publicAliasCheckedAt')||!Object.hasOwn(value,'publicAliasHealthy')||!Object.hasOwn(value,'publicAliasGenerationId');
+  if(legacyAliasFieldsMissing){value.publicAliasCheckedAt=null;value.publicAliasHealthy=null;value.publicAliasGenerationId=null;if(value.state==='healthy'){value.state='unknown';value.reason='public-alias-probe-failed';}}
   if(!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.supervisorReachable!=='boolean'||typeof value.guardedRollback!=='boolean'||
     (value.supervisorPid!==null&&(!Number.isSafeInteger(value.supervisorPid)||Number(value.supervisorPid)<=0))||
     [value.activeGenerationId,value.generationId].some(id=>id!==null&&(typeof id!=='string'||!idPattern.test(id)))||
     (value.healthCheckedAt!==null&&(!Number.isSafeInteger(value.healthCheckedAt)||Number(value.healthCheckedAt)<0||Number(value.healthCheckedAt)>Number(value.checkedAt)+120000))||
-    [value.mainHealthy,value.remoteHealthy].some(v=>v!==null&&typeof v!=='boolean')||
-    !['healthy','unhealthy','starting','unknown'].includes(String(value.state))||!['none','main-unhealthy','remote-unhealthy','no-serving-generation','health-stale','probe-unavailable'].includes(String(value.reason)))throw Error('Invalid device health');
+    [value.mainHealthy,value.remoteHealthy,value.publicAliasHealthy].some(v=>v!==null&&typeof v!=='boolean')||
+    (value.publicAliasCheckedAt!==null&&(!Number.isSafeInteger(value.publicAliasCheckedAt)||Number(value.publicAliasCheckedAt)<0||Number(value.publicAliasCheckedAt)>Number(value.checkedAt)+120000))||
+    (value.publicAliasGenerationId!==null&&(typeof value.publicAliasGenerationId!=='string'||!idPattern.test(value.publicAliasGenerationId)))||
+    !['healthy','unhealthy','starting','unknown'].includes(String(value.state))||!['none','main-unhealthy','remote-unhealthy','public-alias-unhealthy','public-alias-generation-mismatch','no-serving-generation','health-stale','probe-unavailable','public-alias-probe-failed'].includes(String(value.reason)))throw Error('Invalid device health');
   const fresh=value.healthCheckedAt!==null&&Number(value.checkedAt)-Number(value.healthCheckedAt)<=120000;
-  if(value.state==='healthy'&&(!value.supervisorReachable||!value.supervisorPid||!value.activeGenerationId||value.generationId!==value.activeGenerationId||!fresh||value.mainHealthy!==true||value.remoteHealthy!==true||value.reason!=='none'))throw Error('Unverified healthy device');
-  if(value.state==='unhealthy'&&(!value.supervisorReachable||!value.supervisorPid||!value.generationId||!fresh||!(value.mainHealthy===false&&value.reason==='main-unhealthy'||value.remoteHealthy===false&&value.reason==='remote-unhealthy')))throw Error('Unverified unhealthy device');
+  const publicFresh=value.publicAliasCheckedAt!==null&&Number(value.checkedAt)-Number(value.publicAliasCheckedAt)<=120000;
+  if(value.state==='healthy'&&(!value.supervisorReachable||!value.supervisorPid||!value.activeGenerationId||value.generationId!==value.activeGenerationId||!fresh||value.mainHealthy!==true||value.remoteHealthy!==true||!publicFresh||value.publicAliasHealthy!==true||value.publicAliasGenerationId!==value.activeGenerationId||value.reason!=='none'))throw Error('Unverified healthy device');
+  if(value.state==='unhealthy'&&(!value.supervisorReachable||!value.supervisorPid||!value.generationId||!fresh||!(value.mainHealthy===false&&value.reason==='main-unhealthy'||value.remoteHealthy===false&&value.reason==='remote-unhealthy'||value.reason==='public-alias-unhealthy'&&publicFresh&&value.publicAliasHealthy===false||value.reason==='public-alias-generation-mismatch'&&publicFresh&&value.publicAliasHealthy===true&&value.publicAliasGenerationId!==value.activeGenerationId)))throw Error('Unverified unhealthy device');
   if(value.state==='starting'&&(!value.supervisorReachable||!value.supervisorPid||value.activeGenerationId!==null||value.reason!=='no-serving-generation'))throw Error('Invalid starting device');
   return value as components['schemas']['PipelineDeviceHealth'];
 }
@@ -52,9 +59,9 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
 }
 export function parsePipelineCommand(value: unknown): PipelineCommand {
-  strictObject(value, ['action', 'requestId', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController']);
+  strictObject(value, ['action', 'requestId', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController', 'flowId', 'resourceId']);
   const fields: Record<string, string[]> = {
-    cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
+    'resource-release': ['sha','flowId','resourceId','channel'], cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
@@ -67,6 +74,7 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   if ((['sanity','maintenance'].includes(String(value.action)) || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
   if(['reconcile','cancel'].includes(String(value.action))&&(!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid reconciliation revision');
   if (value.deviceId !== undefined && (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId))) throw new Error('Invalid deviceId');
+  if(value.action==='resource-release'&&!((value.flowId==='public-api'&&value.resourceId==='public-worker'&&value.channel==='production')||(value.flowId==='mobile'&&value.resourceId==='testflight'&&value.channel==='canary')||(value.flowId==='mobile'&&value.resourceId==='google-play'&&value.channel==='production')))throw Error('Resource is not connected to this flow and stage');
   if (value.platform !== undefined && (typeof value.platform !== 'string' || !['mac','win'].includes(value.platform))) throw new Error('Invalid build platform');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
   if(value.verifyLegacyController!==undefined&&typeof value.verifyLegacyController!=='boolean')throw Error('Invalid controller verification mode');
@@ -94,13 +102,14 @@ export function parseInventory(value: unknown): PipelineInventory {
   if(value.operationEvidence!==undefined&&(!['supervisor-counter','guarded-controller-adoption'].includes(String(value.operationEvidence))||value.operationState===undefined))throw Error('Invalid operation evidence');
   if(value.operationState!==undefined&&!['idle','active'].includes(String(value.operationState)))throw Error('Invalid operation state');
   if(value.computerMetrics!==undefined)parseComputerMetrics(value.computerMetrics);
-  if(value.health!==undefined){const h=parseDeviceHealth(value.health);if(h.supervisorReachable&&(h.supervisorPid!==value.supervisorPid||h.activeGenerationId!==value.activeGenerationId))throw Error('Health and inventory owner mismatch');}
+  const health=value.health!==undefined?parseDeviceHealth(value.health):undefined;
+  if(health?.supervisorReachable&&(health.supervisorPid!==value.supervisorPid||health.activeGenerationId!==value.activeGenerationId))throw Error('Health and inventory owner mismatch');
   const generations = value.generations as Array<{ id: string; live: boolean; pid: number | null }>;
   if (new Set(generations.map(g => g.id)).size !== generations.length ||
       generations.filter(g => g.live).length !== value.liveRuntimeCount ||
       generations.some(g => g.live && g.pid === null) ||
       (value.activeGenerationId !== null && !generations.some(g => g.id === value.activeGenerationId && g.live))) throw new Error('Inconsistent inventory');
-  return value as PipelineInventory;
+  return {...value,...(health?{health}:{})} as PipelineInventory;
 }
 
 export function parseComputerMetrics(m:unknown): components['schemas']['PipelineComputerMetrics'] {

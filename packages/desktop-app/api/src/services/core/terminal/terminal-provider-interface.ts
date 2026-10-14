@@ -2,7 +2,7 @@
  * ITerminalProvider - Interface for terminal automation providers
  *
  * This interface allows swapping between different terminal implementations:
- * - PtyTerminalProvider: Full-featured node-pty based terminals (internal/headless)
+ * - PtyTerminalProvider: Full-featured Codex native PTY based terminals (internal/headless)
  * - DesktopAutomationTerminalProvider: DesktopService-based automation for external terminals
  *   (Terminal.app, iTerm2) using background input for non-disruptive operation
  *
@@ -164,7 +164,7 @@ export interface ExternalTerminalWindow {
  * ITerminalProvider - Interface for terminal automation providers
  *
  * Implementations:
- * - PtyTerminalProvider: Uses node-pty for headless terminal sessions
+ * - PtyTerminalProvider: Uses Codex native PTY for headless terminal sessions
  * - DesktopAutomationTerminalProvider: Uses DesktopService for external terminal control (macOS)
  */
 export interface ITerminalProvider {

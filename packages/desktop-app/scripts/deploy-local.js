@@ -219,20 +219,6 @@ function runFullBuildFlow() {
     run(pnpmCmd, ['run', 'build'], { cwd: desktopAppDir, env });
   }
 
-  const spawnHelperPath = path.join(
-    desktopAppDir,
-    'node_modules',
-    'node-pty',
-    'build',
-    'Release',
-    'spawn-helper'
-  );
-
-  if (!fs.existsSync(spawnHelperPath)) {
-    console.log('🛠️ node-pty spawn helper missing; running pnpm run rebuild...');
-    run(pnpmCmd, ['run', 'rebuild'], { cwd: desktopAppDir, env });
-  }
-
   fs.rmSync(outputDir, { recursive: true, force: true });
   ensureDir(outputDir);
 

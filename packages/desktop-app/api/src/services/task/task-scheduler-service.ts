@@ -75,6 +75,9 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
+import { AideControllerService, isAideTaskCandidate } from './aide-controller-service';
+import { inspectAideReview } from './aide-review-evidence';
+import { ChatHistoryService } from '../chat/chat-history-service';
 import { isDeviceMaintenanceTask } from './default-device-tasks';
 import { resolveDeviceMaintenanceOwner } from './device-maintenance-owner';
 import { assertMaintenanceChatArguments } from './device-maintenance-chat-policy';
@@ -1687,6 +1690,71 @@ function resumeTaskSession(
 
 @singleton()
 export class TaskSchedulerService {
+  private aideControllerInstance: AideControllerService | null = null;
+  private get aideController(): AideControllerService {
+    return this.aideControllerInstance ??= new AideControllerService(container.resolve(FileStorageManager));
+  }
+
+  /** Called only by the current durable scheduler generation. A controller owns
+   * no provider and consumes no execution slot; its normal children do. */
+  private async advanceAideController(run: DurableTaskRun): Promise<boolean> {
+    const journal = await this.aideController.read(run.id, run.taskId);
+    if (!journal) return false;
+    if (journal.root.taskId !== run.taskId || journal.root.sessionId !== run.sessionId)
+      throw new Error('AIDE root durable identity mismatch');
+    if (!['waiting', 'starting', 'running'].includes(run.state)) return true;
+    const rootTask = await this.taskService.getTaskForExecution(run.taskId);
+    if (!rootTask || rootTask.status === 'paused' || rootTask.status === 'completed') return true;
+    const leaseMs = Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000);
+    if (run.state === 'waiting' || run.ownerId !== this.leaseOwnerId) {
+      if (!(await this.durableRuntime.claim(run.id, this.leaseOwnerId, leaseMs))) return true;
+    }
+    if (run.state !== 'running' && !(await this.durableRuntime.markRunning(run.id, this.leaseOwnerId))) return true;
+    if (!(await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs))) return true;
+    const incompleteDependencies = await this.taskService.getIncompleteDependencyIds(rootTask);
+    if (incompleteDependencies.length || isTaskResumptionDisabled()) return true;
+    const result = await this.aideController.step(run.id, run.taskId, {
+      task: id => this.taskService.getTaskForExecution(id),
+      run: (taskId, runId) => this.taskService.getTaskRun(taskId, runId),
+      occurrence: async id => {
+        const occurrence = await this.durableRuntime.get(id);
+        return occurrence ? { taskId: occurrence.taskId, sessionId: occurrence.sessionId ?? null, state: occurrence.state } : null;
+      },
+      create: (payload, taskId) => this.taskService.createTask(payload, { taskId }),
+      dispatch: occurrence => this.runTaskNow(occurrence.taskId, {
+        triggerSource: 'scenario', runtime: { runId: occurrence.runId, sessionId: occurrence.sessionId },
+      }),
+      inspect: input => inspectAideReview({
+        goalSha256: input.journal.goalSha256,
+        criterionSha256: input.journal.criteria[0].descriptionSha256,
+        producerTask: input.producerTask, producerRun: input.producerRun,
+        reviewerTask: input.reviewerTask, reviewerRun: input.reviewerRun,
+        history: container.resolve(ChatHistoryService),
+      }),
+    });
+    if (!result) return true;
+    const persisted = await this.taskService.getTaskRun(run.taskId, run.id);
+    if (!persisted) throw new Error('AIDE original root receipt missing');
+    const summary = result.terminal === 'accepted'
+      ? `AIDE accepted the original goal after independent artifact review (${result.records.length} experiments).`
+      : result.hold ? `AIDE waiting: ${result.hold}`
+      : `AIDE ${result.reviewer ? 'reviewing' : 'executing'} experiment ${result.records.length}; original goal remains open.`;
+    if (result.terminal === 'accepted') {
+      const finishedAt = new Date();
+      const currentTask = await this.taskService.getTaskForExecution(rootTask.id);
+      if (!currentTask) return true;
+      const timeTrigger = getTimeTrigger(currentTask.trigger);
+      const recurring = Boolean(timeTrigger && timeTrigger.frequency !== 'once');
+      const next = recurring && timeTrigger ? computeNextRunAt(timeTrigger, finishedAt) : null;
+      if (!(await this.taskService.acceptAideControllerIfCurrent(currentTask, run.id, this.leaseOwnerId,
+        next?.toISOString() ?? null, recurring || getEmailTriggers(currentTask.trigger).length > 0 ? 'active' : 'completed')))
+        return true;
+      await this.taskService.recordTaskRun(run.taskId, { ...persisted, status: 'succeeded', finishedAt: finishedAt.toISOString(), summary });
+    } else if (persisted.summary !== summary) {
+      await this.taskService.recordTaskRun(run.taskId, { ...persisted, status: 'running', summary });
+    }
+    return true;
+  }
   private readonly intervalMs: number;
   private readonly startupAtMs = Date.now();
   private readonly leaseKey = 'worker:scheduler';
@@ -2827,6 +2895,7 @@ export class TaskSchedulerService {
         });
       }
       try {
+        if (await this.advanceAideController(run)) continue;
         if (run.attempt === 0) continue;
         let task: Task | null = null;
         if (run.state === 'starting' || run.state === 'running') {
@@ -4601,6 +4670,7 @@ export class TaskSchedulerService {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) return null;
     const activeRun = await this.durableRuntime.getActiveBySessionId(normalizedSessionId);
+    if (activeRun && await this.aideController.read(activeRun.id, activeRun.taskId)) return null;
     if (activeRun && (activeRun.state === 'starting' || activeRun.state === 'running')) {
       // The scheduler may claim the queued continuation before the direct chat path
       // reaches this lookup. Returning null would launch an unowned provider even
@@ -4621,6 +4691,7 @@ export class TaskSchedulerService {
     // directly instead of scanning a bounded global run list.
     const run = await this.durableRuntime.getResumableBySessionId(normalizedSessionId);
     if (!run) return null;
+    if (await this.aideController.read(run.id, run.taskId)) return null;
     // A completed task may still receive ordinary conversation in its existing chat.
     // Reopening it here makes a clean assistant reply without a task handoff look like
     // a dead task provider, causing recovery to relaunch it on every scheduler tick.
@@ -4821,6 +4892,34 @@ export class TaskSchedulerService {
     providerTerminated: boolean;
     runReconciled: boolean;
   }> {
+    const controller = await this.aideController.active(task.id);
+    if (controller && !controller.terminal) {
+      const pending = controller.records.find(record => !record.review && !record.generationError);
+      const child = controller.intent ?? controller.reviewer ?? (pending?.taskId ? {
+        taskId: pending.taskId, runId: pending.runId, sessionId: pending.sessionId,
+      } : null);
+      if (child?.taskId) {
+        const originalChild = await this.taskService.getTaskForExecution(child.taskId);
+        const occurrence = child.runId ? await this.durableRuntime.get(child.runId) : null;
+        if (originalChild && occurrence && ['waiting', 'starting', 'running'].includes(occurrence.state)) {
+          const reason = `AIDE parent stopped:${controller.root.runId}`;
+          if (occurrence.state === 'waiting') {
+            if (!(await this.durableRuntime.pauseUntil({ runId: occurrence.id,
+              ownerId: occurrence.ownerId, reason, condition: {} })))
+              throw new Error('Queued AIDE child changed while stopping its parent');
+            await this.taskService.updateTask(originalChild.id, { status: 'paused', nextRunAt: null, waitingReason: reason });
+          } else {
+            await this.pauseTaskUntil({ task: originalChild, runId: occurrence.id,
+              sessionId: occurrence.sessionId ?? undefined, callerSessionId: controller.root.sessionId,
+              reason, condition: {} });
+          }
+          const stopped = await this.taskService.getTaskForExecution(originalChild.id);
+          if (stopped?.status === 'paused') await this.aideController.recordControllerStop(controller.root.runId, task.id, {
+            taskId: originalChild.id, runId: occurrence.id, pausedUpdatedAt: stopped.updatedAt,
+          });
+        }
+      }
+    }
     const callerSessionId = options.callerSessionId?.trim();
     if (callerSessionId && task.status === 'completed') {
       const taskKeys = this.getTaskIdentityKeys(task);
@@ -5095,6 +5194,39 @@ export class TaskSchedulerService {
     const task = await this.taskService.getTaskForExecution(taskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
+    }
+    const controller = await this.aideController.active(task.id);
+    const controllerRun = controller ? await this.durableRuntime.get(controller.root.runId) : null;
+    if (controller && (!controller.terminal || controllerRun?.state !== 'succeeded')) {
+      if ((options?.triggerSource ?? 'manual') !== 'manual')
+        return { runId: controller.root.runId, sessionId: controller.root.sessionId, agentId: controller.root.agentId };
+      await this.assertTaskAgentAvailable(task);
+      if (controllerRun && ['paused', 'failed', 'cancelled'].includes(controllerRun.state))
+        await this.resumeTaskRun(task, controller.root.runId, { deferTick: true });
+      await this.prepareTaskForContinuation(task);
+      await this.aideController.authorizeContinuation(controller.root.runId, task.id);
+      await this.taskService.updateTask(task.id, { status: 'active', nextRunAt: null });
+      // A user resumes this exact controller, not a duplicate root provider. Any
+      // branch paused by the goal stop retains its original run/session as well.
+      const pending = controller.records.find(record => !record.review && !record.generationError);
+      const child = controller.intent ?? controller.reviewer ?? (pending?.taskId ? {
+        taskId: pending.taskId, runId: pending.runId,
+      } : null);
+      if (child?.runId) {
+        const childTask = await this.taskService.getTaskForExecution(child.taskId);
+        const occurrence = await this.durableRuntime.get(child.runId);
+        if (childTask && occurrence?.state === 'paused' && !occurrence.waitCondition?.type &&
+            controller.stoppedChild?.taskId === childTask.id && controller.stoppedChild.runId === child.runId &&
+            controller.stoppedChild.pausedUpdatedAt === childTask.updatedAt &&
+            occurrence.waitReason === `AIDE parent stopped:${controller.root.runId}`)
+          await this.resumeTaskRun(childTask, child.runId, { deferTick: true });
+        else if (childTask && occurrence?.state === 'failed' &&
+            controller.failedChild?.taskId === childTask.id && controller.failedChild.runId === child.runId &&
+            controller.failedChild.observedUpdatedAt === childTask.updatedAt)
+          await this.resumeTaskRun(childTask, child.runId, { deferTick: true });
+      }
+      void this.tick();
+      return { runId: controller.root.runId, sessionId: controller.root.sessionId, agentId: controller.root.agentId };
     }
     const incompleteDependencyIds = await this.taskService.getIncompleteDependencyIds(task);
     if (incompleteDependencyIds.length > 0) {
@@ -6421,6 +6553,7 @@ export class TaskSchedulerService {
       (await this.taskService.getTaskForExecution(task.id).catch(() => null)) ?? task;
     const configuredAgentId = getConfiguredTaskAgentId(task);
     const persistentReport = persistedTask.reportHandoffPolicy === 'hourly_persistent_chat';
+    const aideRootCandidate = isAideTaskCandidate(persistedTask) && !(await this.aideController.isLeaf(persistedTask));
     const persistentMaintenance = isDeviceMaintenanceTask(persistedTask);
     if (persistentMaintenance) {
       const deviceId =
@@ -6610,6 +6743,9 @@ export class TaskSchedulerService {
       runId,
       sessionId: taskSessionId,
       resourceKey: (() => {
+        // The execution leaf acquires the actual resource. The controller never
+        // touches it and must not hold it while waiting for its own child.
+        if (aideRootCandidate) return undefined;
         const resources =
           (
             task as Task & {
@@ -6864,6 +7000,32 @@ export class TaskSchedulerService {
       console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
     }
 
+    const resolvedAideArguments = aideRootCandidate ? resolveToolArguments({
+      ...executableNode.config.arguments, ...options?.runtime?.toolArguments,
+    }, workflowContext) : null;
+    const resolvedAideGoal = isRecord(resolvedAideArguments) && typeof resolvedAideArguments.message === 'string'
+      ? [resolvedAideArguments.message,
+          options?.triggerEvent ? `Original trigger payload: ${JSON.stringify(options.triggerEvent.payload)}` : '',
+          ...['image_paths', 'imagePaths', 'attachments'].flatMap(field => resolvedAideArguments[field]
+            ? [`Original ${field}: ${JSON.stringify(resolvedAideArguments[field])}`] : []),
+        ].filter(Boolean).join('\n\n') : undefined;
+    if (aideRootCandidate && await this.aideController.begin(task, {
+      taskId: task.id, runId, sessionId: taskSessionId, agentId: configuredAgentId ?? 'root-agent',
+    }, startedAt.toISOString(), resolvedAideGoal)) {
+      if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId)))
+        throw new Error(`AIDE lost its durable root claim before controller admission ${runId}`);
+      await this.durableRuntime.appendEvent({ runId, type: 'run.aide_controller',
+        idempotencyKey: `${runId}:aide-controller`, payload: { taskId: task.id } });
+      const projection = await this.taskService.getTaskRun(task.id, runId);
+      if (!projection) throw new Error('AIDE initial task-run projection unavailable');
+      await this.taskService.recordTaskRun(task.id, { ...projection, status: 'running',
+        summary: 'AIDE controller admitted; original goal awaits execution and independent review.' });
+      // Existing maintenance advances one persisted transition at a time. There
+      // is no parent Codex process, timeout loop, or extra admission slot.
+      return { runId, sessionId: taskSessionId, ...(configuredAgentId ? { agentId: configuredAgentId } : {}),
+        completion: Promise.resolve() };
+    }
+
     if (!waitsForProviderAttachment) {
       if (!(await this.durableRuntime.markRunning(runId, this.leaseOwnerId))) {
         throw new Error(`Durable run ${runId} lost its startup claim before execution`);
@@ -6957,6 +7119,7 @@ export class TaskSchedulerService {
   }
 
   private async waitForProviderStartupOrTerminalRun(task: Task, runId: string): Promise<void> {
+    if (await this.aideController.read(runId, task.id)) return;
     const toolId = task.sequence?.tool?.config?.toolId;
     if (toolId !== TOOL_IDS.chat && toolId !== 'p1_system_chat') return;
     const deadline = Date.now() + DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
@@ -7764,6 +7927,8 @@ export class TaskSchedulerService {
     run: DurableTaskRun,
     source: string
   ): Promise<boolean> {
+    // Only independently reviewed children can complete a controller occurrence.
+    if (await this.aideController.read(run.id, run.taskId)) return false;
     if (!run.sessionId) return false;
 
     const taskProjection = await this.taskService.getTaskForLifecycle(run.taskId).catch(() => null);
@@ -8057,6 +8222,7 @@ export class TaskSchedulerService {
         task.chatSessionId === reconciledRun.chatSessionId;
       if (
         !recurringReportHandoff &&
+        !(await this.aideController.isLeaf(task)) &&
         !(task.status === 'completed' && task.resolution === 'completed') &&
         (terminalReason.type === 'final_message' ||
           (terminalReason.type === 'handoff' && terminalReason.responseIntent === 'reply'))
@@ -8148,6 +8314,8 @@ export class TaskSchedulerService {
   }
 
   private async ensureNextRun(task: Task, now: Date): Promise<Date | null> {
+    const aide = await this.aideController.active(task.id);
+    if (aide && !aide.terminal) return null;
     const timeTrigger = getTimeTrigger(task.trigger);
     if (!timeTrigger) {
       if (task.nextRunAt) {

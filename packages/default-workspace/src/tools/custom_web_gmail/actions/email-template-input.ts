@@ -34,7 +34,30 @@ export async function readNativeEmailTemplateFile(
     reason: 'Read email template',
     timeoutMs: 30_000,
   });
-  return runtime.unwrapToolResult(read) ?? { success: false };
+  const result = runtime.unwrapToolResult(read) as {
+    action?: unknown;
+    filePath?: unknown;
+    isError?: unknown;
+    success?: boolean;
+    continuation?: FileRead['continuation'];
+    content?: unknown;
+  } | null;
+  if (!result || result.success === false || result.isError === true) return { success: false };
+  if (result.action !== 'file_view' || result.isError !== false || result.filePath !== filePath.trim()) {
+    return { success: false };
+  }
+  if (result.success === true && typeof result.content === 'string') return { success: true, content: result.content, continuation: result.continuation };
+  // The shared runtime preserves the MCP envelope. A successful audited text
+  // file view contains one text block; never interpret an error or image proof
+  // as an email template, or discard its pagination receipt.
+  if (result.action !== 'file_view' || result.isError !== false || !Array.isArray(result.content)) {
+    return { success: false };
+  }
+  const blocks = result.content as Array<{ type?: unknown; text?: unknown }>;
+  if (blocks.length !== 1 || blocks[0]?.type !== 'text' || typeof blocks[0].text !== 'string') {
+    return { success: false };
+  }
+  return { success: true, content: blocks[0].text, continuation: result.continuation };
 }
 
 function validate(input: Record<string, unknown>) {

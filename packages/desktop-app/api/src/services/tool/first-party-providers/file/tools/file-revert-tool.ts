@@ -1,3 +1,4 @@
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 
@@ -113,7 +114,7 @@ export class FileRevertTool {
       assertPathAllowedForRead(terminalService, windowId, absolutePath);
       assertPathAllowedForWrite(terminalService, windowId, absolutePath);
 
-      const currentContent = fs.readFileSync(absolutePath, 'utf8');
+      const currentContent = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
       const targetContent = args.target_content;
       const hasChanges = currentContent !== targetContent;
       const destructiveReduction = isDestructiveTextReduction(currentContent, targetContent);
@@ -150,19 +151,21 @@ export class FileRevertTool {
 
       const agentId = context?.agentId ?? 'default';
       const backupPath = hasChanges
-        ? createSessionFileBackup({
+        ? await createSessionFileBackup({
             sourcePath: absolutePath,
             agentId,
             sessionId,
           })
         : null;
 
+      if (hasChanges && !backupPath) throw new Error('Cannot preserve a backup before revert.');
       if (hasChanges) {
         try {
-          fs.writeFileSync(absolutePath, targetContent, 'utf8');
-          assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), targetContent);
-        } catch (error) {
-          if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+          await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(targetContent, 'utf8'));
+          assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), targetContent);
+        } catch (error: any) {
+          if (error?.indeterminate === true) throw error;
+          if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
           throw error;
         }
       }

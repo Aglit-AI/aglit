@@ -410,12 +410,13 @@ export class SqliteStorageBackend {
     const useReader = ['get', 'list', 'entries', 'health', 'task-list', 'task-discovery',
       'task-capacity', 'task-board', 'get-readonly', 'entries-readonly'].includes(operation);
     const storageWrite = operation === 'put' || operation === 'delete' ||
-      (operation === 'task-runtime' && payload.action === 'task.advance-next-run');
+      (operation === 'task-runtime' && ['task.advance-next-run', 'task.accept-aide'].includes(String(payload.action)));
     const writeNamespace = operation === 'task-runtime' && storageWrite
       ? String((payload.payload as Record<string, unknown> | undefined)?.namespace || '')
       : namespace;
-    const { read, scope } = classifyStorageRequest({ operation, namespace, ...payload });
-    const precedingRequest = this.scopeRequests.get(scope);
+    const { read, scope, additionalScopes = [] } = classifyStorageRequest({ operation, namespace, ...payload });
+    const requestScopes: string[] = [scope, ...additionalScopes];
+    const precedingRequest = Promise.all(requestScopes.map(key => this.scopeRequests.get(key)));
     const readKey = JSON.stringify([operation, payload.key, payload.prefix]);
     let namespaceReads = this.reads.get(namespace);
     if (isRead) {
@@ -478,9 +479,9 @@ export class SqliteStorageBackend {
     });
     const tail = result.then(() => undefined, () => undefined);
     if (!read) this.mutations = tail;
-    this.scopeRequests.set(scope, tail);
+    for (const key of requestScopes) this.scopeRequests.set(key, tail);
     void tail.then(() => {
-      if (this.scopeRequests.get(scope) === tail) this.scopeRequests.delete(scope);
+      for (const key of requestScopes) if (this.scopeRequests.get(key) === tail) this.scopeRequests.delete(key);
     });
     if (!isRead) return result;
     const group = namespaceReads!;

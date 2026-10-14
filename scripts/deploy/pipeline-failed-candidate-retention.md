@@ -61,6 +61,49 @@ ledger in `<state>/failed-candidate-retention` records owner evidence, dispositi
 actual before/after free bytes. Dependency allocation estimates are not promised
 netfree gains because APFS sharing and concurrent writers can change the result.
 
-Automatic retention needs a server-authenticated terminal-owner/release-pin contract
-and runner lease coordination. This operator collector does not introduce a cron,
-runner hook, relaxed release policy or automatic failed-job inference.
+Automatic retention now runs at most hourly from the existing idle macOS build
+listener under the same machine heavy lease, with zero wait when another build owns
+it. The authenticated build credential asks the Worker for failed builds older than
+48 hours, with no live lease, build receipt, release reference, active same-source job
+or successful same-source artifact owner. Device-runner credentials cannot request
+retention. A fresh exact-owner authorization is obtained immediately before the native
+collector. Unknown inputs are rejected before side effects.
+
+This first automatic scope removes only legacy dependency-only source candidates;
+current external build workspaces and every candidate with payload, archive, receipt,
+admission or unknown sibling remain protected. The existing collector revalidates Git,
+local admissions, native processes/open files and exact owner proof before non-force
+removal. Its ledger records actual free-byte change. No new scheduler or cron is created.
+
+Flow: idle listener → existing machine lease → authenticated terminal-owner and
+release-reference query → fresh exact owner authorization → native/Git guards →
+non-force removal → durable disposition/free-byte ledger. Retention requires deployment
+of both the Worker contract and matching listener helper; merging alone does not prove
+adoption. Successful archive lifecycle retention and current external scratch retention
+remain separate protected scopes.
+
+A failed build cannot gain a new release reference through supported commands:
+canary/promote require a succeeded build with a receipt, claim-build requires queued
+or dispatching, reconcile requires uncertain, and completion requires a running lease.
+The native removal scope is the failed job's distinct source path. Same-source new jobs
+use their own worktree and cannot consume it; the shared machine lease blocks competing
+local build materialization during collection. Cursor pagination rotates past protected
+historical jobs so the oldest 100 cannot permanently starve later failed owners.
+
+## Successful owning-build output cleanup
+
+After native archive admission, the owning runner removes only its exact external
+`jobs/<job>/outputs` installer staging directory. The sealed receipt is
+`candidates/<job>/payload/receipt.json`, not a file at the candidate root. Cleanup
+binds its SHA/digest to the exact job, admitted archive and owning build manifest,
+and rechecks receipt bytes immediately before removal. Source, `build.json`, sealed
+candidate archive/receipt and admitted release remain intact. The adjacent
+`build-output-retention.json` records preserved/removed disposition and real before/after
+free bytes; concurrent writers and APFS sharing mean logical size is not netfree.
+This applies only to the current owning build after its child exits and admission
+validation passes. It does not authorize independent historical output or archive purge.
+
+Fresh bounded macOS process/open-file inventories preserve output on any observed
+reference, stderr, timeout or incomplete inventory. Platforms without a supported
+output-reference guard preserve output and record that reason; this does not invalidate
+the already admitted archive. Output retention is auxiliary to release admission.

@@ -6,8 +6,6 @@ const DEFAULT_PROVIDER_ENTRY_PACKAGES = [
   '@github/copilot',
   '@openai/codex',
   '@qwen-code/qwen-code',
-  '@google/gemini-cli',
-  '@google/gemini-cli-core',
   // Required at runtime for Anywhere Access tunnels and smoke checks.
   'cloudflared',
 ];

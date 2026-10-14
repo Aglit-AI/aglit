@@ -352,31 +352,18 @@ function RemoteScopedApp() {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
   }
 
-  if (remote.status === 'error' && !selectedEmployeeUnavailable) {
+  // Employee connection failures must never replace account navigation. This
+  // recovery surface does not mount or authorize the failed employee's runtime.
+  if (remote.status === 'error') {
     return (
       <>
-        <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-6 text-neutral-950">
-          {remote.shouldShowMobileAppHint ? (
-            <RemoteMobileAppDownloadHint
-              bestExperienceLabel={t('home.anywhereAccess.bestExperience')}
-              downloadAppLabel={t('home.anywhereAccess.downloadApp')}
-              downloadAndroidAppLabel={t('home.anywhereAccess.downloadAndroidApp')}
-              orLabel={t('home.anywhereAccess.or')}
-              onDownloadClick={remote.onDownloadClick}
-            />
-          ) : null}
-          <div className="max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
-            <h2 className="text-lg font-semibold">Error</h2>
-            <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
-            <button
-              type="button"
-              className="mt-4 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-700"
-              onClick={remote.onRetry}
-            >
-              {remote.retryLabel}
-            </button>
-          </div>
-        </div>
+        <RemoteEmployeeUnavailable
+          devices={remote.remoteHeaderDevices}
+          selectedDeviceId={remote.remoteHeaderSelectedDeviceId}
+          onSelect={remote.onSelectRemoteHeaderDevice}
+          onRefresh={remote.onRefreshRemoteHeaderDevices}
+          onRetry={remote.onRetry}
+        />
         {retainedChatDock}
       </>
     );

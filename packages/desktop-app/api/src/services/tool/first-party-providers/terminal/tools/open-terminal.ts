@@ -133,6 +133,7 @@ export class OpenTerminalTool {
         displayName: args.name.trim(),
         environmentVariables: {},
         profileId: args.terminalProfileId,
+        nativeRegistryAdmission: (context as any)?.nativeRegistryTerminalAdmission,
         ...(requestedWindowId ? { windowId: requestedWindowId } : {}),
       };
 

@@ -143,7 +143,6 @@ import {
   hasMobileRemoteAuthMaterial,
   persistMobileComposerDraftToNative,
   requestMobileComposerDraftFromNative,
-  requestMobileRemoteSessionMaterial,
 } from '../utils/mobileEmbed';
 import {
   appendNewChatLaunchMessage,
@@ -2227,47 +2226,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const remoteScopedDesktopStreamAuthReady =
     remoteRuntimeAuthReady || hasCurrentMobileRemoteAuthMaterial;
-  const mobileRemoteMaterialRequestKeyRef = React.useRef<string | null>(null);
-  React.useEffect(() => {
-    if (
-      !isDocumentVisible ||
-      !isRemoteScopedRoute ||
-      !detectMobileEmbed() ||
-      remoteScopedDesktopStreamAuthReady ||
-      !routeDeviceId
-    ) {
-      return;
-    }
-    const requestKey = [routeDeviceId, effectiveRemoteWorkspaceTaskScopeId || 'workspace'].join(
-      ':'
-    );
-    if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
-      return;
-    }
-    mobileRemoteMaterialRequestKeyRef.current = requestKey;
-    void requestMobileRemoteSessionMaterial(routeDeviceId)
-      .then(ready => {
-        if (ready) {
-          setMobileBridgeRuntimeVersion(version => version + 1);
-          return;
-        }
-        if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
-          mobileRemoteMaterialRequestKeyRef.current = null;
-        }
-      })
-      .catch(() => {
-        if (mobileRemoteMaterialRequestKeyRef.current === requestKey) {
-          mobileRemoteMaterialRequestKeyRef.current = null;
-        }
-      });
-  }, [
-    effectiveRemoteWorkspaceTaskScopeId,
-    isDocumentVisible,
-    isRemoteScopedRoute,
-    mobileBridgeRuntimeVersion,
-    remoteScopedDesktopStreamAuthReady,
-    routeDeviceId,
-  ]);
   useActiveSessionsStream(isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady));
   const taskDirectory = useTaskEmployeeDirectory(
     {
@@ -7362,7 +7320,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             >
               <div
                 ref={streamStageElementRef}
-                className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
+                className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
               >
                 {employeeConnectionPending ? (

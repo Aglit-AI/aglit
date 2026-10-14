@@ -220,21 +220,6 @@ async function main() {
   }
   ok(`sharp ${sharpResult.version} native transform (libvips ${sharpResult.vips})`);
 
-  const geminiCliCandidates = [
-    path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js'),
-    path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js'),
-  ];
-  const geminiCli = geminiCliCandidates.find(candidate => fileExists(candidate));
-  if (!fileExists(geminiCli)) {
-    fail(`gemini cli missing at ${geminiCliCandidates.join(' or ')}`);
-  }
-
-  const version = runNode({ nodePath, args: [geminiCli, '--version'], cwd: runtimeRoot }).trim();
-  if (!version) {
-    fail('gemini --version returned empty output');
-  }
-  ok(`gemini --version => ${version}`);
-
   // 1b) Validate bundled cloudflared can launch a quick tunnel from packaged runtime.
   // Strict mode: bundled resources/runtime only (no userData/bin fallback install path).
   const cloudflaredBinaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
@@ -322,43 +307,6 @@ async function main() {
       `cloudflared quick tunnel startup succeeded${cloudflaredStartResult.tunnelUrl ? ` (${cloudflaredStartResult.tunnelUrl})` : ''}`
     );
   }
-
-  // 2) Verify gemini-cli-core is NOT patched to import mime/lite.js (breaks mime@4 exports).
-  const fileUtils = path.join(
-    runtimeRoot,
-    'node_modules',
-    '@google',
-    'gemini-cli-core',
-    'dist',
-    'src',
-    'utils',
-    'fileUtils.js'
-  );
-  if (!fileExists(fileUtils)) {
-    fail(`gemini-cli-core fileUtils missing at ${fileUtils}`);
-  }
-  const fileUtilsText = fs.readFileSync(fileUtils, 'utf8');
-  if (fileUtilsText.includes('mime/lite.js')) {
-    fail(`gemini-cli-core imports mime/lite.js (must be mime/lite): ${fileUtils}`);
-  }
-  ok('gemini-cli-core imports mime/lite (not mime/lite.js)');
-
-  // Extra: ensure mime/lite resolves under gemini-cli-core dependency graph.
-  const geminiCoreDir = path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli-core');
-  try {
-    runNode({
-      nodePath,
-      cwd: geminiCoreDir,
-      args: [
-        '--input-type=module',
-        '-e',
-        "import('mime/lite').then(()=>process.exit(0)).catch(()=>process.exit(1))",
-      ],
-    });
-  } catch {
-    fail('mime/lite failed to import from @google/gemini-cli-core context');
-  }
-  ok('mime/lite import works from @google/gemini-cli-core context');
 
   console.log('\n[smoke-prod-deps] PASS');
 }

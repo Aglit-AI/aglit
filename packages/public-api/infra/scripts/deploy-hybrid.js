@@ -112,14 +112,16 @@ function runCommand(command, args, options = {}) {
   });
 }
 
-function runWrangler(args, options = {}) {
+async function runWrangler(args, options = {}) {
+  await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
   return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], options);
 }
 
 /**
  * Upload a secret to Cloudflare Workers using Wrangler.
  */
-function uploadSecret(secretName, secretValue, configFile = 'wrangler.toml') {
+async function uploadSecret(secretName, secretValue, configFile = 'wrangler.toml') {
+  await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
   return new Promise((resolve, reject) => {
     console.log(`  Uploading secret: ${secretName}`);
 

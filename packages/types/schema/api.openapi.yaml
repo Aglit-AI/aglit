@@ -2495,36 +2495,29 @@ paths:
   /terminal/sessions/{sessionId}/open-window:
     post:
       operationId: openTerminalWindow
-      summary: Open a terminal window for session
+      deprecated: true
+      summary: Retired terminal shell-launch endpoint
+      description: Metadata-free compatibility tombstone. Use the authenticated terminal tool registry.
+      security: []
       tags: [System]
       parameters:
         - name: sessionId
           in: path
           required: true
-          schema:
-            type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: true
+          schema: { type: string }
       responses:
-        '200':
-          description: Window opened
+        '410':
+          description: Retired without reading or mutating terminal resources
           content:
             application/json:
               schema:
                 type: object
+                additionalProperties: false
+                required: [error, message]
                 properties:
-                  success:
-                    type: boolean
-                  windowId:
-                    type: string
+                  error: { type: string, const: terminal_http_lifecycle_retired }
+                  message: { type: string }
 
-  # --------------------------------------------------------------------------
-  # REMOTE ACCESS
-  # --------------------------------------------------------------------------
   /remote-access/configure:
     post:
       operationId: configureRemoteAccess

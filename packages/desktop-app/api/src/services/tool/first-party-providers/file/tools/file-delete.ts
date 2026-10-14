@@ -1,3 +1,4 @@
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 
@@ -9,6 +10,7 @@ import {
   normalizeInputPath,
   resolveAbsoluteFilePath,
   assertPathAllowedForWrite,
+  assertPathAllowedForRead,
   createSessionFileBackup,
 } from '../file-tool-service';
 
@@ -74,16 +76,19 @@ export class FileDeleteTool {
         );
       }
 
+      assertPathAllowedForRead(terminalService, windowId, absolutePath);
       const fileSize = formatFileSize(stats.size);
       const agentId = context?.agentId ?? 'default';
-      const backupPath = createSessionFileBackup({
+      const backupPath = await createSessionFileBackup({
         sourcePath: absolutePath,
         agentId,
         sessionId,
       });
 
+      if (!backupPath) throw new Error('Cannot preserve a backup before deletion.');
+
       // Delete the file
-      fs.unlinkSync(absolutePath);
+      await getCodexNativeIoService().removeFile(absolutePath);
 
       const backupNote = backupPath ? `\n📦 Backup saved at \`${backupPath}\`` : '';
       const result: CallToolResult = {
