@@ -146,6 +146,21 @@ qualification hashes or enabling a customer fallback. Its actual run and a
 qualified factory/catalog remain absent. Stop/app-loss recovery is not implemented
 for this one-use live capability; preserved IDs cannot recreate runtime authority.
 
+The reviewed factory-runtime projection is now integrated into native custody and
+the existing account-copy/bootstrap/activation path. It binds a distinct factory
+provenance record to the actual retained capability and measured signed App
+artifact; it never substitutes an archive digest for an IPSW restore receipt.
+Only that live native issue can present setup as enrolled and open provider
+choices. The controller retains the original factory child/private VM home and
+obtains its address from that capability, rather than starting a second VM.
+Shared SSH options retain pinned/no-config/no-agent policy while allowing the
+controller's fixed source-owned forwarding. Stop setup now awaits both exact
+factory cancellation and runtime/tunnel/bootstrap cleanup, preserving both
+failures. Six integrated native/UI leaves passed targeted TypeScript/TSX syntax.
+The setup screen also keeps Finish setup behind persisted provider choices and
+does not poll a lost desktop checkpoint as active setup. These are source and
+compilation results; actual account copying and guest activation remain unrun.
+
 The common Chrome packaging source is integrated. An actual owned stage/copy/
 verification at source6405 passed through its preparation and verification
 functions using the same packager object: version `1.2.67.149`, 17 files,

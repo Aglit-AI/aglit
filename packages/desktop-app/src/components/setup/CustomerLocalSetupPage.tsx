@@ -62,7 +62,7 @@ export function CustomerLocalSetupPage() {
 
   const factorySetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'factory';
   const factoryPending = factorySetup && state?.vm.state === 'setup' &&
-    state.vm.factoryCheckpoint !== 'interrupted';
+    ['preparing', 'account-enrolled'].includes(state.vm.factoryCheckpoint ?? '');
   const progressing = Boolean(pending || stopping || state?.vm.state === 'creating' || factoryPending ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? '') ||
     ['installed', 'bootstrapping', 'waiting-for-login'].includes(state?.vm.configuration?.state ?? ''));
@@ -119,7 +119,9 @@ export function CustomerLocalSetupPage() {
   const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
   const currentStep = state?.vm.state === 'enrolled' ? state.vm.configuration ? 2 : 1 : 0;
-  const step = selectedStep !== null && selectedStep <= (state?.vm.state === 'enrolled' ? 2 : currentStep)
+  const lastAvailableStep = state?.vm.state === 'enrolled'
+    ? state.draft || state.vm.configuration ? 2 : 1 : currentStep;
+  const step = selectedStep !== null && selectedStep <= lastAvailableStep
     ? selectedStep : currentStep;
   const steps = ['Set up mini computer', 'Choose AI providers', 'Finish setup'];
   return (
@@ -131,7 +133,7 @@ export function CustomerLocalSetupPage() {
       <nav aria-label="Setup progress">
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {steps.map((label, index) => {
-            const accessible = index <= (state?.vm.state === 'enrolled' ? 2 : currentStep);
+            const accessible = index <= lastAvailableStep;
             const complete = index < currentStep;
             return <li key={label}><button type="button" disabled={!accessible || busy}
               aria-current={step === index ? 'step' : undefined}
@@ -166,6 +168,7 @@ export function CustomerLocalSetupPage() {
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
         {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
           {state.vm.factoryCheckpoint === 'interrupted' ? <p role="alert">Setup stopped before it could finish. Your mini computer has been preserved.</p>
+            : state.vm.factoryCheckpoint === 'desktop-verified' ? <p role="alert">Your mini computer is saved. Setup needs to reconnect before you can continue.</p>
             : <p role="status">{state.vm.factoryCheckpoint === 'account-enrolled'
               ? 'Your mini computer’s account is ready. Its first desktop sign-in still needs to finish.'
               : 'Preparing your mini computer and its secure connection…'}</p>}
