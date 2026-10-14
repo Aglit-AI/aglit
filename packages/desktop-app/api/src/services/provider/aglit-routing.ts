@@ -64,14 +64,12 @@ const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
   'codex',
   'grok',
   'claude',
-  'gemini',
   'copilot',
   'ollama',
   'qwen',
 ];
 
 const CHAT_PRIORITY_FREE: AglitRouteTarget[] = [
-  'gemini',
   'copilot',
   'ollama',
   'qwen',
@@ -84,12 +82,10 @@ const VISION_PRIORITY_PAID: AglitRouteTarget[] = [
   'codex',
   'grok',
   'claude',
-  'gemini',
   'ollama',
   'qwen',
 ];
 const VISION_PRIORITY_FREE: AglitRouteTarget[] = [
-  'gemini',
   'ollama',
   'qwen',
   'codex',

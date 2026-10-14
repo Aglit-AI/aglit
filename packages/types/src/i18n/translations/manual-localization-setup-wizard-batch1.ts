@@ -159,7 +159,7 @@ const enSetupWizardBatch1 = {
             default: 'Configure this provider in settings.',
           },
         },
-        geminiQuickStart: {
+        providerQuickStart: {
           connectTitle: 'Connect {{provider}}',
           actions: {
             launching: 'Launching…',
@@ -339,7 +339,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: '请在设置中配置此提供商。',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '连接 {{provider}}',
             actions: {
               launching: '启动中…',
@@ -516,7 +516,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'このプロバイダは設定画面で構成してください。',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '{{provider}} に接続',
             actions: {
               launching: '起動中…',
@@ -696,7 +696,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: '설정에서 이 제공자를 구성하세요.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '{{provider}} 연결',
             actions: {
               launching: '실행 중…',
@@ -875,7 +875,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'इस प्रदाता को सेटिंग्स में कॉन्फ़िगर करें।',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '{{provider}} से कनेक्ट करें',
             actions: {
               launching: 'लॉन्च हो रहा है…',
@@ -1058,7 +1058,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Configura este proveedor en Ajustes.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: 'Conectar {{provider}}',
             actions: {
               launching: 'Iniciando…',
@@ -1245,7 +1245,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Configurez ce fournisseur dans les Réglages.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: 'Connecter {{provider}}',
             actions: {
               launching: 'Lancement…',
@@ -1432,7 +1432,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Diesen Provider in den Einstellungen konfigurieren.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '{{provider}} verbinden',
             actions: {
               launching: 'Wird gestartet…',
@@ -1619,7 +1619,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Configura questo provider nelle Impostazioni.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: 'Connetti {{provider}}',
             actions: {
               launching: 'Avvio…',
@@ -1806,7 +1806,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Configure este provedor em Configurações.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: 'Conectar {{provider}}',
             actions: {
               launching: 'Iniciando…',
@@ -1991,7 +1991,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Настройте этого провайдера в настройках.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: 'Подключить {{provider}}',
             actions: {
               launching: 'Запуск…',
@@ -2176,7 +2176,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Skonfiguruj tego dostawcę w Ustawieniach.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: 'Połącz {{provider}}',
             actions: {
               launching: 'Uruchamianie…',
@@ -2359,7 +2359,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: 'Configureer deze provider in Instellingen.',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '{{provider}} verbinden',
             actions: {
               launching: 'Starten…',
@@ -2536,7 +2536,7 @@ export const manualLocalizationSetupWizardBatch1 = {
               default: '請喺設定中配置呢個供應商。',
             },
           },
-          geminiQuickStart: {
+          providerQuickStart: {
             connectTitle: '連接 {{provider}}',
             actions: {
               launching: '啟動中…',

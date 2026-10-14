@@ -236,16 +236,14 @@ const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'list_tools',
   'list_tool_names',
 ]);
-type LocalCodingProvider = 'codex' | 'claude' | 'gemini';
+type LocalCodingProvider = 'codex' | 'claude';
 const LOCAL_CODING_PROVIDER_ACTION_LABELS: Record<LocalCodingProvider, string> = {
   codex: 'Codex',
   claude: 'Claude',
-  gemini: 'Gemini',
 };
 const LOCAL_CODING_PROVIDER_APP_ICONS: Record<LocalCodingProvider, string> = {
   codex: '/openai-favicon.png',
   claude: '/claude.png',
-  gemini: '/gemini.png',
 };
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
@@ -354,7 +352,7 @@ const resolveWebsiteFaviconUrl = (website: string | null | undefined): string | 
 
 const normalizeLocalCodingProvider = (value: unknown): LocalCodingProvider | null => {
   const normalized = normalizeOptionalString(value)?.toLowerCase();
-  if (normalized === 'codex' || normalized === 'claude' || normalized === 'gemini') {
+  if (normalized === 'codex' || normalized === 'claude') {
     return normalized;
   }
   return null;
@@ -8491,7 +8489,6 @@ export class AgentManagementService {
           const normalizedCandidate = normalizeToolIdentifier(toolCandidates[0] ?? '');
           if (
             normalizedCandidate.includes('chatgpt') ||
-            normalizedCandidate.includes('gemini') ||
             normalizedCandidate.includes('grok')
           ) {
             console.warn('[ToolApprovalPreview] Missing execute_tools child preview', {

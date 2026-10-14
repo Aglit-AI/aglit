@@ -26,7 +26,7 @@ import {
   type DesktopPermissionStatus,
   DesktopPermissionsStep,
 } from './steps/DesktopPermissionsStep';
-import { GeminiQuickStartStep } from './steps/GeminiQuickStartStep';
+import { ProviderQuickStartStep } from './steps/ProviderQuickStartStep';
 import { ProviderSelectionStep } from './steps/ProviderSelectionStep';
 import { SmartSummonsStep } from './steps/SmartSummonsStep';
 import type { UnifiedSetupStepDefinition, UnifiedSetupStepKey } from './types';
@@ -79,7 +79,6 @@ const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const SETUP_PROVIDER_ORDER: Provider[] = [
   'aglit',
-  'gemini',
   'codex',
   'claude',
   'grok',
@@ -87,7 +86,7 @@ const SETUP_PROVIDER_ORDER: Provider[] = [
   'copilot',
   'ollama',
 ];
-const CLI_AUTH_PROVIDERS: Provider[] = ['gemini', 'copilot', 'codex', 'claude', 'grok', 'qwen'];
+const CLI_AUTH_PROVIDERS: Provider[] = ['copilot', 'codex', 'claude', 'grok', 'qwen'];
 const DEFAULT_MACOS_PERMISSIONS_STATUS: MacOSPermissionsStatus = {
   supported: false,
   accessibility: 'unknown',
@@ -132,9 +131,9 @@ export function UnifiedSetupWizard({
   );
   const [providerConfigured, setProviderConfigured] = useState(Boolean(chatProviderSetting));
 
-  const [geminiReady, setGeminiReady] = useState(false);
-  const [geminiLaunching, setGeminiLaunching] = useState(false);
-  const [geminiErrorMessage, setGeminiErrorMessage] = useState<string | null>(null);
+  const [providerReady, setProviderReady] = useState(false);
+  const [providerLaunching, setProviderLaunching] = useState(false);
+  const [providerErrorMessage, setProviderErrorMessage] = useState<string | null>(null);
 
   const [chromeExtensionStatus, setChromeExtensionStatus] = useState<any | null>(null);
 
@@ -176,7 +175,7 @@ export function UnifiedSetupWizard({
   const chromeExtensionStatusRef = useRef<any | null>(null);
   const autoOpenCheckedRef = useRef(false);
   const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
-  const geminiAutoLaunchAttemptedRef = useRef(false);
+  const providerAutoLaunchAttemptedRef = useRef(false);
 
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
@@ -199,7 +198,7 @@ export function UnifiedSetupWizard({
   );
   const selectedProviderRequiresCliAuth = CLI_AUTH_PROVIDERS.includes(selectedProvider);
 
-  const primeGeminiProviderDefaults = useCallback(async () => {
+  const primeProviderDefaults = useCallback(async () => {
     const existingStatus = await fetchProviderSetupStatus().catch(() => null);
     const existingSettings = existingStatus?.providerSettings ?? null;
     const supportsVision = providerSupportsVision(selectedProvider);
@@ -229,7 +228,7 @@ export function UnifiedSetupWizard({
     setProviderConfigured(true);
   }, [selectedProvider]);
 
-  const checkGeminiReady = useCallback(async () => {
+  const checkProviderReady = useCallback(async () => {
     try {
       const providerStatus = await fetchProviderSetupStatus();
       const configuredProvider = providerStatus.providerSettings?.chatProvider ?? null;
@@ -261,15 +260,9 @@ export function UnifiedSetupWizard({
               providerStatus.providerSettings ?? null
             );
 
-      let ready = chatReady && visionReady;
-      if (ready && effectiveProvider === 'gemini') {
-        const credentialsResponse = await typedApi.get(
-          '/system/setup/providers/gemini/credentials'
-        );
-        ready = Boolean(credentialsResponse?.data?.exists);
-      }
+      const ready = chatReady && visionReady;
 
-      setGeminiReady(ready);
+      setProviderReady(ready);
       return ready;
     } catch (error) {
       console.warn('[UnifiedSetupWizard] Failed to check selected provider status:', error);
@@ -288,11 +281,7 @@ export function UnifiedSetupWizard({
       if (!connected) {
         return false;
       }
-      if (selectedProvider !== 'gemini') {
-        return true;
-      }
-      const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
-      return Boolean(credentialsResponse?.data?.exists);
+      return true;
     } catch (error) {
       console.warn('[UnifiedSetupWizard] Failed to check selected provider connection:', error);
       return false;
@@ -300,8 +289,8 @@ export function UnifiedSetupWizard({
   }, [selectedProvider]);
 
   const handleProviderAuthenticated = useCallback(() => {
-    void checkGeminiReady();
-  }, [checkGeminiReady]);
+    void checkProviderReady();
+  }, [checkProviderReady]);
 
   const {
     status: providerAuthStatus,
@@ -314,7 +303,7 @@ export function UnifiedSetupWizard({
     enabled: isOpen && currentStepKey === 'provider-selection',
     onAuthenticated: handleProviderAuthenticated,
   });
-  const providerQuickStartLaunching = geminiLaunching || providerAuthStatus === 'launching';
+  const providerQuickStartLaunching = providerLaunching || providerAuthStatus === 'launching';
 
   // Native browser permission and connection checks run in the current chat.
   // The retired Aglit extension is no longer an onboarding gate.
@@ -414,8 +403,8 @@ export function UnifiedSetupWizard({
   );
 
   const refreshSetupStatuses = useCallback(async () => {
-    const [nextGeminiReady, nextChromeStatus, nextProviderSetupStatus] = await Promise.all([
-      checkGeminiReady(),
+    const [nextProviderReady, nextChromeStatus, nextProviderSetupStatus] = await Promise.all([
+      checkProviderReady(),
       refreshChromeExtensionStatus(),
       fetchProviderSetupStatus(),
     ]);
@@ -425,7 +414,7 @@ export function UnifiedSetupWizard({
 
     return {
       providerConfigured: nextProviderConfigured,
-      geminiReady: nextGeminiReady,
+      providerReady: nextProviderReady,
       desktopPermissionsReady: true,
       chromeNeedsSetup:
         !showChromeJsFallbackStep && shouldShowChromeExtensionSetup(nextChromeStatus),
@@ -433,7 +422,7 @@ export function UnifiedSetupWizard({
     };
   }, [
     checkChromeJsStatus,
-    checkGeminiReady,
+    checkProviderReady,
     chromeJsStatus,
     refreshChromeExtensionStatus,
     shouldShowChromeExtensionSetup,
@@ -665,7 +654,7 @@ export function UnifiedSetupWizard({
   const completedSteps = useMemo(() => {
     const completed = new Set<UnifiedSetupStepKey>();
 
-    if (geminiReady) {
+    if (providerReady) {
       completed.add('provider-selection');
     }
     if (isDesktopPermissionsReady) {
@@ -689,7 +678,7 @@ export function UnifiedSetupWizard({
 
     return completed;
   }, [
-    geminiReady,
+    providerReady,
     isAnywhereAccessMobileReady,
     isDesktopPermissionsReady,
     isChromeExtensionReady,
@@ -710,20 +699,20 @@ export function UnifiedSetupWizard({
   const determineInitialStep = useCallback(
     (status?: {
       providerConfigured: boolean;
-      geminiReady: boolean;
+      providerReady: boolean;
       desktopPermissionsReady: boolean;
       chromeNeedsSetup: boolean;
       chromeJsReady: boolean;
     }): UnifiedSetupStepKey | null => {
       const source = status ?? {
         providerConfigured,
-        geminiReady,
+        providerReady,
         desktopPermissionsReady: isDesktopPermissionsReady,
         chromeNeedsSetup: !isChromeExtensionReady,
         chromeJsReady: isChromeJsReady,
       };
 
-      if (!source.geminiReady) {
+      if (!source.providerReady) {
         return 'provider-selection';
       }
       if (source.chromeNeedsSetup) {
@@ -735,7 +724,7 @@ export function UnifiedSetupWizard({
       return null;
     },
     [
-      geminiReady,
+      providerReady,
       isChromeExtensionReady,
       isChromeJsReady,
       isDesktopPermissionsReady,
@@ -852,9 +841,9 @@ export function UnifiedSetupWizard({
   useEffect(() => {
     if (!isOpen) {
       resetProviderAuthFlow();
-      setGeminiErrorMessage(null);
-      setGeminiLaunching(false);
-      geminiAutoLaunchAttemptedRef.current = false;
+      setProviderErrorMessage(null);
+      setProviderLaunching(false);
+      providerAutoLaunchAttemptedRef.current = false;
     }
   }, [isOpen, resetProviderAuthFlow]);
 
@@ -889,7 +878,7 @@ export function UnifiedSetupWizard({
       if (currentStepKey === 'chrome-extension') {
         void refreshChromeExtensionStatus();
       } else if (currentStepKey === 'provider-selection') {
-        void checkGeminiReady();
+        void checkProviderReady();
       } else if (currentStepKey === 'desktop-permissions') {
         void refreshDesktopPermissionsStatus();
       }
@@ -898,42 +887,42 @@ export function UnifiedSetupWizard({
     window.addEventListener('focus', refreshOnFocus);
     return () => window.removeEventListener('focus', refreshOnFocus);
   }, [
-    checkGeminiReady,
+    checkProviderReady,
     currentStepKey,
     isOpen,
     refreshChromeExtensionStatus,
     refreshDesktopPermissionsStatus,
   ]);
 
-  const handleStartGeminiQuickStart = useCallback(
+  const handleStartProviderQuickStart = useCallback(
     async (options?: { manual?: boolean }) => {
       const isManualRetry = options?.manual === true;
       if (
         !canStartProviderQuickStartLaunch({
           isManualRetry,
-          isLaunching: geminiLaunching,
+          isLaunching: providerLaunching,
           authStatus: providerAuthStatus,
         })
       ) {
         return;
       }
       if (!isManualRetry) {
-        geminiAutoLaunchAttemptedRef.current = true;
+        providerAutoLaunchAttemptedRef.current = true;
       }
       if (isManualRetry) {
         resetProviderAuthFlow();
       }
-      setGeminiLaunching(true);
-      setGeminiErrorMessage(null);
+      setProviderLaunching(true);
+      setProviderErrorMessage(null);
       try {
-        await primeGeminiProviderDefaults();
+        await primeProviderDefaults();
         const alreadyConnected = await checkSelectedProviderConnected();
         if (!isManualRetry && alreadyConnected) {
-          setGeminiReady(true);
+          setProviderReady(true);
           return;
         }
         if (!selectedProviderRequiresCliAuth) {
-          await checkGeminiReady();
+          await checkProviderReady();
           return;
         }
         const launchMode = resolveProviderQuickStartLaunchMode({
@@ -949,18 +938,18 @@ export function UnifiedSetupWizard({
           isWindows && !/retry/i.test(baseMessage)
             ? ' If this keeps failing on Windows, restart the app and retry.'
             : '';
-        setGeminiErrorMessage(`${baseMessage}${windowsHint}`);
+        setProviderErrorMessage(`${baseMessage}${windowsHint}`);
       } finally {
-        setGeminiLaunching(false);
+        setProviderLaunching(false);
       }
     },
     [
       checkSelectedProviderConnected,
-      checkGeminiReady,
-      geminiLaunching,
+      checkProviderReady,
+      providerLaunching,
       isWindows,
       launchProviderAuth,
-      primeGeminiProviderDefaults,
+      primeProviderDefaults,
       providerAuthStatus,
       resetProviderAuthFlow,
       selectedProvider,
@@ -973,15 +962,15 @@ export function UnifiedSetupWizard({
     if (
       !isOpen ||
       currentStepKey !== 'provider-selection' ||
-      geminiReady ||
+      providerReady ||
       providerAuthStatus === 'launching' ||
       providerAuthStatus === 'waiting' ||
-      geminiAutoLaunchAttemptedRef.current
+      providerAutoLaunchAttemptedRef.current
     ) {
       return;
     }
-    void handleStartGeminiQuickStart();
-  }, [currentStepKey, geminiReady, handleStartGeminiQuickStart, isOpen, providerAuthStatus]);
+    void handleStartProviderQuickStart();
+  }, [currentStepKey, providerReady, handleStartProviderQuickStart, isOpen, providerAuthStatus]);
 
   const handleStartChromeJsSetup = useCallback(async () => {
     try {
@@ -1062,13 +1051,13 @@ export function UnifiedSetupWizard({
     setNextPending(true);
     try {
       if (currentStepKey === 'provider-selection') {
-        await primeGeminiProviderDefaults();
-        setGeminiReady(false);
-        setGeminiErrorMessage(null);
+        await primeProviderDefaults();
+        setProviderReady(false);
+        setProviderErrorMessage(null);
         resetProviderAuthFlow();
-        geminiAutoLaunchAttemptedRef.current = false;
+        providerAutoLaunchAttemptedRef.current = false;
 
-        const isAuthenticated = selectedProviderRequiresCliAuth ? await checkGeminiReady() : false;
+        const isAuthenticated = selectedProviderRequiresCliAuth ? await checkProviderReady() : false;
         const canAdvance = canAdvanceProviderSetupStep({
           requiresCliAuth: selectedProviderRequiresCliAuth,
           isProviderAuthenticated: isAuthenticated,
@@ -1081,7 +1070,7 @@ export function UnifiedSetupWizard({
           return;
         }
         if (!selectedProviderRequiresCliAuth) {
-          setGeminiReady(true);
+          setProviderReady(true);
         }
       }
 
@@ -1141,12 +1130,12 @@ export function UnifiedSetupWizard({
   }, [
     anywhereAccessMobileSkipped,
     checkChromeJsStatus,
-    checkGeminiReady,
+    checkProviderReady,
     currentStepKey,
     enterpriseMaintenanceSkipped,
     getChromeExtensionSetupBlocker,
     isLastStep,
-    primeGeminiProviderDefaults,
+    primeProviderDefaults,
     refreshDesktopPermissionsStatus,
     refreshChromeExtensionStatus,
     resetProviderAuthFlow,
@@ -1169,22 +1158,22 @@ export function UnifiedSetupWizard({
               onSelectProvider={provider => {
                 setSelectedProvider(provider);
                 setProviderConfigured(false);
-                setGeminiReady(false);
-                setGeminiErrorMessage(null);
+                setProviderReady(false);
+                setProviderErrorMessage(null);
                 resetProviderAuthFlow();
-                geminiAutoLaunchAttemptedRef.current = false;
+                providerAutoLaunchAttemptedRef.current = false;
               }}
             />
-            <GeminiQuickStartStep
+            <ProviderQuickStartStep
               provider={selectedProvider}
               requiresAuth={selectedProviderRequiresCliAuth}
-              isReady={geminiReady}
+              isReady={providerReady}
               isLaunching={providerQuickStartLaunching}
-              errorMessage={geminiErrorMessage || providerAuthError}
+              errorMessage={providerErrorMessage || providerAuthError}
               deviceCode={providerAuthDeviceCode}
               verificationUrl={providerAuthVerificationUrl}
               onRetryStart={() => {
-                void handleStartGeminiQuickStart({ manual: true });
+                void handleStartProviderQuickStart({ manual: true });
               }}
             />
           </div>
@@ -1261,16 +1250,16 @@ export function UnifiedSetupWizard({
     currentStepKey,
     desktopPermissionCards,
     desktopPermissionMessage,
-    geminiErrorMessage,
-    geminiLaunching,
-    geminiReady,
+    providerErrorMessage,
+    providerLaunching,
+    providerReady,
     handleSetSmartSummonsApprovalMode,
     handleSetAgentLearningEnabled,
     handleSetSmartSummonsEnabled,
     handleOpenAndroidStore,
     handleOpenIosStore,
     handleStartChromeJsSetup,
-    handleStartGeminiQuickStart,
+    handleStartProviderQuickStart,
     isChromeExtensionReady,
     isWindows,
     providerAuthError,

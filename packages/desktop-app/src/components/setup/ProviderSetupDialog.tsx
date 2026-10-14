@@ -279,7 +279,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     if (providerSelection === 'aglit') return 'Aglit';
     if (providerSelection === 'claude') return 'Claude';
     if (providerSelection === 'codex') return 'OpenAI';
-    if (providerSelection === 'gemini') return 'Google';
     if (providerSelection === 'grok') return 'Grok';
     if (providerSelection === 'qwen') return 'Qwen';
     if (providerSelection === 'copilot') return 'GitHub Copilot';
@@ -295,7 +294,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     () => ({
       claude: 'Claude',
       codex: 'Codex',
-      gemini: 'Gemini',
       grok: 'Grok',
       copilot: 'Copilot',
       qwen: 'Qwen',
@@ -408,7 +406,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
         </div>
         <p className="text-slate-300">
           Aglit uses Aglit's model first, then falls back to model providers on this computer.
-          Existing Claude, Codex, Gemini, and Copilot OAuth sessions are reused automatically. Qwen
+          Existing Claude, Codex, and Copilot OAuth sessions are reused automatically. Qwen
           and Ollama are optional and stay off by default.
         </p>
         <div className="grid grid-cols-2 gap-2">
@@ -1157,14 +1155,7 @@ function ProviderStep({
           costTier: 'free' as const,
           supportsVision: true,
         },
-        {
-          id: 'gemini' as Provider,
-          name: 'Gemini (Google)',
-          description: 'Free to use with quotas.',
-          image: getAssetPath('google.png'),
-          costTier: 'free' as const,
-          supportsVision: true,
-        },
+
         {
           id: 'codex' as Provider,
           name: 'GPT (OpenAI)',

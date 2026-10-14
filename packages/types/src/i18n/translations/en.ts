@@ -5531,7 +5531,7 @@ export const en = {
             default: 'Configure this provider in settings.',
           },
         },
-        geminiQuickStart: {
+        providerQuickStart: {
           connectTitle: 'Connect {{provider}}',
           actions: {
             launching: 'Launching…',
