@@ -1,6 +1,6 @@
-# Windows customer controller boundary
+# Windows host app boundary
 
-The Windows host is the same dedicated eight-file customer controller compiled for Mac. Its ASAR contains package metadata, setup/controller main and preload, the public factory/baseline parsers, and three setup renderer assets. Electron displays setup and the original enrolled VM. The only Windows-specific host resources are the two pinned unattended-install templates and public entry, fleet-exclusion and baseline descriptors. No guest executable, provider SDK, worker, portable Git or node_modules is copied into the host app.
+The Windows host is the same dedicated eight-file host app (`@aglit-ai/host-app`) compiled for Mac. Its ASAR contains package metadata, setup/controller main and preload, the public factory/baseline parsers, and three setup renderer assets. Electron displays setup and the original enrolled VM. The only Windows-specific host resources are the two pinned unattended-install templates and public entry, fleet-exclusion and baseline descriptors. No guest executable, provider SDK, worker, portable Git or node_modules is copied into the host app.
 
 `electron-builder.windows-controller.config.cjs` admits that exact compiler receipt and frozen source through native SID/DACL/file-identity reads, verifies the ASAR and copied public resources, and packages a per-user NSIS executable. The explicit accepted policy is unsigned Windows. Missing actual guest baseline inputs fail closed; there is no default URL, signing key or manufactured ready state. This config does not inherit the full guest packaging hooks or a paid VirtualBox Extension Pack requirement. Windows11 Home uses the existing free VirtualBox/WHP setup path.
 

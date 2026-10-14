@@ -3,7 +3,7 @@
 // immutable native baseline and verifies compiled Git application generations.
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createPublicKey}=require('node:crypto');
 const repo=path.resolve(__dirname,'../..');
-const {createRequire}=require('node:module'),controllerRequire=createRequire(path.join(repo,'packages/customer-controller/package.json'));
+const {createRequire}=require('node:module'),controllerRequire=createRequire(path.join(repo,'packages/host-app/package.json'));
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
 const entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');

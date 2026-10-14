@@ -1,7 +1,7 @@
 'use strict';
 // Small Windows host only. The VM acquires its separately reviewed native ZIP.
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
-const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/customer-controller/package.json'));
+const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/host-app/package.json'));
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-windows-package.cjs');
 const {admitWindowsDirectory}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');

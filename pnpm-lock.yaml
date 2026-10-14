@@ -446,7 +446,7 @@ importers:
         specifier: workspace:*
         version: link:../types
 
-  packages/customer-controller:
+  packages/host-app:
     dependencies:
       react:
         specifier: ^19.2.8

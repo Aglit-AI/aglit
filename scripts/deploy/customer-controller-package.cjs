@@ -33,7 +33,7 @@ function admit(manifestPath, source, repo) {
   if(hash(expected)!==row.sha256||hash(read(path.join(repo,row.path)))!==row.sha256)throw Error('Compiler source differs from frozen Git');}
  const packageJson=JSON.parse(read(path.join(app,'package.json'),16384));
  record(packageJson,['name','version','main','private','dependencies']);
- if(packageJson.name!=='aglit-customer-controller'||packageJson.version!==manifest.version||packageJson.main!=='controller/main.cjs'||packageJson.private!==true||!packageJson.dependencies||Object.keys(packageJson.dependencies).length)throw Error('Thin controller package entry required');
+ if(packageJson.name!=='aglit-host-app'||packageJson.version!==manifest.version||packageJson.main!=='controller/main.cjs'||packageJson.private!==true||!packageJson.dependencies||Object.keys(packageJson.dependencies).length)throw Error('Thin controller package entry required');
  const verify=()=>{assertSource();if(!read(manifestPath,1048576).equals(manifestBytes))throw Error('Controller manifest changed');
   const actual=[];const visit=(dir,prefix='')=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const name=prefix+entry.name,full=path.join(dir,entry.name);if(entry.isSymbolicLink())throw Error('Controller build contains a link');if(entry.isDirectory())visit(full,name+'/');else if(entry.isFile())actual.push(name);else throw Error('Controller build contains special files');}};visit(app);
   if(actual.sort().join(',')!==[...files].sort().join(','))throw Error('Controller build contains unadmitted runtime assets');

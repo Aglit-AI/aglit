@@ -114,7 +114,7 @@ async function packageCustomerMac(options) {
   const controller = thin ? require('./customer-controller-package.cjs').admit(
     process.env.AGLIT_CUSTOMER_CONTROLLER_BUILD, entry.sourceCommit, repoRoot) : undefined;
   const controllerRequire = controller ? require('node:module').createRequire(
-    path.join(repoRoot, 'packages/customer-controller/package.json')) : undefined;
+    path.join(repoRoot, 'packages/host-app/package.json')) : undefined;
   if (controller) require('./customer-controller-package.cjs').verifyAsar(
     path.join(app, 'Contents/Resources/app.asar'), controller, controllerRequire('@electron/asar'));
   const factoryParsers = require(controller ? path.join(controller.app, 'controller/factory-admission.cjs') : path.join(repoRoot,
