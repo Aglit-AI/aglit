@@ -4272,11 +4272,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             workspaceId?: string;
             taskId?: string;
             parentTaskId?: string;
-            securitySnapshot?: {
-              terminalProfile?: {
-                allowedReadDirectories?: string[];
-              };
-            };
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
