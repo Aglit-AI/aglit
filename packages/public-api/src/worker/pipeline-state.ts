@@ -362,8 +362,15 @@ export class PipelineState {
             job = this.read(body.jobId);
             if (!job || !['build','resource-release'].includes(job.action) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
-          }else if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>['build','resource-release'].includes(j.action)&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j));
-          else throw new Conflict('GitHub workflow builds require an exact job ID');
+          }else{
+            // Resource releases always belong to the managed Mac listener;
+            // a GitHub credential only changes dispatch for desktop candidates.
+            job=this.active().find(j=>j.action==='resource-release'&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j));
+            if(!job){
+              if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
+              else throw new Conflict('GitHub workflow builds require an exact job ID');
+            }
+          }
         } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !['build','resource-release'].includes(j.action) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         if(job.action==='resource-release'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
