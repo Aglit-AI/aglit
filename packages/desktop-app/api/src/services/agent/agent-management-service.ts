@@ -5653,14 +5653,10 @@ export class AgentManagementService {
           // Instead, we poll for approval and return the result directly.
 
           // Send push notification for tool approval
-          // Re-check autoApproveTools before sending notification to handle race conditions
-          // where agent mode was enabled after our initial check
-          // Check in-memory cache first (faster), then fall back to disk
-          // Use cached session config for auto-approve check
-          // Note: cachedSessionConfig was read earlier in this request
-          const skipPushNotification =
-            !credentialConsumption &&
-            (sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true);
+          // Use the effective approval policy computed for this request. Consumer
+          // modes override legacy autoApproveTools; rereading that raw flag here
+          // can suppress notification for an approval that is actually pending.
+          const skipPushNotification = !credentialConsumption && sessionAutoApprove;
 
           if (skipPushNotification) {
             console.log(
