@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LocalAccountKeyStore, type MacProtectedStorage } from './local-account-key-store';
 import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
-import { parseFactoryJson, parseCustomerMacFactoryProof, type CustomerMacFactoryCatalog } from './customer-mac-factory-contract';
+import { parseFactoryJson, parseCustomerMacFactoryProof, type CustomerMacFactoryMaterial } from './customer-mac-factory-contract';
 import schema from './customer-mac-desktop-continuation.schema.json';
 
 const namespace = 'customer-mac-desktop-v1';
@@ -16,7 +16,7 @@ export interface CustomerMacDesktopBinding {
   sshClientPublicKey: string; enrollmentNonce: string;
 }
 export interface CustomerMacDesktopContext {
-  binding: CustomerMacDesktopBinding; owner: CustomerLocalOsPrincipal; catalog: CustomerMacFactoryCatalog;
+  binding: CustomerMacDesktopBinding; owner: CustomerLocalOsPrincipal; catalog: CustomerMacFactoryMaterial;
 }
 export interface CustomerMacDesktopEnrollment {
   kind: 'aglit-customer-mac-desktop-enrolled-v1'; binding: CustomerMacDesktopBinding;
