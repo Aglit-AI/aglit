@@ -71,65 +71,27 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
     return keychainPath;
   }
 
-  // codesign can consult the login keychain during its integrity checks even
-  // when the signing identity is explicitly scoped to the dedicated keychain.
-  // A locked login keychain causes errSecInteractionNotAllowed over SSH.
+  // Unlock in the existing interactive runtime session. SSH unlocks can succeed
+  // while codesign still waits on that GUI session's login keychain.
+  const keychains = [{ path: keychainPath, password }];
   const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
-  if (
-    path.basename(keychainPath) === 'aglit-signing.keychain-db' &&
-    loginKeychainPath !== keychainPath &&
-    fs.existsSync(loginKeychainPath)
-  ) {
-    const loginPassword =
-      normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
-      normalizeOptionalString(process.env.ADMIN_PASSWORD) ||
-      normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) ||
-      password;
-    const loginUnlock = runSecurityTool(
-      ['unlock-keychain', '-p', loginPassword, loginKeychainPath],
-      { allowFail: true }
-    );
-    if (loginUnlock === null) {
-      warn(
-        'Could not unlock the existing managed login keychain; codesign may require login-keychain access.'
-      );
-    }
+  if (path.basename(keychainPath) === 'aglit-signing.keychain-db' &&
+      loginKeychainPath !== keychainPath && fs.existsSync(loginKeychainPath)) {
+    keychains.unshift({
+      path: loginKeychainPath,
+      password: normalizeOptionalString(process.env.AGLIT_MANAGED_MAC_LOGIN_KEYCHAIN_PASSWORD) ||
+        normalizeOptionalString(process.env.ADMIN_PASSWORD) ||
+        normalizeOptionalString(process.env.KEYCHAIN_PASSWORD) || password,
+    });
   }
-
-  runSecurityTool(['unlock-keychain', '-p', password, keychainPath]);
-  const partitionListResult = runSecurityTool(
-    [
-      'set-key-partition-list',
-      '-S',
-      'apple-tool:,apple:,codesign:',
-      '-s',
-      '-k',
-      password,
-      keychainPath,
-    ],
-    { allowFail: true }
-  );
-  const privateKeyPartitionListResult = runSecurityTool(
-    [
-      'set-key-partition-list',
-      '-t',
-      'private',
-      '-s',
-      '-l',
-      'Aglit AI',
-      '-S',
-      'apple-tool:,apple:,codesign:',
-      '-k',
-      password,
-      keychainPath,
-    ],
-    { allowFail: true }
-  );
-  if (partitionListResult === null || privateKeyPartitionListResult === null) {
-    warn(
-      'Could not update every managed macOS signing key partition list; continuing because the key may already allow codesign access.'
-    );
+  const unlock = spawnSync('/usr/bin/python3', [
+    path.resolve(__dirname, '../../../../scripts/deploy/managed-macos-unlock-keychains.py'),
+  ], { input: JSON.stringify(keychains), encoding: 'utf8', timeout: 75_000 });
+  if (unlock.error || unlock.status !== 0) {
+    throw new Error('Managed macOS keychain unlock failed; existing signing access preserved.');
   }
+  // Preserve the existing key-item ACLs and partition lists. Signing itself
+  // remains the authority on whether the configured key permits this operation.
   log(`Managed macOS signing keychain unlocked: ${keychainPath}`);
   return keychainPath;
 }
