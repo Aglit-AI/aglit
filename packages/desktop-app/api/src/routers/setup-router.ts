@@ -1,4 +1,11 @@
-﻿import { spawn } from 'child_process';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
+import { initializeAgentSession } from '../services/chat/session-init-service';
+import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
+import { getConfiguredTeamId } from '../services/tool/first-party-providers/system/tools/workspace-scope';
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
+import { requireTerminalOperation } from '../middleware/terminal-operation-admission';
+import { spawn } from 'child_process';
 import * as http from 'http';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -566,6 +573,7 @@ function ensureBootstrapScript(): string {
 }
 
 async function startSetupTerminalSession(params: {
+  request: Request;
   terminalService?: TerminalService;
   command?: string;
   workingDirectory?: string;
@@ -575,6 +583,7 @@ async function startSetupTerminalSession(params: {
   shellArgs?: string[];
 }): Promise<{ sessionId: string; windowId: string; streamId: string }> {
   const { command, workingDirectory, environment, prefaceLines, shellBinary, shellArgs } = params;
+  if (!isAuthenticatedLocalSdkRequest(params.request)) throw new Error('Authenticated setup operator required');
   let activeTerminalService = params.terminalService;
   if (!activeTerminalService) {
     try {
@@ -596,13 +605,37 @@ async function startSetupTerminalSession(params: {
     // A stale BROWSER env var can block provider CLIs from opening OAuth in the default browser.
     env.AGLIT_UNSET_BROWSER = '1';
   }
-  const { windowId, streamId } = activeTerminalService.createStandaloneTerminal({
-    command,
-    workingDirectory: cwd,
-    environment: env,
-    shellBinary,
-    shellArgs,
+  const storageManager = container.resolve(FileStorageManager);
+  const agentManagementService = container.resolve<any>('AgentManagementService');
+  const teamId = await getConfiguredTeamId(storageManager);
+  if (!teamId) throw new Error('Configured team is required for a setup terminal');
+  const agentId = await resolveInitSessionAgentId(agentManagementService, storageManager, null, teamId);
+  if (!agentId) throw new Error('Installed team primary agent is required for setup');
+  const initialized = await initializeAgentSession({ agentId, purpose: 'setup-terminal',
+    context: 'setup-terminal', userInitiated: true }, {
+    agentManagementService, storageManager,
+    systemSettingsService: container.resolve<any>('SystemSettingsService'),
+    warmSessionManager: container.resolve<any>('WarmSessionManager'),
+    pendingUserMessageService: container.resolve(PendingUserMessageService),
+    agentLearningService: container.resolve<any>('AgentLearningService'),
+    terminalProfileService: container.resolve<any>('TerminalProfileService'),
   });
+  if (initialized.status !== 200 || typeof initialized.body.sessionId !== 'string') {
+    throw new Error('Failed to persist owned setup chat');
+  }
+  const sessionId = initialized.body.sessionId;
+  const context = { id: 'setup-terminal', agentId, sessionId, persistExecution: true,
+    source: 'setup_ui', metadata: { userInitiated: true, localSdkOperator: true } };
+  const admission = await activeTerminalService.admitRegistryTerminal(context);
+  const windowId = activeTerminalService.generateTerminalId();
+  await activeTerminalService.getOrCreateSession(sessionId, {
+    ...admission.securitySettings, profileId: admission.profileId,
+    nativeRegistryAdmission: admission.receipt, windowId, workingDirectory: cwd,
+    environmentVariables: env, shell: shellBinary, directShellBinary: shellBinary,
+    ...(shellArgs ? { shellArgs } : {}), autoRunCommand: command,
+    displayName: 'Setup terminal', privacyMode: 'private', headless: true,
+  }, agentId);
+  const streamId = windowId;
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
     const hereDoc = [
@@ -614,7 +647,7 @@ async function startSetupTerminalSession(params: {
       await activeTerminalService.writeToTerminal(windowId, `${hereDoc}\n`);
     } catch {}
   }
-  return { sessionId: windowId, windowId, streamId };
+  return { sessionId, windowId, streamId };
 }
 
 export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
@@ -790,8 +823,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   router.post('/dependencies/:dependencyId/install', installDependencyHandler);
   registerRoute('POST', '/dependencies/:dependencyId/install', installDependencyHandler);
 
-  const runBootstrapHandler = async (_req: Request, res: Response) => {
+  const runBootstrapHandler = async (req: Request, res: Response) => {
     try {
+      if (!isAuthenticatedLocalSdkRequest(req)) return res.status(403).json({ error: 'setup_operator_required' });
+      if (req.body && Object.keys(req.body).length) return res.status(400).json({ error: 'Unexpected bootstrap inputs' });
       const scriptPath = ensureBootstrapScript();
       const bootstrapPath = buildPathEnv(
         [
@@ -801,6 +836,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         process.env.PATH ?? process.env.Path
       );
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
+        request: req,
         terminalService,
         command: `bash "${scriptPath}"`,
         workingDirectory: path.dirname(scriptPath),
@@ -1015,6 +1051,13 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
   const createTerminalHandler = async (req: Request, res: Response) => {
     try {
+      if (!isAuthenticatedLocalSdkRequest(req)) return res.status(403).json({ error: 'setup_operator_required' });
+      const body = req.body ?? {};
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['command', 'cwd', 'environment'].includes(key)) ||
+          (body.command !== undefined && typeof body.command !== 'string') || (body.cwd !== undefined && typeof body.cwd !== 'string') ||
+          (body.environment !== undefined && (!body.environment || typeof body.environment !== 'object' || Array.isArray(body.environment) || Object.entries(body.environment).some(([key,value]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || typeof value !== 'string')))) {
+        return res.status(400).json({ error: 'Invalid setup terminal inputs' });
+      }
       const command =
         typeof req.body?.command === 'string' && req.body.command.trim().length > 0
           ? req.body.command
@@ -1034,6 +1077,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       }
 
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
+        request: req,
         terminalService,
         command,
         workingDirectory,
@@ -1071,6 +1115,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     if (!activeTerminalService) {
       return;
     }
+
+    try { requireTerminalOperation(req, activeTerminalService, windowId, 'stream'); }
+    catch { res.status(403).json({ error: 'setup_terminal_scope_denied' }); return; }
 
     // Set SSE headers
     res.setHeader('Content-Type', 'text/event-stream');
@@ -1125,6 +1172,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     }
 
     try {
+      const receipt = requireTerminalOperation(req, activeTerminalService, windowId, 'read');
       const parsePositiveIntQuery = (value: unknown, max: number): number | undefined => {
         if (typeof value !== 'string') {
           return undefined;
@@ -1134,8 +1182,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       };
       const record = await activeTerminalService.getTerminalHistoryRecord(
         windowId,
-        typeof req.query.sessionId === 'string' ? req.query.sessionId : windowId,
-        undefined,
+        receipt.sessionId,
+        receipt.agentId,
         {
           tailBytes: parsePositiveIntQuery(req.query.tailBytes, 2_000_000),
           maxLines: parsePositiveIntQuery(req.query.maxLines, 20_000),
@@ -1155,7 +1203,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     const { windowId } = req.params;
     const { data } = req.body;
 
-    if (!windowId || typeof data !== 'string') {
+    if (!windowId || typeof data !== 'string' || Object.keys(req.body ?? {}).some(key => key !== 'data')) {
       res.status(400).json({ error: 'windowId and data are required' });
       return;
     }
@@ -1176,6 +1224,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           input: summarizeSetupTerminalInput(data),
         });
       }
+      requireTerminalOperation(req, activeTerminalService, windowId, 'input');
       await activeTerminalService.writeToTerminal(windowId, data);
       res.json({ success: true });
     } catch (error) {
@@ -1191,7 +1240,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     const { windowId } = req.params;
     const { cols, rows } = req.body;
 
-    if (!windowId || typeof cols !== 'number' || typeof rows !== 'number') {
+    if (!windowId || !Number.isInteger(cols) || !Number.isInteger(rows) || cols < 1 || rows < 1 || cols > 1000 || rows > 1000 || Object.keys(req.body ?? {}).some(key => !['cols','rows'].includes(key))) {
       res.status(400).json({ error: 'windowId, cols, and rows are required' });
       return;
     }
@@ -1202,10 +1251,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     }
 
     try {
-      const session = activeTerminalService.getSession(windowId);
-      if (session?.pty) {
-        session.pty.resize(cols, rows);
-      }
+      requireTerminalOperation(req, activeTerminalService, windowId, 'resize');
+      activeTerminalService.resizeTerminal(windowId, cols, rows);
       res.json({ success: true });
     } catch (error) {
       console.error(`[ERROR] [Setup] Failed to resize terminal ${windowId}:`, error);
@@ -1217,6 +1264,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
   const launchProviderLoginHandler = async (req: Request, res: Response) => {
     try {
+      if (!isAuthenticatedLocalSdkRequest(req)) return res.status(403).json({ error: 'setup_operator_required' });
+      const body = req.body ?? {};
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => !['mode','testCliPath'].includes(key)) ||
+          (body.mode !== undefined && !['login','relogin'].includes(body.mode)) || (body.testCliPath !== undefined && typeof body.testCliPath !== 'string')) return res.status(400).json({ error: 'Invalid setup login inputs' });
       const activeTerminalService = getTerminalServiceOrRespond(res);
       if (!activeTerminalService) {
         console.warn('[Setup] Provider login requested but terminal service unavailable');
@@ -1391,6 +1442,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             : directShellArgs;
 
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
+        request: req,
         terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,

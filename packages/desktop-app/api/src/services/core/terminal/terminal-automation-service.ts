@@ -105,6 +105,7 @@ export interface TerminalSecurityOptions {
   shell?: string;
   /** When provided with shellArgs, launch directly from this binary without shell fallback. */
   directShellBinary?: string;
+  shellArgs?: string[];
   /** Max execution time in ms for executeCommand/executeBasic */
   timeoutMs?: number;
   /** Optional abort signal for cooperative cancellation */
@@ -1186,7 +1187,7 @@ export class TerminalService {
     const hasWriteRestrictions = this.hasDirectoryRestrictions(options.allowedWriteDirectories);
 
     let executionMode: 'container' | 'unrestricted' = requestedExecutionMode ?? 'unrestricted';
-    if (hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions || options.networkAccess === 'proxy') {
+    if ((options.nativeRegistryAdmission && (!options.allowedReadDirectories?.includes('*') || !options.allowedWriteDirectories?.includes('*') || !options.allowedCommands?.includes('*'))) || hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions || options.networkAccess === 'proxy') {
       if (executionMode !== 'container') {
         console.log(
           '🔒 [TerminalService] Forcing container execution mode due to restricted commands or directories'
@@ -1924,7 +1925,8 @@ export class TerminalService {
     const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
     const profile = await profiles.getProfile(profileId);
     const source = profile?.settings?.securitySettings;
-    if (!source || !['unrestricted', 'container'].includes(source.executionMode || '')) throw new Error('Canonical terminal profile is unavailable');
+    if (!source || !['unrestricted', 'container'].includes(source.executionMode || '') ||
+        ['allowedReadDirectories','allowedWriteDirectories','allowedCommands'].some(key => !Array.isArray(source[key]) || source[key].some((value: unknown) => typeof value !== 'string' || !value.trim()))) throw new Error('Canonical terminal profile is unavailable or malformed');
     const settings = JSON.parse(JSON.stringify(source));
     const receipt = Object.freeze({ [registryAdmissionBrand]: true as const });
     this.registryAdmissions.set(receipt, { agentId: context.agentId, sessionId: context.sessionId, profileId, settings, expiresAt: Date.now() + 60000 });
@@ -2640,152 +2642,6 @@ This README is generated once per session and provides guidance for analyzing te
    * Create a standalone terminal session without agent/session tracking
    * Used for simple terminal use cases like provider login
    */
-  createStandaloneTerminal(options?: {
-    command?: string;
-    workingDirectory?: string;
-    environment?: Record<string, string>;
-    shellBinary?: string;
-    shellArgs?: string[];
-  }): { windowId: string; streamId: string } {
-    const windowId = this.generateTerminalId();
-    const sessionId = windowId; // Use same ID for simplicity
-    const streamId = windowId; // Terminal IDs are already safe (alphanumeric + hyphens)
-
-    const workingDirectory = options?.workingDirectory || os.homedir();
-    const environmentVariables = options?.environment || {};
-    const shouldUnsetBrowser = environmentVariables.AGLIT_UNSET_BROWSER === '1';
-
-    // Filter out undefined values from process.env
-    const cleanEnv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (typeof value === 'string') {
-        cleanEnv[key] = value;
-      }
-    }
-    if (shouldUnsetBrowser) {
-      delete cleanEnv.BROWSER;
-    }
-
-    const mergedEnvironmentVariables: Record<string, string> = {
-      ...cleanEnv,
-      ...environmentVariables,
-    };
-    if (shouldUnsetBrowser) {
-      delete mergedEnvironmentVariables.BROWSER;
-      delete mergedEnvironmentVariables.AGLIT_UNSET_BROWSER;
-    }
-
-    // Create minimal terminal session
-    const session: TerminalSession = {
-      windowId,
-      sessionId,
-      workingDirectory,
-      executionMode: 'unrestricted',
-      commandHistory: [],
-      eventHistory: [],
-      environmentVariables: mergedEnvironmentVariables,
-      createdAt: new Date(),
-      lastActivity: new Date(),
-      isActive: true,
-      shell: options?.shellBinary || this.getDefaultShell(),
-      headless: true,
-      allowedReadDirectories: [workingDirectory, os.homedir()],
-      allowedWriteDirectories: [workingDirectory, os.homedir()],
-      allowedCommands: ['*'], // Allow all commands for standalone terminals
-      ptyBacklog: '',
-      rawPtyBacklog: '',
-      streamSubscribers: new Map(),
-      pendingOperations: 0,
-      activeCommandEntryId: undefined,
-      activeCommandStarted: false,
-      activeCommandCreatedAt: undefined,
-      streamParser: new TerminalStreamParser(),
-      privacyMode: 'private', // Don't persist standalone terminal sessions
-      terminalSequence: 0,
-    };
-
-    // Store session
-    this.sessions.set(windowId, session);
-    this.sessionIdByTerminal.set(windowId, sessionId);
-
-    // Initialize PTY
-    const autoRunCommand = options?.command;
-    try {
-      const ensureOptions: TerminalSecurityOptions & { shellArgs?: string[] } = {};
-      if (autoRunCommand) {
-        ensureOptions.autoRunCommand = autoRunCommand;
-      }
-      if (Array.isArray(options?.shellArgs) && options.shellArgs.length > 0) {
-        ensureOptions.shellArgs = options.shellArgs;
-        if (options?.shellBinary) {
-          ensureOptions.directShellBinary = options.shellBinary;
-        }
-      }
-      this.ensurePty(session, Object.keys(ensureOptions).length > 0 ? ensureOptions : undefined);
-    } catch (error) {
-      this.sessions.delete(windowId);
-      this.sessionIdByTerminal.delete(windowId);
-      throw error;
-    }
-
-    console.log(`🚀 [TerminalService] Created standalone terminal: ${windowId}`);
-
-    return { windowId, streamId };
-  }
-
-  async openVisibleTerminal(
-    windowId: string,
-    options?: { displayName?: string; autoRunCommand?: string }
-  ): Promise<void> {
-    const session = this.getSession(windowId);
-    if (!session) {
-      throw new Error(`Session ${windowId} not found`);
-    }
-
-    const normalizedCommand =
-      typeof options?.autoRunCommand === 'string' && options.autoRunCommand.trim().length > 0
-        ? options.autoRunCommand.trim()
-        : undefined;
-
-    const displayName =
-      typeof options?.displayName === 'string' && options.displayName.trim().length > 0
-        ? options.displayName.trim()
-        : session.executionMode === 'container'
-          ? 'Container Terminal'
-          : 'Terminal Session';
-
-    if (session.executionMode === 'container') {
-      const containerSession = session.containerSession;
-      if (!containerSession) {
-        throw new Error(`Container session not available for terminal ${windowId}`);
-      }
-
-      const runtime = containerSession.runtime ?? 'podman';
-      const backend = await this.containerManager.getBackend(runtime);
-
-      const securityOptions: TerminalSecurityOptions = {
-        allowedCommands: session.allowedCommands,
-        allowedReadDirectories: session.allowedReadDirectories,
-        allowedWriteDirectories: session.allowedWriteDirectories,
-        workingDirectory: session.workingDirectory,
-        environmentVariables: session.environmentVariables,
-        executionMode: 'container',
-        containerRuntime: runtime,
-        profileId: session.profileId,
-      };
-
-      await backend.openTerminalWindow(
-        containerSession,
-        displayName,
-        session.sessionId,
-        securityOptions,
-        normalizedCommand
-      );
-      return;
-    }
-
-    await openNativeTerminalWindow(session.workingDirectory, normalizedCommand);
-  }
 
   /**
    * Send input to a terminal session (like typing)

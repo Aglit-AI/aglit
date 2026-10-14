@@ -9,13 +9,17 @@ import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-author
 import { getAuthenticatedRemoteChannel } from './remote-channel-principal';
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 
-type TerminalOperation = 'stream' | 'input' | 'resize';
+type TerminalOperation = 'stream' | 'read' | 'input' | 'resize';
 type Terminal = NonNullable<ReturnType<TerminalService['getSession']>>;
 type Receipt = Readonly<{ windowId: string; operation: TerminalOperation; terminal: Terminal;
   agentId: string; sessionId: string; deviceId: string;
   principal: 'local-sdk-operator' | 'remote-viewer'; actorEmail?: string }>;
 const receipts = new WeakMap<Request, Receipt>();
 const operations: Record<string, TerminalOperation> = {
+  streamSetupTerminal: 'stream', streamSetupTerminalSystem: 'stream',
+  readSetupTerminalHistory: 'read', readSetupTerminalHistorySystem: 'read',
+  inputSetupTerminal: 'input', inputSetupTerminalSystem: 'input',
+  resizeSetupTerminal: 'resize', resizeSetupTerminalSystem: 'resize',
   streamTerminalSessionPublic: 'stream', streamTerminalSessionPublicPost: 'stream',
   sendTerminalInputPublic: 'input', resizeTerminalSessionPublic: 'resize',
 };
@@ -24,10 +28,10 @@ const operations: Record<string, TerminalOperation> = {
 export function getTerminalOperation(method: string, routePath: string) {
   const matched = matchRoute(method, routePath);
   const operation = matched ? operations[matched.operationId] : undefined;
-  return operation && matched?.params.windowId ? { operation, windowId: matched.params.windowId } : null;
+  return operation && matched?.params.windowId ? { operation, windowId: matched.params.windowId, ...(matched.operationId.includes('Setup') ? { setup: true } : {}) } : null;
 }
 
-async function bindStoredTerminal(req: Request, target: { windowId: string; operation: TerminalOperation },
+async function bindStoredTerminal(req: Request, target: { windowId: string; operation: TerminalOperation; setup?: boolean },
   principal: Receipt['principal'], deviceId: string, authorizedAgentId?: string, actorEmail?: string): Promise<void> {
   if (!deviceId || deviceId !== getLocalSessionDeviceId()) throw new Error('Terminal runtime denied');
   const terminal = (container.resolve('TerminalService') as TerminalService).getSession(target.windowId);
@@ -41,7 +45,7 @@ async function bindStoredTerminal(req: Request, target: { windowId: string; oper
   }
   assertCanonicalChatScope({ userDataPath: container.resolve(FileStorageManager).userDataPath,
     sessionId: terminal.sessionId, authorizedAgentId: terminal.agentId,
-    requirePersistedScope: true, authorizedDeviceId: deviceId });
+    requirePersistedScope: true, authorizedDeviceId: deviceId, ...(target.setup ? { requiredPurpose: 'setup-terminal' as const } : {}) });
   const terminalService = container.resolve('TerminalService') as TerminalService;
   if (!terminal.profileId) throw new Error('Stored terminal has no canonical profile admission');
   const context = { id: `terminal-ui-${randomUUID()}`, agentId: terminal.agentId,
@@ -55,13 +59,13 @@ async function bindStoredTerminal(req: Request, target: { windowId: string; oper
 }
 
 /** Called only by consolidated local SDK authorization after credential validation. */
-export async function admitLocalTerminalOperation(req: Request, target: { windowId: string; operation: TerminalOperation }): Promise<void> {
+export async function admitLocalTerminalOperation(req: Request, target: { windowId: string; operation: TerminalOperation; setup?: boolean }): Promise<void> {
   if (!isAuthenticatedLocalSdkRequest(req)) throw new Error('Authenticated local operator required');
   await bindStoredTerminal(req, target, 'local-sdk-operator', getLocalSessionDeviceId());
 }
 
 /** Called after encrypted remote-channel and registered runtime/workspace admission. */
-export async function admitRemoteTerminalOperation(req: Request, target: { windowId: string; operation: TerminalOperation },
+export async function admitRemoteTerminalOperation(req: Request, target: { windowId: string; operation: TerminalOperation; setup?: boolean },
   scope: { deviceId: string; workspaceId: string; authorizedAgentId: string; actorEmail: string }): Promise<void> {
   if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !scope.actorEmail ||
       !scope.workspaceId || !scope.authorizedAgentId) throw new Error('Authenticated remote viewer required');
