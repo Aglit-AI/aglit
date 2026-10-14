@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 "use strict";
 const fs=require('node:fs'),path=require('node:path'),{builtinModules}=require('node:module'),{execFileSync}=require('node:child_process');
-const repo=path.resolve(__dirname,'../../..'),desktop=path.join(repo,'packages/desktop-app'),controller=path.join(repo,'packages/customer-controller');
+const repo=path.resolve(__dirname,'../../..'),desktop=path.join(repo,'packages/desktop-app'),controller=path.join(repo,'packages/host-app');
 const {parse,hash}=require('../../../scripts/deploy/customer-controller-package.cjs');
 const git=args=>execFileSync('git',['-C',repo,...args],{stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim();
 const windows=process.platform==='win32'?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
 const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
 function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real);
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own task dependency installation required');
- const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),section=lock.split('  packages/customer-controller:\n')[1]?.split(/\n  [^ ]/)[0];
+ const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),section=lock.split('  packages/host-app:\n')[1]?.split(/\n  [^ ]/)[0];
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative);
- if(relative.startsWith('packages/customer-controller/src/'))return true;
+ if(relative.startsWith('packages/host-app/src/'))return true;
  if(relative.startsWith('packages/types/'))return true;
  if(relative==='packages/model-proxy-service/src/local-account-vault.ts'||relative==='packages/desktop-app/api/src/services/user/local-host-hardware.ts')return true;
  if(['packages/desktop-app/shared/customer-local-setup-contract.ts','packages/desktop-app/shared/customer-native-public-assets.ts'].includes(relative))return true;
@@ -54,7 +54,7 @@ async function build(output){
    for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!sourceAllowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw Error('Thin controller contains guest/runtime source');
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');if(windows)windows.admitWindowsCompilerSnapshot(real,snapshot.bytes);inputs.set(relative,hash(snapshot.bytes));}}
-  for(const name of ['packages/desktop-app/scripts/build-customer-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/customer-controller/package.json',...(windows?['scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+  for(const name of ['packages/desktop-app/scripts/build-host-app.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json',...(windows?['scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const page=snapshots.get(path.join(desktop,'src/components/setup/CustomerLocalSetupPage.tsx'))?.bytes.toString('utf8');if(!page)throw Error('Actual compiled setup page missing');
   const css=await postcss([tailwind({content:[{raw:page,extension:'tsx'}],corePlugins:{preflight:true}})]).process('@tailwind base;\n@tailwind components;\n@tailwind utilities;',{from:undefined,map:false});
   if(git(['rev-parse','HEAD'])!==source||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen source changed during controller compile');
@@ -64,7 +64,7 @@ async function build(output){
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css.css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aglit AI</title><link rel="stylesheet" href="/setup.css"></head><body><div id="root"></div><script src="/setup.js" defer></script></body></html>',{flag:'wx',mode:0o400});
   const version=JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(version!==JSON.parse(fs.readFileSync(path.join(desktop,'package.json'))).version)throw Error('Controller/guest release version mismatch');
-  fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-customer-controller',version,main:'controller/main.cjs',private:true,dependencies:{}}),{flag:'wx',mode:0o400});
+  fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}}),{flag:'wx',mode:0o400});
   const paths=require('../../../scripts/deploy/customer-controller-package.schema.json').properties.files.items.properties.path.enum;
   const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});
   fs.writeFileSync(path.join(output,'customer-controller-build.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o400});

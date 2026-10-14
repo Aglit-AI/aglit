@@ -1,6 +1,6 @@
-# Downloadable VM controller boundary
+# Downloadable host app boundary
 
-`packages/customer-controller` is a separate workspace with its own entrypoints and minimal React/build dependency manifest. It reuses only the reviewed setup/native bridge source leaves; it never imports the full desktop main. The customer Mac package selects a dedicated native controller entry. Its first
+`packages/host-app` (`@aglit-ai/host-app`) is a separate workspace with its own entrypoints and minimal React/build dependency manifest. It reuses only the reviewed setup/native bridge source leaves; it never imports the full desktop main. The customer Mac package selects a dedicated native controller entry. Its first
 window renders the existing anonymous stepper: **Setup Mini Computer → Choose AI
 Providers → setup**. Once activated, the app displays the same existing Aglit UI
 through the authenticated private connection to the original local VM. It does
@@ -128,3 +128,11 @@ baseline publication/enrollment, actual signed helper outputs, the guest-local
 supervisor readiness/promotion path, native package/ASAR/notary checks, fresh
 setup/account reuse, Stop/app-loss/recovery, and visible AI/browser E2E on the
 original assigned devices. These gates must finish before release eligibility.
+
+The workspace and compiled package are named **host app**. Existing versioned
+`aglit-customer-controller-*-v1` receipt kinds and the fixed `controller/` ASAR
+paths remain the compatibility contract; they do not change with the package
+name. Build it with `pnpm --filter @aglit-ai/host-app run build <absolute-output>`
+using the existing task-local `.build/customer-controller-` output namespace.
+Native artifacts must be compiled and qualified from the renamed source;
+previous build receipts cannot be relabeled.
