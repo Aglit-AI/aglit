@@ -789,6 +789,16 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       if (!requested.has(bundleId)) {
         continue;
       }
+      // Adding native NFC requires a newly provisioned app profile. Never
+      // select an older App Store profile which strips the requested capability.
+      if (bundleId === (process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile')) {
+        const appEntitlements = fs.readFileSync(path.join(IOS_PROJECT_PATH, 'AglitAI', 'AglitAI.entitlements'), 'utf8');
+        if (appEntitlements.includes('<key>com.apple.developer.nfc.readersession.formats</key>') &&
+            !/<key>com.apple.developer.nfc.readersession.formats<\/key>\s*<array>\s*<string>TAG<\/string>/.test(profileXml)) {
+          log('Ignoring app profile without the requested NFC tag-reading capability.');
+          continue;
+        }
+      }
       if (isXcodeManagedProvisioningProfile(profileXml, name)) {
         log(
           `Ignoring Xcode-managed App Store profile for manual export (${bundleId}: ${name}). Export can still use it through automatic signing.`
