@@ -20,7 +20,7 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2, MessageCircle } from 'lucide-react';
 
-import { getRuntimeAPI, runtimeAPI } from '../../../api/runtime-api';
+import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -678,60 +678,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     );
   }, [agentId, selectedFrameAssetPath, sessionId]);
 
-  // Sign session-asset URLs for remote user chat.
-  // We use URL signing instead of per-frame fetch-to-data-url so high-frequency streams
-  // don't stall waiting on serialized secure fetches.
-  const [signedFrameSrc, setSignedFrameSrc] = useState<string | undefined>(undefined);
-  const signRequestIdRef = useRef(0);
-  useEffect(() => {
-    signRequestIdRef.current += 1;
-    const requestId = signRequestIdRef.current;
-
-    if (!rawFrameSrc) {
-      setSignedFrameSrc(undefined);
-      return;
-    }
-
-    if (!isRemoteUserChat()) {
-      setSignedFrameSrc(rawFrameSrc);
-      return;
-    }
-
-    const alreadySigned =
-      /[?&]_sig=/.test(rawFrameSrc) &&
-      /[?&]_nonce=/.test(rawFrameSrc) &&
-      /[?&]_ts=/.test(rawFrameSrc);
-    if (alreadySigned) {
-      setSignedFrameSrc(rawFrameSrc);
-      return;
-    }
-
-    void runtimeAPI
-      .signSecurityUrl(rawFrameSrc)
-      .then(next => {
-        if (requestId !== signRequestIdRef.current) {
-          return;
-        }
-        setSignedFrameSrc(typeof next === 'string' && next.length > 0 ? next : undefined);
-      })
-      .catch(error => {
-        if (requestId !== signRequestIdRef.current) {
-          return;
-        }
-        setSignedFrameSrc(undefined);
-        console.warn('[VisualLiveStreamWindow] Failed to sign frame URL', error);
-      });
-  }, [rawFrameSrc]);
-
-  const desiredFrameSrc = useMemo(() => {
-    if (!rawFrameSrc) {
-      return undefined;
-    }
-    if (!isRemoteUserChat()) {
-      return rawFrameSrc;
-    }
-    return signedFrameSrc ?? undefined;
-  }, [rawFrameSrc, signedFrameSrc]);
+  // SecureImage owns authenticated asset transport and retry, just as it does
+  // for the scrubber thumbnails. A second URL signer here could suppress an
+  // otherwise readable native frame before SecureImage ever received it.
+  const desiredFrameSrc = rawFrameSrc ?? undefined;
 
   useEffect(() => {
     if (!selectedFrameAssetPath) {
@@ -1868,6 +1818,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   ref={mediaElementRef as React.RefObject<HTMLImageElement>}
                   src={displayedFrameFailed ? undefined : frameSrc}
                   assetId={displayedFramePath ?? undefined}
+                  showRetry
                   alt={title}
                   className="h-auto w-auto max-h-full max-w-full select-none object-contain transition-opacity duration-150"
                   style={
