@@ -219,8 +219,14 @@ export class PodmanContainerBackend implements ContainerBackend {
     return `umask 077; d=${shellQuote(dir)}; [ -d "$d" ] && [ ! -f "$d/cancel" ] || exit 125
       export AGLIT_CONTAINER_EXEC_TOKEN=${shellQuote(token)}
       /bin/busybox setsid /bin/sh -c ${shellQuote(worker)} & runner=$!
-      (/bin/busybox sleep ${seconds}; printf '%s' 124 > "$d/status"; ${cleanup}) & watchdog=$!
-      wait "$runner"; /bin/busybox kill "$watchdog" 2>/dev/null || :
+      deadline=$(( $(/bin/busybox date +%s) + ${seconds} ))
+      while /bin/busybox kill -0 "$runner" 2>/dev/null; do
+        [ ! -s "$d/status" ] || break
+        now=$(/bin/busybox date +%s)
+        if [ "$now" -ge "$deadline" ]; then printf '%s' 124 > "$d/status"; ${cleanup}; break; fi
+        /bin/busybox sleep 0.05
+      done
+      wait "$runner" 2>/dev/null
       status=$(/bin/busybox cat "$d/status" 2>/dev/null); ${cleanup}
       /bin/busybox rm -rf "$d"
       case "$status" in ''|*[!0-9]*) exit 125;; esac; exit "$status"`;
