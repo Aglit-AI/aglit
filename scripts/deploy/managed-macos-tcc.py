@@ -173,6 +173,44 @@ def capture_signing_identity(app_path):
     }
 
 
+def ensure_native_codex_app():
+    """Bootstrap missing signed helper resources; preserve installed apps and profiles."""
+    import tempfile
+    for app in (Path('/Applications/Codex.app'), Path('/Applications/ChatGPT.app')):
+        if app.is_dir() and bundle_identifier(app) == 'com.openai.codex':
+            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], timeout=40)
+            signing_details(app, 'com.openai.codex', '2DC432GLL2')
+            return
+    destination = Path('/Applications/Codex.app')
+    if destination.exists() or destination.is_symlink():
+        raise RuntimeError('Native Codex destination is occupied; refusing replacement')
+    with tempfile.TemporaryDirectory(prefix='aglit-codex-bootstrap-') as work:
+        root = Path(work)
+        image, mount = root / 'Codex.dmg', root / 'mounted'
+        run(['/usr/bin/curl', '--fail', '--location', '--proto', '=https', '--proto-redir', '=https',
+             '--connect-timeout', '15', '--max-time', '180', '--output', str(image),
+             'https://persistent.oaistatic.com/codex-app-prod/Codex.dmg'], timeout=190)
+        run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', str(mount), str(image)], timeout=40)
+        try:
+            source = next((mount / name for name in ('Codex.app', 'ChatGPT.app')
+                           if (mount / name).is_dir() and bundle_identifier(mount / name) == 'com.openai.codex'), None)
+            if source is None:
+                raise RuntimeError('Official native app image has no verified Codex bundle')
+            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(source)], timeout=40)
+            signing_details(source, 'com.openai.codex', '2DC432GLL2')
+            run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(source)], timeout=40)
+            with tempfile.TemporaryDirectory(prefix='.aglit-codex-bootstrap-', dir='/Applications') as stage:
+                candidate = Path(stage) / 'Codex.app'
+                run(['/usr/bin/ditto', str(source), str(candidate)], timeout=90)
+                run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(candidate)], timeout=40)
+                signing_details(candidate, 'com.openai.codex', '2DC432GLL2')
+                if destination.exists() or destination.is_symlink():
+                    raise RuntimeError('Native Codex destination changed during bootstrap')
+                os.rename(candidate, destination)
+        finally:
+            run(['/usr/bin/hdiutil', 'detach', str(mount)], timeout=30)
+
+
 def install_native_browser_host():
     """Register the official signed Chrome host without native credentials or restarts."""
     import hashlib
@@ -776,6 +814,7 @@ def main():
     if args.native_codex_only:
         if args.verify_only or args.resolve_capture_prompts_only:
             parser.error("native-only repair cannot be combined with deployment verification or prompt resolution")
+        ensure_native_codex_app()
         grants = native_codex_grants(required=True)
         tcc_db = Path(args.tcc_db)
         system_tcc_db = Path(args.system_tcc_db)
@@ -840,6 +879,8 @@ def main():
         HELPER_BUNDLE_ID: helper_csreq,
         RENDERER_HELPER_BUNDLE_ID: renderer_helper_csreq,
     }
+    if args.require_native_codex:
+        ensure_native_codex_app()
     native_grants = native_codex_grants(required=True) if args.require_native_codex else []
     grants = build_grants(requirements_by_client) + native_grants
     capture_grants = [grant for grant in grants if grant[0] in CAPTURE_SERVICES]

@@ -6115,7 +6115,7 @@ def ensure_guest_native_codex_permissions(vm_name):
         ['--native-codex-only', '--grant-system-services',
          '--install-native-consent-helper-source', managed_macos_tcc_script_b64],
         managed_macos_tcc_script_bytes,
-        timeout=120,
+        timeout=480,
     )
     lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
     if not lines:
@@ -6206,6 +6206,7 @@ import os
 import plistlib
 import socket
 import subprocess
+import sys
 
 known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
 
@@ -11441,7 +11442,7 @@ def ensure_guest_native_codex_permissions(vm_name):
         ['--native-codex-only', '--grant-system-services',
          '--install-native-consent-helper-source', managed_macos_tcc_script_b64],
         managed_macos_tcc_script_bytes,
-        timeout=120,
+        timeout=480,
     )
     lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
     if not lines:
