@@ -95,6 +95,7 @@
   /oauth/google/workspace-token:
     get:
       operationId: getGoogleWorkspaceToken
+      x-aglit-reject-unknown-query: true
       summary: Resolve a connected Google Workspace token for an authenticated local SDK caller
       tags: [OAuth]
       security:
@@ -115,7 +116,28 @@
             application/json:
               schema:
                 type: object
-                additionalProperties: true
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                  accessToken:
+                    type: string
+                  accountEmail:
+                    type: string
+                  scopes:
+                    type: array
+                    items: { type: string }
+                  reason:
+                    type: string
+                  message:
+                    type: string
+                  tokenScopes:
+                    type: array
+                    items: { type: string }
+                  accounts:
+                    type: array
+                    items: { type: string }
         '401':
           description: Local SDK authorization required
         '403':

@@ -38,8 +38,13 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     });
     return;
   }
-  const requiredSchemes = RUNTIME_API_ROUTE_DEFS[matched.operationId].security;
-  if (!requiredSchemes.includes('localSdk')) {
+  const definition = RUNTIME_API_ROUTE_DEFS[matched.operationId];
+  if (definition.rejectUnknownQuery && Object.keys(req.query).some(key => !definition.queryParams.includes(key))) {
+    res.status(400).json({ error: 'unknown_query_parameter' });
+    return;
+  }
+  const requiredSchemes = definition.security;
+  if (!requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
     next();
     return;
   }
