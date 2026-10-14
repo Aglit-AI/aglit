@@ -428,7 +428,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   terminalStreams: {
-    start: (args: { streamId: string; terminalId: string; agentId: string; sessionId: string; deviceId?: string }) =>
+    start: (args: { streamId: string; terminalId: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' }) =>
       ipcRenderer.invoke('terminal-stream:start', args),
     onData: (streamId: string, callback: (payload: unknown) => void) => {
       const channel = `terminal-stream:data:${streamId}`;

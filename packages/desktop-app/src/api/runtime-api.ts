@@ -2531,13 +2531,16 @@ const fetchLocalTerminalStream = async (path: string, signal?: AbortSignal): Pro
   const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.terminalStreams : null;
   if (!bridge?.start || !bridge?.onData || !bridge?.cancel || !bridge?.pull) throw new Error('Authenticated local terminal stream bridge is unavailable');
   const target = new URL(path, 'http://aglit.invalid');
-  const match = /^\/terminal\/sessions\/([^/]+)\/stream$/.exec(target.pathname);
+  const standard = /^\/terminal\/sessions\/([^/]+)\/stream$/.exec(target.pathname);
+  const setup = /^\/(system\/)?setup\/terminal\/([^/]+)\/stream$/.exec(target.pathname);
+  const routeKind = standard ? 'terminal' : setup?.[1] ? 'system_setup' : 'setup';
+  const match = standard ?? setup;
   if (!match || [...target.searchParams.keys()].some(key => !['agentId', 'sessionId', 'deviceId'].includes(key)) || target.hash) throw new Error('Invalid local terminal stream route');
   for (const key of ['agentId', 'sessionId', 'deviceId']) if (target.searchParams.getAll(key).length > 1) throw new Error('Duplicate terminal stream selector');
-  const terminalId = decodeURIComponent(match[1]);
-  const agentId = target.searchParams.get('agentId');
-  const sessionId = target.searchParams.get('sessionId');
-  if (!agentId || !sessionId) throw new Error('Local terminal stream requires agent and chat scope');
+  const terminalId = decodeURIComponent(standard ? match[1] : match[2]);
+  const agentId = target.searchParams.get('agentId') || undefined;
+  const sessionId = target.searchParams.get('sessionId') || undefined;
+  if (routeKind === 'terminal' && (!agentId || !sessionId)) throw new Error('Local terminal stream requires agent and chat scope');
   const deviceId = target.searchParams.get('deviceId') || undefined;
   const streamId = globalThis.crypto.randomUUID();
   let markStarted!: () => void;
@@ -2560,7 +2563,9 @@ const fetchLocalTerminalStream = async (path: string, signal?: AbortSignal): Pro
       if (ended) return;
       await new Promise<void>((resolve, reject) => {
         releasePull = resolve;
-        void bridge.pull(streamId).catch((error: unknown) => {
+        void bridge.pull(streamId).then((receipt: { active?: boolean } | undefined) => {
+          if (receipt?.active === false && !ended) { ended = true; cleanup(); streamController.close(); }
+        }).catch((error: unknown) => {
           releasePull = undefined; ended = true; stop(); cleanup();
           streamController.error(error); reject(error);
         });
@@ -2581,7 +2586,7 @@ const fetchLocalTerminalStream = async (path: string, signal?: AbortSignal): Pro
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) { abort(); throw new DOMException('Terminal stream aborted', 'AbortError'); }
   try {
-    const result = await bridge.start({ streamId, terminalId, agentId, sessionId, ...(deviceId ? { deviceId } : {}) });
+    const result = await bridge.start({ streamId, terminalId, ...(agentId ? { agentId } : {}), ...(sessionId ? { sessionId } : {}), ...(deviceId ? { deviceId } : {}), routeKind });
     markStarted();
     if (signal?.aborted) throw new DOMException('Terminal stream aborted', 'AbortError');
     if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Invalid local terminal stream response');
@@ -2599,7 +2604,7 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
-  if (context === 'desktop' && method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) {
+  if (context === 'desktop' && ((method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) || (method === 'GET' && /^\/(?:system\/)?setup\/terminal\/[^/]+\/stream(?:\?|$)/.test(path)))) {
     if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0)) throw new Error('Terminal stream body must be empty');
     return fetchLocalTerminalStream(path, options?.signal);
   }

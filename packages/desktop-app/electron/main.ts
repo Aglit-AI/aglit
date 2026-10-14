@@ -9915,9 +9915,12 @@ async function initializeServices() {
               assertTerminalStreamRenderer(event);
               if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Invalid terminal stream request');
               const input = args as Record<string, unknown>;
-              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId', 'deviceId'].includes(key))) throw new Error('Unknown terminal stream input');
+              if (Object.keys(input).some(key => !['streamId', 'terminalId', 'agentId', 'sessionId', 'deviceId', 'routeKind'].includes(key))) throw new Error('Unknown terminal stream input');
               if (typeof input.streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(input.streamId)) throw new Error('Invalid stream receipt');
+              const routeKind = input.routeKind ?? 'terminal';
+              if (!['terminal', 'setup', 'system_setup'].includes(routeKind as string)) throw new Error('Invalid terminal stream route kind');
               for (const key of ['terminalId', 'agentId', 'sessionId']) {
+                if (routeKind !== 'terminal' && key !== 'terminalId' && input[key] === undefined) continue;
                 if (typeof input[key] !== 'string' || !(input[key] as string).trim() || (input[key] as string).length > 256 || /[\x00-\x1f]/.test(input[key] as string)) throw new Error('Invalid terminal stream scope');
               }
               if (input.deviceId !== undefined && (typeof input.deviceId !== 'string' || !/^[a-f0-9]{16}$/i.test(input.deviceId))) throw new Error('Invalid terminal device selector');
@@ -9950,13 +9953,15 @@ async function initializeServices() {
               };
               const port = Number(process.env.SERVER_PORT || 49117);
               if (!Number.isInteger(port) || port < 1 || port > 65535) { cleanup(); throw new Error('Invalid local runtime port'); }
-              const url = new URL(`/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`, `http://127.0.0.1:${port}`);
-              url.searchParams.set('agentId', input.agentId as string);
-              url.searchParams.set('sessionId', input.sessionId as string);
+              const routePath = routeKind === 'terminal' ? `/terminal/sessions/${encodeURIComponent(input.terminalId as string)}/stream`
+                : `${routeKind === 'system_setup' ? '/system' : ''}/setup/terminal/${encodeURIComponent(input.terminalId as string)}/stream`;
+              const url = new URL(routePath, `http://127.0.0.1:${port}`);
+              if (input.agentId) url.searchParams.set('agentId', input.agentId as string);
+              if (input.sessionId) url.searchParams.set('sessionId', input.sessionId as string);
               if (input.deviceId) url.searchParams.set('deviceId', input.deviceId as string);
               const connectTimeout = setTimeout(cancel, 15000);
               try {
-                const response = await fetch(url, { method: 'POST', headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() }, body: '{}', redirect: 'error', signal: controller.signal });
+                const response = await fetch(url, { method: routeKind === 'terminal' ? 'POST' : 'GET', headers: { Accept: 'text/event-stream', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() }, ...(routeKind === 'terminal' ? { body: '{}' } : {}), redirect: 'error', signal: controller.signal });
                 clearTimeout(connectTimeout);
                 if (!response.ok) { cleanup(); return { status: response.status }; }
                 if (!response.body) { cleanup(); throw new Error('Local terminal stream body is missing'); }
@@ -9985,15 +9990,19 @@ async function initializeServices() {
             ipcMain.removeHandler('terminal-stream:pull');
             ipcMain.handle('terminal-stream:pull', (event: any, streamId: unknown) => {
               assertTerminalStreamRenderer(event);
-              if (typeof streamId !== 'string') throw new Error('Invalid stream receipt');
+              if (typeof streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(streamId)) throw new Error('Invalid stream receipt');
               const receipt = terminalIpcStreams.get(streamId);
-              if (!receipt || receipt.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
+              // A final pull can race the end event after owned cleanup. This is
+              // a read-only no-op and does not create or authorize a stream.
+              if (!receipt) return { active: false };
+              if (receipt.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
               if (receipt.resume) receipt.resume(); else receipt.credit = true;
+              return { active: true };
             });
             ipcMain.removeHandler('terminal-stream:cancel');
             ipcMain.handle('terminal-stream:cancel', (event: any, streamId: unknown) => {
               assertTerminalStreamRenderer(event);
-              if (typeof streamId !== 'string') throw new Error('Invalid stream receipt');
+              if (typeof streamId !== 'string' || !/^[a-f0-9-]{36}$/i.test(streamId)) throw new Error('Invalid stream receipt');
               const stream = terminalIpcStreams.get(streamId);
               if (stream && stream.senderId !== event.sender.id) throw new Error('Terminal stream receipt is not owned by this renderer');
               stream?.controller.abort();
