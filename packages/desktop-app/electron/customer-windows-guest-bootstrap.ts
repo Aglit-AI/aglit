@@ -22,8 +22,9 @@ foreach($p in @($parent,$profile,$application)){
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private guest application required'}}
 }
 $exe=Join-Path $application 'Aglit AI.exe';$resources=Join-Path $application 'resources'
-$entry=Get-Content -LiteralPath (Join-Path $resources 'customer-host-entry.json') -Raw|ConvertFrom-Json
-if($entry.kind -ne 'aglit-customer-host-entry' -or $entry.sourceCommit -ne $r.sourceCommit -or $entry.version -ne $r.version -or !$entry.protectedAccountsMounted -or $entry.managedIdentity -ne $false){throw 'Same shared application payload required'}
+# The guest is the separate immutable Electron baseline, never the thin host.
+$build=Get-Content -LiteralPath (Join-Path $resources 'app.asar.unpacked\dist-electron\desktop-app\build-info.json') -Raw|ConvertFrom-Json
+if($r.baseline.kind -cne 'aglit-customer-windows-native-baseline-v1' -or $r.baseline.launcher -cne 'Aglit AI.exe' -or $r.baseline.fastGitUpdates -isnot [bool] -or $r.baseline.fastGitUpdates -or $build.gitCommit -cne $r.sourceCommit -or $build.version -cne $r.version -or $build.dirty -isnot [bool] -or $build.dirty -or $build.fingerprint -cne $r.baseline.baselineFingerprint -or $build.runtimeReleaseKeyId -cne $r.baseline.runtimeReleaseKeyId -or $build.runtimeReleaseFeedUrl -cne $r.baseline.runtimeReleaseFeedUrl){throw 'Actual separately admitted native baseline required'}
 $expected=@($r.files)
 if($expected.Count -lt 3 -or $expected.Count -gt 20000){throw 'Shared application manifest unavailable'}
 foreach($item in $expected){

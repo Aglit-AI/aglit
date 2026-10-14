@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import {customerWindowsGuestProgram} from './customer-windows-guest-program';
+import {installedCustomerWindowsGuestBaseline,customerWindowsInstallNativeBaseline} from './customer-windows-guest-baseline-install';
 import {customerWindowsGuestSignIn,type CustomerWindowsGuestSignInChoice} from './customer-windows-guest-sign-in';
 import path from 'node:path';
 import {randomBytes,randomUUID,createHash} from 'node:crypto';
@@ -155,8 +157,11 @@ export class CustomerWindowsGuestRuntime {
   return this.runRecord(v,source,data,signal,timeout);
  }
  private async runRecord(v:SecretRecord,source:string,data:object,signal?:AbortSignal,timeout=30000):Promise<string>{
-  const input=Buffer.from(JSON.stringify(data));if(input.length>4*1024**2){input.fill(0);throw new Error('Guest input too large');}
-  try{return await this.password(v,file=>this.deps.custody.guestControl(['run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','--username',v.user,'--passwordfile',file,'--profile','--wait-stdout','--wait-stderr','--timeout',String(timeout),'--','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(source,'utf16le').toString('base64')],input,timeout+5000,signal));}
+  const record=Buffer.from(JSON.stringify(data)),code=Buffer.from(source,'utf16le');
+  if(record.length<2||record.length>4*1024**2||code.length<2||code.length>262144){record.fill(0);code.fill(0);throw new Error('Bounded private guest program required');}
+  const input=Buffer.from(JSON.stringify({code:code.toString('base64'),data:record.toString('base64'),scope:{guestHardwareId:v.vmId,guestSid:v.enrollment?.guestSid??null}}));
+  record.fill(0);code.fill(0);
+  try{return await this.password(v,file=>this.deps.custody.guestControl(['run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe','--username',v.user,'--passwordfile',file,'--profile','--wait-stdout','--wait-stderr','--timeout',String(timeout),'--','-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestProgram,'utf16le').toString('base64')],input,timeout+5000,signal));}
   finally{input.fill(0);}
  }
  async enroll(signal:AbortSignal):Promise<Readonly<CustomerWindowsGuestLocalOwner>>{
@@ -204,36 +209,17 @@ export class CustomerWindowsGuestRuntime {
  }
  async installSharedApplication(signal:AbortSignal):Promise<CustomerWindowsApplicationBootstrap>{
   const v=await this.load();if(!v?.enrollment||v.state!=='enrolled')throw new Error('Enrolled native Windows guest required');await this.assertEnrolledVm(v.vmId);
-  const directory=path.win32.dirname(process.execPath);
-  if(path.win32.basename(process.execPath).toLowerCase()!=='aglit ai.exe'||(await fs.promises.realpath(directory)).toLowerCase()!==directory.toLowerCase())throw new Error('Installed shared Windows application required');
-  const entryFile=path.win32.join(directory,'resources','customer-host-entry.json');const entryStat=await fs.promises.lstat(entryFile);
-  if(!entryStat.isFile()||entryStat.isSymbolicLink()||entryStat.size>16384)throw new Error('Reviewed shared application entry required');
-  const entry=JSON.parse(await fs.promises.readFile(entryFile,'utf8'));
-  if(entry.kind!=='aglit-customer-host-entry'||!/^[a-f0-9]{40}$/.test(entry.sourceCommit)||!/^\d+\.\d+\.\d+$/.test(entry.version)||entry.managedIdentity!==false)throw new Error('Same shared application required');
-  const files:{name:string;sha256:string}[]=[];
-  const visit=async(parent:string):Promise<void>=>{
-   for(const item of await fs.promises.readdir(parent,{withFileTypes:true})){
-    if(signal.aborted)throw new Error('Guest installation cancelled');const target=path.win32.join(parent,item.name);const stat=await fs.promises.lstat(target);
-    if(stat.isSymbolicLink()||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase())throw new Error('Canonical installed application required');
-    if(stat.isDirectory())await visit(target);else if(stat.isFile()){
-     if(stat.nlink!==1||files.length>=20000)throw new Error('Bounded shared application required');
-     const hash=createHash('sha256');for await(const bytes of fs.createReadStream(target))hash.update(bytes);
-     files.push({name:path.win32.relative(directory,target),sha256:hash.digest('hex')});
-    }else throw new Error('Regular shared application files required');
-   }
-  };await visit(directory);
+  const baseline=installedCustomerWindowsGuestBaseline();
+  const files=baseline.files.map(row=>({name:row.path.replace(/\//g,'\\'),sha256:row.sha256})).sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   const prepare=String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.guestHardwareId -or $sid.Value -ne $r.guestSid){throw 'Native VM required'};$p=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest\application';if(!(Test-Path -LiteralPath $p)){New-Item -ItemType Directory -Path $p|Out-Null;$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))};Set-Acl -LiteralPath $p -AclObject $acl};$st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p;if(!$st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid.Value -or !$acl.AreAccessRulesProtected){throw 'Existing application preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Existing application preserved'}};[Console]::Write($p)`;
   const target=await this.run(prepare,v.enrollment,signal);
   if(!path.win32.isAbsolute(target)||!target.endsWith('\\Aglit Customer Guest\\application'))throw new Error('Private guest application path unavailable');
-  files.sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
-  const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit:entry.sourceCommit,version:entry.version,files,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,120000));
-  if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact software copy resume proof unavailable');
-  if(plan.fresh){await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--quiet','--no-replace','--recursive','--target-directory',target,...fs.readdirSync(directory).map(name=>path.win32.join(directory,name))],undefined,12*60*1000,signal));}
-  else{
-   const groups=new Map<string,string[]>();for(const name of plan.missing as string[]){const parent=path.win32.dirname(name);const list=groups.get(parent)??[];list.push(path.win32.join(directory,name));groups.set(parent,list);}
-   for(const [parent,sources]of groups)for(let offset=0;offset<sources.length;offset+=50){if(signal.aborted)throw new Error('Guest copy cancelled');await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--quiet','--no-replace','--target-directory',path.win32.join(target,parent),...sources.slice(offset,offset+50)],undefined,120000,signal));}
-  }
-  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit:entry.sourceCommit,version:entry.version,files},signal,8*60*1000)),entry.sourceCommit,entry.version);
+  const sourceCommit=baseline.sourceCommit,version=baseline.version;
+  const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit,version,files,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,120000));
+  if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact native baseline resume proof unavailable');
+  if(await this.run(customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
+  if(JSON.stringify(installedCustomerWindowsGuestBaseline())!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
+  const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
   await this.assertEnrolledVm(v.vmId);return receipt;
  }
  async copyProviderAccounts(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal):Promise<{provider:string;accountId:string;state:'copied'}[]>{
