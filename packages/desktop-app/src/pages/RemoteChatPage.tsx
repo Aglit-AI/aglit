@@ -132,7 +132,10 @@ import {
 import { buildRemoteDeviceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
-import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
+import {
+  beginOptimisticRemoteSessionTurn,
+  markOptimisticRemoteSessionActive,
+} from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 import { resolveRemoteChatBootstrapLoading } from './remoteChatBootstrapLoading';
 
@@ -5054,6 +5057,7 @@ function ResolvedRemoteChatPage({
         );
       }
 
+      let rollbackTurn: (() => void) | undefined;
       try {
         const runtimeApi = getRuntimeAPI();
         const launchAgentId =
@@ -5061,7 +5065,7 @@ function ResolvedRemoteChatPage({
         if (!launchAgentId) {
           throw new Error('Agent ID is required for pending remote new-chat launch');
         }
-        markOptimisticRemoteSessionActive(
+        rollbackTurn = beginOptimisticRemoteSessionTurn(
           normalizedSessionId,
           launchAgentId,
           agent?.name ?? launchAgentId
@@ -5080,12 +5084,6 @@ function ResolvedRemoteChatPage({
         }
         if (sendResult.sessionId && sendResult.sessionId !== normalizedSessionId) {
           notifyRemoteChatSessionChanged(sendResult.sessionId, launchAgentId);
-        } else {
-          markOptimisticRemoteSessionActive(
-            normalizedSessionId,
-            launchAgentId,
-            agent?.name ?? launchAgentId
-          );
         }
         if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
           useSessionConversationStore
@@ -5098,6 +5096,7 @@ function ResolvedRemoteChatPage({
         setRemoteNewChatLaunchGateVersion(version => version + 1);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
+        rollbackTurn?.();
         const failedAttemptCount =
           (pendingRemoteNewChatLaunchRetryAttemptsRef.current.get(normalizedSessionId) ?? 0) + 1;
         pendingRemoteNewChatLaunchRetryAttemptsRef.current.set(

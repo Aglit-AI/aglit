@@ -1657,6 +1657,8 @@ class SSESubscriptionManager {
         const previous = previousSessions.get(sessionId);
         const confirmsNewTurn =
           normalizedStatus === 'active' &&
+          snapshot.prewarm !== true &&
+          snapshot.awaitingUserMessage !== true &&
           snapshot.agentId === previous?.agentId &&
           (snapshot.streamId !== previous?.streamId ||
             (snapshot.lastActivity ?? 0) >= pendingTurn.startedAt);

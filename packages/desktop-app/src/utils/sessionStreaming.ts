@@ -1,5 +1,6 @@
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { hasRemoteWorkspaceContext } from '../config/remote-runtime';
+import { sseSubscriptionManager } from '../hooks/internal/sseSubscriptionManager';
 
 export const isTaskBackedSessionId = (value?: string | null): boolean =>
   typeof value === 'string' && value.trim().toLowerCase().startsWith('task-');
@@ -57,4 +58,15 @@ export const markOptimisticRemoteSessionActive = (
     prewarm: false,
     showInRecentConversations: true,
   });
+};
+
+/** Start an explicit send before mounting its chat; snapshots must retain this pending turn. */
+export const beginOptimisticRemoteSessionTurn = (
+  sessionId: string,
+  agentId: string,
+  agentName?: string | null
+): (() => void) => {
+  const rollback = sseSubscriptionManager.beginLocalTurn(sessionId, agentId);
+  markOptimisticRemoteSessionActive(sessionId, agentId, agentName);
+  return rollback;
 };
