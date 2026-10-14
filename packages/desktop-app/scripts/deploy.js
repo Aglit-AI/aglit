@@ -8280,7 +8280,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     assertMacNotarizationCredentials();
   }
 
-  run(`pnpm run package -- ${targets.join(' ')}`, { env, stdio: 'inherit' });
+  run(`pnpm run package ${targets.join(' ')}`, { env, stdio: 'inherit' });
 
   if (platform === 'darwin' && version) {
     assertNoBundledEnvFiles({ releaseDir, version });
