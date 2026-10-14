@@ -1,0 +1,28 @@
+'use strict';
+// Cloud compilation only. This recipe never configures signing credentials.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const appRoot=path.resolve(__dirname,'..'),root=path.resolve(appRoot,'../..');
+const recipe=JSON.parse(fs.readFileSync(path.join(appRoot,'.eas/unsigned-release.json'),'utf8'));
+const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
+if(!/^[a-f0-9]{40}$/.test(recipe.source)||process.env.EAS_BUILD_GIT_COMMIT_HASH!==recipe.source||!/^[A-Z0-9]{10}$/.test(recipe.prefix))throw Error('Unsigned source binding failed');
+for(const [file,hash] of Object.entries(recipe.files)){
+ if(file.startsWith('/')||file.split('/').includes('..')||!file.startsWith('packages/')&&!file.startsWith('scripts/')&&!file.startsWith('patches/')&&!['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'].includes(file))throw Error('Invalid source path');
+ if(digest(fs.readFileSync(path.join(root,file)))!==hash)throw Error('Unsigned source changed: '+file);
+}
+const app=JSON.parse(fs.readFileSync(path.join(appRoot,'app.json'))),pkg=JSON.parse(fs.readFileSync(path.join(appRoot,'package.json')));
+if(app.expo.ios.bundleIdentifier!=='ai.aglit.mobile'||pkg.version!==recipe.version||app.expo.version!==recipe.version||String(app.expo.ios.buildNumber)!==recipe.build)throw Error('Unsigned version mismatch');
+const env={...process.env,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',EXPO_NO_DOTENV:'1'};
+for(const key of Object.keys(env))if(/^(APPLE_|ASC_|APP_STORE_CONNECT_|CSC_|ANDROID_KEY)/.test(key))throw Error('Signing material is forbidden in the unsigned compiler environment');
+const run=(cmd,args,cwd=appRoot)=>execFileSync(cmd,args,{cwd,env,stdio:'inherit',timeout:3600000});
+run('pod',['install','--deployment'],path.join(appRoot,'ios'));
+const output=path.join(appRoot,'unsigned-output');fs.mkdirSync(output);
+const archive=path.join(output,'AglitAI.xcarchive');
+run('xcodebuild',['archive','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-destination','generic/platform=iOS','-sdk','iphoneos','-archivePath',archive,'-derivedDataPath',path.join(output,'DerivedData'),'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
+const application=path.join(archive,'Products/Applications/AglitAI.app');
+if(fs.existsSync(path.join(application,'_CodeSignature')))throw Error('Cloud compiler unexpectedly signed the app');
+const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
+if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version)throw Error('Unsigned app metadata mismatch');
+fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,cloudBuildId:process.env.EAS_BUILD_ID,binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
+run('tar',['-czf',path.join(output,'native-archive.tar.gz'),'AglitAI.xcarchive','provenance.json'],output);
+console.log('Unsigned device archive retained; signing and Store upload remain local');

@@ -86,11 +86,9 @@ function iosArtifactMetadata(file){
   verifySharedGeneratedImports();
   await authorizePipelineRelease();
   if(resource==='testflight'){
-   run('pod',['install','--deployment'],path.join(root,'packages/mobile-app/ios'));
-   if(!fs.existsSync(path.join(root,'packages/mobile-app/ios/Pods/Manifest.lock')))throw Error('Frozen iOS native dependencies were not installed');
    const iosOutput=path.join(output,'ios');
    if(fs.existsSync(iosOutput))throw Error('iOS release output must be a fresh per-job directory');
-   run(process.execPath,[script,'--build-only','--skip-version-bump','--skip-git','--output-dir',iosOutput]);
+   run(process.execPath,['scripts/deploy/pipeline-cloud-ios.cjs',output]);
    if(fs.readdirSync(iosOutput).filter(name=>name.endsWith('.ipa')).join(',')!=='AglitAI.ipa')throw Error('Exactly one new exported IPA is required');
    const artifact=path.join(iosOutput,'AglitAI.ipa'),metadata=iosArtifactMetadata(artifact);
    await authorizePipelineRelease();
