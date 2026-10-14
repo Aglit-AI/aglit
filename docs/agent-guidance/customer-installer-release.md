@@ -21,6 +21,20 @@ Its final copy passed focused TSX compilation; the saved Home screenshot predate
 that separate copy correction. These changes are on the isolated task branch
 only, with no public deployment or merge.
 
+The candidate worker also now registers its exact public customer-download
+handler before the user-management wildcard authentication middleware. The
+Windows manifest and versioned asset routes are declared in the authoritative
+OpenAPI schema with public security and regenerated client contracts; private
+route access and the existing exact public exceptions are unchanged. Focused
+worker compilation passed. Eighteen real anonymous requests against the candidate
+in official Miniflare/workerd with fresh empty KV/R2 reached the public handlers
+for allowed Mac/Windows downloads, returned 400 for unknown public queries, and
+kept private routes, unsupported assets and methods at 401. Empty storage
+correctly returned 404 rather than an invented successful installer response.
+The owned runtime was disposed afterward. A separate live Mac-feed request still
+returned 403; its production cause is unproven and this source change has not
+been deployed.
+
 The Mac runtime source is frozen at
 `1814e6a878777e00f21d9d538049e17e3aac3678`; the delta from sourceea55 is the
 generated restore-compiler ignore rule and guidance, not runtime code. The
@@ -56,8 +70,13 @@ retained DMG, verified its exact Developer ID signature and observed CDHash
 `40c8d2b707798a30e1f3fecdfb9073c4aadb21e9`, with Gatekeeper enabled. Both
 queries completed with exit zero. This establishes the accepted job's original
 artifact binding; it does not prove a final staple, Gatekeeper open assessment,
-ZIP/manifest completion or native installation. A guarded packaging-resume
-implementation is under review. No duplicate submission or publication ran.
+ZIP/manifest completion or native installation. The guarded packaging-resume
+implementation passed source review and is integrated separately from the frozen
+runtime. Its isolated tooling checkout, public dependency closure and exact
+private input are being prepared on the original Agle build guest; the finalizer
+has not yet run. It will independently query the native Apple job and verify the
+retained bytes before stapling, read-only inner-app validation and exclusive
+ZIP/metadata creation. No duplicate submission or publication ran.
 
 Three exact obsolete native notarization wait processes from earlier owned
 attempts were stopped after native identity guards; their parent processes also
