@@ -60,7 +60,10 @@ export function CustomerLocalSetupPage() {
     return () => { cancelled = true; live.current = false; };
   }, [bridge]);
 
-  const progressing = Boolean(pending || stopping || state?.vm.state === 'creating' ||
+  const factorySetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'factory';
+  const factoryPending = factorySetup && state?.vm.state === 'setup' &&
+    state.vm.factoryCheckpoint !== 'interrupted';
+  const progressing = Boolean(pending || stopping || state?.vm.state === 'creating' || factoryPending ||
     ['starting', 'recovering'].includes(state?.vm.runtime?.state ?? '') ||
     ['installed', 'bootstrapping', 'waiting-for-login'].includes(state?.vm.configuration?.state ?? ''));
   useEffect(() => {
@@ -161,7 +164,15 @@ export function CustomerLocalSetupPage() {
           disabled={!bridge || busy || !state?.platform.supported || (state.platform.os === 'windows' && (state.platform.preparation !== 'ready' || state.engine !== 'ready'))} onClick={() => bridge && void run('Preparing your mini computer…', () => bridge.createVm())}>{state?.platform.os === 'windows' ? 'Choose downloaded Windows' : 'Set up mini computer'}</button>}
         {state?.vm.state === 'creating' && <p role="status">Preparing your mini computer…
           {typeof state.vm.downloadedBytes === 'number' ? ` · ${Math.max(0, Math.floor(state.vm.downloadedBytes / 1024 / 1024))} MB downloaded` : ''}</p>}
-        {state?.vm.state === 'setup' && <>
+        {state?.vm.state === 'setup' && factorySetup && <div className="space-y-3">
+          {state.vm.factoryCheckpoint === 'interrupted' ? <p role="alert">Setup stopped before it could finish. Your mini computer has been preserved.</p>
+            : <p role="status">{state.vm.factoryCheckpoint === 'account-enrolled'
+              ? 'Your mini computer’s account is ready. Its first desktop sign-in still needs to finish.'
+              : 'Preparing your mini computer and its secure connection…'}</p>}
+          {state.vm.factoryCheckpoint === 'account-enrolled' && <button className={button} disabled={busy}
+            onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>}
+        </div>}
+        {state?.vm.state === 'setup' && !factorySetup && <>
           <p>Follow the welcome screens inside your mini computer, then connect it to Aglit.</p>
           {state.platform.os === 'windows' && state.vm.phase === 'installing-windows' && <p role="status">Windows is installing inside your mini computer. Connect it once the desktop is ready.</p>}
           <button className={button} disabled={busy} onClick={() => bridge && void run('Opening your mini computer…', () => bridge.openVmSetup())}>Open mini computer</button>

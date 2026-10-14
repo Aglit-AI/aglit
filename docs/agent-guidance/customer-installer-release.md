@@ -18,8 +18,13 @@ customer build must use the centralized artifact folder.
 The real Windows sourcecf9 frozen dependency installation passed without source
 or lock changes. Its canonical build exposed a nested native-spawn lookup issue.
 A reviewed, exclusive copy of the same registry-verified package-manager PE now
-supplies the task-only native alias. The corrected job is waiting for the shared
-heavy lease; that alias has not yet been exercised by compilation.
+supplies the task-only native alias. Its actual native version and metadata
+checks passed. Canonical compilation reached `build:deps`, then stopped because
+the sparse checkout omitted the frozen 625-byte
+`scripts/music/generate-contract.cjs`. No new dependency is needed. The only
+generated source difference was OpenAPI line endings; failed logs and bytes are
+preserved while that source closure and deterministic output are corrected.
+There is still no sourcecf9 installer.
 
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
@@ -32,8 +37,22 @@ Its receipt SHA-256 is
 `e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8`;
 the original queue exit 137 and native compiler exit zero remain explicit.
 No helper execution, signing,
-fresh VM, OAuth import or recording occurred. Fresh Mac factory-consumer source
-is being prepared with explicit admission and first-GUI gates.
+fresh VM, OAuth import or recording occurred. A concrete three-binary signing
+packet is prepared: the compiled worker, vendor guest agent and retained restore
+helper, their public source and actual compilation receipts. It is 26,504,847
+bytes; its reviewed d1f5 tooling admits the existing protected central parent
+without changing its permissions. Specific source-transfer approval is pending.
+
+The isolated draft branch now includes reviewed factory-consumer source through
+f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
+factory catalog for new setup, keeps original-clone custody and guards cleanup
+from replacing another current record. The new progress screen hides legacy
+Terminal/SSH instructions. A qualified image/catalog does not yet exist. Before
+enrollment, the credential-bearing socket must be bound to the retained original
+Tart process; a separate peer probe does not prove a later connection. Actual
+retained-connection transport, first desktop sign-in and restart recovery remain
+required. Enrollment alone never marks GUI, model-account import or runtime
+ready. No factory was booted and no credential was sent by this source work.
 
 Current main-branch changes are being integrated into the isolated draft branch.
 The two browser conflict resolutions preserve private customer guest/session
