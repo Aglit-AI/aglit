@@ -107,7 +107,10 @@ and size qualification by the downloadable task owner.
 Compatible source changes use the finite JS/UI build queue and skip the installer
 signing lease. The source classifier and compiled native/controller fingerprints
 reject dependency, native, supervisor or profile changes; those use a full native
-release. Cold CI dependency/shared-package work still counts toward deploy time.
+release. Pipeline and final packaging share one classifier, including native
+source/entitlement formats and explicit host/helper/control-schema boundaries.
+Provider and ordinary product UI edits remain eligible when the compiled native
+controller/publisher bytes are unchanged. Cold CI dependency/shared-package work still counts toward deploy time.
 
 Build publishes an immutable candidate branch containing signed compiled files
 and seals a version-3 receipt. Canary/Promote retain existing job authorization,

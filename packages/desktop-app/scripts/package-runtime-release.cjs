@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { sourceChangesSupportRuntimeRelease } = require('./utils/runtime-source-compatibility.cjs');
 const { packRuntimeRelease, sha } = require('../api/src/services/deploy/runtime-release.cjs');
 const stableFiles = [
   'electron/runtime-supervisor.js', 'electron/runtime-generation-supervisor.js',
@@ -28,11 +29,7 @@ async function packageRuntime(options) {
   }
   git(['merge-base', '--is-ancestor', baseline.gitCommit, options.source]);
   const changed = git(['diff', '--name-only', baseline.gitCommit, options.source]).split('\n').filter(Boolean);
-  const applicationPaths = ['packages/desktop-app/src/', 'packages/desktop-app/api/src/',
-    'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/'];
-  const relevant = changed.filter(name => name.startsWith('packages/') || name === 'pnpm-lock.yaml' || name.startsWith('patches/'));
-  if (relevant.some(name => !applicationPaths.some(prefix => name.startsWith(prefix)) ||
-      /(?:native|runtime-supervisor|runtime-generation-supervisor|runtime-bootstrap|customer-host-package|persistent-desktop-publisher|services\/deploy|codex-native-preflight)/.test(name))) {
+  if (!sourceChangesSupportRuntimeRelease(changed)) {
     throw Object.assign(Error('Changed dependencies or native/controller code require a full installer'), { code: 'runtime_baseline_mismatch' });
   }
   const infoPath = path.join(options.root, 'dist-electron/desktop-app/build-info.json');

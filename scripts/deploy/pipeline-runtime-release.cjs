@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { stageRuntimeCandidate, readRuntimeCandidate } = require('./runtime-release-storage.cjs');
+const { sourceChangesSupportRuntimeRelease } = require('../../packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs');
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
 function runtimeConfig(config) {
@@ -33,9 +34,7 @@ function eligibleSource(repo, source, settings) {
   try {
     execFileSync('git', ['merge-base', '--is-ancestor', baseline.gitCommit, source], { cwd: repo, stdio: 'pipe' });
     const changed = execFileSync('git', ['diff', '--name-only', baseline.gitCommit, source], { cwd: repo, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
-    const roots = ['packages/desktop-app/src/', 'packages/desktop-app/api/src/', 'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/'];
-    return changed.filter(name => name.startsWith('packages/') || name === 'pnpm-lock.yaml' || name.startsWith('patches/'))
-      .every(name => roots.some(root => name.startsWith(root)) && !/(?:native|runtime-supervisor|runtime-generation-supervisor|runtime-bootstrap|customer-host-package|persistent-desktop-publisher|services\/deploy|codex-native-preflight)/.test(name));
+    return sourceChangesSupportRuntimeRelease(changed);
   } catch { return false; }
 }
 async function executeRuntimeJob({ config, job, platform, devicePlatforms, candidate, run, authorize, deviceInventory }) {
