@@ -90,7 +90,13 @@ timer. No new guest, enrollment replay or GUI login operation is part of recover
 
 This source is not a factory export, qualification record or distributable release.
 The signed worker/image must exist and prove the genuine boot RPC before a catalog
-can be sealed. The new clone remains `firstGuiLoginVerified=false`,
+can be sealed. The current path/UID/config-holder checks do not bind the actual
+credential-bearing `tart exec` connection to the original Tart process. Tart
+2.32.1 exposes no verified peer/held socket option. A separate connection probe
+cannot establish that binding; actual retained-connection peer verification
+remains a release blocker before any catalog or consumer release is admitted.
+No native peer helper or successful transport proof is supplied here.
+The new clone remains `firstGuiLoginVerified=false`,
 `runtimeReady=false` and `modelAccountsCopied=false` after enrollment. It cannot
 be converted into the existing runtime activation capability by a progress receipt.
 Automatic login, Setup Assistant completion, SecureToken/volume ownership, cold

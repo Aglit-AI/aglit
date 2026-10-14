@@ -323,7 +323,9 @@ export class CustomerMacFactoryConsumer {
       this.credential?.fill(0); this.credential = undefined;
       let cleanupError: unknown;
       try { await this.stopOwnedProcess(); } catch (e) { cleanupError = e; }
-      if (record) await this.deps.storage.put(namespace, 'current', { ...record, state: 'interrupted' });
+      if (record) {
+        try { await this.markOriginalInterrupted(record); } catch (e) { cleanupError ??= e; }
+      }
       if (cleanupError) throw new AggregateError([error, cleanupError], 'Factory setup interrupted; original clone preserved and native shutdown needs attention');
       throw error;
     } finally { this.busy = false; }
@@ -350,6 +352,12 @@ export class CustomerMacFactoryConsumer {
       if (this.child === child) this.child = undefined;
     } finally { clearTimeout(timer); clearTimeout(bound); }
   }
+  private async markOriginalInterrupted(record: Record) {
+    // Never overwrite a replacement current record detected during owner/channel revocation.
+    const current = await this.deps.storage.get<unknown>(namespace, 'current');
+    if (JSON.stringify(current) === JSON.stringify(record))
+      await this.deps.storage.put(namespace, 'current', { ...record, state: 'interrupted' });
+  }
   private revokePending(): Promise<void> {
     if (this.revoking) return this.revoking;
     this.revoked = true; clearInterval(this.pendingPoll);
@@ -361,9 +369,7 @@ export class CustomerMacFactoryConsumer {
       if (pending) {
         try {
           // Cleanup may update only this exact in-memory owned receipt, never a replacement.
-          const current = await this.deps.storage.get<unknown>(namespace, 'current');
-          if (JSON.stringify(current) === JSON.stringify(pending.record))
-            await this.deps.storage.put(namespace, 'current', { ...pending.record, state: 'interrupted' });
+          await this.markOriginalInterrupted(pending.record);
         } catch { cleanupFailed = true; }
         try { this.deps.progress({ vmId: pending.record.vmId, phase: cleanupFailed ?
           'Mini computer access stopped; its original setup needs native cleanup' : 'Mini computer access stopped; its original setup is preserved' }); }
