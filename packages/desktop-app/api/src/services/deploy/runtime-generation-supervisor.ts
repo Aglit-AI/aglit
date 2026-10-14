@@ -7420,6 +7420,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         console.log(
           `[DeploySupervisor] Stopped retired generation ${generation.id} after the swap grace.`
         );
+      } catch (error) {
+        // Retained external helpers must keep their immutable bytes. A failed retirement
+        // must not prevent another idle generation from draining or certify cleanup.
+        generation.retirementPending = true;
+        generation.lastError = error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[DeploySupervisor] Retirement deferred for ${generation.id}:`,
+          generation.lastError
+        );
       } finally {
         this.retiringGenerationIds.delete(generation.id);
       }
