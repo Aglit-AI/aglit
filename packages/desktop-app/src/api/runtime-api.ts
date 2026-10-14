@@ -1946,7 +1946,12 @@ export const requestPrivateTerminalControl = async <T = unknown>(method: string,
   const bridge = typeof window !== 'undefined' ? (window as any).electronAPI?.terminalControls : null;
   if (!bridge?.request) throw new Error('Authenticated terminal control bridge is unavailable');
   const result = await bridge.request({ method, path, ...(body === undefined ? {} : { body }) });
-  if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Invalid terminal control response');
+  if (result?.outcomeUnconfirmed === true) {
+    const error = new Error('Terminal control completion is unconfirmed. Inspect the original resource before retrying.');
+    Object.assign(error, { outcomeUnconfirmed: true, status: result.status });
+    throw error;
+  }
+  if (!Number.isInteger(result?.status) || result.status < 200 || result.status > 599) throw new Error('Terminal control response unavailable');
   if (result.status < 200 || result.status >= 300) {
     const error = new Error(`Terminal control failed (HTTP ${result.status}): ${typeof result.data?.error === 'string' ? result.data.error : 'request denied'}`);
     Object.assign(error, { status: result.status });

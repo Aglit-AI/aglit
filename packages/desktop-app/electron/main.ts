@@ -10020,6 +10020,9 @@ async function initializeServices() {
               'resizeSetupTerminal', 'resizeSetupTerminalSystem',
               'sendTerminalInputPublic', 'resizeTerminalSessionPublic',
             ]);
+            const TerminalControlAjv = require('ajv');
+            const terminalControlAjv = new (TerminalControlAjv.default ?? TerminalControlAjv)({ strict: false, allErrors: false, coerceTypes: false, useDefaults: false, removeAdditional: false });
+            const terminalControlValidators = new Map<string, (body: unknown) => boolean>();
             let activeTerminalControls = 0;
             ipcMain.removeHandler('terminal-controls:request');
             ipcMain.handle('terminal-controls:request', async (event: any, value: unknown) => {
@@ -10039,25 +10042,13 @@ async function initializeServices() {
               }
               const body = input.body ?? {};
               if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Terminal control body must be an object');
-              const fields = body as Record<string, unknown>;
               const operation = matched.operationId.replace(/System$/, '');
-              const selectors = ['agentId', 'sessionId', 'deviceId'];
-              const allowed = operation === 'createSetupTerminal' ? ['command', 'cwd', 'environment']
-                : operation === 'launchSetupProviderLogin' ? ['mode', 'testCliPath']
-                : operation === 'inputSetupTerminal' ? ['data']
-                : operation === 'sendTerminalInputPublic' ? ['input', 'data', 'waitForOutput', ...selectors]
-                : operation === 'resizeSetupTerminal' ? ['cols', 'rows']
-                : operation === 'resizeTerminalSessionPublic' ? ['cols', 'rows', ...selectors] : [];
-              if (Object.keys(fields).some(key => !allowed.includes(key))) throw new Error('Unknown terminal control body field');
-              for (const key of ['command', 'cwd', 'data', 'input', 'testCliPath', ...selectors]) if (fields[key] !== undefined && typeof fields[key] !== 'string') throw new Error('Invalid terminal control string');
-              if (fields.environment !== undefined && (!fields.environment || typeof fields.environment !== 'object' || Array.isArray(fields.environment) || Object.values(fields.environment).some(item => typeof item !== 'string'))) throw new Error('Invalid setup environment');
-              if (fields.mode !== undefined && !['login', 'relogin'].includes(fields.mode as string)) throw new Error('Invalid provider login mode');
-              if (fields.testCliPath !== undefined && !isDev) throw new Error('Fixture CLI paths require development mode');
-              if (fields.waitForOutput !== undefined && typeof fields.waitForOutput !== 'boolean') throw new Error('Invalid terminal wait flag');
-              if (operation === 'inputSetupTerminal' && typeof fields.data !== 'string') throw new Error('Setup input data is required');
-              if (operation === 'sendTerminalInputPublic' && typeof (fields.input ?? fields.data) !== 'string') throw new Error('Terminal input is required');
-              if (['resizeSetupTerminal', 'resizeTerminalSessionPublic'].includes(operation) && ['cols', 'rows'].some(key => !Number.isInteger(fields[key]) || (fields[key] as number) < 1 || (fields[key] as number) > 1000)) throw new Error('Invalid terminal dimensions');
-              if (input.method === 'GET' && Object.keys(fields).length) throw new Error('Read controls cannot carry a body');
+              const schema = definition.requestBodySchema ?? (input.method === 'GET' ? { type: 'object', additionalProperties: false } : null);
+              if (!schema) throw new Error('Terminal control body security contract unavailable');
+              let validate = terminalControlValidators.get(matched.operationId);
+              if (!validate) { validate = terminalControlAjv.compile(schema); terminalControlValidators.set(matched.operationId, validate!); }
+              if (!validate!(body)) throw new Error('Invalid terminal control body');
+              if ((body as Record<string, unknown>).testCliPath !== undefined && !isDev) throw new Error('Fixture CLI paths require development mode');
               const serialized = JSON.stringify(body);
               if (Buffer.byteLength(serialized) > 2 * 1024 * 1024 || activeTerminalControls >= 8) throw new Error('Terminal control capacity exceeded');
               const port = Number(process.env.SERVER_PORT || 49117);
@@ -10066,11 +10057,14 @@ async function initializeServices() {
               const cancel = () => controller.abort();
               const sender = event.sender;
               sender.once('destroyed', cancel); sender.once('did-start-navigation', cancel);
-              const timeout = setTimeout(cancel, 120000);
+              const timeout = setTimeout(cancel, operation === 'bootstrapSetupDependencies' ? 300000 : 120000);
+              let dispatched = false;
               activeTerminalControls++;
               try {
+                const authorization = getLocalSdkAuthorizationHeaders();
+                dispatched = true;
                 const response = await fetch(`http://127.0.0.1:${port}${target.pathname}${target.search}`, {
-                  method: input.method, headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
+                  method: input.method, headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...authorization },
                   ...(input.method === 'GET' ? {} : { body: serialized }), redirect: 'error', signal: controller.signal,
                 });
                 if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Unexpected terminal control response');
@@ -10080,7 +10074,9 @@ async function initializeServices() {
                 try { while (true) { const next = await reader.read(); if (next.done) break; bytes += next.value.byteLength; if (bytes > 32 * 1024 * 1024) { cancel(); throw new Error('Terminal history response exceeded its bound'); } chunks.push(next.value); } }
                 finally { reader.releaseLock(); }
                 const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-                return { status: response.status, data: payload };
+                return { status: response.status, data: payload, outcomeUnconfirmed: input.method !== 'GET' && response.status >= 500 };
+              } catch {
+                return { status: null, error: 'Terminal control response unavailable', outcomeUnconfirmed: dispatched && input.method !== 'GET' };
               } finally {
                 activeTerminalControls--; clearTimeout(timeout); cancel();
                 sender.removeListener('destroyed', cancel); sender.removeListener('did-start-navigation', cancel);
