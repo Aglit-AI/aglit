@@ -4,7 +4,8 @@ const fs=require('node:fs'),path=require('node:path'),{builtinModules}=require('
 const repo=path.resolve(__dirname,'../../..'),desktop=path.join(repo,'packages/desktop-app'),controller=path.join(repo,'packages/customer-controller');
 const {parse,hash}=require('../../../scripts/deploy/customer-controller-package.cjs');
 const git=args=>execFileSync('git',['-C',repo,...args],{stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim();
-const {admitCanonicalQueues}=require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs');
+const windows=process.platform==='win32'?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
+const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
 function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real);
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own task dependency installation required');
  const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),section=lock.split('  packages/customer-controller:\n')[1]?.split(/\n  [^ ]/)[0];
@@ -25,7 +26,7 @@ async function build(output){
  if(process.env.NODE_ENV!=='production'||process.argv.length!==3||!path.isAbsolute(output)||path.resolve(output)!==output||fs.existsSync(output)||
    !path.relative(desktop,output).startsWith('.build'+path.sep+'customer-controller-'))throw Error('New task-local controller output required');
  const source=git(['rev-parse','HEAD']);if(git(['status','--porcelain','--untracked-files=no']))throw Error('Clean frozen controller source required');
- admitCanonicalQueues(repo);
+ if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
  const esbuild=own('esbuild'),postcss=own('postcss'),tailwind=own('tailwindcss');own('react');own('react-dom');
  const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts')};
  const results=[], snapshots=new Map();let created=false,totalInput=0;
@@ -33,8 +34,9 @@ async function build(output){
   const real=fs.realpathSync(args.path),relative=path.relative(repo,real).split(path.sep).join('/');
   if(!sourceAllowed(relative)||relative.includes('/.env'))throw Error('Thin controller source denied');
   let snapshot=snapshots.get(real);if(!snapshot){const fd=fs.openSync(real,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),st=fs.fstatSync(fd);
-   if(!st.isFile()||st.nlink!==1||st.uid!==process.getuid?.()||(st.mode&0o022)||st.size>33554432){fs.closeSync(fd);throw Error('Canonical compiler input required');}
+   if(!st.isFile()||st.nlink!==1||(!windows&&(st.uid!==process.getuid?.()||(st.mode&0o022)))||st.size>33554432){fs.closeSync(fd);throw Error('Canonical compiler input required');}
    try { const bytes=fs.readFileSync(fd);totalInput+=bytes.length;if(totalInput>134217728)throw Error('Compiler input budget exceeded');
+    if(windows)windows.admitWindowsCompilerSnapshot(real,bytes);
     if(!relative.includes('node_modules/')){const frozen=execFileSync('git',['-C',repo,'show',source+':'+relative],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432});if(!bytes.equals(frozen))throw Error('Compiler input differs from frozen Git');}
     snapshot={fd,st,bytes,relative};snapshots.set(real,snapshot);
    } catch(error) { fs.closeSync(fd);throw error; }
@@ -50,13 +52,14 @@ async function build(output){
   for(const result of results){for(const out of Object.values(result.metafile.outputs))for(const item of out.imports)if(item.external&&!['electron','original-fs',...builtinModules,...builtinModules.map(x=>'node:'+x)].includes(item.path))throw Error('Thin controller contains an external runtime dependency');
    for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!sourceAllowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw Error('Thin controller contains guest/runtime source');
-    const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');inputs.set(relative,hash(snapshot.bytes));}}
-  for(const name of ['packages/desktop-app/scripts/build-customer-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/customer-controller/package.json'])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+    const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');if(windows)windows.admitWindowsCompilerSnapshot(real,snapshot.bytes);inputs.set(relative,hash(snapshot.bytes));}}
+  for(const name of ['packages/desktop-app/scripts/build-customer-controller.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/customer-controller/package.json',...(windows?['scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const page=snapshots.get(path.join(desktop,'src/components/setup/CustomerLocalSetupPage.tsx'))?.bytes.toString('utf8');if(!page)throw Error('Actual compiled setup page missing');
   const css=await postcss([tailwind({content:[{raw:page,extension:'tsx'}],corePlugins:{preflight:true}})]).process('@tailwind base;\n@tailwind components;\n@tailwind utilities;',{from:undefined,map:false});
   if(git(['rev-parse','HEAD'])!==source||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen source changed during controller compile');
-  fs.mkdirSync(output,{mode:0o700});created=true;const app=path.join(output,'app');fs.mkdirSync(app,{mode:0o700});
-  for(const result of results)for(const file of result.outputFiles){fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}
+  if(windows)windows.createPrivateWindowsDirectory(output);else fs.mkdirSync(output,{mode:0o700});created=true;const app=path.join(output,'app');
+  if(windows){for(const directory of [app,path.join(app,'controller'),path.join(app,'renderer')])windows.createPrivateWindowsDirectory(directory);}else fs.mkdirSync(app,{mode:0o700});
+  for(const result of results)for(const file of result.outputFiles){if(windows)windows.admitWindowsDirectory(path.dirname(file.path),true);else fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css.css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aglit AI</title><link rel="stylesheet" href="/setup.css"></head><body><div id="root"></div><script src="/setup.js" defer></script></body></html>',{flag:'wx',mode:0o400});
   const version=JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(version!==JSON.parse(fs.readFileSync(path.join(desktop,'package.json'))).version)throw Error('Controller/guest release version mismatch');

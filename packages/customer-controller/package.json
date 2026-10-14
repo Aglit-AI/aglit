@@ -20,6 +20,7 @@
     "electron-builder": "^26.15.3",
     "esbuild": "^0.23.0",
     "postcss": "8.5.18",
+    "protobufjs": "7.6.1",
     "tailwindcss": "^3.4.10"
   }
 }

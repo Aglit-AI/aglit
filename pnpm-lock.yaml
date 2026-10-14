@@ -473,6 +473,9 @@ importers:
       postcss:
         specifier: 8.5.18
         version: 8.5.18
+      protobufjs:
+        specifier: 7.6.1
+        version: 7.6.1
       tailwindcss:
         specifier: ^3.4.10
         version: 3.4.19(tsx@4.21.0)(yaml@2.8.4)
