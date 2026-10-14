@@ -15,6 +15,10 @@ p1_codex_browser:
           action:
             type: string
             const: execute
+            x_aglit_ai_action_presentation:
+              execute:
+                displayName: Browser
+                previewKind: live_stream
           code:
             type: string
             minLength: 1
@@ -35,6 +39,10 @@ p1_codex_browser:
           action:
             type: string
             const: capture
+            x_aglit_ai_action_presentation:
+              capture:
+                displayName: Browser
+                previewKind: live_stream
           target_variable:
             type: string
             pattern: '^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$'
@@ -51,6 +59,10 @@ p1_codex_browser:
           action:
             type: string
             const: start_stream
+            x_aglit_ai_action_presentation:
+              start_stream:
+                displayName: Browser
+                previewKind: live_stream
           target_variable:
             type: string
             pattern: '^[a-zA-Z_$][a-zA-Z0-9_$]{0,79}$'
@@ -72,6 +84,10 @@ p1_codex_browser:
           action:
             type: string
             const: focus
+            x_aglit_ai_action_presentation:
+              focus:
+                displayName: Browser
+                previewKind: live_stream
           stream_id:
             type: string
             minLength: 1

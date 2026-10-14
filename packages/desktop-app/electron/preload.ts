@@ -439,6 +439,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     clearState: () => ipcRenderer.invoke('screen-overlay:clear-state'),
   },
 
+  terminalControls: {
+    request: (args: { method: string; path: string; body?: unknown }) =>
+      ipcRenderer.invoke('terminal-controls:request', args),
+  },
+
+  terminalStreams: {
+    start: (args: { streamId: string; terminalId: string; agentId?: string; sessionId?: string; deviceId?: string; routeKind?: 'terminal' | 'setup' | 'system_setup' }) =>
+      ipcRenderer.invoke('terminal-stream:start', args),
+    onData: (streamId: string, callback: (payload: unknown) => void) => {
+      const channel = `terminal-stream:data:${streamId}`;
+      const listener = (_event: unknown, payload: unknown) => callback(payload);
+      ipcRenderer.on(channel, listener);
+      return () => ipcRenderer.removeListener(channel, listener);
+    },
+    pull: (streamId: string) => ipcRenderer.invoke('terminal-stream:pull', streamId),
+    cancel: (streamId: string) => ipcRenderer.invoke('terminal-stream:cancel', streamId),
+  },
+
   agentSessions: {
     executeOneShot: (args: {
       agentId: string;

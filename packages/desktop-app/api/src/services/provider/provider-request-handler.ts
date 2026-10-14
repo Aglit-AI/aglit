@@ -1163,37 +1163,10 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return provider?.trim().toLowerCase() === 'alibaba' ? 'qwen' : undefined;
 };
 
-const preferGeminiFlashPreviewModel = (
-  provider: Provider | null | undefined,
+const normalizeRequestedProviderModel = (
+  _provider: Provider | null | undefined,
   model: string | null | undefined
-): string | null => {
-  if (typeof model !== 'string') {
-    return model ?? null;
-  }
-  const trimmed = model.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (provider !== 'gemini') {
-    return trimmed;
-  }
-  const normalized = trimmed.toLowerCase();
-  if (
-    normalized === 'gemini-3-flash' ||
-    normalized === 'models/gemini-3-flash' ||
-    normalized === 'preview/gemini-3-flash'
-  ) {
-    return 'gemini-3-flash-preview';
-  }
-  if (
-    normalized === 'gemini-3-pro' ||
-    normalized === 'models/gemini-3-pro' ||
-    normalized === 'preview/gemini-3-pro'
-  ) {
-    return 'gemini-3-pro-preview';
-  }
-  return trimmed;
-};
+): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
 const isOllamaRouteAvailable = async (
   systemSettingsService?: SystemSettingsService
@@ -1237,9 +1210,6 @@ const resolveAglitAvailableProviders = async (
   }
   if (snapshot.claude.loggedIn) {
     availableProviders.add('claude');
-  }
-  if (snapshot.gemini.loggedIn) {
-    availableProviders.add('gemini');
   }
   if (snapshot.copilot.loggedIn) {
     availableProviders.add('copilot');
@@ -4420,6 +4390,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (!identityMatches) {
           throw new Error(`Durable task invocation identity is no longer current for run ${runId}`);
         }
+        const { AideControllerService } = await import('../task/aide-controller-service');
+        if (await new AideControllerService(storageManager).read(runId, taskId))
+          throw new Error('AIDE controller roots do not admit providers; execute the assigned leaf or resume the canonical task');
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
         sessionConfigTaskRunOwnerId = ownerId;
@@ -4685,13 +4658,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      const preferredChatModel = preferGeminiFlashPreviewModel(
+      const preferredChatModel = normalizeRequestedProviderModel(
         effectiveProviderForAgent,
         effectiveModelForAgent
       );
       if (preferredChatModel !== effectiveModelForAgent) {
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Remapped Gemini model ${effectiveModelForAgent ?? '<default>'} -> ${preferredChatModel ?? '<default>'}`
+          `ℹ️ [ProviderInvocationRouter] Normalized model ${effectiveModelForAgent ?? '<default>'} -> ${preferredChatModel ?? '<default>'}`
         );
       }
       effectiveModelForAgent = preferredChatModel;
@@ -4709,7 +4682,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveProviderForAgent,
         effectiveModelForAgent
       );
-      const preferredResolvedChatModel = preferGeminiFlashPreviewModel(
+      const preferredResolvedChatModel = normalizeRequestedProviderModel(
         effectiveProviderForAgent,
         resolvedChatModel
       );
@@ -5072,7 +5045,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionModel = effectiveModelForAgent;
       }
 
-      const preferredVisionModel = preferGeminiFlashPreviewModel(
+      const preferredVisionModel = normalizeRequestedProviderModel(
         effectiveVisionProvider,
         effectiveVisionModel
       );
@@ -5082,7 +5055,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionProvider,
         effectiveVisionModel
       );
-      const preferredResolvedVisionModel = preferGeminiFlashPreviewModel(
+      const preferredResolvedVisionModel = normalizeRequestedProviderModel(
         effectiveVisionProvider,
         resolvedVisionModel
       );

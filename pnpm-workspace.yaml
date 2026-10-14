@@ -48,12 +48,6 @@ overrides:
   '@grpc/grpc-js@1.9.15': 1.9.16
   '@grpc/grpc-js@1.14.3': 1.14.4
   '@opentelemetry/propagator-jaeger@2.7.1': 2.9.0
-  '@google/gemini-cli-core>@grpc/grpc-js': 1.14.4
-  '@google/gemini-cli-core>@modelcontextprotocol/sdk': 1.30.0
-  '@google/gemini-cli-core>picomatch': 4.0.4
-  '@google/gemini-cli-core>simple-git': 3.36.0
-  '@google/gemini-cli-core>systeminformation': 5.33.1
-  '@google/gemini-cli-core>undici': 7.29.0
   '@xenova/transformers>sharp': 0.35.3
   'onnx-proto>protobufjs': 7.6.1
   brace-expansion@1.1.14: 1.1.18

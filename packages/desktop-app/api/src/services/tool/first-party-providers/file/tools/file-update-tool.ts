@@ -1,10 +1,10 @@
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
-  buildSessionPath,
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
   normalizeInputPath,
@@ -195,7 +195,7 @@ export class FileUpdateTool {
         throw new Error(`Cannot update a directory: ${absolutePath}`);
       }
 
-      const originalRaw = fs.readFileSync(absolutePath, 'utf8');
+      const originalRaw = (await getCodexNativeIoService().readFile(absolutePath)).toString('utf8');
       const newlineKind = originalRaw.includes('\r\n') ? '\r\n' : '\n';
       const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
       let updatedNormalized = normalizedOriginal;
@@ -383,16 +383,18 @@ export class FileUpdateTool {
       }
 
       const agentId = context?.agentId ?? 'default';
-      const backupPath = createSessionFileBackup({
+      const backupPath = await createSessionFileBackup({
         sourcePath: absolutePath,
         agentId,
         sessionId,
       });
+      if (!backupPath) throw new Error('Cannot preserve a backup before update.');
       try {
-        fs.writeFileSync(absolutePath, finalOutput, 'utf8');
-        assertWrittenTextMatches(fs.readFileSync(absolutePath, 'utf8'), finalOutput);
-      } catch (error) {
-        if (backupPath) fs.copyFileSync(backupPath, absolutePath);
+        await getCodexNativeIoService().writeFile(absolutePath, Buffer.from(finalOutput, 'utf8'));
+        assertWrittenTextMatches((await getCodexNativeIoService().readFile(absolutePath)).toString('utf8'), finalOutput);
+      } catch (error: any) {
+        if (error?.indeterminate === true) throw error;
+        if (backupPath) await getCodexNativeIoService().writeFile(absolutePath, await getCodexNativeIoService().readFile(backupPath));
         throw error;
       }
 
@@ -674,99 +676,26 @@ export class FileUpdateTool {
     return body ? `${header}${body}` : `${header}(no changes)`;
   }
 
-  /**
-   * Compute preview diff before execution for approval UI.
-   */
+  /** Approval UI previews caller-supplied intent; native execution returns the
+   * verified diff after resolving the current authenticated actor and profile. */
   getToolPreview(
-    terminalService: TerminalService,
+    _terminalService: TerminalService,
     args: any,
-    sessionId?: string
+    _sessionId?: string
   ): { previewDiff: string } | null {
     try {
-      const inputPath = typeof args?.file_path === 'string' ? args.file_path : args?.path;
-      if (!inputPath) {
-        return null;
-      }
-
-      const mode = args.mode === 'delete' || args.mode === 'insert_after' ? args.mode : 'replace';
-      const stringReplace = this.resolveStringReplaceArgs(args);
-      // Content is required for replace and insert_after modes, unless using old_string/new_string mode.
-      if (!stringReplace && mode !== 'delete' && !args?.content) {
-        return null;
-      }
-
-      const normalizedPath = normalizeInputPath(inputPath);
-      if (!normalizedPath) return null;
-
-      // Build session path as fallback for relative path resolution
-      const sessionPath = sessionId ? buildSessionPath('root-agent', sessionId) : undefined;
-      const absolutePath = resolveAbsoluteFilePath(
-        normalizedPath,
-        terminalService,
-        args.windowId,
-        sessionPath
-      );
-      if (!fs.existsSync(absolutePath)) return null;
-
-      const stats = fs.statSync(absolutePath);
-      if (stats.isDirectory()) return null;
-
-      const originalRaw = fs.readFileSync(absolutePath, 'utf8');
-      const normalizedOriginal = originalRaw.replace(/\r\n/g, '\n');
-      let previewDiff: string;
-      if (stringReplace) {
-        const matchIndex = normalizedOriginal.indexOf(stringReplace.oldString);
-        if (matchIndex === -1) return null;
-        const startLine = this.lineNumberForIndex(normalizedOriginal, matchIndex);
-        const removedForDiff = this.splitLines(stringReplace.oldString);
-        const addedForDiff = this.splitLines(stringReplace.newString);
-        previewDiff = this.buildUnifiedDiff(absolutePath, startLine, removedForDiff, addedForDiff);
+      if (typeof args?.file_path !== 'string') return null;
+      const replacement = this.resolveStringReplaceArgs(args);
+      const parts = [`Requested update: ${args.file_path}`];
+      if (replacement) {
+        parts.push('Find literal:', replacement.oldString, 'Replace with:', replacement.newString);
       } else {
-        const originalLines = normalizedOriginal.length === 0 ? [] : normalizedOriginal.split('\n');
-        const totalLines = originalLines.length || 1;
-
-        const { startLine, endLine } = this.resolveLineRange(args, totalLines);
-        const startIndex = startLine - 1;
-        const endIndex = endLine - 1;
-
-        const workingLines = [...originalLines];
-        if (workingLines.length === 0) workingLines.push('');
-        if (endLine > workingLines.length) {
-          workingLines.push(...new Array(endLine - workingLines.length).fill(''));
-        }
-
-        const replaced = workingLines.slice(startIndex, endIndex + 1);
-
-        let removedForDiff: string[] = [];
-        let addedForDiff: string[] = [];
-
-        const replacementNormalized = (args.content ?? '').replace(/\r\n/g, '\n');
-        const replacementLines =
-          replacementNormalized.length === 0 ? [] : replacementNormalized.split('\n');
-
-        if (mode === 'delete') {
-          removedForDiff = replaced;
-          addedForDiff = [];
-        } else if (mode === 'insert_after') {
-          removedForDiff = [];
-          addedForDiff = replacementLines;
-        } else {
-          removedForDiff = replaced;
-          addedForDiff = replacementLines;
-        }
-
-        previewDiff = this.buildUnifiedDiff(
-          absolutePath,
-          mode === 'insert_after' ? endLine + 1 : startLine,
-          removedForDiff,
-          addedForDiff
-        );
+        parts.push(`Mode: ${args.mode ?? 'replace'}`);
+        if (args.start_line !== undefined) parts.push(`Starting line: ${args.start_line}`);
+        if (args.end_line !== undefined) parts.push(`Ending line: ${args.end_line}`);
+        if (typeof args.content === 'string') parts.push('Requested content:', args.content);
       }
-
-      return { previewDiff };
-    } catch (error) {
-      console.warn('[FileUpdateTool] Failed to compute preview diff:', error);
-      return null;
-    }
+      return { previewDiff: createBoundedMutationPreview(parts.join('\n')).content };
+    } catch { return null; }
   }
 }

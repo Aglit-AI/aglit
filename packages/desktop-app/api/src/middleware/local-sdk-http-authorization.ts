@@ -1,3 +1,4 @@
+import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
 
@@ -23,6 +24,18 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
   const matched = matchRoute(req.method, req.path, context);
   if (!matched) {
     next();
+    return;
+  }
+  const terminalOperation = getTerminalOperation(req.method, context === 'remote' ? req.path.slice(REMOTE_ACCESS_API_PREFIX.length) : req.path);
+  if (terminalOperation) {
+    // Remote operations inherit the consolidated encrypted viewer boundary.
+    // Its OAuth alternative must never be replaced by a local SDK credential.
+    if (context === 'remote') { next(); return; }
+    requireLocalSdkHttpAuthorization(req, res, async error => {
+      if (error) { next(error); return; }
+      try { await admitLocalTerminalOperation(req, terminalOperation); next(); }
+      catch { res.status(403).json({ error: 'terminal_scope_denied' }); }
+    });
     return;
   }
   const requiredSchemes = RUNTIME_API_ROUTE_DEFS[matched.operationId].security;

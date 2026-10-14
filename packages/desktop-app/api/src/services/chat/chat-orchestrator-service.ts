@@ -105,37 +105,10 @@ export const canEnableCodexNativeSearchForTest = (params: {
   params.hasSearchAccess &&
   Boolean(params.nativeSearchBinaryPath);
 
-const preferGeminiFlashPreviewModel = (
-  provider: Provider | string | null | undefined,
+const normalizeRequestedProviderModel = (
+  _provider: Provider | string | null | undefined,
   model: string | null | undefined
-): string | null => {
-  if (typeof model !== 'string') {
-    return model ?? null;
-  }
-  const trimmed = model.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (provider !== 'gemini' && provider !== 'google') {
-    return trimmed;
-  }
-  const normalized = trimmed.toLowerCase();
-  if (
-    normalized === 'gemini-3-flash' ||
-    normalized === 'models/gemini-3-flash' ||
-    normalized === 'preview/gemini-3-flash'
-  ) {
-    return 'gemini-3-flash-preview';
-  }
-  if (
-    normalized === 'gemini-3-pro' ||
-    normalized === 'models/gemini-3-pro' ||
-    normalized === 'preview/gemini-3-pro'
-  ) {
-    return 'gemini-3-pro-preview';
-  }
-  return trimmed;
-};
+): string | null => typeof model === 'string' ? model.trim() || null : model ?? null;
 
 import {
   ActiveSessionSnapshot,
@@ -211,7 +184,6 @@ import {
   isSuccessfulTerminalSystemToolResult,
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
-import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import {
   applyGrokAglitProxyProcessEnv,
   extractLatestGrokSessionId,
@@ -6227,7 +6199,6 @@ export async function waitForSessionCompletion(
 export class ChatOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
-  private readonly geminiAdapter: GeminiAdapter;
   private readonly grokAdapter: GrokAdapter;
   private readonly qwenAdapter: QwenAdapter;
   private readonly copilotAdapter: CopilotAdapter;
@@ -6244,7 +6215,6 @@ export class ChatOrchestratorService {
   ) {
     this.codexAdapter = new CodexAdapter();
     this.claudeAdapter = new ClaudeAdapter();
-    this.geminiAdapter = new GeminiAdapter();
     this.grokAdapter = new GrokAdapter();
     this.qwenAdapter = new QwenAdapter();
     this.copilotAdapter = new CopilotAdapter();
@@ -6259,7 +6229,7 @@ export class ChatOrchestratorService {
       case 'codex':
         return this.codexAdapter;
       case 'gemini':
-        return this.geminiAdapter;
+        throw new Error('Gemini CLI has been retired. Select a supported provider.');
       case 'grok':
         return this.grokAdapter;
       case 'qwen':
@@ -6436,9 +6406,9 @@ export class ChatOrchestratorService {
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
-    const preferredRequestedModel = preferGeminiFlashPreviewModel(provider, rawRequestedModel);
+    const preferredRequestedModel = normalizeRequestedProviderModel(provider, rawRequestedModel);
     const requestedModel = preferredRequestedModel
-      ? preferGeminiFlashPreviewModel(
+      ? normalizeRequestedProviderModel(
           provider,
           resolveProviderModelSelection(provider, preferredRequestedModel) ??
             preferredRequestedModel
@@ -6624,30 +6594,6 @@ export class ChatOrchestratorService {
       }
     }
 
-    if (provider === 'gemini') {
-      const filteredArgs: string[] = [];
-      for (let i = 0; i < providerArgs.length; i += 1) {
-        const currentArg = providerArgs[i];
-        if (currentArg === '--allowed-mcp-server-names') {
-          // Skip the value that follows the flag
-          i += 1;
-          continue;
-        }
-        if (currentArg.startsWith('--allowed-mcp-server-names=')) {
-          continue;
-        }
-        filteredArgs.push(currentArg);
-      }
-      // When disableTools is true, pass empty string to disable all MCP servers
-      // Otherwise, allow our MCP server for tool access
-      if (request.disableTools) {
-        filteredArgs.push('--allowed-mcp-server-names', '');
-      } else {
-        const allowedServerName = this.geminiAdapter.generateServerName(agentId);
-        filteredArgs.push('--allowed-mcp-server-names', allowedServerName);
-      }
-      providerArgs = filteredArgs;
-    }
 
     const endWritePromptDebug = timeStart('writePromptDebugEntry');
     this.writePromptDebugEntry(sessionPath, {
@@ -6753,9 +6699,6 @@ export class ChatOrchestratorService {
     if (requestedModel) {
       invocationEnv.AGLIT_MODEL = requestedModel;
       switch (provider) {
-        case 'gemini':
-          invocationEnv.GEMINI_MODEL = requestedModel;
-          break;
         case 'claude':
           invocationEnv.ANTHROPIC_MODEL = requestedModel;
           break;
@@ -6915,9 +6858,6 @@ export class ChatOrchestratorService {
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
     }
-    if (request.disableTools && provider === 'gemini') {
-      configEnv.AGLIT_GEMINI_DISABLE_TOOLS = '1';
-    }
     if (request.disableTools && provider === 'grok') {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
     }
@@ -6963,9 +6903,6 @@ export class ChatOrchestratorService {
     if (requestedModel) {
       configEnv.AGLIT_MODEL = requestedModel;
       switch (provider) {
-        case 'gemini':
-          configEnv.GEMINI_MODEL = requestedModel;
-          break;
         case 'claude':
           configEnv.ANTHROPIC_MODEL = requestedModel;
           break;

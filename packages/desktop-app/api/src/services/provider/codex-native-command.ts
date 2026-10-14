@@ -3,8 +3,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 
-// Exact reviewed contracts only; 0.159.2 is verified on darwin:arm64
-// and win32:x64 (official alias/native package + isolated native --version).
+// Exact reviewed contracts only; 0.159.2 native I/O is verified on darwin:arm64 and win32:x64.
 const LAUNCHER_SHA256 = '61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70';
 const targets: Record<string, [string, string]> = {
   'win32:x64': ['x86_64-pc-windows-msvc','@openai/codex-win32-x64'],
@@ -65,8 +64,10 @@ export function resolveCodexNativeCommand(command: string, args: string[], env: 
     const root = fs.realpathSync(path.join(path.dirname(entry),'..'));
     const metadata = JSON.parse(small(path.join(root,'package.json')).toString());
     const reviewedVersion = metadata.version === '0.153.4' ||
-      (metadata.version === '0.159.2' && ((process.platform === 'darwin' && process.arch === 'arm64') ||
-        (process.platform === 'win32' && process.arch === 'x64')));
+      (metadata.version === '0.159.2' && (
+        (process.platform === 'darwin' && process.arch === 'arm64') ||
+        (process.platform === 'win32' && process.arch === 'x64')
+      ));
     if (metadata.name !== '@openai/codex' || !reviewedVersion ||
         metadata.bin?.codex !== 'bin/codex.js') return unchanged;
     const target = targets[process.platform+':'+process.arch];

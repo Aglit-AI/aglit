@@ -9,7 +9,6 @@ const { ensurePodman } = require('./install-podman.js');
 const { ensurePython } = require('../../../scripts/install/install-python.js');
 const { validateMainFromAsar } = require('./validate-electron-main-bundle');
 const { reportBundleSize } = require('./report-bundle-size');
-const { patchNodePtyRuntimeSources } = require('./fix-node-pty-debug');
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
@@ -223,25 +222,6 @@ const ensurePackagedMcpRuntime = appPath => {
   fs.chmodSync(mcpServerPath, 0o755);
 };
 
-const patchPackagedNodePtyRuntime = appPath => {
-  const resourcesPath = path.join(appPath, 'Contents', 'Resources');
-  const nodePtyPackagePaths = [
-    path.join(resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty'),
-    path.join(resourcesPath, 'app', 'node_modules', 'node-pty'),
-  ].filter(nodePtyPackagePath => fs.existsSync(nodePtyPackagePath));
-  if (nodePtyPackagePaths.length === 0) {
-    throw new Error(
-      `Packaged node-pty runtime is missing from asar and plain-file layouts under ${resourcesPath}`
-    );
-  }
-  for (const nodePtyPackagePath of nodePtyPackagePaths) {
-    patchNodePtyRuntimeSources(nodePtyPackagePath);
-  }
-  log(
-    `Patched packaged node-pty helper resolution after native dependency rebuild (${nodePtyPackagePaths.length} layout${nodePtyPackagePaths.length === 1 ? '' : 's'})`
-  );
-};
-
 module.exports = async function afterPack(context) {
   startTimer('afterPack');
   log('🔧 Running afterPack hook...');
@@ -297,10 +277,6 @@ module.exports = async function afterPack(context) {
   }
   if (macAppPath) {
     ensurePackagedMcpRuntime(macAppPath);
-    // electron-builder may rebuild node-pty after prepare:runtime patched the source package.
-    // Patch the final staged bundle as well so an already-unpacked path never becomes
-    // app.asar.unpacked.unpacked and makes every PTY spawn fail with posix_spawnp.
-    patchPackagedNodePtyRuntime(macAppPath);
   }
 
   // Skip expensive operations during local testing

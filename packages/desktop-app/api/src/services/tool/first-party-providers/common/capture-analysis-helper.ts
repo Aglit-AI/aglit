@@ -71,13 +71,15 @@ export async function resolveModelForSession(
 }
 
 export async function prepareImageAttachment(
-  imagePath: string,
+  imagePath: string | Buffer,
   options: PrepareOptions = {}
 ): Promise<PreparedImageAttachment> {
   const targetBytes = options.targetBytes ?? TARGET_IMAGE_BYTES;
-  let workingBuffer = Buffer.from(await fs.readFile(imagePath));
+  let workingBuffer = Buffer.isBuffer(imagePath)
+    ? Buffer.from(imagePath) : Buffer.from(await fs.readFile(imagePath));
   let originalWidth: number | undefined;
   let originalHeight: number | undefined;
+  let bufferMimeType: string | undefined;
 
   if (workingBuffer.length === 0) {
     throw new Error('Screenshot file is empty.');
@@ -85,17 +87,20 @@ export async function prepareImageAttachment(
 
   try {
     const meta = await sharp(workingBuffer).metadata();
+    if (meta.format) bufferMimeType = `image/${meta.format === 'jpeg' ? 'jpeg' : meta.format === 'svg' ? 'svg+xml' : meta.format}`;
     if (meta.width && meta.height) {
       originalWidth = meta.width;
       originalHeight = meta.height;
     }
-  } catch {
+  } catch (error) {
+    if (Buffer.isBuffer(imagePath)) throw error;
     // best effort; continue
   }
 
   // If already under target, return as-is
   if (workingBuffer.length <= targetBytes) {
-    const mimeType = inferMimeTypeFromPath(imagePath) ?? 'image/png';
+    const mimeType = typeof imagePath === 'string'
+      ? inferMimeTypeFromPath(imagePath) ?? 'image/png' : bufferMimeType ?? 'image/png';
     return {
       base64: workingBuffer.toString('base64'),
       sizeBytes: workingBuffer.length,

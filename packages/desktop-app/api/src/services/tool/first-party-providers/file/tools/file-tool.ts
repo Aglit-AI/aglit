@@ -343,6 +343,8 @@ export class FileTool implements FileToolInterface {
   ): Record<string, any> {
     const normalized = { ...args };
 
+    if (!ACTION_ARGUMENTS[action].has('open_in_ide')) return normalized;
+
     if (this.shouldDisableIdeOpening(context)) {
       normalized.open_in_ide = false;
     } else if (normalized.open_in_ide === undefined) {

@@ -1525,34 +1525,6 @@ export class PathManager {
     return result;
   }
 
-  static getGeminiCliPath(): string {
-    const cache = getPathCache();
-    const cachedPath = this.getValidCachedRuntimePath(cache.geminiCliPath);
-    if (cachedPath) {
-      return cachedPath;
-    }
-    const result = this.resolveProviderCliPath({
-      providerId: 'gemini',
-      providerName: 'Gemini',
-      packageSegments: ['@google', 'gemini-cli'],
-      legacyRelatives: [
-        ['cli.js'],
-        ['bin', 'gemini'],
-        ['bundle', 'gemini.js'],
-        ['dist', 'index.js'],
-        ['dist', 'cli.js'],
-        ['index.js'],
-      ],
-      packageRelatives: [
-        ['bundle', 'gemini.js'],
-        ['dist', 'index.js'],
-        ['dist', 'cli.js'],
-      ],
-    });
-    cache.geminiCliPath = result;
-    return result;
-  }
-
   static getQwenCliPath(): string {
     const cache = getPathCache();
     const cachedPath = this.getValidCachedRuntimePath(cache.qwenCliPath);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {spawn,execFileSync}=require('node:child_process');
+const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
 const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
@@ -11,6 +11,7 @@ const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
 if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory)||!config.devices||typeof config.devices!=='object')throw Error('Invalid runner config');
+if(config.preferDeltaTransfers!==undefined&&typeof config.preferDeltaTransfers!=='boolean')throw Error('Invalid delta transfer preference');
 if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=='boolean')throw Error('Invalid Windows installer signing policy');
 if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
 const buildMode=['build','listen-builds'].includes(process.argv[2]);
@@ -88,7 +89,7 @@ async function deviceInventory(id,job){
  }
  if(device.connection.transport==='local'){
   if(id!=='6274c588cc041450'||device.platform!=='mac'||device.connection.guestDns!=='agle.tailnet.ts.net')throw Error('Local control is restricted to the registered Agle guest');
-  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
  }
  if(device.connection.transport==='hyper-v'){
   const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
@@ -126,7 +127,39 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
- if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+ if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
+}
+async function verifyPublicAlias(deviceId,result){
+ const source=result?.health;if(!source||typeof source!=='object')return result;
+ const health={...source,publicAliasCheckedAt:null,publicAliasHealthy:null,publicAliasGenerationId:null};
+ const generation=health.activeGenerationId;
+ if(health.supervisorReachable&&generation&&health.generationId===generation&&health.mainHealthy===true&&health.remoteHealthy===true&&Number.isSafeInteger(health.healthCheckedAt)&&Date.now()-health.healthCheckedAt<=120000){
+  try{
+   const response=await fetch('https://'+deviceId+'-api.aglit.ai/remote-access/api/health',{headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(7000)});
+   health.publicAliasCheckedAt=Date.now();health.publicAliasHealthy=false;
+   const value=await response.json(),upstream=value?.upstreamHealth&&typeof value.upstreamHealth==='object'?value.upstreamHealth:value;
+   const generationHealth=value?.generationHealth&&typeof value.generationHealth==='object'?value.generationHealth:null;
+   const runtime=upstream?.runtime&&typeof upstream.runtime==='object'?upstream.runtime:value?.runtime;
+   const aliasGeneration=value?.activeGenerationId||upstream?.activeGenerationId||value?.generationId||upstream?.generationId||null;
+   const statusOk=value?.status==='ok'&&(!upstream||upstream.status===undefined||upstream.status==='ok');
+   const supervisorOk=value?.server==='deploy-supervisor'&&generationHealth?.remoteOk===true&&generationHealth?.mainGenerationId===generation&&generationHealth?.remoteGenerationId===generation&&aliasGeneration===generation;
+   const directOk=value?.server!=='deploy-supervisor'&&statusOk&&(value?.generationId===generation||upstream?.generationId===generation);
+   const deviceOk=!runtime?.deviceId||runtime.deviceId===deviceId;
+   health.publicAliasGenerationId=typeof aliasGeneration==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(aliasGeneration)?aliasGeneration:null;
+   health.publicAliasHealthy=response.ok&&deviceOk&&(supervisorOk||directOk);
+  }catch{
+   // A completed HTTP failure is unhealthy; a transport timeout remains unknown.
+  }
+ }
+ const internalFresh=Number.isSafeInteger(health.healthCheckedAt)&&health.healthCheckedAt<=Date.now()&&Date.now()-health.healthCheckedAt<=120000;
+ const publicFresh=Number.isSafeInteger(health.publicAliasCheckedAt)&&health.publicAliasCheckedAt<=Date.now()&&Date.now()-health.publicAliasCheckedAt<=120000;
+ if(health.mainHealthy===false){health.state='unhealthy';health.reason='main-unhealthy';}
+ else if(health.remoteHealthy===false){health.state='unhealthy';health.reason='remote-unhealthy';}
+ else if(publicFresh&&health.publicAliasHealthy===false){health.state='unhealthy';health.reason='public-alias-unhealthy';}
+ else if(publicFresh&&health.publicAliasHealthy===true&&health.publicAliasGenerationId!==generation){health.state='unhealthy';health.reason='public-alias-generation-mismatch';}
+ else if(health.supervisorReachable&&generation&&health.generationId===generation&&internalFresh&&health.mainHealthy===true&&health.remoteHealthy===true&&publicFresh&&health.publicAliasHealthy===true&&health.publicAliasGenerationId===generation){health.state='healthy';health.reason='none';}
+ else{health.state=generation?'unknown':'starting';health.reason=generation?(publicFresh?'health-stale':'public-alias-probe-failed'):'no-serving-generation';}
+ return {...result,health};
 }
 function observationReason(error){
  const message=String(error.message||'');
@@ -194,23 +227,112 @@ async function watchDevices(){
  ]);
 }
 function git(args){return execFileSync('git',args,{cwd:config.repo,encoding:'utf8',maxBuffer:2000000}).trim();}
-function removeAdmittedBuildOutputs(workspace,job){
- // The standard archive has already been copied to the separately pinned
- // Pipeline candidate and admitted. Only this job's reproducible installer
- // staging tree is disposable; keep its source, receipt and admitted archive.
+const EMERGENCY_BUILD_FLOOR_BYTES=16*1024**3;
+const AGLE_DEVICE_ID='6274c588cc041450';
+const EMERGENCY_GRANT_FIELDS=['jobId','sha','deviceId','expiresAt','operator','reason'];
+function strictFields(value,fields){return Boolean(value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===fields.length&&Object.keys(value).every(key=>fields.includes(key)));}
+function atomicPrivateJson(file,value){
+ const temp=file+'.'+process.pid+'.'+crypto.randomBytes(6).toString('hex')+'.tmp';
+ const fd=fs.openSync(temp,'wx',0o600);
+ try{fs.writeFileSync(fd,JSON.stringify(value)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+ fs.renameSync(temp,file);
+}
+function consumeEmergencyBuildCapacityGrant(job,workspace){
+ // Operator-owned, one-use file read at claim time so a live listener needs no restart:
+ // {jobId,sha,deviceId,expiresAt,operator,reason}. The exact job and SHA are mandatory.
+ const grantPath=path.join(config.stateDirectory,'emergency-build-capacity-override.json');
+ if(!fs.existsSync(grantPath))return null;
+ const stateStat=fs.lstatSync(config.stateDirectory);
+ if(!stateStat.isDirectory()||stateStat.isSymbolicLink()||fs.realpathSync(config.stateDirectory)!==path.resolve(config.stateDirectory))throw Error('Pipeline state directory is not a canonical directory');
+ const grantStat=fs.lstatSync(grantPath);
+ if(!grantStat.isFile()||grantStat.isSymbolicLink()||(grantStat.mode&0o077)!==0)throw Error('Emergency capacity grant must be a private regular file');
+ const descriptor=fs.openSync(grantPath,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ let grant;
+ try{grant=JSON.parse(fs.readFileSync(descriptor,'utf8'));}finally{fs.closeSync(descriptor);}
+ if(!strictFields(grant,EMERGENCY_GRANT_FIELDS)||typeof grant.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(grant.jobId)||typeof grant.sha!=='string'||!/^[a-f0-9]{40}$/.test(grant.sha)||typeof grant.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(grant.deviceId)||!Number.isSafeInteger(grant.expiresAt)||typeof grant.operator!=='string'||!grant.operator.trim()||grant.operator.length>160||typeof grant.reason!=='string'||!grant.reason.trim()||grant.reason.length>500)throw Error('Invalid emergency capacity grant');
+ if(grant.jobId!==job.id)return null;
+ if(job.action!=='build'||job.sha!==grant.sha||job.deviceIds.length!==1||job.deviceIds[0]!==AGLE_DEVICE_ID||grant.deviceId!==AGLE_DEVICE_ID||String(job.actor).trim().toLowerCase()!==grant.operator.trim().toLowerCase())throw Error('Emergency capacity grant does not match the exact Pipeline job, SHA, Agle device and operator');
+ const now=Date.now();
+ if(grant.expiresAt<=now||grant.expiresAt>now+60*60*1000)throw Error('Emergency capacity grant is expired or exceeds the one-hour window');
+ const ledgerDirectory=path.join(config.stateDirectory,'emergency-build-capacity-overrides');
+ if(!fs.existsSync(ledgerDirectory)){try{fs.mkdirSync(ledgerDirectory,{recursive:false,mode:0o700});}catch(error){if(error.code!=='EEXIST')throw error;}}
+ const directoryStat=fs.lstatSync(ledgerDirectory);
+ if(!directoryStat.isDirectory()||directoryStat.isSymbolicLink()||(directoryStat.mode&0o077)!==0)throw Error('Emergency capacity ledger must be private');
+ const ledgerPath=path.join(ledgerDirectory,crypto.createHash('sha256').update(job.id+'\n'+job.sha).digest('hex')+'.json');
+ const consumedAt=Date.now();
+ const audit={...grant,floorBytes:EMERGENCY_BUILD_FLOOR_BYTES,consumedAt};
+ const ledgerFd=fs.openSync(ledgerPath,'wx',0o600);
+ try{fs.writeFileSync(ledgerFd,JSON.stringify(audit)+'\n');fs.fsyncSync(ledgerFd);}finally{fs.closeSync(ledgerFd);}
+ fs.unlinkSync(grantPath);
+ const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+ if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.state!=='preparing'||manifest.emergencyBuildCapacityOverride)throw Error('Emergency capacity grant cannot be attached to this build manifest');
+ manifest.emergencyBuildCapacityOverride={...audit,checks:[]};
+ atomicPrivateJson(workspace.manifest,manifest);
+ const safeAudit={jobId:job.id,sha:job.sha,deviceId:AGLE_DEVICE_ID,operator:grant.operator,reason:grant.reason,expiresAt:grant.expiresAt,consumedAt,floorGiB:16};
+ console.log('PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE '+JSON.stringify(safeAudit));
+ return {audit,ledgerPath};
+}
+function removeAdmittedBuildOutputs(workspace,job,binding){
+ // Admission already verified the retained archive. Only this owning build's
+ // reproducible installer staging is disposable; source/manifest/archive stay.
  const expected=buildWorkspace(config,job.id);
- if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||
+ const payload=path.join(config.stateDirectory,'candidates',job.id,'payload');
+ const receiptPath=path.join(payload,'receipt.json');
+ const admissionRoot=path.join(config.stateDirectory,'admitted-releases',job.id);
+ const insideOutputs=target=>{const relative=path.relative(workspace.outputs,target);return relative===''||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
+ if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||workspace.manifest!==expected.manifest||
     path.dirname(workspace.outputs)!==workspace.root||!fs.existsSync(workspace.outputs))
   throw Error('Build output cleanup path mismatch');
- const rootStat=fs.lstatSync(workspace.root),outputStat=fs.lstatSync(workspace.outputs);
- const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
- if(!rootStat.isDirectory()||rootStat.isSymbolicLink()||!outputStat.isDirectory()||outputStat.isSymbolicLink()||
-    fs.realpathSync(workspace.outputs)!==workspace.outputs||manifest.jobId!==job.id||manifest.source!==job.sha||
-    manifest.state!=='admitted'||manifest.outputs!==workspace.outputs||
-    !fs.existsSync(path.join(config.stateDirectory,'candidates',job.id,'receipt.json')))
-  throw Error('Build output cleanup path is not a private directory');
- fs.rmSync(workspace.outputs,{recursive:true});
+ for(const directory of [workspace.root,workspace.outputs,payload]){
+  const stat=fs.lstatSync(directory);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory)
+   throw Error('Build output cleanup path is not a private directory');
+ }
+ const readBounded=(filename,limit)=>{
+  const stat=fs.lstatSync(filename);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>limit)
+   throw Error('Build cleanup binding is not a bounded receipt');
+  return fs.readFileSync(filename);
+ };
+ const manifest=JSON.parse(readBounded(workspace.manifest,8192));
+ const receiptBytes=readBounded(receiptPath,1024*1024),receipt=JSON.parse(receiptBytes);
+ if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.state!=='admitted'||
+    manifest.outputs!==workspace.outputs||manifest.retainedCandidate!==payload||
+    receipt.version!==2||receipt.sha!==job.sha||!binding||
+    crypto.createHash('sha256').update(receiptBytes).digest('hex')!==binding.receiptDigest||
+    binding.admission.source!==job.sha||binding.admission.parentReceiptDigest!==binding.receiptDigest||
+    !['mac','win'].includes(binding.admission.platform)||
+    binding.admission.archive!==path.join(admissionRoot,binding.admission.platform,'release.zip')||
+    receipt.payloads?.[binding.admission.platform]?.sha256!==binding.admission.sha256||
+    insideOutputs(receiptPath)||insideOutputs(binding.admission.archive))
+  throw Error('Build output cleanup artifact binding mismatch');
+ const diskFree=()=>{const disk=fs.statfsSync(workspace.root);return disk.bavail*disk.bsize;};
+ const record={version:1,jobId:job.id,source:job.sha,outputs:workspace.outputs,
+  receiptDigest:binding.receiptDigest,admittedArchive:binding.admission.archive,
+  action:'preserved',checkedAt:Date.now(),freeBytesBefore:diskFree(),freeBytesAfter:null,netFreeBytes:null};
+ const ledger=path.join(workspace.root,'build-output-retention.json');
+ const save=()=>{const temporary=ledger+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,JSON.stringify(record)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temporary,ledger);};
+ save();
+ try{
+  // Inventory failures protect output but do not invalidate an admitted archive.
+  let references;
+  if(process.platform!=='darwin')record.reason='native-output-reference-guard-unavailable';
+  else{
+   const inventories=[['/bin/ps',['-axo','args=']],['/usr/sbin/lsof',['-nP','-Fpn']]].map(([exe,args])=>spawnSync(exe,args,{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024}));
+   if(inventories.some(result=>result.error||result.status!==0||result.stderr.trim()))record.reason='native-output-reference-inventory-incomplete';
+   else references=inventories.map(result=>result.stdout).join('\n');
+  }
+  if(references?.includes(workspace.outputs))record.reason='live-output-reference';
+  if(!record.reason){
+   // Recheck exact directory and immutable receipt after native observation.
+   if(!fs.readFileSync(receiptPath).equals(receiptBytes)||fs.lstatSync(workspace.outputs).isSymbolicLink()||fs.realpathSync(workspace.outputs)!==workspace.outputs)
+    throw Error('Candidate changed during output cleanup');
+   fs.rmSync(workspace.outputs,{recursive:true});record.action='removed';
+  }
+ }finally{record.freeBytesAfter=diskFree();record.netFreeBytes=record.freeBytesAfter-record.freeBytesBefore;save();}
+ console.log(JSON.stringify(record));
 }
+
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
@@ -252,7 +374,7 @@ async function execute(job){
  const heartbeat=setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
   const sentAt=Date.now();
-  try{await api({action:'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
+  try{await api({action:job.action==='resource-release'?'authorize':'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
   catch(error){
    if(executionFinished)return;
    // Retry transient transport errors within the confirmed lease; never run beyond it.
@@ -264,6 +386,26 @@ async function execute(job){
  const results=[],maintenance=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  if(job.action==='resource-release'){
+   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play'].includes(job.resourceId))throw Error('Invalid native resource release');
+   await authorize();
+   await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+   const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+   await run('python3',[path.join(config.repo,'scripts/dev/create-task-worktree.py'),workspace.source,'--branch','codex/pipeline-resource-'+job.id,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
+   const authorization=path.join(workspace.root,'release-authorization.json');
+   fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
+   fs.mkdirSync(workspace.outputs,{mode:0o700});
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:workspace.cache,AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
+   try{
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:workspace.source,env});
+    await authorize();
+    const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
+    if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
+    const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence};
+    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,resourceReceipt});
+   }finally{fs.rmSync(authorization,{force:true});}
+   return;
+  }
   const registered=trustedDevices();if(job.deviceIds.some(id=>!registered[id]))throw Error('Job targets differ from trusted registry');
   if(job.action==='maintenance'){
    if(job.deviceIds.length!==1)throw Error('Maintenance requires one explicit registered device');
@@ -308,27 +450,38 @@ async function execute(job){
    }
    const c=await candidate(job);await authorize();
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache};
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
    if(job.action==='build'){
     const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
     const nativePlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
     if(platforms.length!==1||platforms[0]!==nativePlatform)throw Error('Standard archive Build requires a native builder for every selected platform');
-    if(nativePlatform==='win'&&config.allowUnsignedWindows!==true)throw Error('Windows standard archive Build requires an explicit installer signing policy');
     if(!fs.existsSync(path.join(c.source,'scripts/deploy/pipeline-archive-candidate.cjs')))throw Error('Selected source predates standard archive Build support');
     env.AGLIT_RELEASE_DIR=c.workspace.outputs;
     env.AGLIT_DEPLOY_WORK_DIR=c.workspace.cache;
     // The committed-source launcher installs the exact filtered dependency tree once.
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,...(nativePlatform==='mac'?['--sign']:['--no-sign'])],{cwd:c.source,env});
+    const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
+    if(capacityGrant){
+     env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
+     env.AGLIT_PIPELINE_BUILD_SHA=job.sha;
+     env.AGLIT_PIPELINE_BUILD_MANIFEST=c.workspace.manifest;
+     env.AGLIT_PIPELINE_BUILD_OVERRIDE_LEDGER=capacityGrant.ledgerPath;
+     env.AGLIT_PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE=JSON.stringify(capacityGrant.audit);
+    }
+    const unsignedWindows=nativePlatform==='win'&&config.allowUnsignedWindows===true;
+    if(nativePlatform==='win'&&!unsignedWindows)env.AGLIT_FORCE_WIN_SIGN='1';
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,unsignedWindows?'--no-sign':'--sign'],{cwd:c.source,env});
     if(!fs.existsSync(c.receipt))throw Error('Build did not seal a standard archive candidate');
     await authorize();
     // Native admission ran inside the frozen child with its exact build dependencies.
     // Its asynchronous archive read keeps this runner's lease heartbeats live.
-    await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
+    const receiptDigest=crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex');
+    const admission=await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:receiptDigest,allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
     // The admitted archive is retained outside disposable build scratch.
     // Keep failed/unfinished outputs for the guarded collector; only a fully
     // admitted build can release its exact owned unpacked output directory.
-    fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now()})+'\n',{mode:0o600});
-    removeAdmittedBuildOutputs(c.workspace,job);
+    const priorManifest=JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8'));
+    fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now(),...(priorManifest.emergencyBuildCapacityOverride?{emergencyBuildCapacityOverride:priorManifest.emergencyBuildCapacityOverride}:{})})+'\n',{mode:0o600});
+    removeAdmittedBuildOutputs(c.workspace,job,{receiptDigest,admission});
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});
@@ -364,17 +517,23 @@ async function execute(job){
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(watching){await watchDevices();return;}
+  let lastRetentionAt=0;
+  const retainIdleCandidates=async()=>{
+   if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;
+   lastRetentionAt=Date.now();
+   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
+  };
   let sourceTimer;
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits}});
+   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
   };
   if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>console.error('GitHub source observation unavailable')),60000);}
   try{
   while(!stopping){
    try{
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
    }catch(error){console.error(String(error.message).slice(0,500));}
    if(process.argv.includes('--once'))break;await pause(5000);
   }

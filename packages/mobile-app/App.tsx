@@ -1,6 +1,5 @@
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   AppState,
   type LayoutChangeEvent,
@@ -2421,8 +2420,9 @@ function AppContent(): React.JSX.Element {
     return (
       <View style={[styles.safeArea, styles.mobileWebShellLoading]}>
         <StatusBar style="dark" backgroundColor="#f3f4f7" />
-        <ActivityIndicator color="#111827" />
-        <Text style={styles.mobileWebShellLoadingText}>{isSwitchingAccount ? 'Switching account' : 'Opening Aglit'}</Text>
+        {isSwitchingAccount ? (
+          <Text style={styles.mobileWebShellLoadingText}>Switching account</Text>
+        ) : null}
       </View>
     );
   }

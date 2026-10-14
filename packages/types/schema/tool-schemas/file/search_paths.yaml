@@ -1,7 +1,7 @@
 $defs:
   P1FileSearchPathsInput:
     type: object
-    description: Fast filename/path discovery backed by ripgrep file listing.
+    description: Bounded filename/path discovery using ripgrep through the native Codex runtime in the authorized read scope.
     properties:
       action:
         type: string

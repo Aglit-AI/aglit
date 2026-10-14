@@ -7,3 +7,19 @@ bridge accepts that exact source only when the receiving origin is
 `https://pipeline.aglit.ai`; the persisted session, CSRF token and Pipeline
 operator allowlist remain required. An allowed handoff origin grants no device
 or deployment access.
+
+Each screen-capture helper signing invocation waits at most five minutes for the assigned guest’s native keychain approval. A timeout fails the build without admitting an unsigned helper; retry with the guest available to approve the matching prompt. Signature inspection is bounded to fifteen seconds per command. This timeout applies to new builds and does not terminate an existing release job.
+
+Pipeline prefers delta transport by default (`preferDeltaTransfers: false` explicitly selects full transport). On managed Macs, a valid signed host cache with the same bundle identifier is cloned into an isolated incoming bundle. Rsync sends changed bytes; the reconstructed bundle must pass deep strict signature validation and match the source CDHash and build-info digest before normal guest admission. Missing baselines, unsupported cloning or failed verification fall back to the complete installer transport. This changes transport only: build provenance, native installer admission, immutable guest activation, health and rollback gates remain mandatory. Windows retains its native installer transport until a verified delta adapter is available. Rsync statistics report actual literal/matched bytes.
+
+```mermaid
+flowchart LR
+  A[Verify signed installer archive] --> B{Verified host baseline and clone available?}
+  B -->|yes| C[Rsync changed bytes into owned clone]
+  B -->|no| F[Transfer full installer]
+  C --> D{Source signature and build digest match?}
+  D -->|no| F
+  D -->|yes| E[Normal native admission and immutable activation]
+  F --> E
+  E --> H[Health and identity checks with rollback protection]
+```

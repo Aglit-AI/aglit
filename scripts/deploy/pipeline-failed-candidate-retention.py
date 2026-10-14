@@ -42,7 +42,7 @@ def proof(filename):
         "jobId", "action", "status", "sha", "observedAt", "evidence", "authority"},
         "invalid-owner-observation-fields")
     require(value["action"] == "build" and value["status"] == "failed"
-            and value["authority"] == "authenticated-pipeline-ui",
+            and value["authority"] in ("authenticated-pipeline-ui", "authenticated-pipeline-runner"),
             "owner-is-not-a-verified-failed-build")
     require(isinstance(value["jobId"], str) and
             re.fullmatch(r"[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}", value["jobId"]),

@@ -1023,6 +1023,70 @@ fi
   run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc $quoted_command"
 }
 
+# Delta transport reconstructs the complete signed installer bundle in an owned
+# staging directory. It never patches or activates a serving generation.
+try_verified_bundle_delta_transfer() {
+  local expected_cdhash source_bundle_id expected_build_hash source_info
+  local cache_q incoming_q incoming_path stage_root_q target_q baseline_status
+  expected_cdhash="$(codesign -dv --verbose=4 "$SOURCE_APP" 2>&1 | awk -F= '/^CDHash=/{print $2;exit}')"
+  source_bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$SOURCE_APP/Contents/Info.plist" 2>/dev/null)"
+  [[ "$expected_cdhash" =~ ^[a-fA-F0-9]{40}$ ]] || return 1
+  [[ "$source_bundle_id" =~ ^[a-zA-Z0-9.-]+$ ]] || return 1
+  codesign --verify --deep --strict "$SOURCE_APP" >/dev/null 2>&1 || return 1
+  source_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
+  [[ -f "$source_info" ]] || source_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+  [[ -f "$source_info" ]] || return 1
+  expected_build_hash="$(shasum -a 256 "$source_info" | awk '{print $1}')"
+  cache_q="$(shell_quote "$host_payload_cache_root")"
+  target_q="$(shell_quote "$host_payload_app")"
+  incoming_path="$DEPLOY_ROOT/$deploy_id/.transport-delta-$host_payload_name"
+  incoming_q="$(shell_quote "$incoming_path")"
+  stage_root_q="$(shell_quote "$DEPLOY_ROOT/$deploy_id")"
+  if ! baseline_status="$(run_host_shell "
+    set -e
+    test ! -L $cache_q
+    test -d $target_q && test ! -L $target_q
+    codesign --verify --deep --strict $target_q >/dev/null 2>&1
+    baseline_id=\$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' $target_q/Contents/Info.plist)
+    test \"\$baseline_id\" = '$source_bundle_id'
+    test ! -e $incoming_q && test ! -L $incoming_q
+    mkdir -p $stage_root_q
+    test ! -L $stage_root_q
+    # APFS cloning preserves the verified baseline without editing its files.
+    cp -cR $target_q $incoming_q
+    printf 'ready\\n'
+  ")"; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  [[ "$baseline_status" == "ready" ]] || return 1
+  echo "Transfer mode: delta-preferred; reconstructing complete signed bundle from verified host cache."
+  if ! "${RSYNC_BASE_CMD[@]}" -a --delete --checksum --no-whole-file --partial --stats \
+      --timeout="${AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60}" \
+      "$SOURCE_APP/" "${TAILSCALE_HOST}:$(printf '%q' "$incoming_path")/"; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  if ! run_host_shell "
+    set -e
+    codesign --verify --deep --strict $incoming_q >/dev/null 2>&1
+    actual_cdhash=\$(codesign -dv --verbose=4 $incoming_q 2>&1 | awk -F= '/^CDHash=/{print \$2;exit}')
+    test \"\$actual_cdhash\" = '$expected_cdhash'
+    info=$incoming_q/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json
+    if [ ! -f \"\$info\" ]; then info=$incoming_q/Contents/Resources/app/dist-electron/desktop-app/build-info.json; fi
+    actual_build_hash=\$(shasum -a 256 \"\$info\" | awk '{print \$1}')
+    test \"\$actual_build_hash\" = '$expected_build_hash'
+    rm -rf $target_q
+    mv $incoming_q $target_q
+    touch $target_q
+  "; then
+    run_host_shell "rm -rf $incoming_q" >/dev/null 2>&1 || true
+    return 1
+  fi
+  echo "Delta transport verified against source signature and build metadata; normal guest admission remains required."
+  return 0
+}
+
 copy_full_bundle_to_host_cache() {
   local reason="${1:-full bundle}"
   local source_parent
@@ -1043,6 +1107,11 @@ copy_full_bundle_to_host_cache() {
   local local_archive
   local extract_root
   local extract_root_q
+
+  if [[ "${AGLIT_MANAGED_PREFER_DELTA_TRANSFER:-0}" == "1" ]]; then
+    if try_verified_bundle_delta_transfer; then return 0; fi
+    echo "Delta transfer unavailable or verification failed; falling back to complete verified archive transport."
+  fi
 
   source_parent="$(cd "$(dirname "$SOURCE_APP")" && pwd)"
   source_name="$(basename "$SOURCE_APP")"
@@ -1351,9 +1420,6 @@ else
     if [[ -d "$source_runtime_root/node_modules/undici" ]]; then
       runtime_delta_entries+=(node_modules/undici)
     fi
-    if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
-      runtime_delta_entries+=(node_modules/node-pty)
-    fi
     for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
       if [[ -d "$codex_native_dir" ]] && copy_codex_component "node_modules/@openai/$(basename "$codex_native_dir")"; then
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
@@ -1424,12 +1490,6 @@ else
           mkdir -p \"\$target_parent/node_modules\"
           rm -rf \"\$target_parent/node_modules/undici\"
           mv \"\$incoming_dir/node_modules/undici\" \"\$target_parent/node_modules/undici\"
-        fi
-        if [ -d \"\$incoming_dir/node_modules/node-pty\" ]; then
-          mkdir -p \"\$target_parent/node_modules\"
-          rm -rf \"\$target_parent/node_modules/node-pty\"
-          mv \"\$incoming_dir/node_modules/node-pty\" \"\$target_parent/node_modules/node-pty\"
-          rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
         workspace_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_bundled_workspaces*' -print -quit)
         if [ -n \"\$workspace_delta_dir\" ]; then
@@ -3073,9 +3133,6 @@ def build_http_payload():
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
         runtime_entries.append(os.path.join('node_modules', 'undici'))
-    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
-    if os.path.isdir(node_pty_package):
-        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     run(
         [
             'tar',
@@ -4242,12 +4299,6 @@ if [ -d "$temp_unpack_root/node_modules/undici" ]; then
   rm -rf "$target_unpacked_parent/node_modules/undici"
   mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
 fi
-if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
-  mkdir -p "$target_unpacked_parent/node_modules"
-  rm -rf "$target_unpacked_parent/node_modules/node-pty"
-  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
-  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
-fi
 workspace_delta_dir=""
 for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do
   [ -d "$candidate_dir" ] || continue
@@ -4997,11 +5048,15 @@ def verified_requested_generation(response_body=None):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
             main = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+        remote_request = urllib.request.Request(
+            f"http://127.0.0.1:{generation_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=10000",
+            headers={"x-aglit-sdk-authorization": promotion_sdk_token},
+        )
+        with urllib.request.urlopen(remote_request, timeout=15) as response:
             remote = json.loads(response.read().decode())
     except Exception:
         return None
-    if (main.get("status") != "ok" or remote.get("status") != "ok"
+    if (main.get("status") != "ok" or remote.get("status") != "ready" or remote.get("success") is not True
             or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
             or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
             or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
@@ -5081,6 +5136,38 @@ for attempt in attempts:
         if isinstance(error, urllib.error.HTTPError):
             try:
                 response_body = json.loads(error.read().decode())
+            except Exception:
+                pass
+        if isinstance(error, urllib.error.HTTPError) and isinstance(response_body, dict):
+            # Preserve bounded diagnostics privately; arbitrary backend error text is never echoed.
+            # Promotion rollback can reap the failed candidate before an operator reads status.
+            try:
+                import pathlib
+                import re
+                diagnostic_root = pathlib.Path.home() / ".aglit-ai/deploy/diagnostics"
+                diagnostic_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                diagnostic_id = str(payload.get("generationId") or "")
+                if diagnostic_root.is_symlink() or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", diagnostic_id):
+                    raise ValueError("Invalid private diagnostic destination")
+                secrets = [promotion_sdk_token]
+                secrets.extend(value for key, value in os.environ.items()
+                    if re.search(r"TOKEN|SECRET|PASSWORD|PRIVATE_KEY", key, re.I) and len(value) >= 4)
+                def private_detail(value):
+                    text = value if isinstance(value, str) else ""
+                    for secret in secrets:
+                        if secret:
+                            text = text.replace(secret, "[redacted]")
+                    return text[:2000]
+                failed = response_body.get("generation")
+                failed = failed if isinstance(failed, dict) else {}
+                diagnostic = {"generationId": diagnostic_id, "status": error.code,
+                    "error": private_detail(response_body.get("error")),
+                    "message": private_detail(response_body.get("message")),
+                    "lastError": private_detail(failed.get("lastError"))}
+                fd = os.open(diagnostic_root / (diagnostic_id + ".json"),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as handle:
+                    json.dump(diagnostic, handle)
             except Exception:
                 pass
         ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
@@ -6064,7 +6151,7 @@ def ensure_guest_native_codex_permissions(vm_name):
         ['--native-codex-only', '--grant-system-services',
          '--install-native-consent-helper-source', managed_macos_tcc_script_b64],
         managed_macos_tcc_script_bytes,
-        timeout=120,
+        timeout=480,
     )
     lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
     if not lines:
@@ -6155,6 +6242,7 @@ import os
 import plistlib
 import socket
 import subprocess
+import sys
 
 known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
 
@@ -7445,23 +7533,11 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # A compatible live controller can promote application generations while its
-                # own update remains deferred. Only a missing safety contract or drift in
-                # its loaded canonical bundle requires adoption before promotion.
-                publisher_fingerprint_changed = (
-                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
-                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
-                )
-                # Explicit maintenance adopts changed controller bytes even when the publisher
-                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
-                # Publisher protocol updates also require the matching controller before promotion.
                 controller_adopted_before_promotion = False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    supervisor_fingerprint_changed and (
-                        allow_active_webrtc_promotion
-                        or (not supervisor_bootstrap_verified and publisher_fingerprint_changed)
-                    )
-                ):
+                # Readiness behavior is controller-owned. Adopt changed verified controller
+                # bytes before checking a new generation, even when publisher code is unchanged.
+                # The normal restart contract retains active generations and defers pinned work.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '
@@ -8416,9 +8492,6 @@ def build_http_payload():
     runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'types'))
     if os.path.isdir(os.path.join(host_runtime_root, 'node_modules', 'undici')):
         runtime_entries.append(os.path.join('node_modules', 'undici'))
-    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
-    if os.path.isdir(node_pty_package):
-        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     run(
         [
             'tar',
@@ -9583,12 +9656,6 @@ if [ -d "$temp_unpack_root/node_modules/undici" ]; then
   rm -rf "$target_unpacked_parent/node_modules/undici"
   mv "$temp_unpack_root/node_modules/undici" "$target_unpacked_parent/node_modules/undici"
 fi
-if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
-  mkdir -p "$target_unpacked_parent/node_modules"
-  rm -rf "$target_unpacked_parent/node_modules/node-pty"
-  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
-  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
-fi
 workspace_delta_dir=""
 for candidate_dir in "$temp_unpack_root"/__aglit_bundled_workspaces*; do
   [ -d "$candidate_dir" ] || continue
@@ -10340,11 +10407,15 @@ def verified_requested_generation(response_body=None):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{main_port}/health", timeout=10) as response:
             main = json.loads(response.read().decode())
-        with urllib.request.urlopen(f"http://127.0.0.1:{generation_remote_port}/health", timeout=10) as response:
+        remote_request = urllib.request.Request(
+            f"http://127.0.0.1:{generation_remote_port}/__aglit/runtime/desktop-capture-ready?timeoutMs=10000",
+            headers={"x-aglit-sdk-authorization": promotion_sdk_token},
+        )
+        with urllib.request.urlopen(remote_request, timeout=15) as response:
             remote = json.loads(response.read().decode())
     except Exception:
         return None
-    if (main.get("status") != "ok" or remote.get("status") != "ok"
+    if (main.get("status") != "ok" or remote.get("status") != "ready" or remote.get("success") is not True
             or main.get("generationId") != requested_id or remote.get("generationId") != requested_id
             or (main.get("buildInfo") or {}).get("fingerprint") != requested_build["fingerprint"]
             or (main.get("buildInfo") or {}).get("gitCommit") != requested_build["gitCommit"]):
@@ -10424,6 +10495,38 @@ for attempt in attempts:
         if isinstance(error, urllib.error.HTTPError):
             try:
                 response_body = json.loads(error.read().decode())
+            except Exception:
+                pass
+        if isinstance(error, urllib.error.HTTPError) and isinstance(response_body, dict):
+            # Preserve bounded diagnostics privately; arbitrary backend error text is never echoed.
+            # Promotion rollback can reap the failed candidate before an operator reads status.
+            try:
+                import pathlib
+                import re
+                diagnostic_root = pathlib.Path.home() / ".aglit-ai/deploy/diagnostics"
+                diagnostic_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                diagnostic_id = str(payload.get("generationId") or "")
+                if diagnostic_root.is_symlink() or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", diagnostic_id):
+                    raise ValueError("Invalid private diagnostic destination")
+                secrets = [promotion_sdk_token]
+                secrets.extend(value for key, value in os.environ.items()
+                    if re.search(r"TOKEN|SECRET|PASSWORD|PRIVATE_KEY", key, re.I) and len(value) >= 4)
+                def private_detail(value):
+                    text = value if isinstance(value, str) else ""
+                    for secret in secrets:
+                        if secret:
+                            text = text.replace(secret, "[redacted]")
+                    return text[:2000]
+                failed = response_body.get("generation")
+                failed = failed if isinstance(failed, dict) else {}
+                diagnostic = {"generationId": diagnostic_id, "status": error.code,
+                    "error": private_detail(response_body.get("error")),
+                    "message": private_detail(response_body.get("message")),
+                    "lastError": private_detail(failed.get("lastError"))}
+                fd = os.open(diagnostic_root / (diagnostic_id + ".json"),
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w") as handle:
+                    json.dump(diagnostic, handle)
             except Exception:
                 pass
         ambiguous_transport = isinstance(error, (TimeoutError, urllib.error.URLError)) and not isinstance(error, urllib.error.HTTPError)
@@ -11399,7 +11502,7 @@ def ensure_guest_native_codex_permissions(vm_name):
         ['--native-codex-only', '--grant-system-services',
          '--install-native-consent-helper-source', managed_macos_tcc_script_b64],
         managed_macos_tcc_script_bytes,
-        timeout=120,
+        timeout=480,
     )
     lines = result.stdout.decode('utf-8', errors='replace').strip().splitlines()
     if not lines:
@@ -12773,23 +12876,11 @@ done''',
                 )
                 promotion_app_path = candidate_app_path
                 supervisor_bundle_mismatch = pre_promotion_handoff.get('installedBundleMatches') is False
-                # A compatible live controller can promote application generations while its
-                # own update remains deferred. Only a missing safety contract or drift in
-                # its loaded canonical bundle requires adoption before promotion.
-                publisher_fingerprint_changed = (
-                    (pre_promotion_handoff.get('currentBuild') or {}).get('publisherFingerprint')
-                    != (pre_promotion_handoff.get('candidateBuild') or {}).get('publisherFingerprint')
-                )
-                # Explicit maintenance adopts changed controller bytes even when the publisher
-                # protocol is unchanged. Normal rollouts may defer a compatible controller update.
-                # Publisher protocol updates also require the matching controller before promotion.
                 controller_adopted_before_promotion = False
-                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or (
-                    supervisor_fingerprint_changed and (
-                        allow_active_webrtc_promotion
-                        or (not supervisor_bootstrap_verified and publisher_fingerprint_changed)
-                    )
-                ):
+                # Readiness behavior is controller-owned. Adopt changed verified controller
+                # bytes before checking a new generation, even when publisher code is unchanged.
+                # The normal restart contract retains active generations and defers pinned work.
+                if supervisor_lacks_safe_promotion or supervisor_bundle_mismatch or supervisor_fingerprint_changed:
                     if not supervisor_fingerprint_changed and not supervisor_bundle_mismatch:
                         raise RuntimeError(
                             'running supervisor lacks the current safe-promotion readiness contract '

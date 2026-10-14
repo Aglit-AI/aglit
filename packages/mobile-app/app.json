@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.271",
+    "version": "1.0.272",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -64,7 +64,8 @@
       },
       "associatedDomains": [
         "applinks:console.aglit.ai"
-      ]
+      ],
+      "buildNumber": "384"
     },
     "android": {
       "package": "ai.aglit.mobile",
@@ -105,7 +106,8 @@
             }
           ]
         }
-      ]
+      ],
+      "versionCode": 67
     },
     "autolinking": {
       "exclude": [

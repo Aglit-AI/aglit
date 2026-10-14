@@ -1,6 +1,9 @@
+import { readNativeTextPage } from '../native-text-page';
+import { getCodexNativeIoService } from '../../../../provider/codex-native-io-service';
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 import * as path from 'path';
+import { createHash } from 'node:crypto';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -42,12 +45,14 @@ const DEFAULT_TEXT_VIEW_LINES = 400;
 const MAX_TEXT_VIEW_LINES = 2_000;
 const MAX_TEXT_VIEW_BYTES = 2 * 1024 * 1024;
 // Providers with a known built-in image viewer tool (view_image).
-// For these, prefer view_image over inlining base64 into tool results.
-const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
+// Codex also consumes normal MCP image blocks: return pixels for audited QA,
+// rather than only a path requiring a separate unbound native image-view event.
+const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set<string>();
 // Providers that can consume MCP tool result image content (type: "image").
 // Exclude Gemini and Grok: both should prefer native read_file on the session-read link
 // rather than consuming large image blobs in tool results.
-const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'qwen']);
+const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['codex', 'claude', 'qwen']);
+const MAX_INSPECTION_IMAGE_BYTES = 256 * 1024;
 const MODEL_MIME_HINTS = ['gltf', 'stl', 'fbx', 'obj', 'usdz'];
 
 function is3DModelMimeType(mimeType: string): boolean {
@@ -88,7 +93,7 @@ export class ViewFileTool {
 
   private async extractPdfText(filePath: string): Promise<PdfExtractionResult> {
     const pdfParse: (dataBuffer: Buffer) => Promise<any> = require('pdf-parse');
-    const fileBuffer = fs.readFileSync(filePath);
+    const fileBuffer = await getCodexNativeIoService().readFile(filePath);
     const parsed = await pdfParse(fileBuffer);
     const extractedText =
       typeof parsed?.text === 'string' ? parsed.text.replace(/\u0000/g, '').trim() : '';
@@ -185,6 +190,40 @@ export class ViewFileTool {
       if (stats.isDirectory()) {
         throw new Error(`Cannot view directory: ${absolutePath}. Use ls or similar tools.`);
       }
+
+      const inspectionReceipt = (originalBytes: Buffer, deliveredBytes: Buffer,
+        contentType: string, delivery: 'inline-image' | 'text') => {
+        if (!context?.id || !sessionId) return undefined;
+        const after = fs.statSync(absolutePath);
+        if (after.size !== stats.size || after.mtimeMs !== stats.mtimeMs ||
+          after.ctimeMs !== stats.ctimeMs || after.ino !== stats.ino || after.dev !== stats.dev ||
+          originalBytes.length !== stats.size) throw new Error('File changed during inspection');
+        return {
+          version: 1 as const, toolExecutionId: context.id, sessionId,
+          originalFilePath: absolutePath,
+          originalSha256: createHash('sha256').update(originalBytes).digest('hex'),
+          deliveredSha256: createHash('sha256').update(deliveredBytes).digest('hex'),
+          contentType, delivery, inspectedAt: new Date().toISOString(),
+          originalBytes: originalBytes.length, deliveredBytes: deliveredBytes.length,
+        };
+      };
+      const readInspectionOriginal = () => {
+        // Hashing must obey the same size bound if another process grows the
+        // file after the original stat; never add an unbounded receipt reread.
+        if (stats.size > MAX_VIEW_FILE_BYTES) throw new Error('Inspection file exceeds byte bound');
+        const fd = fs.openSync(absolutePath, 'r');
+        try {
+          const buffer = Buffer.allocUnsafe(stats.size + 1);
+          let offset = 0;
+          while (offset < buffer.length) {
+            const count = fs.readSync(fd, buffer, offset, buffer.length - offset, offset);
+            if (!count) break;
+            offset += count;
+          }
+          if (offset !== stats.size) throw new Error('File changed during inspection');
+          return buffer.subarray(0, offset);
+        } finally { fs.closeSync(fd); }
+      };
 
       let sessionReadPath: string | undefined;
       let sessionReadLinkType: string | undefined;
@@ -329,9 +368,17 @@ export class ViewFileTool {
           _meta?: Record<string, unknown>;
         } | null = null;
 
+        let imageInspectionReceipt: ReturnType<typeof inspectionReceipt> = undefined;
         if (shouldInlineImageForAssistant) {
           try {
-            const prepared = await prepareImageAttachment(absolutePath);
+            if (stats.size > MAX_VIEW_FILE_BYTES) throw new Error('Image exceeds inspection byte bound');
+            const originalBytes = readInspectionOriginal();
+            const prepared = await prepareImageAttachment(originalBytes, { targetBytes: MAX_INSPECTION_IMAGE_BYTES });
+            const deliveredBytes = Buffer.from(prepared.base64, 'base64');
+            if (!prepared.mimeType.startsWith('image/') || !deliveredBytes.length ||
+              deliveredBytes.length > MAX_INSPECTION_IMAGE_BYTES)
+              throw new Error('Prepared image exceeds valid delivery bound');
+            imageInspectionReceipt = inspectionReceipt(originalBytes, deliveredBytes, prepared.mimeType, 'inline-image');
             inlineImageContent = {
               type: 'image',
               data: prepared.base64,
@@ -493,6 +540,7 @@ export class ViewFileTool {
             fileSize: stats.size,
             sessionReadPath,
             sessionReadLinkType,
+            ...(imageInspectionReceipt ? { inspectionReceipt: imageInspectionReceipt } : {}),
             assetEvent,
           },
         };
@@ -508,88 +556,9 @@ export class ViewFileTool {
           `Requested range contains ${maxLines} lines; maximum is ${MAX_TEXT_VIEW_LINES}. Continue from the returned nextStartLine.`
         );
       }
-      const endLine = startLine + maxLines - 1;
-      const input = fs.createReadStream(absolutePath, { encoding: 'utf8' });
-      const selectedLines: string[] = [];
-      let observedLine = 0;
-      let hasMore = false;
-      let currentLineParts: string[] = [];
-      let currentLineBytes = 0;
-      let currentLineHasData = false;
-      let returnedBytes = 0;
-
-      const appendSelectedSegment = (segment: string) => {
-        const segmentBytes = Buffer.byteLength(segment, 'utf8');
-        const separatorBytes = selectedLines.length > 0 ? 1 : 0;
-        if (
-          returnedBytes + separatorBytes + currentLineBytes + segmentBytes >
-          MAX_TEXT_VIEW_BYTES
-        ) {
-          throw new Error(
-            `Requested page exceeds the ${formatFileSize(MAX_TEXT_VIEW_BYTES)} text view byte limit. ` +
-              'Use a smaller line range; a single oversized line cannot be returned safely.'
-          );
-        }
-        currentLineParts.push(segment);
-        currentLineBytes += segmentBytes;
-      };
-
-      const finishSelectedLine = () => {
-        let line = currentLineParts.join('');
-        if (line.endsWith('\r')) {
-          line = line.slice(0, -1);
-          currentLineBytes -= 1;
-        }
-        if (selectedLines.length > 0) {
-          returnedBytes += 1;
-        }
-        returnedBytes += currentLineBytes;
-        selectedLines.push(line);
-        currentLineParts = [];
-        currentLineBytes = 0;
-      };
-
-      outer: for await (const chunk of input) {
-        const textChunk = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-        let cursor = 0;
-        while (cursor < textChunk.length) {
-          const newlineIndex = textChunk.indexOf('\n', cursor);
-          const segmentEnd = newlineIndex === -1 ? textChunk.length : newlineIndex;
-          const segment = textChunk.slice(cursor, segmentEnd);
-          const currentLine = observedLine + 1;
-
-          if (currentLine > endLine && (segment.length > 0 || newlineIndex !== -1)) {
-            hasMore = true;
-            break outer;
-          }
-
-          if (segment.length > 0) {
-            currentLineHasData = true;
-          }
-          if (currentLine >= startLine && currentLine <= endLine) {
-            appendSelectedSegment(segment);
-          }
-
-          if (newlineIndex === -1) {
-            break;
-          }
-
-          if (currentLine >= startLine && currentLine <= endLine) {
-            finishSelectedLine();
-          }
-          observedLine += 1;
-          currentLineHasData = false;
-          cursor = newlineIndex + 1;
-        }
-      }
-
-      if (!hasMore && currentLineHasData) {
-        const currentLine = observedLine + 1;
-        if (currentLine >= startLine && currentLine <= endLine) {
-          finishSelectedLine();
-        }
-        observedLine += 1;
-      }
+      const page = await readNativeTextPage(absolutePath, startLine, maxLines, MAX_TEXT_VIEW_BYTES);
+      const selectedLines = page.lines;
+      const { observedLine, hasMore, returnedBytes } = page;
       if (selectedLines.length === 0 && startLine > observedLine) {
         throw new Error(
           `start_line (${startLine}) is beyond the end of the file (observed ${observedLine} lines).`
@@ -615,7 +584,7 @@ export class ViewFileTool {
         maxLines,
         maxBytes: MAX_TEXT_VIEW_BYTES,
         bytesReturned: returnedBytes,
-        bytesRead: input.bytesRead,
+        bytesRead: page.bytesRead,
         fileSize: stats.size,
         totalLines: hasMore ? null : observedLine,
       };
@@ -624,6 +593,11 @@ export class ViewFileTool {
 
       const formatHint = inferTextFormatFromPath(absolutePath);
 
+      // Only full bounded text reads can attest the complete original artifact.
+      // Partial pages still return normally, without a misleading full-file receipt.
+      const textInspectionReceipt = viewedEntireFile && stats.size <= MAX_TEXT_VIEW_BYTES
+        ? inspectionReceipt(readInspectionOriginal(), Buffer.from(finalDisplayContent, 'utf8'), 'text/plain', 'text')
+        : undefined;
       const result: CallToolResult = {
         content: [
           {
@@ -639,6 +613,7 @@ export class ViewFileTool {
           action: 'file_view',
           contentLength,
           continuation,
+          ...(textInspectionReceipt ? { inspectionReceipt: textInspectionReceipt } : {}),
           sessionReadPath,
           sessionReadLinkType,
           assetEvent: createTextAssetEventMetadata({

@@ -79,9 +79,13 @@ function sourceToUtf8(source, label) {
 }
 
 function parseSource(source, label) {
+  const text = sourceToUtf8(source, label);
+  if (/\bcreateGeminiRouter\b|@google\/gemini-cli/.test(text)) {
+    throw new Error(`${label} includes retired Gemini runtime code; rebuild the complete current source`);
+  }
   try {
     // vm.Script parses without executing, so we can detect truncation quickly
-    new vm.Script(sourceToUtf8(source, label), { filename: label });
+    new vm.Script(text, { filename: label });
   } catch (error) {
     const reason = error && error.message ? error.message : 'unknown parse error';
     throw new Error(`${label} failed syntax check: ${reason}`);

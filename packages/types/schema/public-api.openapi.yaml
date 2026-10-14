@@ -3713,6 +3713,16 @@ components:
       oneOf:
         - type: object
           additionalProperties: false
+          required: [action, requestId, sha, flowId, resourceId, channel]
+          properties:
+            action: { type: string, const: resource-release }
+            requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+            flowId: { type: string, enum: [public-api, mobile] }
+            resourceId: { type: string, enum: [public-worker, testflight, google-play] }
+            channel: { type: string, enum: [canary, production] }
+        - type: object
+          additionalProperties: false
           required: [action, requestId, targetJobId, expectedUpdatedAt]
           properties:
             action: { type: string, const: cancel }
@@ -3885,6 +3895,11 @@ components:
       additionalProperties: false
       required: [branch, headSha, checkedAt, commits]
       properties:
+        resourceAdapters:
+          type: array
+          maxItems: 3
+          uniqueItems: true
+          items: { type: string, enum: [public-worker, testflight, google-play] }
         branch: { type: string, const: master }
         headSha: { type: string, pattern: '^[a-f0-9]{40}$' }
         checkedAt: { type: integer }
@@ -3917,7 +3932,7 @@ components:
     PipelineDeviceHealth:
       type: object
       additionalProperties: false
-      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, state, reason]
+      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, publicAliasCheckedAt, publicAliasHealthy, publicAliasGenerationId, state, reason]
       properties:
         checkedAt: { type: integer }
         supervisorReachable: { type: boolean }
@@ -3928,8 +3943,11 @@ components:
         healthCheckedAt: { type: [integer, 'null'] }
         mainHealthy: { type: [boolean, 'null'] }
         remoteHealthy: { type: [boolean, 'null'] }
+        publicAliasCheckedAt: { type: [integer, 'null'] }
+        publicAliasHealthy: { type: [boolean, 'null'] }
+        publicAliasGenerationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
         state: { type: string, enum: [healthy, unhealthy, starting, unknown] }
-        reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, no-serving-generation, health-stale, probe-unavailable] }
+        reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, public-alias-unhealthy, public-alias-generation-mismatch, no-serving-generation, health-stale, probe-unavailable, public-alias-probe-failed] }
     PipelineReconciliation:
       type: object
       additionalProperties: false
@@ -3953,6 +3971,18 @@ components:
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerRequest:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, const: retention-candidates }
+        - type: object
+          additionalProperties: false
+          required: [action, jobId, expectedUpdatedAt]
+          properties:
+            action: { type: string, const: retention-authorize }
+            jobId: { type: string, format: uuid }
+            expectedUpdatedAt: { type: integer }
         - type: object
           additionalProperties: false
           required: [action]
@@ -4031,6 +4061,7 @@ components:
             error:
               type: string
               maxLength: 500
+            resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
             build: &a1
               type: object
               additionalProperties: false
@@ -4166,6 +4197,17 @@ components:
                   - "null"
               rollbackAvailable:
                 type: boolean
+    PipelineResourceReceipt:
+      type: object
+      additionalProperties: false
+      required: [jobId, sha, resourceId, receiptDigest, verifiedAt, evidence]
+      properties:
+        jobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play] }
+        receiptDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        verifiedAt: { type: integer, minimum: 1 }
+        evidence: { type: string, minLength: 1, maxLength: 500 }
     PipelineJob:
       type: object
       additionalProperties: false
@@ -4179,6 +4221,9 @@ components:
         - state
         - actor
       properties:
+        flowId: { type: string, enum: [public-api, mobile] }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play] }
+        resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
         platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
         workflowPolicyRevision: { type: integer, readOnly: true }
@@ -4221,6 +4266,7 @@ components:
         action:
           type: string
           enum:
+            - resource-release
             - build
             - canary
             - promote
@@ -4380,7 +4426,7 @@ components:
               name: { type: string }
               stage: { type: string, enum: [canary, production] }
               provider: { type: string }
-              integration: { type: string, enum: [desktop-runner, local, pending] }
+              integration: { type: string, enum: [desktop-runner, resource-runner, local, pending] }
               note: { type: string }
               url: { type: string }
     MusicRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"capabilities"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_audio"},"audio_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"separate"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"replace_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"original_text":{"type":"string","minLength":1,"maxLength":500},"replacement_text":{"type":"string","minLength":1,"maxLength":500},"start_seconds":{"type":"number","minimum":0,"maximum":300},"end_seconds":{"type":"number","exclusiveMinimum":0,"maximum":300},"seed":{"type":"integer","minimum":0,"maximum":2147483647}},"required":["action","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"cancel_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_score"},"format":{"type":"string","enum":["pdf","png","musicxml","midi"]},"data_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","format","data_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_notes"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"tempo":{"type":"number","minimum":30,"maximum":240}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"render_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"generate_song"},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"prompt":{"type":"string","minLength":1,"maxLength":4000,"description":"Musical style: genre, instruments, vocal character, language and tempo."},"lyrics":{"type":"string","minLength":1,"maxLength":4000,"description":"Words to sing, with section tags such as [Verse] and [Chorus]."},"abc":{"type":"string","minLength":1,"maxLength":20000,"description":"Optional YuE2 melody ABC with Vocal and Ins voices."},"seed":{"type":"integer","minimum":0,"maximum":2147483647},"max_tokens":{"type":"integer","minimum":128,"maximum":2048,"description":"Semantic token budget; defaults to 1024. Inspect truncated flags."}},"required":["action","idempotency_key","prompt","lyrics"]}],"discriminator":{"propertyName":"action"}}

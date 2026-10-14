@@ -13,7 +13,7 @@ import { getCachedAPNsProviderToken } from './apns-provider-token-cache';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 import { mergeDeviceTelemetry } from './device-telemetry';
 import { loadCurrentDeviceTelemetries } from './device-telemetry-store';
-import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/managed-device-viewer-access';
+import { authorizedManagedDeviceIds } from './remote-access/managed-device-viewer-access';
 import {
   isFixedReviewLoginCode,
   isFixedReviewLoginEmail,
@@ -2243,14 +2243,9 @@ const listManagedRegistryDevicesForUser = async (
     return [];
   }
 
-  const allowedIds = new Set<string>();
-  for (const device of MANAGED_DEVICE_REGISTRY) {
-    if (
-      device.deviceId &&
-      (await isManagedDeviceViewerAuthorizedWithTeamAccess(env, device.deviceId, normalizedEmail))
-    )
-      allowedIds.add(device.deviceId);
-  }
+  const allowedIds = await authorizedManagedDeviceIds(
+    env, MANAGED_DEVICE_REGISTRY.flatMap(device => device.deviceId ? [device.deviceId] : []), normalizedEmail
+  );
   return MANAGED_DEVICE_REGISTRY.flatMap(device => {
     const deviceId = typeof device.deviceId === 'string' ? device.deviceId.trim() : '';
     if (!deviceId) {

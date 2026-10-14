@@ -72,7 +72,6 @@ const externalModules = [
   'nock',
   'ws',
   '@ffmpeg-installer/ffmpeg',
-  'node-pty',
   'sharp',
   'semver',
   'detect-libc',

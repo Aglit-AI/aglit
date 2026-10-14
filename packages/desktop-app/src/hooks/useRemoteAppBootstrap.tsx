@@ -63,12 +63,7 @@ import {
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSelectedWorkspaceStore } from '../stores/selectedWorkspaceStore';
 import { applyWorkspaceAccessPayload } from '../stores/workspaceAccessStore';
-import {
-  detectMobileEmbed,
-  hasMobileBridgeReady,
-  hasMobileRemoteAuthMaterial,
-  requestMobileRemoteSessionMaterial,
-} from '../utils/mobileEmbed';
+import { detectMobileEmbed, hasMobileBridgeReady } from '../utils/mobileEmbed';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
   buildRemoteAuthenticatedAccountState,
@@ -1546,9 +1541,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   );
   const isMobileEmbed = detectMobileEmbed();
   const [mobileBridgeReady, setMobileBridgeReady] = useState(() => hasMobileBridgeReady());
-  const [mobileAuthBootstrapReady, setMobileAuthBootstrapReady] = useState(
-    () => !isMobileEmbed || hasMobileRemoteAuthMaterial(deviceId)
-  );
   const remoteApiBasePath = getRemoteRuntime().apiBasePath || REMOTE_API_PREFIX;
   const canExposeRemoteRuntimeScope = isAuthenticated;
   const loadDeviceNamesRoster = useCallback(
@@ -1662,44 +1654,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
     return () => {
       window.removeEventListener('aglitMobileBridgeReady', handleReady);
-    };
-  }, [isMobileEmbed]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      setMobileAuthBootstrapReady(true);
-      return;
-    }
-    if (!isMobileEmbed) {
-      setMobileAuthBootstrapReady(true);
-      return;
-    }
-    if (hasMobileRemoteAuthMaterial(getCurrentRouteDeviceId())) {
-      setMobileAuthBootstrapReady(true);
-      return;
-    }
-
-    let cancelled = false;
-    const complete = (ready: boolean) => {
-      if (!cancelled) {
-        setMobileAuthBootstrapReady(ready);
-      }
-    };
-    const check = () => {
-      if (hasMobileRemoteAuthMaterial(getCurrentRouteDeviceId())) {
-        complete(true);
-      }
-    };
-
-    const interval = window.setInterval(check, 100);
-    window.addEventListener('aglitMobileBridgeReady', check);
-    window.addEventListener('aglitMobileBridgeRuntimeUpdated', check);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(interval);
-      window.removeEventListener('aglitMobileBridgeReady', check);
-      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', check);
     };
   }, [isMobileEmbed]);
 
@@ -2185,7 +2139,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
 
-      if (ok && payload?.authenticated === true) {
+      // A public account may be allowed to reach this device while its client
+      // keys still need enrollment. This starts the existing signed bootstrap;
+      // runtime readiness still requires the complete verified session below.
+      const requiresAuthorizedKeyEnrollment =
+        payload?.viewerAuthorized === true && payload?.requiresKeyEnrollment === true;
+      if (ok && (payload?.authenticated === true || requiresAuthorizedKeyEnrollment)) {
         // Establish the public/native account before any account-scoped key lookup
         // or signed device bootstrap. Device metadata is not an account authority.
         const publicAccountEmail = await fetchRemoteAuthenticatedAccountEmail({
@@ -2376,8 +2335,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           await runtimeAPI.waitForSecurityCredentialUpdate();
         }
 
-        const finalRemoteSessionId = bootstrap.sessionId ?? getRemoteSessionId();
-        const finalRemoteSessionToken = bootstrap.sessionToken ?? getRemoteSessionToken();
+        const finalRemoteSessionId =
+          bootstrap.sessionId ?? (requiresAuthorizedKeyEnrollment ? null : getRemoteSessionId());
+        const finalRemoteSessionToken =
+          bootstrap.sessionToken ?? (requiresAuthorizedKeyEnrollment ? null : getRemoteSessionToken());
         if (!finalRemoteSessionId || !finalRemoteSessionToken) {
           const lastAuthenticationPayload =
             freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
@@ -2791,7 +2752,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     isOAuthCallbackPending,
     hasOAuthCallbackFailed,
     isMobileEmbed,
-    mobileAuthBootstrapReady,
     mobileBridgeReady,
     requestedSessionId,
     routeView,
@@ -2812,10 +2772,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       latestAuthCheckIdRef.current += 1;
       authCheckInFlightScopeRef.current = null;
       if (!mobileBridgeReady) return;
-      if (!mobileAuthBootstrapReady) {
-        void requestMobileRemoteSessionMaterial(getCurrentRouteDeviceId()).catch(() => {});
-        return;
-      }
       void runAuthCheckRef.current();
     }
   );

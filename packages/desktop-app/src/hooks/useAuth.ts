@@ -214,9 +214,8 @@ export function useAuth(): UseAuthResult {
     async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
       if (isBrowserHostedAppContext() || isRemoteBrowserContext()) {
         if (request.path === '/oauth/user') {
-          if (isRemoteBrowserContext()) {
-            return { user: null } as T;
-          }
+          // Remote device authentication depends on this public principal too.
+          // Returning null here clears the account while its handshake is running.
           const remotePublicAuthHeaders = getRemotePublicApiAuthHeaders();
           const response = (await browserPublicApiClient.invoke(
             '/users/me',

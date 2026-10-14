@@ -162,11 +162,11 @@ export class ViewTerminalTool {
       const resolvedSessionId = conversationSessionId ?? windowId;
 
       let session = terminalService.getSession(windowId);
-      if (!session || !session.isActive) {
+      if ((!session || !session.isActive) && context?.persistExecution !== false) {
         try {
           session = await terminalService.getOrCreateSession(
             resolvedSessionId,
-            { windowId },
+            { ...(context as any)?.terminalProfileSettings?.securitySettings, windowId, profileId: args.terminalProfileId, nativeRegistryAdmission: (context as any)?.nativeRegistryTerminalAdmission },
             context?.agentId
           );
         } catch (recoveryError) {

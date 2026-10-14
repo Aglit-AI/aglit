@@ -1,6 +1,6 @@
 import { type ReactNode, memo } from 'react';
 
-import { getToolActionInputSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
+import { getToolActionInputSchema, getToolSchema, type LiveStream, type VisualFrame } from '@aglit-ai/types';
 import { Camera, MousePointer, Move, Scroll, Type } from 'lucide-react';
 
 import { type ClickOverlay, ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
@@ -41,7 +41,13 @@ const resolveVisualAction = (
   if (typeof action !== 'string' || !action) return undefined;
   // The generated backend schema also supplies the body before a response exists.
   // This generic contract lets any tool select a live preview without UI tool-id branches.
-  const schema = getToolActionInputSchema(toolId, action) as Record<string, any> | undefined;
+  const indexedSchema = getToolActionInputSchema(toolId, action);
+  const branches = getToolSchema(toolId)?.inputSchema?.oneOf;
+  const schema = (indexedSchema ?? (Array.isArray(branches) ? branches.find(branch => {
+    const selector = branch?.properties?.action;
+    return selector?.const === action ||
+      (Array.isArray(selector?.enum) && selector.enum.includes(action));
+  }) : undefined)) as Record<string, any> | undefined;
   const actionPresentation = schema?.properties?.action?.x_aglit_ai_action_presentation?.[action];
   if (
     presentation?.previewKind === 'live_stream' ||

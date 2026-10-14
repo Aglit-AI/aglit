@@ -10,6 +10,15 @@
 const { execSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
+
+async function authorizePipelineRelease() {
+  if (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
+  if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+    throw new Error('Pipeline release authorization is required before store changes');
+  }
+  await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+}
+
 const os = require('os');
 const path = require('path');
 const { ensureJavaHome } = require('./resolve-java');
@@ -480,6 +489,9 @@ async function getGooglePlayAccessToken(serviceAccount) {
 }
 
 async function googlePlayRequest(url, token, options = {}) {
+  if (!['GET', 'HEAD'].includes(String(options.method || 'GET').toUpperCase())) {
+    await authorizePipelineRelease();
+  }
   const response = await fetch(url, {
     ...options,
     headers: {
@@ -588,6 +600,10 @@ function ensureReleaseKeystore() {
   if (fs.existsSync(RELEASE_KEYSTORE_PATH)) {
     log('Release keystore found.');
     return true;
+  }
+
+  if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+    throw new Error('Pipeline requires the admitted existing Android release signer; key generation is forbidden');
   }
 
   log('Release keystore not found. Generating one...');
@@ -850,6 +866,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     );
 
   if (!fs.existsSync(resolvedArtifact)) {
+    if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) throw new Error('Pipeline Android artifact is missing');
     error(`Android App Bundle not found: ${resolvedArtifact}`);
     error('Build an AAB first or pass --artifact <path> to submit an existing bundle.');
     return;
@@ -863,6 +880,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   if (keyPath) {
     const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
     if (!serviceAccount.client_email || !serviceAccount.private_key) {
+      if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) throw new Error('Pipeline Google Play signing account is invalid');
       error('Service account JSON missing client_email or private_key');
       return;
     }
@@ -877,6 +895,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   }
 
   if (!accessToken) {
+    if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) throw new Error('Pipeline Google Play authentication is unavailable');
     error('Google Play credentials not available - skipping Google Play submission');
     error(
       'Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH, GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, GOOGLE_PLAY_ACCESS_TOKEN, or configure gcloud access.'
@@ -923,6 +942,9 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     const duplicateVersionMatch = errorMessage.match(/Version code\s+(\d+)\s+has already been used/i);
     if (!duplicateVersionMatch) {
       throw uploadError;
+    }
+    if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
+      throw new Error('Pipeline refuses to reuse an existing Play version code without artifact provenance');
     }
     versionCode = duplicateVersionMatch[1];
     log(

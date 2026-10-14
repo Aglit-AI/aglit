@@ -44,7 +44,7 @@ async function control(input) {
   return metrics;
   }
   async function deviceHealth(){
-    const health={checkedAt:Date.now(),supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,state:'unknown',reason:'probe-unavailable'};
+    const health={checkedAt:Date.now(),supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,publicAliasCheckedAt:null,publicAliasHealthy:null,publicAliasGenerationId:null,state:'unknown',reason:'probe-unavailable'};
     try{
       const credential=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
       const endpoint=new URL(credential.httpBaseUrl);
@@ -65,6 +65,11 @@ async function control(input) {
         else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
       }else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
     }catch{}
+    const internalFresh=health.healthCheckedAt!==null&&health.checkedAt-health.healthCheckedAt<=120000;
+    if(health.mainHealthy===false){health.state='unhealthy';health.reason='main-unhealthy';}
+    else if(health.remoteHealthy===false){health.state='unhealthy';health.reason='remote-unhealthy';}
+    else if(health.supervisorReachable&&health.activeGenerationId&&health.generationId===health.activeGenerationId&&internalFresh&&health.mainHealthy===true&&health.remoteHealthy===true){health.state='unknown';health.reason='public-alias-probe-failed';}
+    else{health.state=health.activeGenerationId?'unknown':'starting';health.reason=health.activeGenerationId?'health-stale':'no-serving-generation';}
     return health;
   }
   if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics(),health:await deviceHealth()};
@@ -209,7 +214,7 @@ async function control(input) {
     if(!before.activeGenerationId||before.untrackedRuntimeCount!==0)throw Error('No active runtime or untracked runtime roots present');
     const health=await call('canary/'+encodeURIComponent(before.activeGenerationId)+'/health');
     if(health.success!==true||health.generationId!==before.activeGenerationId||health.activeGenerationId!==before.activeGenerationId)throw Error('Serving runtime sanity check failed');
-    const sample=await deviceHealth();if(sample.state!=='healthy'||sample.activeGenerationId!==before.activeGenerationId||sample.supervisorPid!==before.supervisorPid)throw Error('Fresh serving app health was not verified');
+    const sample=await deviceHealth();if(!sample.supervisorReachable||!sample.healthCheckedAt||Date.now()-sample.healthCheckedAt>120000||sample.activeGenerationId!==before.activeGenerationId||sample.generationId!==before.activeGenerationId||sample.supervisorPid!==before.supervisorPid||sample.mainHealthy!==true||sample.remoteHealthy!==true)throw Error('Fresh serving app health was not verified');
   }
   if(input.action==='rollback')await call('rollback',{generationId:input.generationId,expectedActiveGenerationId:input.expectedActiveGenerationId,force:input.force===true});
   let result=input.action==='rollback'?await call('inventory'):before;

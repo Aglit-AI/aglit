@@ -1,6 +1,11 @@
+import { resolvePodmanExecutable } from '../podman-executable';
 import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
 import { DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
-import { ChildProcess, exec, execFile, spawn } from 'child_process';
+import { execFile } from 'child_process';
+import { getCodexNativeIoService, type NativeTerminal } from '../../provider/codex-native-io-service';
+import { issueNativeUnrestrictedProfileGrant, issueNativeUnrestrictedPatchGrant, type NativeIoPolicyGrant } from '../../provider/native-io-policy';
+import { TerminalProfileService } from '../../profile/terminal-profile-service';
+import type { ToolExecutionContext } from '../../tool/tool-provider-types';
 import { randomUUID } from 'crypto';
 import {
   existsSync,
@@ -15,7 +20,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
-import { buildPathEnv, withWindowsHideExec, withWindowsHideSpawn } from '../../../utils/subprocess';
+import { buildPathEnv } from '../../../utils/subprocess';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import {
@@ -57,28 +62,7 @@ const DEFAULT_CONTAINER_PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
-type PtyProcess = {
-  pid?: number;
-  write: (data: string) => void;
-  resize: (cols: number, rows: number) => void;
-  kill: (signal?: string) => void;
-  onData: (handler: (data: string) => void) => { dispose(): void };
-  onExit: (handler: (event: { exitCode: number; signal: number }) => void) => void;
-};
-
-type NodePtyModule = {
-  spawn: (
-    file: string,
-    args: string[],
-    options: {
-      name?: string;
-      cols?: number;
-      rows?: number;
-      cwd?: string;
-      env?: NodeJS.ProcessEnv;
-    }
-  ) => PtyProcess;
-};
+type PtyProcess = NativeTerminal & { pid?: number };
 
 interface TerminalStreamChunkPayload {
   chunk: string;
@@ -86,52 +70,29 @@ interface TerminalStreamChunkPayload {
   rawChunk?: string;
 }
 
-let cachedNodePty: NodePtyModule | null = null;
-
-const loadNodePty = (): NodePtyModule => {
-  if (!cachedNodePty) {
-    const runtimeRoot = process.env.AGLIT_RUNTIME_ROOT?.trim();
-    const candidates = [
-      runtimeRoot ? path.join(runtimeRoot, 'node_modules', 'node-pty') : null,
-      process.resourcesPath
-        ? path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty')
-        : null,
-      process.resourcesPath
-        ? path.join(
-            process.resourcesPath,
-            'app.asar.unpacked',
-            'node_modules',
-            'node-pty',
-            'lib',
-            'index.js'
-          )
-        : null,
-      'node-pty',
-    ].filter((candidate): candidate is string => Boolean(candidate));
-    const errors: string[] = [];
-
-    for (const candidate of candidates) {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        cachedNodePty = require(candidate);
-        break;
-      } catch (error) {
-        errors.push(`${candidate}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-
-    if (!cachedNodePty) {
-      console.error(
-        '❌ [TerminalService] node-pty module not available; interactive terminal startup cannot continue.',
-        { errors }
-      );
-      throw new Error(`node-pty module not available: ${errors.join(' | ')}`);
-    }
-  }
-  return cachedNodePty!;
+const registryAdmissionBrand = Symbol('registry-terminal-admission');
+export type NativeRegistryTerminalAdmission = Readonly<{ [registryAdmissionBrand]: true }>;
+const containerAdmissionBrand = Symbol('native-container-admission');
+export type NativeContainerAdmission = Readonly<{ [containerAdmissionBrand]: true }>;
+export interface VerifiedContainerAdmission {
+  profileId: string;
+  canonicalSettings: Record<string, any>;
+  effectiveSettings: Record<string, any>;
+  workingDirectory: string;
+  agentVersion: string | number | null;
+}
+export interface RegistryTerminalAdmission {
+  profileId: string;
+  securitySettings: Record<string, any>;
+  receipt: NativeRegistryTerminalAdmission;
+}
+type RegistryAdmissionRecord = {
+  agentId: string; sessionId: string; profileId: string; settings: Record<string, any>; expiresAt: number;
 };
 
 export interface TerminalSecurityOptions {
+  /** Internal receipt issued from the authenticated registry, never a tool input. */
+  nativeRegistryAdmission?: NativeRegistryTerminalAdmission;
   allowedReadDirectories?: string[];
   allowedWriteDirectories?: string[];
   allowedCommands?: string[]; // Use ["*"] for all commands
@@ -154,8 +115,11 @@ export interface TerminalSecurityOptions {
   shell?: string;
   /** When provided with shellArgs, launch directly from this binary without shell fallback. */
   directShellBinary?: string;
+  shellArgs?: string[];
   /** Max execution time in ms for executeCommand/executeBasic */
   timeoutMs?: number;
+  /** Internal backend output bound; never broadens terminal authority. */
+  outputBytesCap?: number;
   /** Optional abort signal for cooperative cancellation */
   abortSignal?: AbortSignal;
 }
@@ -181,8 +145,14 @@ export interface TerminalSession {
   /** Stable user-facing label. Legacy restored sessions may not have one. */
   displayName?: string;
   sessionId: string;
-  process?: ChildProcess;
   pty?: PtyProcess;
+  nativePolicyGrant?: NativeIoPolicyGrant;
+  nativeContainerAdmission?: NativeContainerAdmission;
+  nativeRegistryAdmission?: NativeRegistryTerminalAdmission;
+  streamDeliveryFailures?: number;
+  /** Canonical policy intersected with a stricter backend operation request. */
+  enableNetworking?: boolean;
+  networkAccess?: 'proxy' | 'host' | 'none';
   /** True after the currently attached PTY has emitted its first non-empty chunk. */
   initialPtyOutputSeen?: boolean;
   containerSession?: ContainerSession;
@@ -261,6 +231,8 @@ export interface CommandHistoryEntry {
   rawOutput?: string;
   error?: string;
   duration?: number;
+  outputTruncated?: boolean;
+  outputDeliveryFailed?: boolean;
 }
 
 export interface TerminalExecutionResult {
@@ -275,11 +247,16 @@ export interface TerminalExecutionResult {
   sessionPath?: string;
   success?: boolean;
   timedOut?: boolean;
+  outputTruncated?: boolean;
+  outputDeliveryFailed?: boolean;
+  evidenceComplete?: boolean;
 }
 
 @singleton()
 export class TerminalService {
   private sessions: Map<string, TerminalSession> = new Map();
+  private readonly containerAdmissions = new WeakMap<object, { session: TerminalSession; canonicalSettings: Record<string, any>; effectiveSettings: Record<string, any>; workingDirectory: string; directoryBindings: Array<[string,string]> }>();
+  private readonly registryAdmissions = new WeakMap<object, RegistryAdmissionRecord>();
 
   /**
    * Wait until the exact PTY command submitted to a terminal reaches its next prompt.
@@ -356,8 +333,6 @@ export class TerminalService {
   private terminalBacklogSweepByDirectory = new Map<string, number>();
   private rawStreamBuffers = new Map<string, string>();
   private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
-  private nodePtyPrewarmStarted = false;
-  private resolvedPodmanExecutable: string | null = null;
   private osaTerminalProvider: DesktopAutomationTerminalProvider | null = null;
   private osaProviderInitialized = false;
   private static readonly DEFAULT_EXEC_TIMEOUT_MS = 60000;
@@ -422,13 +397,21 @@ export class TerminalService {
     // getOrCreateSession calls restore the requested terminal on demand, while
     // getTerminalIdsFromStorage provides metadata-only discovery for history views.
 
-    this.prewarmNodePtyModule();
     this.idleTerminalTimer = setInterval(() => {
       void this.releaseIdleTerminals().catch(error => {
         console.warn('[TerminalService] Idle terminal cleanup failed:', error);
       });
     }, 60_000);
     this.idleTerminalTimer.unref();
+  }
+
+  /** Dispose this API generation's owned terminal timers/history after native shutdown. */
+  async shutdown(): Promise<void> {
+    if (this.idleTerminalTimer) { clearInterval(this.idleTerminalTimer); this.idleTerminalTimer = undefined; }
+    for (const session of this.sessions.values()) {
+      if (session.backlogPersistTimer) { clearTimeout(session.backlogPersistTimer); session.backlogPersistTimer = null; }
+      await this.flushSessionBacklog(session);
+    }
   }
 
   private idleTerminalTimer?: NodeJS.Timeout;
@@ -665,7 +648,7 @@ export class TerminalService {
 
     const hasWildcard = (values?: string[]) => Array.isArray(values) && values.includes('*');
 
-    if (hasWildcard(requestedRead) || hasWildcard(requestedWrite)) {
+    if (hasWildcard(requestedRead)) {
       return {
         read: ['*'],
         write: hasWildcard(requestedWrite) ? ['*'] : Array.from(writeSet),
@@ -676,7 +659,7 @@ export class TerminalService {
     requestedRead?.forEach(dir => pushToSet(readSet, dir));
     requestedWrite?.forEach(dir => {
       pushToSet(writeSet, dir);
-      pushToSet(readSet, dir);
+      if (dir !== '*') pushToSet(readSet, dir);
     });
 
     const read = Array.from(readSet).filter(Boolean);
@@ -684,36 +667,6 @@ export class TerminalService {
     const combined = Array.from(new Set([...read, ...write]));
 
     return { read, write, combined };
-  }
-
-  private prewarmNodePtyModule(): void {
-    if (this.nodePtyPrewarmStarted) {
-      return;
-    }
-    this.nodePtyPrewarmStarted = true;
-
-    const disablePrewarm = ['1', 'true', 'yes'].includes(
-      String(process.env.AGLIT_DISABLE_NODE_PTY_PREWARM || '')
-        .trim()
-        .toLowerCase()
-    );
-    if (disablePrewarm) {
-      console.log('🧊 [TerminalService] node-pty prewarm disabled via env');
-      return;
-    }
-
-    const rawDelay = String(process.env.AGLIT_NODE_PTY_PREWARM_DELAY_MS || '').trim();
-    const parsedDelay = rawDelay ? Number(rawDelay) : 0;
-    const delayMs = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 0;
-
-    setTimeout(() => {
-      try {
-        loadNodePty();
-        console.log('🔥 [TerminalService] Preloaded node-pty module for faster terminal startup');
-      } catch (error) {
-        console.warn('⚠️ [TerminalService] Failed to preload node-pty module:', error);
-      }
-    }, delayMs);
   }
 
   private async applyAgentStartDirectoryIfNeeded(
@@ -927,7 +880,9 @@ export class TerminalService {
           session.workingDirectory,
           options,
           options.profileId,
-          profileVersion
+          profileVersion,
+          session.agentVersion ?? undefined,
+          await this.issueNativeContainerAdmission(session, options)
         );
         session.containerSession.runtime = backend.name;
         console.log(
@@ -945,8 +900,15 @@ export class TerminalService {
 
       const backend = await this.containerManager.getBackend(containerRuntime);
       options.containerRuntime = containerRuntime;
-      const result = await backend.executeCommand(session.containerSession, command);
-      this.streamContainerCommandOutput(session, result.output, result.error);
+      const deliveryFailures = session.streamDeliveryFailures || 0;
+      const result = await backend.executeCommand(session.containerSession, command, {
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: this.resolveTimeoutMs(options.timeoutMs) }),
+        abortSignal: options.abortSignal, outputBytesCap: options.outputBytesCap,
+        onOutput: chunk => this.emitVirtualTerminalChunk(session!, chunk),
+      });
+      const outputDeliveryFailed = result.outputDeliveryFailed || (session.streamDeliveryFailures || 0) > deliveryFailures;
+      if (result.outputTruncated || outputDeliveryFailed) this.emitVirtualTerminalChunk(session,
+        '\n' + [result.outputTruncated ? '[Container output truncated at its byte cap]' : '', outputDeliveryFailed ? '[Terminal live stream delivery had a gap]' : ''].filter(Boolean).join('\n') + '\n');
 
       const duration = Date.now() - startTime;
       console.log(
@@ -955,11 +917,14 @@ export class TerminalService {
 
       return {
         sessionId: session.sessionId,
+        windowId: session.windowId,
         command,
         workingDirectory: session.workingDirectory,
         output: result.output,
         error: result.error,
         exitCode: result.exitCode,
+        outputTruncated: result.outputTruncated, outputDeliveryFailed,
+        evidenceComplete: !result.outputTruncated && !outputDeliveryFailed,
         duration,
       };
     } catch (error) {
@@ -972,6 +937,8 @@ export class TerminalService {
 
       return {
         sessionId: session?.sessionId ?? windowId,
+        windowId: session?.windowId ?? windowId,
+        evidenceComplete: false,
         command,
         output: '',
         error: error instanceof Error ? error.message : String(error),
@@ -1217,6 +1184,23 @@ export class TerminalService {
     if (!normalizedAgentId) {
       throw new Error('agentId is required when creating or retrieving a terminal session.');
     }
+    if (options.nativeRegistryAdmission) {
+      const admission = this.getRegistryAdmission(options.nativeRegistryAdmission, normalizedAgentId, sessionId);
+      if (!admission || (options.profileId && options.profileId !== admission.profileId)) throw new Error('Invalid native terminal registry admission');
+      const restrict = (canonical: unknown, requested: string[] | undefined): string[] => {
+        if (!Array.isArray(canonical) || canonical.some(value => typeof value !== 'string')) return [];
+        if (canonical.includes('*')) return requested?.length ? [...requested] : [...canonical];
+        if (!requested?.length || requested.includes('*')) return [...canonical];
+        return requested.filter(value => canonical.includes(value));
+      };
+      options.allowedReadDirectories = restrict(admission.settings.allowedReadDirectories, options.allowedReadDirectories);
+      options.allowedWriteDirectories = restrict(admission.settings.allowedWriteDirectories, options.allowedWriteDirectories);
+      options.allowedCommands = restrict(admission.settings.allowedCommands, options.allowedCommands);
+      options.executionMode = admission.settings.executionMode;
+      options.enableNetworking = options.enableNetworking === false ? false : admission.settings.enableNetworking;
+      options.networkAccess = admission.settings.networkAccess === 'none' || options.networkAccess === 'none' ? 'none' : admission.settings.networkAccess === 'proxy' || options.networkAccess === 'proxy' ? 'proxy' : admission.settings.networkAccess;
+      options.profileId = admission.profileId;
+    }
     const { executionMode: requestedExecutionMode, profileId } = options;
     const sdkModulePath = resolveTerminalSdkModulePath(require.resolve('@aglit-ai/sdk'));
     const environmentVariables = {
@@ -1230,7 +1214,7 @@ export class TerminalService {
     const hasWriteRestrictions = this.hasDirectoryRestrictions(options.allowedWriteDirectories);
 
     let executionMode: 'container' | 'unrestricted' = requestedExecutionMode ?? 'unrestricted';
-    if (hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions) {
+    if ((options.nativeRegistryAdmission && (!options.allowedReadDirectories?.includes('*') || !options.allowedWriteDirectories?.includes('*') || !options.allowedCommands?.includes('*'))) || hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions || options.networkAccess === 'proxy') {
       if (executionMode !== 'container') {
         console.log(
           '🔒 [TerminalService] Forcing container execution mode due to restricted commands or directories'
@@ -1239,6 +1223,7 @@ export class TerminalService {
         options.executionMode = 'container';
       }
     }
+    if (executionMode === 'unrestricted' && !options.deferPty && !options.nativeRegistryAdmission) throw new Error('Native host terminal requires registry admission');
     const windowId =
       typeof options.windowId === 'string' && options.windowId.trim().length > 0
         ? options.windowId.trim()
@@ -1248,14 +1233,21 @@ export class TerminalService {
     }
 
     const existingSession = this.sessions.get(windowId);
+    if (existingSession) {
+      if (existingSession.sessionId !== sessionId || existingSession.agentId !== normalizedAgentId) {
+        throw new Error('This terminal belongs to another agent or chat session. Open a new terminal.');
+      }
+      if (profileId && existingSession.profileId !== profileId) {
+        throw new Error('Terminal security profile changed. Open a new terminal with the current profile.');
+      }
+    }
     if (existingSession && existingSession.isActive) {
+      if (options.nativeRegistryAdmission) existingSession.nativeRegistryAdmission = options.nativeRegistryAdmission;
+      await this.revalidateNativePolicyGrant(existingSession);
       console.log(`🔗 [TerminalService] Reusing existing terminal: ${windowId}`);
       existingSession.lastActivity = new Date();
       if (typeof options.displayName === 'string' && options.displayName.trim().length > 0) {
         existingSession.displayName = options.displayName.trim();
-      }
-      if (existingSession.sessionId !== sessionId) {
-        throw new Error('This terminal belongs to another chat session. Open a new terminal.');
       }
 
       const incomingPrivacy = options.privacyMode;
@@ -1265,18 +1257,12 @@ export class TerminalService {
         existingSession.privacyMode = incomingPrivacy;
       }
 
-      if (profileId && !existingSession.profileId) {
-        existingSession.profileId = profileId;
-      }
 
       existingSession.environmentVariables = {
         ...existingSession.environmentVariables,
         ...environmentVariables,
       };
 
-      if (!existingSession.agentId) {
-        existingSession.agentId = normalizedAgentId;
-      }
 
       if (normalizedAgentId) {
         await this.applyAgentStartDirectoryIfNeeded(existingSession, normalizedAgentId, options);
@@ -1300,11 +1286,6 @@ export class TerminalService {
     let resolvedWorkingDirectory: string | undefined;
     let agentSessionDir: string | undefined;
     let resolvedAgentVersion: string | number | null | undefined;
-
-    // Check if this session should bypass sandbox restrictions
-    const isNoSandboxProfile = profileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
-    const shouldDisableSandbox =
-      isNoSandboxProfile || (!profileId && executionMode !== 'container');
 
     if (profileId === DEFAULT_TERMINAL_PROFILE_IDS.SESSION_SANDBOX) {
       const sessionWorkspace = this.storageManager.getFullFilePath(
@@ -1409,7 +1390,7 @@ export class TerminalService {
       }
       this.applyWindowsShellEnvironment(mergedEnv);
 
-      if (!options.networkAccess) {
+      if (!options.networkAccess && executionMode === 'container') {
         options.networkAccess = 'proxy';
       }
       if (Array.isArray(options.portMappings)) {
@@ -1429,17 +1410,6 @@ export class TerminalService {
             ): value is { hostPort: number; containerPort: number; protocol: 'tcp' | 'udp' } =>
               value !== null
           );
-      }
-
-      if (shouldDisableSandbox) {
-        const ensureWildcard = (value?: string[]): string[] => {
-          if (!value || value.length === 0) {
-            return ['*'];
-          }
-          return value.includes('*') ? value : ['*', ...value];
-        };
-        options.allowedReadDirectories = ensureWildcard(options.allowedReadDirectories);
-        options.allowedWriteDirectories = ensureWildcard(options.allowedWriteDirectories);
       }
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(
@@ -1464,6 +1434,9 @@ export class TerminalService {
         agentId,
         agentVersion: resolvedAgentVersion ?? null,
         profileId,
+        nativeRegistryAdmission: options.nativeRegistryAdmission,
+        enableNetworking: options.enableNetworking,
+        networkAccess: options.networkAccess,
         createdAt: new Date(),
         lastActivity: new Date(),
         isActive: true,
@@ -1501,6 +1474,8 @@ export class TerminalService {
       options.allowedReadDirectories = session.allowedReadDirectories;
       options.allowedWriteDirectories = session.allowedWriteDirectories;
       options.allowedCommands = session.allowedCommands;
+
+      session.nativePolicyGrant = await this.resolveNativePolicyGrant(session);
 
       // Store session
       this.sessions.set(windowId, session);
@@ -1544,44 +1519,10 @@ export class TerminalService {
         }
       }
 
-      if (executionMode === 'container') {
-        try {
-          const warmContainer = await this.warmSessionManager.claimSession(
-            sessionId,
-            normalizedAgentId,
-            resolvedAgentVersion ?? null
-          );
-          if (warmContainer) {
-            warmContainer.isActive = true;
-            warmContainer.workingDirectory = session.workingDirectory;
-            session.containerSession = warmContainer;
-            options.containerRuntime = warmContainer.runtime;
-            if (warmContainer.agentVersion !== undefined) {
-              session.agentVersion = warmContainer.agentVersion;
-            }
-            console.log(
-              `${this.runtimeEmoji(warmContainer.runtime)} [TerminalService] Adopted pre-warmed container ${warmContainer.containerId} for session ${sessionId}`
-            );
-            try {
-              this.ensurePty(session, options);
-            } catch (ptyError) {
-              console.warn(
-                `⚠️ [TerminalService] Failed to initialize container PTY for session ${sessionId}:`,
-                ptyError instanceof Error ? ptyError.message : ptyError
-              );
-            }
-          } else {
-            console.log(
-              `🥶 [TerminalService] No warm container available for session ${sessionId} (agent: ${normalizedAgentId})`
-            );
-          }
-        } catch (error) {
-          console.warn('⚠️ [TerminalService] Failed to claim pre-warmed container:', error);
-        }
-      }
-
+      // Resolve pooled containers through backend.createSession so every owned
+      // terminal receives a fresh canonical policy receipt before reuse.
       // If container mode, create container session immediately before opening terminal
-      if (executionMode === 'container' && !session.containerSession) {
+      if (executionMode === 'container' && !session.containerSession && !options.deferPty) {
         try {
           const backend = await this.containerManager.getBackend(options.containerRuntime);
           // Get profile version for container compatibility
@@ -1611,7 +1552,8 @@ export class TerminalService {
             options,
             options.profileId,
             profileVersion,
-            session.agentVersion ?? null
+            session.agentVersion ?? null,
+            await this.issueNativeContainerAdmission(session, options)
           );
           session.containerSession.runtime = backend.name;
           options.containerRuntime = backend.name;
@@ -1790,19 +1732,11 @@ export class TerminalService {
           );
         }
       } else {
-        // Use raw execution for headless mode
-        // Timeout after 5s but don't kill the process - let it continue running
-        execResult = await this.executeSandboxedCommand(command, session, options, 5000);
+        // Preserve bounded caller timeouts for authenticated custom-tool commands.
+        execResult = await this.executeSandboxedCommand(command, session, options, options.timeoutMs === undefined ? 5000 : this.resolveTimeoutMs(options.timeoutMs));
       }
 
       const duration = Date.now() - startTime;
-
-      // Update command entry with results
-      commandEntry.rawOutput = execResult.output;
-      commandEntry.output = sanitizeTerminalOutput(execResult.output, commandEntry.command);
-      commandEntry.error = execResult.error;
-      commandEntry.exitCode = execResult.exitCode;
-      commandEntry.duration = duration;
 
       await this.processTerminalChunk(session, execResult.output, commandEntry.id);
 
@@ -1814,6 +1748,16 @@ export class TerminalService {
       session.activeCommandStarted = false;
       session.activeCommandCreatedAt = undefined;
       session.streamParser.setLastCommand(undefined);
+
+      // Update command entry with results
+      commandEntry.rawOutput = execResult.output;
+      commandEntry.output = sanitizeTerminalOutput(execResult.output, commandEntry.command);
+      commandEntry.error = execResult.error;
+      commandEntry.exitCode = execResult.exitCode;
+      commandEntry.duration = duration;
+      commandEntry.outputTruncated = execResult.outputTruncated;
+      commandEntry.outputDeliveryFailed = execResult.outputDeliveryFailed || commandEntry.outputDeliveryFailed;
+
 
       // Save command to session folder
       await this.saveCommandExecution(session, commandEntry);
@@ -1834,7 +1778,10 @@ export class TerminalService {
         sessionId: session.sessionId,
         windowId: session.windowId,
         command,
-        success: true,
+        success: execResult.exitCode === 0,
+        outputTruncated: execResult.outputTruncated,
+        outputDeliveryFailed: execResult.outputDeliveryFailed,
+        evidenceComplete: execResult.evidenceComplete !== false && !execResult.outputTruncated && !execResult.outputDeliveryFailed,
         output: execResult.output,
         error: execResult.error,
         exitCode: execResult.exitCode,
@@ -1944,375 +1891,210 @@ export class TerminalService {
     }
   }
 
-  /**
-   * Compatibility execute command method (maintains backward compatibility)
-   */
-  async executeCommand(
-    command: string,
-    options: TerminalSecurityOptions = {}
-  ): Promise<TerminalExecutionResult> {
-    const timeoutMs = this.resolveTimeoutMs(options.timeoutMs);
+  /** Resolve native privileges from the current authoritative assignment. */
+  /** Backend-only entrypoint. context must be the registry's authenticated scope;
+   * no HTTP route may construct one from body/query IDs or call this issuer. */
+  async admitRegistryTerminal(context: ToolExecutionContext, selectedProfileId?: string): Promise<RegistryTerminalAdmission> {
+    if (!context?.agentId || !context.sessionId || context.persistExecution === false) throw new Error('Native terminal requires an authenticated executable registry scope');
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(context.agentId, { skipProviderHydration: true });
+    if (!agent) throw new Error('Native terminal agent record is missing');
+    const profileId = agent.securityConfig?.terminalProfileId || agent.security?.terminalProfileId || DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+    if (selectedProfileId && selectedProfileId !== profileId) throw new Error('Requested terminal profile is not the agent assigned/default profile');
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(profileId);
+    const source = profile?.settings?.securitySettings;
+    if (!source || !['unrestricted', 'container'].includes(source.executionMode || '') ||
+        ['allowedReadDirectories','allowedWriteDirectories','allowedCommands'].some(key => !Array.isArray(source[key]) || source[key].some((value: unknown) => typeof value !== 'string' || !value.trim()))) throw new Error('Canonical terminal profile is unavailable or malformed');
+    const settings = JSON.parse(JSON.stringify(source));
+    const receipt = Object.freeze({ [registryAdmissionBrand]: true as const });
+    this.registryAdmissions.set(receipt, { agentId: context.agentId, sessionId: context.sessionId, profileId, settings, expiresAt: Date.now() + 60000 });
+    return { profileId, securitySettings: JSON.parse(JSON.stringify(settings)), receipt };
+  }
 
-    const resolvedWorkingDirectory = options.workingDirectory
-      ? this.normalizePath(options.workingDirectory)
-      : process.cwd();
-
-    const pseudoSessionId = this.generateTerminalId();
-
-    const directoryAllowLists = this.resolveDirectoryAllowLists(
-      pseudoSessionId,
-      resolvedWorkingDirectory,
-      options.allowedReadDirectories,
-      options.allowedWriteDirectories
-    );
-
-    const allowedCommands =
-      options.allowedCommands && options.allowedCommands.length
-        ? Array.from(new Set(options.allowedCommands.map(cmd => cmd.trim()).filter(Boolean)))
-        : undefined;
-
-    const pseudoSession: TerminalSession = {
-      sessionId: pseudoSessionId,
-      windowId: pseudoSessionId,
-      workingDirectory: resolvedWorkingDirectory,
-      executionMode: 'unrestricted',
-      privacyMode: options.privacyMode ?? 'standard',
-      commandHistory: [],
-      eventHistory: [],
-      environmentVariables: {
-        ...process.env,
-        ...(options.environmentVariables || {}),
-        HOME: resolvedWorkingDirectory,
-        PWD: resolvedWorkingDirectory,
-        AGLIT_ALLOWED_READ_DIRECTORIES: directoryAllowLists.read.join(path.delimiter),
-        AGLIT_ALLOWED_WRITE_DIRECTORIES: directoryAllowLists.write.join(path.delimiter),
-        AGLIT_ALLOWED_COMMANDS: allowedCommands?.join(',') || '',
-      },
-      agentId: undefined,
-      createdAt: new Date(),
-      lastActivity: new Date(),
-      isActive: true,
-      shell: this.getDefaultShell(),
-      headless: true,
-      allowedReadDirectories: directoryAllowLists.read,
-      allowedWriteDirectories: directoryAllowLists.write,
-      allowedCommands,
-      sandboxProfilePath: undefined,
-      ptyBacklog: '',
-      rawPtyBacklog: '',
-      pendingOperations: 0,
-      backlogPersistTimer: null,
-      backlogDirty: false,
-      activeCommandEntryId: undefined,
-      activeCommandStarted: false,
-      activeCommandCreatedAt: undefined,
-      streamParser: new TerminalStreamParser(),
-      lastDeliveredEventIndex: 0,
-      lastDeliveredCommandIndex: 0,
-      lastViewTimestamp: undefined,
-      terminalSequence: 0,
-    };
-
-    this.ensureWorkingDirectoryAllowed(pseudoSession);
-    this.validateCommandPaths(command, pseudoSession);
-    this.assertCommandResourceSafe(command);
-
-    const commandSecurityOptions: TerminalSecurityOptions = {
-      allowedCommands: allowedCommands,
-    };
-
-    if (!this.isCommandAllowed(command, commandSecurityOptions)) {
-      throw new Error(`Command not allowed: ${command}`);
+  async refreshRegistryTerminalAdmission(windowId: string, context: ToolExecutionContext, receipt: NativeRegistryTerminalAdmission): Promise<void> {
+    const session = this.getSession(windowId);
+    if (!session) return;
+    const admission = this.registryAdmissions.get(receipt);
+    if (!admission || admission.expiresAt <= Date.now() || session.agentId !== context.agentId || session.sessionId !== context.sessionId ||
+        admission.agentId !== context.agentId || admission.sessionId !== context.sessionId) throw new Error('Native terminal admission does not match its authenticated owner/chat');
+    const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
+    if ((session.profileId && session.profileId !== admission.profileId) || (previous && JSON.stringify(previous.settings) !== JSON.stringify(admission.settings))) {
+      session.pty?.kill(); session.pty = undefined; session.isActive = false;
+      throw new Error('Terminal security profile changed. Open a new terminal.');
     }
+    session.profileId = admission.profileId;
+    session.nativeRegistryAdmission = receipt;
+    session.nativePolicyGrant = await this.resolveNativePolicyGrant(session);
+  }
 
-    options.allowedReadDirectories = directoryAllowLists.read;
-    options.allowedWriteDirectories = directoryAllowLists.write;
-    options.allowedCommands = allowedCommands;
+  private getRegistryAdmission(receipt: NativeRegistryTerminalAdmission | undefined, agentId: string | undefined, sessionId: string): RegistryAdmissionRecord | undefined {
+    const admission = receipt && this.registryAdmissions.get(receipt);
+    if (!admission || admission.expiresAt <= Date.now() || admission.agentId !== agentId || admission.sessionId !== sessionId) return undefined;
+    return admission;
+  }
 
-    try {
-      const executionMode = options.executionMode === 'unrestricted' ? 'unrestricted' : 'container';
+  private async resolveNativePolicyGrant(session: TerminalSession): Promise<NativeIoPolicyGrant | undefined> {
+    // agentId is correlation supplied by the authenticated registry/controller caller,
+    // never an authorization claim. Load the actual agent and its configured profile;
+    // user-specified profile IDs and per-call directory overrides cannot widen it.
+    if (!session.agentId || !session.profileId || session.executionMode !== 'unrestricted') return undefined;
+    const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    if (!admission || admission.profileId !== session.profileId) return undefined;
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(session.agentId, { skipProviderHydration: true });
+    const configuredProfile = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId || (agent ? DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX : undefined);
+    if (!agent || !configuredProfile || configuredProfile !== session.profileId) throw new Error('Canonical terminal assignment was revoked');
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(configuredProfile);
+    const settings = profile?.settings?.securitySettings;
+    if (!settings || JSON.stringify(settings) !== JSON.stringify(admission.settings)) throw new Error('Canonical terminal settings changed; open a new terminal');
+    if (!settings || settings.executionMode !== 'unrestricted' ||
+        !settings.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*') ||
+        !settings.allowedCommands?.includes('*') || !session.allowedReadDirectories?.includes('*') ||
+        !session.allowedWriteDirectories?.includes('*') || !session.allowedCommands?.includes('*') ||
+        settings.enableNetworking === false || settings.networkAccess === 'none' || settings.networkAccess === 'proxy' ||
+        session.enableNetworking === false || session.networkAccess === 'none' || session.networkAccess === 'proxy') return undefined;
+    return issueNativeUnrestrictedProfileGrant(settings);
+  }
 
-      if (executionMode === 'unrestricted') {
-        const basicExecutionOptions: TerminalSecurityOptions = {
-          ...options,
-          workingDirectory: resolvedWorkingDirectory,
-          environmentVariables: pseudoSession.environmentVariables,
-        };
+  /** Caller scope is supplied by the authenticated registry, never selectors alone. */
+  async getNativePatchGrant(windowId: string, agentId: string, sessionId: string): Promise<NativeIoPolicyGrant | undefined> {
+    const session = this.getSession(windowId);
+    if (!agentId || !sessionId || !session || session.agentId !== agentId || session.sessionId !== sessionId) {
+      throw new Error('Native patch scope does not belong to the authenticated agent/chat');
+    }
+    const agents = container.resolve<AgentManagementService>('AgentManagementService');
+    const agent = await agents.getAgent(agentId, { skipProviderHydration: true });
+    const profileId = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId;
+    if (!profileId || !session.profileId || session.profileId !== profileId) return undefined;
+    const profiles = container.resolve<TerminalProfileService>('TerminalProfileService');
+    const profile = await profiles.getProfile(profileId);
+    const settings = profile?.settings?.securitySettings;
+    if (!settings?.allowedReadDirectories?.includes('*') || !settings.allowedWriteDirectories?.includes('*')) return undefined;
+    // A patch-only receipt is rejected by arbitrary exec. FilePatchTool separately
+    // preflights every operand against this session's current path permissions.
+    return issueNativeUnrestrictedPatchGrant(settings);
+  }
 
-        return await this.executeBasic(command, {
-          ...basicExecutionOptions,
-          timeoutMs,
-        });
-      }
-
-      return await this.executeSandboxedCommand(command, pseudoSession, options, timeoutMs);
-    } finally {
-      if (pseudoSession.sandboxProfilePath) {
-        try {
-          await fs.unlink(pseudoSession.sandboxProfilePath);
-        } catch (error) {
-          console.warn(`⚠️ [TerminalService] Failed to remove temporary sandbox profile:`, error);
-        }
+  private async canonicalContainerPath(target: string): Promise<string> {
+    let current = this.normalizePath(target); const missing: string[] = [];
+    while (true) {
+      try { return path.join(await fs.realpath(current), ...missing.reverse()); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        const parent = path.dirname(current); if (parent === current) throw error;
+        missing.push(path.basename(current)); current = parent;
       }
     }
   }
 
-  /**
-   * Execute command without sandboxing (fallback)
-   */
-  private async executeBasic(
-    command: string,
-    options: TerminalSecurityOptions
-  ): Promise<TerminalExecutionResult> {
-    const { workingDirectory } = options;
-    const timeoutMs = this.resolveTimeoutMs(options.timeoutMs);
-
-    console.log(`⚠️ [TerminalService] Executing basic command (no sandboxing): ${command}`);
-    console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);
-    console.log(`⏱️ [TerminalService] Timeout: ${timeoutMs}ms`);
-
-    let execOptions: any = {
-      timeout: timeoutMs,
-      maxBuffer: 10 * 1024 * 1024, // 10MB buffer (increased for large browser analysis output)
+  private async issueNativeContainerAdmission(session: TerminalSession, options: TerminalSecurityOptions): Promise<NativeContainerAdmission> {
+    const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
+    if (!previous || previous.agentId !== session.agentId || previous.sessionId !== session.sessionId || previous.profileId !== session.profileId || this.sessions.get(session.windowId) !== session) throw new Error('Container requires its authenticated registry session');
+    const fresh = await this.admitRegistryTerminal({ id: 'container-policy', agentId: previous.agentId, sessionId: previous.sessionId }, previous.profileId);
+    if (JSON.stringify(fresh.securitySettings) !== JSON.stringify(previous.settings)) throw new Error('Canonical container assignment changed');
+    session.nativeRegistryAdmission = fresh.receipt;
+    const canonical = fresh.securitySettings;
+    const expected = this.resolveDirectoryAllowLists(session.sessionId, session.workingDirectory,
+      canonical.allowedReadDirectories, canonical.allowedWriteDirectories,
+      this.sessionManager.getSessionPath(previous.agentId, session.sessionId));
+    const subset = async (actual: string[] | undefined, allowed: string[]) => {
+      if (!Array.isArray(actual) || actual.some(value => typeof value !== 'string')) return false;
+      if (allowed.includes('*')) return true;
+      const roots = await Promise.all(allowed.map(value => this.canonicalContainerPath(value)));
+      for (const value of actual) {
+        if (value === '*') return false;
+        const target = await this.canonicalContainerPath(value);
+        if (!roots.some(root => { const relative = path.relative(root, target); return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)); })) return false;
+      }
+      return true;
     };
-
-    if (workingDirectory) {
-      const expandedWorkingDir = workingDirectory.startsWith('~')
-        ? workingDirectory.replace('~', os.homedir())
-        : workingDirectory;
-      execOptions.cwd = expandedWorkingDir;
-    }
-
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    if (options.environmentVariables) {
-      for (const [key, value] of Object.entries(options.environmentVariables)) {
-        if (value !== undefined && value !== null) {
-          env[key] = String(value);
-        }
-      }
-    }
-    this.applyWindowsShellEnvironment(env);
-    execOptions.env = env;
-    execOptions = withWindowsHideExec(execOptions);
-
-    return new Promise(resolve => {
-      const startTime = Date.now();
-      let settled = false;
-      let aborted = false;
-      const child = exec(command, execOptions, (error, stdout, stderr) => {
-        if (settled) {
-          return;
-        }
-        settled = true;
-        if (abortListener && options.abortSignal) {
-          options.abortSignal.removeEventListener('abort', abortListener);
-        }
-        const duration = Date.now() - startTime;
-
-        console.log(`📊 [TerminalService] Command completed in ${duration}ms`);
-        console.log(`📤 [TerminalService] stdout length: ${stdout ? stdout.length : 0}`);
-        console.log(`📤 [TerminalService] stderr length: ${stderr ? stderr.length : 0}`);
-        console.log(`📤 [TerminalService] error: ${error ? error.message : 'none'}`);
-        console.log(`📤 [TerminalService] exitCode: ${error ? error.code || 1 : 0}`);
-
-        if (stdout && stdout.length > 100) {
-          console.log(
-            `📤 [TerminalService] stdout preview: ${String(stdout).substring(0, 200)}...`
-          );
-        } else {
-          console.log(`📤 [TerminalService] stdout full: ${String(stdout)}`);
-        }
-
-        if (aborted) {
-          resolve({
-            output: String(stdout || ''),
-            error: 'Command aborted',
-            exitCode: 130,
-            duration,
-          });
-          return;
-        }
-
-        if (error) {
-          resolve({
-            output: String(stdout || ''),
-            error: String(stderr || error.message),
-            exitCode: error.code || 1,
-            duration,
-          });
-        } else {
-          resolve({
-            output: String(stdout || ''),
-            error: stderr ? String(stderr) : undefined,
-            exitCode: 0,
-            duration,
-          });
-        }
-      });
-
-      const abortListener = () => {
-        if (settled) {
-          return;
-        }
-        aborted = true;
-        try {
-          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
-        } catch {
-          // Best-effort.
-        }
-      };
-
-      if (options.abortSignal) {
-        if (options.abortSignal.aborted) {
-          abortListener();
-        } else {
-          options.abortSignal.addEventListener('abort', abortListener, { once: true });
-        }
-      }
-    });
+    if (!(await subset(session.allowedReadDirectories, expected.read)) || !(await subset(session.allowedWriteDirectories, expected.write)) ||
+        !Array.isArray(session.allowedCommands) || (!canonical.allowedCommands.includes('*') && session.allowedCommands.some(command => !canonical.allowedCommands.includes(command)))) throw new Error('Derived container permissions exceed canonical grants');
+    const networkAccess = options.networkAccess || session.networkAccess || 'proxy';
+    const enableNetworking = options.enableNetworking === false || session.enableNetworking === false ? false : canonical.enableNetworking;
+    if ((canonical.enableNetworking === false && enableNetworking !== false) || (canonical.networkAccess === 'none' && networkAccess !== 'none') || (canonical.networkAccess === 'proxy' && networkAccess === 'host')) throw new Error('Derived container networking exceeds canonical grants');
+    if ((enableNetworking === false || networkAccess === 'none') && options.portMappings?.length) throw new Error('Disabled networking cannot publish container ports');
+    if (Array.isArray(canonical.portMappings) && options.portMappings?.some(mapping => !canonical.portMappings.some((allowed: unknown) => JSON.stringify(allowed) === JSON.stringify(mapping)))) throw new Error('Derived container ports exceed canonical grants');
+    const effectiveSettings = { executionMode: 'container', allowedReadDirectories: [...session.allowedReadDirectories!], allowedWriteDirectories: [...session.allowedWriteDirectories!], allowedCommands: [...session.allowedCommands], networkAccess, enableNetworking,
+      ...(options.portMappings ? { portMappings: JSON.parse(JSON.stringify(options.portMappings)) } : {}) };
+    const grant = Object.freeze({ [containerAdmissionBrand]: true as const });
+    this.containerAdmissions.set(grant, { session, canonicalSettings: JSON.parse(JSON.stringify(canonical)), effectiveSettings,
+      workingDirectory: await this.canonicalContainerPath(session.workingDirectory),
+      directoryBindings: await Promise.all([...new Set([...session.allowedReadDirectories!, ...session.allowedWriteDirectories!])].filter(value => value !== '*').map(async value => [value, await this.canonicalContainerPath(value)] as [string,string])) });
+    session.nativeContainerAdmission = grant;
+    return grant;
   }
 
-  private async executeWithStreaming(
-    command: string,
-    session: TerminalSession,
-    timeoutMs: number,
-    env: NodeJS.ProcessEnv,
-    abortSignal?: AbortSignal
-  ): Promise<TerminalExecutionResult> {
-    if (!session.streamSubscribers) {
-      session.streamSubscribers = new Map();
-    }
+  /** Backend-only verifier: serialized options/IDs can never issue a policy receipt. */
+  async verifyNativeContainerAdmission(grant: unknown, agentId: string, sessionId: string): Promise<VerifiedContainerAdmission> {
+    const stored = typeof grant === 'object' && grant !== null ? this.containerAdmissions.get(grant) : undefined;
+    if (!stored || this.sessions.get(stored.session.windowId) !== stored.session || stored.session.agentId !== agentId || stored.session.sessionId !== sessionId || !stored.session.profileId || stored.session.executionMode !== 'container') throw new Error('Invalid owned container policy receipt');
+    const fresh = await this.admitRegistryTerminal({ id: 'container-verification', agentId, sessionId }, stored.session.profileId);
+    if (JSON.stringify(fresh.securitySettings) !== JSON.stringify(stored.canonicalSettings) || await this.canonicalContainerPath(stored.session.workingDirectory) !== stored.workingDirectory) throw new Error('Canonical container grant was revoked');
+    for (const [target, resolved] of stored.directoryBindings) if (await this.canonicalContainerPath(target) !== resolved) throw new Error('Container directory binding changed');
+    return { profileId: fresh.profileId, canonicalSettings: JSON.parse(JSON.stringify(stored.canonicalSettings)), effectiveSettings: JSON.parse(JSON.stringify(stored.effectiveSettings)), workingDirectory: stored.workingDirectory, agentVersion: stored.session.agentVersion ?? null };
+  }
 
-    const cwd = session.workingDirectory;
-    const shellBinary = session.shell || this.getDefaultShell();
-    const spawnArgs = this.getShellExecArgs(command, shellBinary);
-    const spawnEnv = this.applyWindowsShellEnvironment({ ...env });
-
-    return new Promise((resolve, reject) => {
-      const startTime = Date.now();
-      let stdout = '';
-      let stderr = '';
-      let timedOut = false;
-      let aborted = false;
-
-      const child = spawn(
-        shellBinary,
-        spawnArgs,
-        withWindowsHideSpawn({
-          cwd,
-          env: spawnEnv,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          windowsVerbatimArguments: process.platform === 'win32',
-        })
-      );
-
-      const cleanup = () => {
-        child.stdout?.removeListener('data', handleStdout);
-        child.stderr?.removeListener('data', handleStderr);
-        child.removeListener('error', handleError);
-        child.removeListener('close', handleClose);
-        clearTimeout(timeoutHandle);
-        if (abortListener && abortSignal) {
-          abortSignal.removeEventListener('abort', abortListener);
-        }
-      };
-
-      const handleStdout = (data: Buffer) => {
-        const text = data.toString('utf8');
-        stdout += text;
-        this.emitVirtualTerminalChunk(session, text);
-      };
-
-      const handleStderr = (data: Buffer) => {
-        const text = data.toString('utf8');
-        stderr += text;
-        this.emitVirtualTerminalChunk(session, text);
-      };
-
-      const handleError = (error: Error) => {
-        cleanup();
-        const message = error.message || 'Terminal command failed to start.';
-        this.emitVirtualTerminalChunk(session, `\n${message}\n`);
-        reject(new Error(`Failed to start terminal command: ${message}`));
-      };
-
-      const handleClose = (code: number | null, signal: NodeJS.Signals | null) => {
-        cleanup();
-        const duration = Date.now() - startTime;
-
-        if (timedOut) {
-          const timeoutMessage = `Command timed out after ${timeoutMs}ms`;
-          if (!stderr.includes(timeoutMessage)) {
-            stderr = stderr ? `${stderr}\n${timeoutMessage}` : timeoutMessage;
-          }
-        }
-
-        const exitCode = aborted
-          ? 130
-          : typeof code === 'number'
-            ? code
-            : timedOut
-              ? 124
-              : signal
-                ? 1
-                : 0;
-
-        if (!stdout && !stderr) {
-          this.emitVirtualTerminalChunk(session, '\n');
-        }
-
-        resolve({
-          output: stdout,
-          error: aborted ? 'Command aborted' : stderr ? stderr : undefined,
-          exitCode,
-          duration,
-          timedOut,
-        });
-      };
-
-      const timeoutHandle = setTimeout(() => {
-        if (!child.killed) {
-          timedOut = true;
-          // Don't kill the process - let it continue running in background
-          // Just resolve with what we have so far
-          cleanup();
-          const duration = Date.now() - startTime;
-
-          resolve({
-            output: stdout,
-            error: stderr ? stderr : undefined,
-            exitCode: -1, // Special code indicating process is still running
-            duration,
-            timedOut: true,
-          });
-        }
-      }, timeoutMs);
-
-      const abortListener = () => {
-        if (child.killed) {
-          return;
-        }
-        aborted = true;
-        try {
-          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
-        } catch {
-          // Best-effort.
-        }
-      };
-
-      if (abortSignal) {
-        if (abortSignal.aborted) {
-          abortListener();
-        } else {
-          abortSignal.addEventListener('abort', abortListener, { once: true });
-        }
+  private async revalidateNativePolicyGrant(session: TerminalSession): Promise<void> {
+    const previous = session.nativeRegistryAdmission && this.registryAdmissions.get(session.nativeRegistryAdmission);
+    if (previous) {
+      try {
+        const refreshed = await this.admitRegistryTerminal({ id: 'resource-revalidation', agentId: previous.agentId, sessionId: previous.sessionId }, previous.profileId);
+        if (JSON.stringify(refreshed.securitySettings) !== JSON.stringify(previous.settings)) throw new Error('Canonical terminal settings changed');
+        session.nativeRegistryAdmission = refreshed.receipt;
+      } catch (error) {
+        session.pty?.kill(); session.pty = undefined; session.nativePolicyGrant = undefined; session.nativeRegistryAdmission = undefined; session.isActive = false;
+        throw error;
       }
+    }
+    if (!session.nativePolicyGrant) return;
+    const current = await this.resolveNativePolicyGrant(session);
+    if (current) { session.nativePolicyGrant = current; return; }
+    session.pty?.kill(); session.pty = undefined; session.nativePolicyGrant = undefined;
+    session.isActive = false;
+    throw new Error('Terminal unrestricted profile grant was revoked. Open a new terminal with the current profile.');
+  }
 
-      child.stdout?.on('data', handleStdout);
-      child.stderr?.on('data', handleStderr);
-      child.on('error', handleError);
-      child.on('close', handleClose);
+  private assertNativeHostReadScope(directories: string[] | undefined, session?: TerminalSession): void {
+    const admission = session && this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    if (!admission || admission.profileId !== session?.profileId || !admission.settings.allowedReadDirectories?.includes('*') || !admission.settings.allowedCommands?.includes('*') || admission.settings.executionMode !== 'unrestricted') throw new Error('Native host execution requires a registry-authorized canonical read scope');
+    if (!directories?.includes('*')) throw new Error('Native host terminal cannot enforce this bounded read profile. Use its managed container boundary.');
+  }
+
+  private nativeNetworkAccess(session: TerminalSession): boolean {
+    const admission = this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId);
+    if (!admission) throw new Error('Native network policy requires current registry admission');
+    if (admission.settings.networkAccess === 'proxy' || session.networkAccess === 'proxy') throw new Error('Proxy-only networking requires the managed container boundary');
+    return admission.settings.enableNetworking !== false && admission.settings.networkAccess !== 'none' &&
+      session.enableNetworking !== false && session.networkAccess !== 'none';
+  }
+
+  private nativeWritableRoots(directories: string[] | undefined): string[] {
+    return (directories || []).map(directory => directory === '*' ? path.parse(process.cwd()).root : this.normalizePath(directory));
+  }
+
+  private async executeWithStreaming(command: string, session: TerminalSession, timeoutMs: number,
+    env: NodeJS.ProcessEnv, abortSignal?: AbortSignal): Promise<TerminalExecutionResult> {
+    await this.revalidateNativePolicyGrant(session);
+    this.assertNativeHostReadScope(session.allowedReadDirectories, session);
+    const started = Date.now();
+    const shell = session.shell || this.getDefaultShell();
+    const deliveryFailures = session.streamDeliveryFailures || 0;
+    const result = await getCodexNativeIoService().exec([shell, ...this.getShellExecArgs(command, shell)], {
+      cwd: session.workingDirectory,
+      env: this.applyWindowsShellEnvironment({ ...env }),
+      writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
+      timeoutMs, abortSignal, networkAccess: this.nativeNetworkAccess(session),
+      policyGrant: session.nativePolicyGrant,
+      onOutput: text => this.emitVirtualTerminalChunk(session, text),
     });
+    const outputDeliveryFailed = result.outputDeliveryFailed || (session.streamDeliveryFailures || 0) > deliveryFailures;
+    const notices = [result.outputTruncated ? '[Native output truncated at its byte cap]' : '', outputDeliveryFailed ? '[Terminal live stream delivery had a gap; saved command output is preserved]' : ''].filter(Boolean);
+    if (notices.length) this.emitVirtualTerminalChunk(session, '\n' + notices.join('\n') + '\n');
+    return { output: result.stdout, error: result.stderr || undefined, exitCode: result.exitCode, duration: Date.now() - started,
+      outputTruncated: result.outputTruncated, outputDeliveryFailed, evidenceComplete: !result.outputTruncated && !outputDeliveryFailed };
   }
 
   /**
@@ -2351,6 +2133,7 @@ export class TerminalService {
         allowedReadDirectories: session.allowedReadDirectories,
         allowedWriteDirectories: session.allowedWriteDirectories,
         allowedCommands: session.allowedCommands,
+        streamDeliveryFailures: session.streamDeliveryFailures || 0,
         lastDeliveredEventIndex: session.lastDeliveredEventIndex ?? 0,
         lastDeliveredCommandIndex: session.lastDeliveredCommandIndex ?? 0,
         lastViewTimestamp: session.lastViewTimestamp?.toISOString() ?? null,
@@ -2630,10 +2413,6 @@ This README is generated once per session and provides guidance for analyzing te
     }
 
     try {
-      // Kill process if it exists
-      if (session.process && !session.process.killed) {
-        session.process.kill();
-      }
       if (session.streamSubscribers && session.streamSubscribers.size > 0) {
         const finalMessage = '\n[terminal session closed]\n';
         session.terminalSequence = (session.terminalSequence ?? 0) + 1;
@@ -2865,6 +2644,8 @@ This README is generated once per session and provides guidance for analyzing te
       successfulCommands: session.commandHistory.filter(cmd => cmd.exitCode === 0).length,
       failedCommands: session.commandHistory.filter(cmd => cmd.exitCode !== 0).length,
       hasContainer: !!session.containerSession,
+      outputTruncated: session.commandHistory.some(command => command.outputTruncated),
+      outputDeliveryFailed: (session.streamDeliveryFailures || 0) > 0 || session.commandHistory.some(command => command.outputDeliveryFailed),
     };
   }
 
@@ -2900,152 +2681,6 @@ This README is generated once per session and provides guidance for analyzing te
    * Create a standalone terminal session without agent/session tracking
    * Used for simple terminal use cases like provider login
    */
-  createStandaloneTerminal(options?: {
-    command?: string;
-    workingDirectory?: string;
-    environment?: Record<string, string>;
-    shellBinary?: string;
-    shellArgs?: string[];
-  }): { windowId: string; streamId: string } {
-    const windowId = this.generateTerminalId();
-    const sessionId = windowId; // Use same ID for simplicity
-    const streamId = windowId; // Terminal IDs are already safe (alphanumeric + hyphens)
-
-    const workingDirectory = options?.workingDirectory || os.homedir();
-    const environmentVariables = options?.environment || {};
-    const shouldUnsetBrowser = environmentVariables.AGLIT_UNSET_BROWSER === '1';
-
-    // Filter out undefined values from process.env
-    const cleanEnv: Record<string, string> = {};
-    for (const [key, value] of Object.entries(process.env)) {
-      if (typeof value === 'string') {
-        cleanEnv[key] = value;
-      }
-    }
-    if (shouldUnsetBrowser) {
-      delete cleanEnv.BROWSER;
-    }
-
-    const mergedEnvironmentVariables: Record<string, string> = {
-      ...cleanEnv,
-      ...environmentVariables,
-    };
-    if (shouldUnsetBrowser) {
-      delete mergedEnvironmentVariables.BROWSER;
-      delete mergedEnvironmentVariables.AGLIT_UNSET_BROWSER;
-    }
-
-    // Create minimal terminal session
-    const session: TerminalSession = {
-      windowId,
-      sessionId,
-      workingDirectory,
-      executionMode: 'unrestricted',
-      commandHistory: [],
-      eventHistory: [],
-      environmentVariables: mergedEnvironmentVariables,
-      createdAt: new Date(),
-      lastActivity: new Date(),
-      isActive: true,
-      shell: options?.shellBinary || this.getDefaultShell(),
-      headless: true,
-      allowedReadDirectories: [workingDirectory, os.homedir()],
-      allowedWriteDirectories: [workingDirectory, os.homedir()],
-      allowedCommands: ['*'], // Allow all commands for standalone terminals
-      ptyBacklog: '',
-      rawPtyBacklog: '',
-      streamSubscribers: new Map(),
-      pendingOperations: 0,
-      activeCommandEntryId: undefined,
-      activeCommandStarted: false,
-      activeCommandCreatedAt: undefined,
-      streamParser: new TerminalStreamParser(),
-      privacyMode: 'private', // Don't persist standalone terminal sessions
-      terminalSequence: 0,
-    };
-
-    // Store session
-    this.sessions.set(windowId, session);
-    this.sessionIdByTerminal.set(windowId, sessionId);
-
-    // Initialize PTY
-    const autoRunCommand = options?.command;
-    try {
-      const ensureOptions: TerminalSecurityOptions & { shellArgs?: string[] } = {};
-      if (autoRunCommand) {
-        ensureOptions.autoRunCommand = autoRunCommand;
-      }
-      if (Array.isArray(options?.shellArgs) && options.shellArgs.length > 0) {
-        ensureOptions.shellArgs = options.shellArgs;
-        if (options?.shellBinary) {
-          ensureOptions.directShellBinary = options.shellBinary;
-        }
-      }
-      this.ensurePty(session, Object.keys(ensureOptions).length > 0 ? ensureOptions : undefined);
-    } catch (error) {
-      this.sessions.delete(windowId);
-      this.sessionIdByTerminal.delete(windowId);
-      throw error;
-    }
-
-    console.log(`🚀 [TerminalService] Created standalone terminal: ${windowId}`);
-
-    return { windowId, streamId };
-  }
-
-  async openVisibleTerminal(
-    windowId: string,
-    options?: { displayName?: string; autoRunCommand?: string }
-  ): Promise<void> {
-    const session = this.getSession(windowId);
-    if (!session) {
-      throw new Error(`Session ${windowId} not found`);
-    }
-
-    const normalizedCommand =
-      typeof options?.autoRunCommand === 'string' && options.autoRunCommand.trim().length > 0
-        ? options.autoRunCommand.trim()
-        : undefined;
-
-    const displayName =
-      typeof options?.displayName === 'string' && options.displayName.trim().length > 0
-        ? options.displayName.trim()
-        : session.executionMode === 'container'
-          ? 'Container Terminal'
-          : 'Terminal Session';
-
-    if (session.executionMode === 'container') {
-      const containerSession = session.containerSession;
-      if (!containerSession) {
-        throw new Error(`Container session not available for terminal ${windowId}`);
-      }
-
-      const runtime = containerSession.runtime ?? 'podman';
-      const backend = await this.containerManager.getBackend(runtime);
-
-      const securityOptions: TerminalSecurityOptions = {
-        allowedCommands: session.allowedCommands,
-        allowedReadDirectories: session.allowedReadDirectories,
-        allowedWriteDirectories: session.allowedWriteDirectories,
-        workingDirectory: session.workingDirectory,
-        environmentVariables: session.environmentVariables,
-        executionMode: 'container',
-        containerRuntime: runtime,
-        profileId: session.profileId,
-      };
-
-      await backend.openTerminalWindow(
-        containerSession,
-        displayName,
-        session.sessionId,
-        securityOptions,
-        normalizedCommand
-      );
-      return;
-    }
-
-    await openNativeTerminalWindow(session.workingDirectory, normalizedCommand);
-  }
 
   /**
    * Send input to a terminal session (like typing)
@@ -3063,6 +2698,8 @@ This README is generated once per session and provides guidance for analyzing te
     if (!session) {
       throw new Error(`Session ${windowId} not found`);
     }
+
+    await this.revalidateNativePolicyGrant(session);
 
     if (!session.isActive || !session.pty) {
       this.ensureInteractivePty(windowId);
@@ -3090,7 +2727,7 @@ This README is generated once per session and provides guidance for analyzing te
 
         // Keep the clear-line prelude and logical input in one synchronous dispatch section, but
         // use separate PTY writes. Real zsh PTYs can duplicate the first printable byte when
-        // Ctrl+U and text share one node-pty write (`echo` -> `eecho`, `for` -> `ffor`). There is no
+        // Ctrl+U and text share one native PTY write (`echo` -> `eecho`, `for` -> `ffor`). There is no
         // await between these writes, so scheduler/livestream work still cannot interleave. History
         // and resource checks intentionally continue to use `input`, not the control prelude.
         if (options?.clearPendingLine) {
@@ -3136,276 +2773,9 @@ This README is generated once per session and provides guidance for analyzing te
         };
       }
     } catch (ptyError) {
-      console.warn(
-        `⚠️ [TerminalService] PTY handling unavailable for session ${sessionId}, falling back:`,
-        ptyError instanceof Error ? ptyError.message : ptyError
-      );
+      throw new Error(`Native terminal input failed: ${ptyError instanceof Error ? ptyError.message : String(ptyError)}`);
     }
-
-    if (session.headless) {
-      // For headless sessions, handle stdin input
-      if (session.process && session.process.stdin && !session.process.stdin.destroyed) {
-        console.log(`📥 [TerminalService] Sending to existing process: ${JSON.stringify(input)}`);
-
-        // Set up temporary output capture for this input
-        let outputBuffer = '';
-        let errorBuffer = '';
-
-        const stdoutHandler = (data: Buffer) => {
-          const output = data.toString();
-          outputBuffer += output;
-          console.log(`📤 [TerminalService] existing stdout: ${JSON.stringify(output)}`);
-        };
-
-        const stderrHandler = (data: Buffer) => {
-          const error = data.toString();
-          errorBuffer += error;
-          console.log(`📤 [TerminalService] existing stderr: ${JSON.stringify(error)}`);
-        };
-
-        // Add temporary listeners
-        session.process.stdout?.on('data', stdoutHandler);
-        session.process.stderr?.on('data', stderrHandler);
-
-        // Send to existing process
-        if (options?.clearPendingLine && process.platform !== 'win32') {
-          session.process.stdin.write('\u0015');
-        }
-        session.process.stdin.write(input);
-
-        let output = '';
-        if (waitForOutput) {
-          console.log(`⏳ [TerminalService] Waiting for output from existing process...`);
-
-          // Wait for output with longer timeout
-          await new Promise(resolve => setTimeout(resolve, 1500));
-
-          // Combine outputs
-          const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
-          output = combinedOutput.trim();
-
-          console.log(
-            `📊 [TerminalService] Captured from existing process (${output.length} chars): ${JSON.stringify(output)}`
-          );
-        }
-
-        // Remove temporary listeners
-        session.process.stdout?.removeListener('data', stdoutHandler);
-        session.process.stderr?.removeListener('data', stderrHandler);
-
-        // Add to history as a terminal buffer entry
-        const entry = await this.addToTerminalBuffer(windowId, input, output);
-        if (entry) {
-          await this.processTerminalChunk(session, output, entry.id);
-          const flushEvents = session.streamParser.flush(entry.id);
-          if (flushEvents.length) {
-            await this.recordTerminalEvents(session, flushEvents);
-          }
-          session.activeCommandEntryId = undefined;
-          session.activeCommandStarted = false;
-          session.activeCommandCreatedAt = undefined;
-          session.streamParser.setLastCommand(undefined);
-        }
-
-        // Flush backlog to ensure persistence after tool execution
-        await this.flushSessionBacklog(session);
-
-        return {
-          output,
-          duration: Date.now() - startTime,
-        };
-      } else {
-        // No active process - start a new shell process to handle the input
-        console.log(
-          `🔄 [TerminalService] Starting shell process for input in headless session ${sessionId}`
-        );
-
-        const { spawn } = require('child_process');
-
-        const spawnCommand = session.shell || this.getDefaultShell();
-        const spawnArgs = this.getShellLoginArgs();
-
-        // Use non-interactive shell for better output capture
-        const shellProcess = spawn(
-          spawnCommand,
-          spawnArgs,
-          withWindowsHideSpawn({
-            cwd: session.workingDirectory,
-            env: {
-              ...process.env,
-              ...session.environmentVariables,
-              PS1: '$ ', // Simple prompt
-              TERM: 'xterm-256color',
-              AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
-                session.allowedReadDirectories?.join(path.delimiter) || '',
-              AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
-                session.allowedWriteDirectories?.join(path.delimiter) || '',
-            },
-            stdio: ['pipe', 'pipe', 'pipe'],
-          })
-        );
-
-        // Store the process in the session
-        session.process = shellProcess;
-
-        // Set up output capture with better buffering
-        let outputBuffer = '';
-        let errorBuffer = '';
-
-        shellProcess.stdout.on('data', (data: Buffer) => {
-          const output = data.toString();
-          outputBuffer += output;
-          console.log(`📤 [TerminalService] stdout: ${JSON.stringify(output)}`);
-        });
-
-        shellProcess.stderr.on('data', (data: Buffer) => {
-          const error = data.toString();
-          errorBuffer += error;
-          console.log(`📤 [TerminalService] stderr: ${JSON.stringify(error)}`);
-        });
-
-        // Set up event handlers
-        shellProcess.on('exit', (code: number | null) => {
-          console.log(
-            `🏁 [TerminalService] Shell process for terminal ${windowId} (session ${session.sessionId}) exited with code ${code}`
-          );
-          session.process = undefined;
-        });
-
-        shellProcess.on('error', (error: Error) => {
-          console.error(
-            `❌ [TerminalService] Shell process error for terminal ${windowId} (session ${session.sessionId}):`,
-            error
-          );
-        });
-
-        // Send the input immediately
-        console.log(`📥 [TerminalService] Sending input: ${JSON.stringify(input)}`);
-        shellProcess.stdin.write(
-          options?.clearPendingLine && process.platform !== 'win32' ? `\u0015${input}` : input
-        );
-
-        // Wait for output if requested
-        let output = '';
-        if (waitForOutput) {
-          console.log(`⏳ [TerminalService] Waiting for output...`);
-
-          // Wait longer for command to execute and produce output
-          await new Promise(resolve => setTimeout(resolve, 1500));
-
-          // Combine stdout and stderr
-          const combinedOutput = outputBuffer + (errorBuffer ? '\n' + errorBuffer : '');
-          output = combinedOutput.trim();
-
-          console.log(
-            `📊 [TerminalService] Captured output (${output.length} chars): ${JSON.stringify(output)}`
-          );
-        }
-
-        // Add to history
-        const entry = await this.addToTerminalBuffer(windowId, input, output);
-        if (entry) {
-          await this.processTerminalChunk(session, output, entry.id);
-          const flushEvents = session.streamParser.flush(entry.id);
-          if (flushEvents.length) {
-            await this.recordTerminalEvents(session, flushEvents);
-          }
-          session.activeCommandEntryId = undefined;
-          session.activeCommandStarted = false;
-          session.activeCommandCreatedAt = undefined;
-          session.streamParser.setLastCommand(undefined);
-        }
-
-        // Flush backlog to ensure persistence after tool execution
-        await this.flushSessionBacklog(session);
-
-        return {
-          output,
-          duration: Date.now() - startTime,
-        };
-      }
-    } else {
-      // For visible sessions, send to tmux
-      const tmuxSessionName = `aglit-terminal-${windowId}`;
-
-      return new Promise((resolve, reject) => {
-        // For tmux, we need to handle newlines specially
-        // Split input by newlines and send text + Enter separately
-        const hasNewline = input.includes('\n');
-        let tmuxCommand: string;
-
-        if (hasNewline) {
-          // Remove trailing newline if present and send it as separate Enter key
-          const textWithoutNewline = input.replace(/\n$/, '');
-          const escapedText = textWithoutNewline.replace(/"/g, '\\"');
-
-          // Send text with -l (literal), then send Enter key separately
-          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${escapedText}" && tmux send-keys -t "${tmuxSessionName}" Enter`;
-        } else {
-          // No newline, just send the text literally
-          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" -l "${input.replace(/"/g, '\\"')}"`;
-        }
-
-        if (options?.clearPendingLine) {
-          tmuxCommand = `tmux send-keys -t "${tmuxSessionName}" C-u && ${tmuxCommand}`;
-        }
-
-        console.log(`🔍 [TerminalService] Sending to tmux (${tmuxSessionName}): ${tmuxCommand}`);
-
-        exec(tmuxCommand, async (error: any) => {
-          if (error) {
-            console.error(`❌ [TerminalService] Failed to send input to tmux:`, error.message);
-            reject(new Error(`Failed to send input to terminal: ${error.message}`));
-            return;
-          }
-
-          let output = '';
-          if (waitForOutput) {
-            // Wait a bit then capture the terminal buffer
-            await new Promise(resolve => setTimeout(resolve, 100));
-            try {
-              const captureResult = await new Promise<string>(captureResolve => {
-                exec(
-                  `tmux capture-pane -t "${tmuxSessionName}" -p`,
-                  (captureError: any, stdout: string) => {
-                    captureResolve(captureError ? '' : stdout);
-                  }
-                );
-              });
-              output = captureResult;
-            } catch (captureError) {
-              console.warn(
-                `⚠️ [TerminalService] Could not capture output after input:`,
-                captureError
-              );
-            }
-          }
-
-          const entry = await this.addToTerminalBuffer(windowId, input, output);
-          if (entry && session) {
-            await this.processTerminalChunk(session, output, entry.id);
-            const flushEvents = session.streamParser.flush(entry.id);
-            if (flushEvents.length) {
-              await this.recordTerminalEvents(session, flushEvents);
-            }
-            session.activeCommandEntryId = undefined;
-            session.activeCommandStarted = false;
-            session.activeCommandCreatedAt = undefined;
-            session.streamParser.setLastCommand(undefined);
-          }
-
-          // Flush backlog to ensure persistence after tool execution
-          if (session) {
-            await this.flushSessionBacklog(session);
-          }
-
-          resolve({
-            output,
-            duration: Date.now() - startTime,
-          });
-        });
-      });
-    }
+    throw new Error(`Native terminal unavailable for session ${windowId}`);
   }
 
   /**
@@ -3554,26 +2924,10 @@ This README is generated once per session and provides guidance for analyzing te
     if (session.executionMode !== 'unrestricted') {
       return undefined;
     }
+    this.assertNativeHostReadScope(session.allowedReadDirectories, session);
 
     if (session.pty) {
       return session.pty;
-    }
-
-    let ptyModule: NodePtyModule;
-    try {
-      const loadNodePtyStartMs = Date.now();
-      ptyModule = loadNodePty();
-      console.log('⏱️ [TerminalService] loadNodePty complete', {
-        sessionId: session.sessionId,
-        windowId: session.windowId,
-        durationMs: Date.now() - loadNodePtyStartMs,
-      });
-    } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] PTY unavailable for session ${session.sessionId}:`,
-        error instanceof Error ? error.message : error
-      );
-      return undefined;
     }
 
     const env: NodeJS.ProcessEnv = {
@@ -3623,12 +2977,14 @@ This README is generated once per session and provides guidance for analyzing te
 
       try {
         const spawnStartMs = Date.now();
-        const pty = ptyModule.spawn(shellBinary, initialArgs, {
-          name: 'xterm-256color',
+        const pty = getCodexNativeIoService().spawnTerminal([shellBinary, ...initialArgs], {
           cols: 120,
           rows: 32,
           cwd: session.workingDirectory,
           env: bootstrap ? { ...env, ...bootstrap.envOverrides } : env,
+          writableRoots: this.nativeWritableRoots(session.allowedWriteDirectories),
+          networkAccess: this.nativeNetworkAccess(session),
+          policyGrant: session.nativePolicyGrant,
         });
         console.log('⏱️ [TerminalService] pty spawn complete', {
           sessionId: session.sessionId,
@@ -3667,17 +3023,6 @@ This README is generated once per session and provides guidance for analyzing te
     if (!containerSession) {
       console.warn(
         `⚠️ [TerminalService] Cannot initialize container PTY without active container session (${session.sessionId})`
-      );
-      return undefined;
-    }
-
-    let ptyModule: NodePtyModule;
-    try {
-      ptyModule = loadNodePty();
-    } catch (error) {
-      console.warn(
-        `⚠️ [TerminalService] Container PTY unavailable for session ${session.sessionId}:`,
-        error instanceof Error ? error.message : error
       );
       return undefined;
     }
@@ -3724,7 +3069,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       script,
     ];
 
-    const podmanExecutable = this.resolvePodmanExecutable();
+    const podmanExecutable = resolvePodmanExecutable();
     const extraPathEntries: string[] = [];
     if (process.platform === 'win32' && path.isAbsolute(podmanExecutable)) {
       extraPathEntries.push(path.dirname(podmanExecutable));
@@ -3740,76 +3085,16 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       spawnEnv.Path = resolvedPath;
     }
 
-    const pty = ptyModule.spawn(podmanExecutable, podmanArgs, {
-      name: 'xterm-256color',
+    const pty = getCodexNativeIoService().spawnTerminal([podmanExecutable, ...podmanArgs], {
       cols: 120,
       rows: 32,
       cwd: process.cwd(),
       env: spawnEnv,
+      externalSandbox: true,
+      networkAccess: true,
     });
 
     return this.attachPtyToSession(session, pty);
-  }
-
-  private resolvePodmanExecutable(): string {
-    if (process.platform !== 'win32') {
-      return 'podman';
-    }
-
-    if (this.resolvedPodmanExecutable) {
-      return this.resolvedPodmanExecutable;
-    }
-
-    const explicitCandidates = [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH];
-    const programFilesBases = [
-      process.env.ProgramFiles,
-      process.env.ProgramW6432,
-      'C:\\Program Files',
-    ];
-    const pathEntries = (process.env.Path ?? process.env.PATH ?? '')
-      .split(path.delimiter)
-      .map(entry => entry.trim())
-      .filter(Boolean);
-
-    const candidates = new Set<string>();
-
-    for (const candidate of explicitCandidates) {
-      if (!candidate || !candidate.trim()) continue;
-      const trimmed = candidate.trim().replace(/^"+|"+$/g, '');
-      if (trimmed.toLowerCase().endsWith('.exe')) {
-        candidates.add(trimmed);
-      } else {
-        candidates.add(path.join(trimmed, 'podman.exe'));
-      }
-    }
-
-    for (const base of programFilesBases) {
-      if (!base || !base.trim()) continue;
-      const normalizedBase = base.trim();
-      candidates.add(path.join(normalizedBase, 'RedHat', 'Podman', 'podman.exe'));
-      candidates.add(path.join(normalizedBase, 'Podman', 'podman.exe'));
-    }
-
-    for (const entry of pathEntries) {
-      candidates.add(path.join(entry, 'podman.exe'));
-    }
-
-    for (const candidate of candidates) {
-      try {
-        if (existsSync(candidate)) {
-          this.resolvedPodmanExecutable = candidate;
-          return candidate;
-        }
-      } catch {
-        // Ignore invalid candidate path entries and continue probing.
-      }
-    }
-
-    this.resolvedPodmanExecutable = 'podman.exe';
-    console.warn(
-      '⚠️ [TerminalService] Falling back to podman.exe from PATH; explicit Podman executable was not resolved.'
-    );
-    return this.resolvedPodmanExecutable;
   }
 
   private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {
@@ -3864,7 +3149,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       session.lastExitCode = exitCode ?? 0;
       session.lastExitSignal = signal ?? 0;
       const exitMessage =
-        signal != null
+        signal != null && signal !== 0
           ? `Process terminated by signal ${signal}`
           : `Process exited with code ${exitCode ?? 0}`;
       console.warn(`⚠️ [TerminalService] PTY exited for ${session.windowId}`, {
@@ -3897,6 +3182,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return false;
     }
 
+    if (session.executionMode === 'unrestricted' && !this.getRegistryAdmission(session.nativeRegistryAdmission, session.agentId, session.sessionId)) return false;
     if (session.isActive && session.pty) {
       return true;
     }
@@ -4233,6 +3519,13 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
         : combined;
   }
 
+  private recordStreamDeliveryGap(session: TerminalSession): void {
+    session.streamDeliveryFailures = (session.streamDeliveryFailures || 0) + 1;
+    const entry = session.commandHistory.find(command => command.id === session.activeCommandEntryId) || session.commandHistory.at(-1);
+    if (entry) { entry.outputDeliveryFailed = true; void this.saveCommandExecution(session, entry); }
+    void this.saveSessionMetadata(session);
+  }
+
   private broadcastToSubscribers(
     session: TerminalSession,
     chunk: string,
@@ -4245,7 +3538,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return;
     }
     if (!session.streamSubscribers) {
-      void this.handleLiveStreamChunk(session, normalized, rawChunk);
+      void this.handleLiveStreamChunk(session, normalized, rawChunk).catch(() => this.recordStreamDeliveryGap(session));
       return;
     }
 
@@ -4262,10 +3555,11 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       try {
         handler(payload);
       } catch (error) {
+        this.recordStreamDeliveryGap(session);
         console.warn('⚠️ [TerminalService] Stream subscriber error:', error);
       }
     }
-    void this.handleLiveStreamChunk(session, normalized, rawChunk);
+    void this.handleLiveStreamChunk(session, normalized, rawChunk).catch(() => this.recordStreamDeliveryGap(session));
   }
 
   private notifyRawStreamSubscribers(windowId: string, chunk: string): void {
@@ -4285,6 +3579,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       try {
         handler(chunk);
       } catch (error) {
+        if (session) this.recordStreamDeliveryGap(session);
         console.warn('⚠️ [TerminalService] Raw stream subscriber error:', error);
       }
     }
@@ -4737,7 +4032,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     // Set up flush timer if not already scheduled
     if (!this.streamFlushTimers.has(windowId)) {
       const flushTimer = setTimeout(() => {
-        void this.flushStreamBuffer(session);
+        void this.flushStreamBuffer(session).catch(() => this.recordStreamDeliveryGap(session));
       }, TerminalService.STREAM_FLUSH_INTERVAL_MS);
       this.streamFlushTimers.set(windowId, flushTimer);
     }
@@ -4925,11 +4220,6 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
 
     // For container sessions, check if container is running
     if (session.containerSession) {
-      return true;
-    }
-
-    // For headless sessions with a process, check if process is running
-    if (session.headless && session.process && !session.process.killed) {
       return true;
     }
 
@@ -5391,11 +4681,12 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     return { session, windowId };
   }
 
-  writeToTerminal(windowId: string, data: string): void {
+  async writeToTerminal(windowId: string, data: string): Promise<void> {
     const { session, windowId: resolvedId } = this.resolveActiveTerminalSession(windowId);
     if (!session) {
       throw new Error(`Session ${windowId} not found`);
     }
+    await this.revalidateNativePolicyGrant(session);
     const pty = this.ensurePty(session);
     if (!pty) {
       throw new Error(`Interactive terminal not available for session ${windowId}`);

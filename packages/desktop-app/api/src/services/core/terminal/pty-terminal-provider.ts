@@ -1,12 +1,12 @@
 /**
  * PtyTerminalProvider - PTY-based terminal implementation
  *
- * This provider implements ITerminalProvider using node-pty for headless
+ * This provider implements ITerminalProvider using Codex native PTY for headless
  * terminal sessions. It wraps the existing TerminalService for backwards
  * compatibility while conforming to the provider interface.
  *
  * Features:
- * - Headless PTY sessions via node-pty
+ * - Headless PTY sessions via Codex native PTY
  * - Container support (Docker, etc.)
  * - Command history and backlog management
  * - Security sandboxing
@@ -88,7 +88,7 @@ export class PtyTerminalProvider implements ITerminalProvider {
       }
 
       // Write to terminal
-      this.terminalService.writeToTerminal(session.windowId, text);
+      await this.terminalService.writeToTerminal(session.windowId, text);
 
       return { success: true, typedText: text };
     } catch (error) {

@@ -336,6 +336,14 @@ const buildOperationTypes = (operations, schemas, allSpecs) => {
       lines.push(inputProps.join('\n'));
       lines.push('}');
       lines.push('');
+    } else if (op.requestBody?.content?.['application/json']?.schema) {
+      const bodySchema = op.requestBody.content['application/json'].schema;
+      const closedEmptyObject = bodySchema.type === 'object' &&
+        bodySchema.additionalProperties === false &&
+        Object.keys(bodySchema.properties || {}).length === 0;
+      lines.push(`export type ${capitalize(op.operationId)}Input = ${closedEmptyObject
+        ? 'Record<string, never>' : buildType(bodySchema, schemas, allSpecs)};`);
+      lines.push('');
     }
 
     // Output type
@@ -712,6 +720,8 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  queryParams: readonly string[];');
   lines.push('  /** OpenAPI security scheme names required by this operation */');
   lines.push('  security: readonly string[];');
+  lines.push('  /** Authoritative inline JSON request schema for private transport validation. */');
+  lines.push('  requestBodySchema?: Readonly<Record<string, unknown>>;');
   lines.push('  /** Full path for browser remote access */');
   lines.push('  remotePath: string | null;');
   lines.push('}');
@@ -734,6 +744,8 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     lines.push(`    expressPath: '${expressPath}',`);
     lines.push(`    params: [${params.map(p => `'${p}'`).join(', ')}] as const,`);
     lines.push(`    queryParams: [${queryParams.map(p => `'${p}'`).join(', ')}] as const,`);
+    const inlineBodySchema = op.requestBody?.content?.['application/json']?.schema;
+    if (inlineBodySchema && !inlineBodySchema.$ref) lines.push(`    requestBodySchema: ${JSON.stringify(inlineBodySchema)},`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
     lines.push(
       `    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`

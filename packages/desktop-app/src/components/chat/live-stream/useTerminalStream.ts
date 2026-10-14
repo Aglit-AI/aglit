@@ -456,27 +456,11 @@ export function useTerminalStream({
           const pathWithQuery =
             query.size > 0 ? `${terminalStreamPath}?${query.toString()}` : terminalStreamPath;
           const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
-          const response = shouldUseRuntimeRawStream
-            ? await runtimeAPI.fetchRaw(
-                'POST',
-                pathWithQuery,
-                {},
-                {
-                  sessionId,
-                  headers: { Accept: 'text/event-stream' },
-                  signal: controller.signal,
-                }
-              )
-            : await fetch(url, {
-                method: 'POST',
-                headers: {
-                  Accept: 'text/event-stream',
-                  'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({}),
-                credentials: 'include',
-                signal: controller.signal,
-              });
+          const response = await runtimeAPI.fetchRaw('POST', pathWithQuery, {}, {
+            sessionId,
+            headers: { Accept: 'text/event-stream' },
+            signal: controller.signal,
+          });
 
           const remoteSessionAesKeyBase64 = shouldUseRuntimeRawStream
             ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64()

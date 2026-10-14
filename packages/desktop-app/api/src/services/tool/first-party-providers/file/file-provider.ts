@@ -156,6 +156,9 @@ export class FileProvider implements FirstPartyToolProvider {
     try {
       // Execute the tool
       const result = await tool.execute(this.terminalService, args, context);
+      if (['view', 'write', 'update', 'delete', 'patch', 'session_write', 'revert', 'search_paths', 'search_content'].includes(args.action)) {
+        result._meta = { ...result._meta, executionBackend: 'codex-native' };
+      }
 
       // If the tool result includes stream metadata, initialize a file stream
       if (result._meta && context?.agentId && context?.sessionId) {

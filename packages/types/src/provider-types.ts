@@ -38,12 +38,11 @@ export function normalizeProviderReasoningEffort(
     : null;
 }
 
-export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom'>;
+export type AglitRouteTarget = Exclude<Provider, 'aglit' | 'mock' | 'custom' | 'gemini'>;
 
 export const AGLIT_ROUTABLE_PROVIDERS: AglitRouteTarget[] = [
   'claude',
   'codex',
-  'gemini',
   'grok',
   'copilot',
   'qwen',
@@ -54,7 +53,6 @@ export const DEFAULT_AGLIT_ROUTE_TARGETS: AglitRouteTarget[] = [
   'codex',
   'grok',
   'claude',
-  'gemini',
   'copilot',
 ];
 
@@ -122,11 +120,6 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: true },
     { id: 'gpt-5.2', name: 'gpt-5.2', supportsVision: false },
     { id: 'gpt-4.1', name: 'gpt-4.1', supportsVision: false },
-    { id: 'gemini-3-flash-preview', name: 'gemini-3-flash-preview', supportsVision: true },
-    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: true },
-    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
-    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true },
-    { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
     { id: 'grok-4.6', name: 'grok-4.6', supportsVision: true },
     { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
     { id: 'claude-sonnet-4.5', name: 'claude-sonnet-4.5', supportsVision: false },
@@ -197,23 +190,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     },
     { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
   ],
-  gemini: [
-    {
-      id: 'gemini-3-flash-preview',
-      name: 'gemini-3-flash-preview',
-      supportsVision: true,
-      isDefault: true,
-      isDefaultVision: true,
-    },
-    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: true },
-    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
-    {
-      id: 'gemini-2.5-flash',
-      name: 'gemini-2.5-flash',
-      supportsVision: true,
-    },
-    { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
-  ],
+  gemini: [], // Legacy persisted provider; no executable models remain.
   qwen: [
     { id: 'coder-model', name: 'coder-model', supportsVision: false, isDefault: true },
     { id: 'vision-model', name: 'vision-model', supportsVision: true },
@@ -228,7 +205,6 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', supportsVision: false },
     { id: 'claude-haiku-4.5', name: 'claude-haiku-4.5', supportsVision: false },
     { id: 'claude-opus-4.6', name: 'claude-opus-4.6', supportsVision: false },
-    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: false },
     { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: false },
     { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: false },
     { id: 'gpt-5.2', name: 'gpt-5.2', supportsVision: false },
@@ -611,67 +587,6 @@ export function isProviderDefaultModelSelection(value?: string | null): boolean 
   return value.trim().toLowerCase() === PROVIDER_DEFAULT_MODEL_SELECTION;
 }
 
-const GEMINI_MODEL_ALIAS_CANDIDATES: Record<string, string[]> = {
-  'gemini-3-flash-preview': ['gemini-3-flash-preview', 'gemini-3-flash'],
-  'gemini-3-flash': ['gemini-3-flash-preview', 'gemini-3-flash'],
-  'gemini-3-pro-preview': ['gemini-3-pro-preview', 'gemini-3-pro'],
-  'gemini-3-pro': ['gemini-3-pro-preview', 'gemini-3-pro'],
-  'preview/gemini-3-flash': ['gemini-3-flash-preview', 'preview/gemini-3-flash', 'gemini-3-flash'],
-  'preview/gemini-3-pro': ['gemini-3-pro-preview', 'preview/gemini-3-pro', 'gemini-3-pro'],
-  'models/gemini-3-flash-preview': [
-    'gemini-3-flash-preview',
-    'gemini-3-flash',
-    'models/gemini-3-flash-preview',
-  ],
-  'models/gemini-3-flash': ['gemini-3-flash-preview', 'gemini-3-flash', 'models/gemini-3-flash'],
-  'models/gemini-3-pro-preview': [
-    'gemini-3-pro-preview',
-    'gemini-3-pro',
-    'models/gemini-3-pro-preview',
-  ],
-  'models/gemini-3-pro': ['gemini-3-pro-preview', 'gemini-3-pro', 'models/gemini-3-pro'],
-};
-
-function getGeminiModelCandidates(value: string): string[] {
-  const normalized = value.trim();
-  const key = normalized.toLowerCase();
-  const candidates: string[] = [];
-  const seen = new Set<string>();
-  const add = (candidate?: string | null) => {
-    if (!candidate) {
-      return;
-    }
-    const trimmed = candidate.trim();
-    if (!trimmed) {
-      return;
-    }
-    const dedupeKey = trimmed.toLowerCase();
-    if (seen.has(dedupeKey)) {
-      return;
-    }
-    seen.add(dedupeKey);
-    candidates.push(trimmed);
-  };
-
-  for (const mapped of GEMINI_MODEL_ALIAS_CANDIDATES[key] ?? []) {
-    add(mapped);
-  }
-
-  const withoutModelsPrefix = normalized.replace(/^models\//i, '');
-  const withoutPreviewNamespace = withoutModelsPrefix.replace(/^preview\//i, '');
-  const withoutPreviewSuffix = withoutPreviewNamespace.replace(/-preview$/i, '');
-
-  // Keep non-preview aliases as fallback candidates.
-  if (withoutPreviewSuffix.toLowerCase().startsWith('gemini-')) {
-    add(withoutPreviewSuffix);
-  }
-  add(withoutPreviewNamespace);
-  add(withoutModelsPrefix);
-  add(normalized);
-
-  return candidates.length > 0 ? candidates : [normalized];
-}
-
 /**
  * Return ordered model candidates for provider execution.
  * The first value is the preferred runtime model.
@@ -688,10 +603,7 @@ export function getProviderModelCandidates(
     const fallback = getDefaultModel(provider)?.id;
     return fallback ? [fallback] : [];
   }
-  if (provider !== 'gemini') {
-    return [normalized];
-  }
-  return getGeminiModelCandidates(normalized);
+  return provider === 'gemini' ? [] : [normalized];
 }
 
 /**
