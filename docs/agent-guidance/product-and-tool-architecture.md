@@ -168,3 +168,5 @@ the active generation and a fresh request through that device's public API alias
 reports the same generation. Loopback-only health cannot prove the employee page
 is reachable. A failed alias check is unhealthy; a missing or timed-out check is
 unknown. Never infer process count or current PID from an old inventory sample.
+
+Gemini CLI is retired: it is not a sign-in option, provider alias, local-home discovery source, account-import target or routed fallback. Legacy stored provider values remain readable with no executable models; retired setup endpoints return 410. CLI-status and installation contracts omit Gemini fields. Do not import, authenticate or retry Gemini from persisted legacy settings.

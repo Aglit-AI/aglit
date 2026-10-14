@@ -185,9 +185,6 @@ export function createSystemRouter(
     if (['codex', 'openai'].includes(lower)) {
       return 'openai';
     }
-    if (lower === 'gemini') {
-      return 'google';
-    }
     return undefined;
   };
 
@@ -912,7 +909,6 @@ export function createSystemRouter(
   type CliStatusSnapshot = {
     codex: { loggedIn: boolean; evidencePaths: string[] };
     claude: { loggedIn: boolean; evidencePaths: string[] };
-    gemini: { loggedIn: boolean; evidencePaths: string[] };
     qwen: { loggedIn: boolean; evidencePaths: string[] };
     grok: { loggedIn: boolean; evidencePaths: string[] };
     copilot: { loggedIn: boolean; evidencePaths: string[] };
@@ -939,7 +935,6 @@ export function createSystemRouter(
         const snapshot: CliStatusSnapshot = {
           codex: determineCodexLoginStatus(),
           claude: determineClaudeCodeLoginStatus(),
-          gemini: { loggedIn: false, evidencePaths: [] },
           qwen: determineQwenLoginStatus(),
           grok: determineGrokLoginStatus(),
           copilot: determineCopilotLoginStatus(),
@@ -1085,13 +1080,11 @@ export function createSystemRouter(
           success: true,
           codexLoggedIn: snapshot.codex.loggedIn,
           claudeCodeLoggedIn: snapshot.claude.loggedIn,
-          geminiCodeLoggedIn: snapshot.gemini.loggedIn,
           qwenLoggedIn: snapshot.qwen.loggedIn,
           grokLoggedIn: snapshot.grok.loggedIn,
           copilotLoggedIn: snapshot.copilot.loggedIn,
           codexEvidencePaths: snapshot.codex.evidencePaths,
           claudeCodeEvidencePaths: snapshot.claude.evidencePaths,
-          geminiCodeEvidencePaths: snapshot.gemini.evidencePaths,
           qwenEvidencePaths: snapshot.qwen.evidencePaths,
           grokEvidencePaths: snapshot.grok.evidencePaths,
           copilotEvidencePaths: snapshot.copilot.evidencePaths,
@@ -1923,7 +1916,7 @@ export function createSystemRouter(
           return res.status(400).json({
             success: false,
             error:
-              'Invalid provider. Must be "claude", "codex", "anthropic", "openai", or "gemini"',
+              'Invalid provider. Must be "claude", "codex", "anthropic", "openai"',
           });
         }
 
@@ -3254,7 +3247,6 @@ export function createSystemRouter(
           nodeExecutablePath?: string | null;
           claudeCliPath?: string | null;
           codexCliPath?: string | null;
-          geminiCliPath?: string | null;
           qwenCliPath?: string | null;
           grokCliPath?: string | null;
           copilotCliPath?: string | null;
@@ -3288,8 +3280,6 @@ export function createSystemRouter(
           () => PathManager.getCodexCliPath(),
           'codex'
         );
-
-        installationInfo.geminiCliPath = null;
 
         try {
           installationInfo.qwenCliPath = PathManager.getQwenCliPath();
