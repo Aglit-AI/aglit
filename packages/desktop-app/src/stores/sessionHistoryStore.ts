@@ -15,6 +15,7 @@ import {
   requestNativeDeviceRecentChats,
 } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { requestScopedRemoteJson } from '../api/scoped-remote-request';
+import { RemoteRequestGate } from '../utils/remoteRequestGate';
 
 import { getRuntimeAPI } from '../api/runtime-api';
 import {
@@ -38,6 +39,10 @@ type LoadRecentConversationsResult = {
   success: boolean;
   skipped?: boolean;
 };
+
+// Selected/local history retains its existing request coalescing. Global target
+// reads use their independent verified channels and never retain denial errors.
+const recentDeviceRequests = new RemoteRequestGate();
 
 type RecentChatTarget = { deviceId: string };
 const sortRecentSummaries = (summaries: P1ChatConversationSummary[]) =>
