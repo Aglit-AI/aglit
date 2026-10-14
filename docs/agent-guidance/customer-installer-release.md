@@ -140,11 +140,52 @@ factory installation, service activation or image admission ran. Its readiness
 states remain false; the unresolved factory crypto authority and cold-clone
 account/GUI proof still block consumer-runtime integration.
 
-The original authorized local Mac now reports 103,122,616,320 free bytes, removing
-the earlier fresh-VM disk blocker. Native computer control currently reports the
-Mac locked and unable to unlock automatically; the human has been asked to
-unlock it for installation and recording. Browser DOM access remains available.
-No native installer or recording has been started while it is locked.
+The original authorized local Mac reported 103,122,616,320 free bytes, removing
+the earlier fresh-VM disk blocker. Native QuickTime control now works again:
+the Mac is unlocked. Recording preparation did not start a capture, installation,
+or VM. The native Screenshot toolbar could not be bound by computer control.
+
+The accepted source1814 app still creates an Apple IPSW VM and asks the owner to
+complete its welcome screens and enroll SSH manually. The reviewed factory worker
+and payload are separate tooling; this app has no factory-image consumer. Manual
+setup can establish a baseline but cannot establish seamless automatic setup.
+The factory lifecycle is being corrected to install public bootstrap files into
+the task-owned Data volume before its first boot, avoiding an operator account
+and an unproved last-token deletion recipe. No offline disk write, new account,
+root-service execution, or image admission has occurred. The authorized local
+Mac requires a password for native elevation; that is a concrete prerequisite
+for offline writes preserving guest root ownership, not a host Sharing setting.
+
+The isolated recovery tooling now uses actual standalone pnpm 11.3 with its own
+config/cache directories. Native diagnosis identified a generated YAML document
+marker that pnpm interpreted as an environment preamble; removing only those four
+bytes preserves all projected dependency records. The frozen lock-only command
+also normalizes serialization, so task-copy byte changes must be classified
+against the dependency graph rather than mistaken for a production lock change.
+Production source and lock remain unchanged. The actual offline frozen check and
+one production dependency install both exited zero. The task-owned closure has
+9,026 entries and 77,884,288 bytes; its independently hashed receipt is
+`ba9e06941231bc9903a470aa76ec4cb905bc05220212feb9157f1082781a55f0`.
+Root's read-only mount of the exact retained DMG observed only `Aglit AI.app` and
+the `Applications` symlink, so the conservative root-entry gate needs no change.
+The original 1,067,078,620-byte SHA-256 remained unchanged afterward. The first
+finishing launcher exited before admission; its ledger stayed empty and no
+password was transmitted. Actual queue/driver guard diagnosis is underway;
+accepted-DMG finalization has not run and the artifact is unchanged.
+
+The user explicitly approved Apple's built-in recording command, with audio off
+and private review before sharing, because the native recording toolbar cannot
+be controlled here. No capture has started. Current local preflight found no
+`/Applications/Aglit AI.app` and 96,958,398,464 free bytes; native restore must
+recheck capacity against the actual Apple image response rather than reuse the
+earlier larger free-space observation. No obsolete installer was deleted.
+
+The new Windows candidate's exact public source pack and corrected driver passed
+native admission on the original trusted `allens-windows` builder. Its one helper
+preparation job is still waiting behind a live competing canonical build lease.
+That owner was not stopped or altered; source materialization, dependencies and
+the new candidate build have not started. The existing sourceea55 NSIS remains
+the earlier packaging baseline, not proof of the new Windows setup flow.
 
 ### Earlier build and SSH validation findings — October 13, 2026
 
