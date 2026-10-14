@@ -6575,6 +6575,8 @@ ${toolsList}
     for (const sessionEntry of sessionPaths) {
       const sessionPath = sessionEntry.path;
       try {
+        // Close native terminal sessions before removing their history and evidence.
+        await container.resolve(TerminalService).closeSession(path.basename(sessionPath));
         // Delete the session directory recursively
         fs.rmSync(sessionPath, { recursive: true, force: true });
         if (this.isWarmSessionStub(sessionPath)) {

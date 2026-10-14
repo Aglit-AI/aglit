@@ -158,7 +158,6 @@ function resolveBundledToolDirectories(customTools: unknown[]): string[] {
  * - defaults/metadata.json
  * - defaults/agents/user-agents.json
  * - defaults/browsers/browser-profiles.json
- * - defaults/terminals/terminal-profiles.json
  * - defaults/desktop-apps/desktop-app-profiles.json (optional)
  * - defaults/tools/custom-tools.json
  * - defaults/tools/directories/ (if custom tools have files)
@@ -167,7 +166,6 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
   const {
     agent,
     browserProfiles = [],
-    terminalProfiles = [],
     desktopAppProfiles = [],
     customTools = [],
     scenarios = [],
@@ -218,7 +216,7 @@ export function buildSingleAgentArchive(input: AgentArchiveInput): AgentArchive 
  * Build a ZIP archive containing all defaults (multiple agents)
  */
 export function buildDefaultsArchive(input: DefaultsArchiveInput): AgentArchive {
-  const { agents, browserProfiles, terminalProfiles, customTools } = input;
+  const { agents, browserProfiles, customTools } = input;
 
   const now = new Date().toISOString();
 
