@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Agle public upstream Git compilation or signed qualification",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "phase", "toolingSourceCommit", "sourceArchive", "outputId"],
+  "properties": {
+    "kind": {"const": "aglit-customer-mac-portable-git-build-input-v1"},
+    "phase": {"enum": ["compile", "qualify"]},
+    "toolingSourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "sourceArchive": {"type": "string", "minLength": 1, "maxLength": 4096, "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-portable-git-source-[a-f0-9-]+/git-2\\.56\\.0\\.tar\\.gz$"},
+    "outputId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}
+  }
+}
