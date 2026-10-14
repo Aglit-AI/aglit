@@ -1,3 +1,5 @@
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
+import { runtimeAPI } from '../api/runtime-api';
 import { p1_codex_browserTools, p1_codex_computerTools } from '../generated/tool-client';
 
 // The UI retains its existing operation contract; all execution enters the native
@@ -37,7 +39,23 @@ const inventory = async (browser: boolean, reason: string, context: Context): Pr
     : { applications: values.map(v => ({ ...v, appId: v.id, name: v.displayName ?? v.id })) } };
 };
 const operate = async (browser: boolean, args: Args, reason: string, context: Context): Promise<any> => {
+  if (!browser && args.windowId != null && !/^\d+$/.test(String(args.windowId).replace(/^window:/, ''))) throw new Error('Native app control requires a numeric window ID.');
   if (args.action === 'list_tabs' || args.action === 'list_apps') return inventory(browser, reason, context);
+  if (!browser && (args.display != null || args.appId === 'desktop')) {
+    if (args.action !== 'view') throw new Error('Display targets support the desktop stream view operation.');
+    const displayId = Number(args.display ?? 1);
+    if (!Number.isSafeInteger(displayId) || displayId < 1 || typeof context.sessionId !== 'string' || !context.sessionId) {
+      throw new Error('An exact display and authenticated chat session are required.');
+    }
+    const result = await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.START_DESKTOP_LIVE_STREAM, {
+      input: { sessionId: context.sessionId, displayId, streamTransport: 'webrtc', reason,
+        ...(typeof context.agentId === 'string' ? {agentId:context.agentId} : {}),
+        ...(typeof context.deviceId === 'string' ? {deviceId:context.deviceId} : {}) },
+      query: { ...(typeof context.deviceId === 'string' ? {deviceId:context.deviceId} : {}) },
+    });
+    checked(result);
+    return {success:true,data:{...result,windowId:`display:${displayId}`,displayId,captureTransport:'webrtc'}};
+  }
   const variable = `aglitUi_${crypto.randomUUID().replace(/-/g, '')}`;
   let code: string;
   if (browser) {
@@ -50,22 +68,35 @@ const operate = async (browser: boolean, args: Args, reason: string, context: Co
     } else throw new Error('An exact tab or HTTP(S) URL is required.');
   } else {
     if (!['focus', 'view', 'open', 'capture'].includes(args.action)) throw new Error('Unsupported app UI operation.');
-    if (args.display != null || !args.appId || args.appId === 'desktop') {
+    if (args.display != null || (!args.appId && args.windowId == null) || args.appId === 'desktop') {
       throw new Error('Select an exact application window for native control.');
     }
-    code = `var ${variable} = await cua.getApp(${JSON.stringify(args.appId)});`;
+    if (args.action === 'open' && !args.appId) throw new Error('Opening a native app requires its inventory app ID.');
+    const inventoryVariable = `aglitUiWindows_${crypto.randomUUID().replace(/-/g, '')}`;
+    await execute(false, `var ${inventoryVariable} = await cua.getState({emit:false});`, reason, context);
+    if (args.action === 'open') {
+      await execute(false, `if(cua.computer.target !== "mac") { await cua.computer.launch_app({app:${JSON.stringify(args.appId)}}); ${inventoryVariable} = await cua.getState({emit:false}); }`, reason, context);
+    }
+    const requestedWindow = args.windowId == null ? null : String(args.windowId).replace(/^window:/, '');
+    code = `var ${variable} = await cua.getApp((() => { if(cua.computer.target === "mac" && ${JSON.stringify(args.appId ?? null)} && !${JSON.stringify(requestedWindow)}) return ${JSON.stringify(args.appId ?? null)}; const matches = ${inventoryVariable}.apps.filter(app => !${JSON.stringify(args.appId ?? null)} || app.id === ${JSON.stringify(args.appId ?? null)}).flatMap(app => (app.windows ?? []).map(window => ({appId:app.id,windowId:window.id}))).filter(window => !${JSON.stringify(requestedWindow)} || String(window.windowId) === ${JSON.stringify(requestedWindow)}); if(matches.length !== 1) throw new Error("Select one exact native app window"); return cua.computer.target === "mac" ? matches[0].appId : {windowId:matches[0].windowId}; })());`;
   }
   await execute(browser, code, reason, context);
   if (browser) {
     await execute(true, `${args.action === 'navigate' && args.tabId != null ? `await ${variable}.goto(${JSON.stringify(args.url)});` : ''} await ${variable}.markHandoff();`, reason, context);
   }
-  const captured = await invoke(browser, { action: args.action === 'view' || args.action === 'navigate' ? 'start_stream' : 'capture', target_variable: variable, ...(args.action === 'view' || args.action === 'navigate' ? { duration_seconds: 120 } : {}) }, reason, context);
-  const data = resultData(captured);
-  const streamId = captured.streamId ?? data?.streamId;
+  let captured = await invoke(browser, {action:'capture',target_variable:variable}, reason, context);
+  let data = resultData(captured);
+  let streamId = captured.streamId ?? data?.streamId;
   const windowId = captured.windowId ?? data?.windowId;
   if (!streamId) throw new Error('Native capture did not return a stream binding.');
   if (!browser && args.windowId != null && String(windowId) !== String(args.windowId).replace(/^window:/, '')) {
     throw new Error('Native capture does not match the requested window.');
+  }
+  if (args.action === 'view' || args.action === 'navigate') {
+    captured = await invoke(browser, {action:'start_stream',target_variable:variable,duration_seconds:120}, reason, context);
+    data = resultData(captured);
+    streamId = captured.streamId ?? data?.streamId;
+    if (!streamId) throw new Error('Native stream did not return a binding.');
   }
   if (args.action === 'focus' || args.action === 'switch_tab') {
     await invoke(browser, { action: 'focus', stream_id: streamId }, reason, context);
