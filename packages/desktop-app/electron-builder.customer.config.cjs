@@ -131,7 +131,16 @@ if (
 if (base.mac && base.mac.sign) throw new Error('Review existing custom Mac signer before adding restore-helper signing');
 module.exports = {
   ...base,
-  mac: { ...base.mac, sign: require('./scripts/sign-customer-restore-helper.cjs') },
+  mac: { ...base.mac, sign: async (options) => {
+    if (!options || typeof options.app !== 'string' || !path.isAbsolute(options.app)) {
+      throw new Error('Complete customer Mac signing options required');
+    }
+    const resources = path.join(fs.realpathSync(options.app), 'Contents/Resources');
+    const ignore = factoryBundle.signingIgnore(resources, options.ignore);
+    factoryBundle.verifyCopied(resources);
+    await require('./scripts/sign-customer-restore-helper.cjs')({ ...options, ignore });
+    factoryBundle.verifyCopied(resources);
+  } },
   // One application identity and runtime for personal and managed installations.
   // The signed entry enables a fresh personal profile; managed launcher configuration
   // selects its existing profile without granting identity from the bundle itself.

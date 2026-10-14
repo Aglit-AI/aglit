@@ -88,6 +88,27 @@ function admitCustomerMacFactoryBundle(manifestPath, sourceCommit, parsers) {
   return Object.freeze({
     resources: Object.freeze(snapshots.map(({from,to}) => Object.freeze({from,to}))),
     assertSource,
+    signingIgnore(resources, originalIgnore) {
+      if (typeof resources !== 'string' || !path.isAbsolute(resources) || /[\0\r\n]/.test(resources)) throw denied();
+      const patterns = originalIgnore == null || originalIgnore === '' ? [] : Array.isArray(originalIgnore) ? originalIgnore : [originalIgnore];
+      const inherited = patterns.map(pattern => {
+        if (typeof pattern === 'function') return pattern;
+        if (typeof pattern === 'string') {
+          const expression = new RegExp(pattern);
+          return file => expression.test(file);
+        }
+        if (pattern instanceof RegExp) {
+          const expression = new RegExp(pattern.source, pattern.flags);
+          return file => { expression.lastIndex = 0; return expression.test(file); };
+        }
+        throw denied();
+      });
+      const helpers = new Set(snapshots.slice(1).map(row => path.join(resources,row.to)));
+      // Pass one function: osx-sign 1.3.3's option normalizer drops array ignores.
+      // These three resources already carry the admitted publisher signature;
+      // their exact signed bytes are part of the installed catalog's contract.
+      return file => helpers.has(path.resolve(file)) || inherited.some(matches => matches(file));
+    },
     verifyCopied(resources) {
       for (const row of snapshots) {
         const file = path.join(resources,row.to); read(file,row.bytes,row.sha256);
