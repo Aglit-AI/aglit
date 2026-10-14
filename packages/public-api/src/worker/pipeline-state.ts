@@ -400,7 +400,8 @@ export class PipelineState {
             job=this.active().find(j=>j.action==='resource-release'&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j));
             if(!job){
               if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
-              else throw new Conflict('GitHub workflow builds require an exact job ID');
+              // GitHub-owned desktop builds still require an exact ID. Return
+              // idle to the listener so guarded retention can run without claiming them.
             }
           }
         } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !['build','resource-release'].includes(j.action) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
