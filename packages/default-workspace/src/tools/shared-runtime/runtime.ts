@@ -190,6 +190,21 @@ const callLocalHttp = async (
     : new Error(`Local SDK HTTP transport failed: ${String(lastError)}`);
 };
 
+/** Narrow authenticated read for connected Google Workspace credentials. */
+export const readGoogleWorkspaceToken = async (scopes: string[], email?: string): Promise<unknown> => {
+  const query = new URLSearchParams({ scopes: scopes.join(',') });
+  if (email) query.set('email', email);
+  const configPath = resolveIpcConfigPath();
+  for (const baseUrl of resolveHttpBaseUrls(configPath)) {
+    const endpoint = new URL(baseUrl);
+    if (endpoint.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(endpoint.hostname) || endpoint.username || endpoint.password) {
+      throw new Error('Google token resolution requires an authenticated loopback runtime.');
+    }
+  }
+  return callLocalHttp({ method: 'GET', path: `/oauth/google/workspace-token?${query}` }, 8_000, configPath);
+};
+
+
 class PersistentIpcConnection {
   private socket: net.Socket | null = null;
   private buffer = '';

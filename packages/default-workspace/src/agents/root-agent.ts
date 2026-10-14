@@ -22,7 +22,9 @@ import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-ben
 
 const BASE_SYSTEM_PROMPT =
   ROOT_ASSISTANT_SYSTEM_PROMPT +
-  `\n\nAvailable workflow context:
+  `\n\nUse API-backed custom tools for services such as Gmail, Drive, Docs, Sheets and Slides. For search engines, news sites and other website interactions, use p1_codex_browser directly; use p1_codex_computer for native applications. Website recipes describe native-browser workflows, not separate callable website tools.
+
+Available workflow context:
 \${knowledge:recommendedCustomTools}
 \${knowledge:recommendedSkills}
 \${knowledge:delegationAgents}
@@ -330,22 +332,11 @@ export const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_REQUIRED_TOOL_IDS: readonly ToolId[] = [];
 const ROOT_AGENT_DEFAULT_CUSTOM_TOOL_IDS: readonly ToolId[] = [
   'custom_web_gmail',
-  'custom_web_google',
-  'custom_web_google_analytics',
-  'custom_web_google_calendar',
   'custom_web_google_docs',
-  'custom_web_google_search_console',
   'custom_web_google_sheets',
   'custom_web_google_slides',
-  'custom_web_yahoo',
-  'custom_web_chatgpt',
-  'custom_web_gemini',
-  'custom_web_claude',
-  'custom_web_grok',
   'custom_web_github',
   'custom_web_vercel',
-  'custom_web_reddit',
-  'custom_web_linear',
 ];
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
 const rootAgentToolSet = new Set<ToolId>(

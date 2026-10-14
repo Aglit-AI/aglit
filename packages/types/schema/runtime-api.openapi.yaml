@@ -1471,6 +1471,9 @@ components:
 # =============================================================================
 
 paths:
+  /oauth/google/workspace-token:
+    $ref: 'api.openapi.yaml#/paths/~1oauth~1google~1workspace-token'
+
   /setup/terminal:
     post:
       operationId: createSetupTerminal

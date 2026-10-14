@@ -85,35 +85,6 @@ Important:
 - Add the runtime service account (printed by the script) as a user/owner in Google Search Console for the target property.
 - If that access is missing, the job will deploy but report executions will fail with Search Console authorization errors.
 
-## 2) Google Search Console custom web tool
+## 2) Google Search Console website workflows
 
-Tool ID: `custom_web_google_search_console`
-
-Key actions:
-- `open`
-- `open_sitemaps`
-- `submit_sitemap`
-- `inspect_url`
-
-Example payload to submit sitemap:
-```json
-{
-  "action": "submit_sitemap",
-  "propertyUrl": "https://aglit.ai/",
-  "sitemapUrl": "sitemap.xml"
-}
-```
-
-Notes:
-- The tool expects an authenticated Google session in the target browser profile.
-- Use `"dryRun": true` to validate selectors without clicking submit.
-
-## 3) Tool E2E test
-
-```bash
-npx tsx packages/default-workspace/src/tools/custom_web_google_search_console/custom_google_search_console.e2e.test.ts
-```
-
-Optional env for dry-run sitemap test:
-- `GSC_E2E_PROPERTY_URL` (enables `submit_sitemap` dry-run check)
-- `GSC_E2E_SITEMAP_URL` (default `sitemap.xml`)
+Use `p1_codex_browser` to open Search Console, inspect the correct property, and submit or inspect URLs through its native browser APIs. Preserve the authenticated tab and capture proof of the visible outcome. The API-backed scheduled report above remains available independently of browser control.
