@@ -1,4 +1,4 @@
-import { CallToolResult, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
 import type { DesktopAutomationTerminalProvider } from '../../../../core/terminal/desktop-automation-terminal-provider';
 import type {
   CommandHistoryEntry,
@@ -70,12 +70,7 @@ export class ViewTerminalTool {
     if (args?.listSessions !== undefined && typeof args.listSessions !== 'boolean') {
       throw new Error('listSessions must be a boolean when provided.');
     }
-    if (
-      args?.terminalProfileId !== undefined &&
-      (typeof args.terminalProfileId !== 'string' || !args.terminalProfileId.trim())
-    ) {
-      throw new Error('terminalProfileId must be a non-empty string when provided.');
-    }
+
   }
 
   async execute(
@@ -112,12 +107,11 @@ export class ViewTerminalTool {
         windowId = terminalService.getLatestTerminalId(conversationSessionId);
       }
 
-      const terminalProfileId =
-        typeof args?.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
-          ? args.terminalProfileId.trim()
-          : undefined;
-      const allowExternalTerminalListing =
-        terminalProfileId === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX;
+      let allowExternalTerminalListing = false;
+      if (context && context.persistExecution !== false) {
+        await terminalService.admitRegistryTerminal(context);
+        allowExternalTerminalListing = true;
+      }
 
       if (!windowId) {
         const missingTerminalResult: CallToolResult = {
@@ -164,9 +158,11 @@ export class ViewTerminalTool {
       let session = terminalService.getSession(windowId);
       if ((!session || !session.isActive) && context?.persistExecution !== false) {
         try {
+          if (!context) throw new Error('Terminal recovery requires an authenticated registry context');
+          const admission = await terminalService.admitRegistryTerminal(context);
           session = await terminalService.getOrCreateSession(
             resolvedSessionId,
-            { ...(context as any)?.terminalProfileSettings?.securitySettings, windowId, profileId: args.terminalProfileId, nativeRegistryAdmission: (context as any)?.nativeRegistryTerminalAdmission },
+            { ...admission.securitySettings, windowId, profileId: admission.profileId, nativeRegistryAdmission: admission.receipt },
             context?.agentId
           );
         } catch (recoveryError) {
@@ -801,7 +797,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
         }
       } else if (process.platform === 'darwin') {
         availableText =
-          '\n\nExternal terminal listings are only available when the agent uses the **No Sandbox** terminal profile.';
+          '\n\nExternal terminal listings require a registry-authorized executable context.';
       }
 
       const result: CallToolResult = {
