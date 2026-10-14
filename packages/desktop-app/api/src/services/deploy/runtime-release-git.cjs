@@ -110,9 +110,24 @@ async function fetchRuntimeGitUnlocked(options) {
   if (offset !== batch.length) throw Error('Unexpected Git runtime bytes');
   const staged = stageRuntimeFiles({ inspected: { envelope, envelopeBytes, files }, directory: path.join(options.directory, 'releases'),
     publicKey: options.publicKey, baseline: options.baseline, nativeRoot: options.nativeRoot, profileRoot: options.profileRoot });
-  await git(['reflog', 'expire', '--expire=now', '--all'], cache, options);
-  await git(['gc', '--prune=now'], cache, options);
-  return { ...staged, commit, cacheBytes: cacheSize(cache), applicationBytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0) };
+  const maintain = async () => {
+    await git(['reflog', 'expire', '--expire=now', '--all'], cache, options);
+    await git(['gc', '--prune=now'], cache, { ...options, quotaRoot: cache });
+  };
+  if (!options.deferMaintenance) await maintain();
+  return { ...staged, commit, cacheBytes: cacheSize(cache), applicationBytes: total,
+    ...(options.deferMaintenance ? { maintainCache: async () => {
+      // Fetching releases the staging claim. Reacquire exclusive custody before
+      // cleanup; another fetch must never race pruning its newly fetched objects.
+      privateSubdirectory(options.profileRoot, options.directory);
+      const release = claimFetch(options.directory);
+      try {
+        if (fs.lstatSync(cache).isSymbolicLink() || fs.realpathSync(cache) !== cache) throw Error('Invalid Git runtime cache');
+        cacheSize(cache);
+        await maintain();
+      } finally { release(); }
+    } } : {}),
+  };
 }
 function deadPid(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
