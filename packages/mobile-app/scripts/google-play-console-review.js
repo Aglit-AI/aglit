@@ -4,7 +4,7 @@
  * Google Play Console review-state automation via the Aglit browser tool.
  *
  * Android Publisher API can upload and commit edits, but some account states require
- * the final "send for review" action in Play Console. This helper uses p1_browser
+ * the final "send for review" action in Play Console. This helper uses p1_codex_browser
  * through the local Aglit SDK/browser runtime instead of embedding a separate
  * browser automation stack.
  */
@@ -86,6 +86,7 @@ function parseArgs() {
     Number(getArgValue(args, 'timeout-ms') || process.env.GOOGLE_PLAY_CONSOLE_TIMEOUT_MS) ||
     DEFAULT_TIMEOUT_MS;
   const windowId = getArgValue(args, 'window-id') || '';
+  if (windowId && !tabId) throw new Error('Use --tab-id with an exact native tab ID; Chrome window IDs are not native tab handles.');
   const json = args.includes('--json');
   const dryRun = args.includes('--dry-run');
   const statusOnly = args.includes('--status-only') || action === 'status';
@@ -207,37 +208,25 @@ async function executeBrowserTool(sdk, args, timeoutMs) {
   let timeout;
   try {
     const response = await Promise.race([
-      sdk.executeTool({
-        agentId: 'root-agent',
-        request: {
-          method: 'tools/call',
-          params: {
-            name: 'p1_browser',
-            arguments: {
-              ...args,
-              x_aglit_ai_tool_reason:
-                args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
-              x_aglit_ai_risk_score: args.x_aglit_ai_risk_score ?? 85,
-            },
-          },
-          _meta: { sessionId: browserToolSessionId },
-        },
+      sdk.executeNativeControl({
+        toolName: 'p1_codex_browser', agentId: 'root-agent', sessionId: browserToolSessionId,
+        args: { ...args, ...(Number(args.x_aglit_ai_risk_score ?? 85) >= 76 ? { x_aglit_ai_approval_request: args.x_aglit_ai_approval_request || `Approve this Play Console action: ${args.x_aglit_ai_tool_reason || args.action}?` } : {}) }, reason: args.x_aglit_ai_tool_reason || 'Automate Google Play Console review submission',
         timeoutMs,
       }),
       new Promise((_, reject) =>
-        timeout = setTimeout(() => reject(new Error(`p1_browser timed out after ${timeoutMs}ms`)), timeoutMs)
+        timeout = setTimeout(() => reject(new Error(`p1_codex_browser timed out after ${timeoutMs}ms`)), timeoutMs)
       ),
     ]);
-    const toolResult = response?.data?.result ?? response?.data ?? null;
+    const toolResult = sdk.unwrapNativeControlResult(response);
     const text = extractToolText(toolResult, toolResult ? JSON.stringify(toolResult) : '');
     if (!toolResult) {
-      throw new Error('p1_browser returned no tool result.');
+      throw new Error('p1_codex_browser returned no tool result.');
     }
     if (toolResult.isError === true) {
-      throw new Error(text || 'p1_browser returned an error.');
+      throw new Error(text || 'p1_codex_browser returned an error.');
     }
     return {
-      payload: unwrapBrowserPayload(toolResult),
+      payload: toolResult.returnValue ?? toolResult.result ?? unwrapBrowserPayload(toolResult),
       rawResult: toolResult,
       text,
     };
@@ -322,22 +311,19 @@ function selectBundleFromLibraryScript(versionCode) {
     const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
     const dialog = document.querySelector('[role="dialog"]') || document.body;
     const rows = Array.from(dialog.querySelectorAll('tr, [role="row"]'));
-    const targetRow = rows.find(row => normalize(row.innerText || '').includes(wanted));
+    if (!/^\\d+$/.test(wanted)) return { success: false, error: 'Invalid version code' };
+    const matches = rows.filter(row => normalize(row.innerText || '').split(/\\D+/).includes(wanted));
+    if (matches.length !== 1) return { success: false, error: 'Version code must identify one library row' };
+    const targetRow = matches[0];
     if (!targetRow) {
       return { success: false, error: 'Version code not found in library: ' + wanted };
     }
     const checkbox = targetRow.querySelector('input[type="checkbox"]');
     if (checkbox && !checkbox.checked) {
-      checkbox.click();
+      aglitNativeClick(checkbox);
     } else if (!checkbox) {
-      targetRow.click();
+      aglitNativeClick(targetRow);
     }
-    const controls = Array.from(dialog.querySelectorAll('button, [role="button"]'));
-    const addButton = controls.find(el => /add to release/i.test(normalize(el.innerText || el.textContent || '')));
-    if (!addButton || addButton.disabled || addButton.getAttribute('aria-disabled') === 'true') {
-      return { success: false, error: 'Add to release button unavailable for version code ' + wanted };
-    }
-    addButton.click();
     return { success: true, versionCode: wanted };
   })()`;
 }
@@ -364,8 +350,7 @@ function clickControlScript(labels, options = {}) {
           return !disabled && text && matches(text, label);
         });
         if (control) {
-          control.scrollIntoView({ block: 'center', inline: 'center' });
-          control.click();
+          aglitNativeClick(control);
           return { clicked: true, label, text: normalize(control.innerText || control.textContent || '') };
         }
       }
@@ -398,7 +383,7 @@ async function navigateToUrl(sdk, config, url, reason) {
     sdk,
     {
       action: 'navigate',
-      runtime: 'chrome',
+      browserType: 'chrome',
       url,
       ...(config.windowId ? { windowId: config.windowId } : {}),
       ...(config.tabId ? { tabId: config.tabId } : {}),
@@ -436,47 +421,23 @@ function fieldFillScript(label, value) {
     const labelText = ${JSON.stringify(label)};
     const nextValue = ${JSON.stringify(value)};
     const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
-    const directField = document.querySelector(
-      \`input[aria-label="\${labelText}"], textarea[aria-label="\${labelText}"], [contenteditable="true"][aria-label="\${labelText}"]\`
-    );
-    if (directField) {
-      if (directField.tagName === 'INPUT' || directField.tagName === 'TEXTAREA') {
-        directField.focus();
-        directField.value = nextValue;
-        directField.dispatchEvent(new Event('input', { bubbles: true }));
-        directField.dispatchEvent(new Event('change', { bubbles: true }));
-      } else {
-        directField.focus();
-        directField.textContent = nextValue;
-        directField.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: 'insertText' }));
-      }
-      return { success: true, strategy: 'aria-label' };
-    }
-    const labels = Array.from(document.querySelectorAll('label, div, span'));
-    const labelNode = labels.find(node => normalize(node.textContent || '') === labelText);
-    if (!labelNode) {
-      return { success: false, error: 'Label not found: ' + labelText };
-    }
-
-    let container = labelNode.closest('div');
-    while (container) {
-      const input = container.querySelector('input, textarea, [contenteditable="true"]');
-      if (input) {
-        if (input.tagName === 'INPUT' || input.tagName === 'TEXTAREA') {
-          input.focus();
-          input.value = nextValue;
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          input.dispatchEvent(new Event('change', { bubbles: true }));
-        } else {
-          input.focus();
-          input.textContent = nextValue;
-          input.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: 'insertText' }));
+    const fields = Array.from(document.querySelectorAll('input, textarea, [contenteditable="true"]'));
+    let field = fields.find(el => el.getAttribute('aria-label') === labelText);
+    if (!field) {
+      const nodes = Array.from(document.querySelectorAll('label,div,span')).filter(el => normalize(el.textContent) === labelText);
+      const candidates = new Set();
+      for (const node of nodes) {
+        if (node.control) candidates.add(node.control);
+        for (let container = node.closest('div'); container; container = container.parentElement?.closest('div')) {
+          const editable = container.querySelector('input,textarea,[contenteditable="true"]');
+          if (editable) { candidates.add(editable); break; }
         }
-        return { success: true };
       }
-      container = container.parentElement?.closest('div') || null;
+      if (candidates.size === 1) field = Array.from(candidates)[0];
     }
-    return { success: false, error: 'Editable field not found for label: ' + labelText };
+    if (!field) return { success: false, error: 'Editable field not found: ' + labelText };
+    aglitNativeFill(field, nextValue);
+    return { success: true };
   })()`;
 }
 
@@ -512,23 +473,39 @@ async function selectBundleFromLibrary(sdk, config, versionCode) {
   if (!result.payload?.success) {
     throw new Error(result.payload?.error || `Failed to select version code ${versionCode} from library`);
   }
+  await clickLabels(sdk, config, ['Add to release'], { preferDialog: true, riskScore: 70 });
 }
 
-async function selectFile(sdk, config, filePath) {
-  const result = await executeBrowserTool(
-    sdk,
-    {
-      action: 'select_file',
-      filePath,
-      ...(config.windowId ? { windowId: config.windowId } : {}),
-      ...(config.tabId ? { tabId: config.tabId } : {}),
-      x_aglit_ai_tool_reason: 'Upload Android app bundle to Google Play Console',
-      x_aglit_ai_risk_score: 70,
-    },
-    Math.max(config.timeoutMs, 180_000)
-  );
-
-  return result;
+async function selectFile(sdk, config, filePath, selector = 'input[type="file"]') {
+  const observed = await executeBrowserTool(sdk, {
+    action: 'execute_javascript', tabId: config.tabId,
+    code: `(() => {
+      const inputs = Array.from(document.querySelectorAll(${JSON.stringify(selector)}));
+      if (inputs.length !== 1) throw new Error('Upload requires one observed file input');
+      const input = inputs[0];
+      const visible = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      let trigger = visible(input) ? input : Array.from(input.labels || []).find(visible);
+      if (!trigger) {
+        const buttons = Array.from(document.querySelectorAll('button,[role="button"]')).filter(el =>
+          visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true' &&
+          /^upload$/i.test(String(el.innerText || el.textContent || el.getAttribute('aria-label') || '').trim()));
+        if (buttons.length === 1) trigger = buttons[0];
+      }
+      if (!trigger) throw new Error('No unique visible upload trigger');
+      const parts = [];
+      for (let el = trigger; el && el !== document.documentElement; el = el.parentElement) {
+        const peers = Array.from(el.parentElement?.children || []).filter(peer => peer.tagName === el.tagName);
+        parts.unshift(el.tagName.toLowerCase() + ':nth-of-type(' + (peers.indexOf(el) + 1) + ')');
+      }
+      return {selector:'html > ' + parts.join(' > ')};
+    })()`,
+    x_aglit_ai_tool_reason: 'Resolve the observed Play Console upload trigger', x_aglit_ai_risk_score: 15,
+  }, config.timeoutMs);
+  if (!observed.payload?.selector) throw new Error('Upload trigger was not observed');
+  return executeBrowserTool(sdk, {
+    action: 'select_file', filePath, selector: observed.payload.selector, tabId: config.tabId,
+    x_aglit_ai_tool_reason: 'Upload Android app bundle to Google Play Console', x_aglit_ai_risk_score: 70,
+  }, Math.max(config.timeoutMs, 180_000));
 }
 
 async function snapshot(sdk, config) {
@@ -731,17 +708,12 @@ async function prepareTrackDraft(sdk, config) {
     );
     await selectBundleFromLibrary(sdk, config, config.existingVersionCode);
   } else {
-    await clickLabels(sdk, config, ['Upload'], {
-      reason: 'Open Play Console app bundle upload control',
-      riskScore: 75,
-    }).catch(() => null);
-
     await selectFile(sdk, config, config.artifactPath, 'input[type="file"][accept=".aab"]');
     await clickLabels(sdk, config, ['Save'], {
       preferDialog: true,
       reason: 'Confirm Play Console app bundle upload',
       riskScore: 85,
-    }).catch(() => null);
+    });
   }
 
   if (config.releaseName) {
