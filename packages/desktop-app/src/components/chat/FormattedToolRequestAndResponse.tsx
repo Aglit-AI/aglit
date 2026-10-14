@@ -439,7 +439,7 @@ const resolveExecutionToolId = (execution: ToolExecutionRecord): string => {
       : null;
   const normalizedToolName = normalizeToolIdentifier(execution.toolName);
   // Keep p1_custom executions on the custom renderer path even when metadata.resolvedToolId
-  // points to a concrete custom tool id (e.g. custom_web_chatgpt).
+  // points to a concrete custom tool id (e.g. custom_web_gmail).
   if (normalizedToolName === 'p1_custom') {
     return 'p1_custom';
   }

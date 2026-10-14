@@ -8,7 +8,7 @@ $defs:
         const: view_action_input_schema
       tool_name:
         type: string
-        description: Tool ID or name, for example `p1_file` or `custom_web_google`.
+        description: Tool ID or name, for example `p1_file` or `custom_web_google_sheets`.
       tool_action:
         type: string
         description: Specific action on that tool, for example `search_paths` or `send_message`.

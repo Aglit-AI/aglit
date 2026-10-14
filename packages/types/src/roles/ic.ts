@@ -1,11 +1,7 @@
 /** Default first-party actions for an individual contributor. */
 export const GOOGLE_WORKSPACE_TOOL_IDS = [
   'custom_web_gmail',
-  'custom_web_google',
-  'custom_web_google_analytics',
-  'custom_web_google_calendar',
   'custom_web_google_docs',
-  'custom_web_google_search_console',
   'custom_web_google_sheets',
   'custom_web_google_slides',
 ] as const;

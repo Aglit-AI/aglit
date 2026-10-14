@@ -505,7 +505,7 @@ export class CustomTool {
       }
 
       // Filter by search terms if specified.
-      // Supports multi-term input like "custom_web_chatgpt custom_web_meshy_ai" by matching any term.
+      // Supports multi-term input like "custom_web_gmail custom_web_meshy_ai" by matching any term.
       if (search) {
         const searchLower = search.toLowerCase().trim();
         const searchTerms = searchLower
