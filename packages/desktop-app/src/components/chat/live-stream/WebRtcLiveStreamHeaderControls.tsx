@@ -13,7 +13,6 @@ import {
   History,
   Home,
   Keyboard,
-  Usb,
   Maximize,
   MessageCircle,
   Mic,
@@ -583,7 +582,14 @@ export function WebRtcLiveStreamHeaderControls({
         aria-label="Forward security keys & passkeys"
         aria-pressed={passkeysEnabled}
       >
-        {renderActionContent('Security keys & passkeys', <Usb className="h-4 w-4" aria-hidden="true" />)}
+        {renderActionContent(
+          'Security keys & passkeys',
+          <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="7" y="2" width="10" height="15" rx="3" />
+            <circle cx="12" cy="8" r="2" />
+            <path d="M9 17v5h6v-5M12 19v3" />
+          </svg>
+        )}
       </button>
     );
   }
