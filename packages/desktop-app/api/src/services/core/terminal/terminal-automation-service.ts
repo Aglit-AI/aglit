@@ -1140,7 +1140,7 @@ export class TerminalService {
       this.applyWindowsShellEnvironment(mergedEnv);
 
 
-      
+
 
       const directoryAllowLists = this.resolveDirectoryAllowLists(
         sessionId,
