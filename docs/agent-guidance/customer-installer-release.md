@@ -57,8 +57,18 @@ exact frozen 935-byte profile, and passes only the 45 explicit needed paths.
 Independent readback confirmed the actual source-only seed/ref/shallow/pack state,
 absent checkout/receipt/task branch and preserved prior attempts. The corrected
 driver/runner were admitted natively on original allens-windows. The resumed
-preparation is queued behind another live shared build owner; no fresh dependency
-installation, compilation or installer acceptance is claimed yet.
+preparation then exited zero. Separate native admission confirmed the frozen
+source, lock, Chrome tree/revision, music contract, exclusions and clean checkout.
+The single fresh dependency job subsequently exited with native code 3 (runner
+code 1), before compilation. Its exact owned failure is under diagnosis; no
+dependency retry, fresh installer or acceptance is claimed yet.
+The bounded diagnosis found no package-manager invocation: exclusive config
+creation collided with the entry Node queue's existing compile-cache directory.
+The preceding six config roots and owned tool/store/temp paths remain preserved;
+the package-manager PE and dependency/build logs are still absent. Dependency
+tooling must use a fresh separate namespace. A retry is held until the reviewed
+latest customer browser bootstrap is frozen, rather than packaging source09f as
+an end-to-end candidate when its native public-asset preparation is incomplete.
 
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
@@ -91,6 +101,16 @@ no private-key blocks, known live-token patterns, embedded credential URLs or
 hard-coded credential literals. No account files, environment files or private
 unlock source are included. Updated transfer approval is pending; nothing was
 sent to Agle or signed with Developer ID.
+
+The separate Mac qualification builder is now integrated and independently
+reviewed. It packages the fixed qualification main into the actual ASAR, bundles
+the checkout's lock-pinned protobuf dependency closure, preserves the three
+pre-signed helpers, and requires actual publisher, notarization, stapled-ticket
+and Gatekeeper checks. Its independent worker guardian now settles even if worker
+cleanup fails and preserves both failures. Focused syntax/schema checks passed.
+Tracked compiler inputs are checked against a clean frozen tree; they are not
+claimed to be held descriptor snapshots. This is build source only: no
+qualification App, signing, factory VM or distribution admission has run.
 
 A later read-only storage observation ran that unchanged, hash-admitted restore
 helper's `--important-capacity` branch on the authorized current Mac15,13. The
@@ -179,12 +199,20 @@ remain required. Enrollment alone never marks GUI, model-account import or
 runtime ready. No factory was booted and no credential was sent by this source
 work.
 
-Current main-branch changes are being integrated into the isolated draft branch.
+Current main-branch changes through 8f664ebe are integrated into the isolated
+draft branch in the preserving merge 23e40f7d9.
 The two browser conflict resolutions preserve private customer guest/session
 authorization while using the upstream local runtime for other native browser
 sessions. Both passed targeted Node syntax compilation and independent guard
 review. This is branch preparation, not merging the PR or publishing a release.
 Full download-to-VM, account reuse and AI browser video acceptance remain open.
+The later nine-file update additionally admits the reviewed Windows native driver
+while preserving its managed request-header negotiation. Independent overlap
+review confirmed private customer headers, VM-only host account-discovery denial
+and sealed Claude CLI paths. Customer guest bootstrap still needs the vendor's
+public native control assets prepared in its owned profile; merely opening Codex
+or the Store is not browser readiness. That shared bootstrap adaptation is in
+progress, with actual native chat/browser proof still required afterward.
 
 Reviewed source now connects the private first desktop and same-clone cold
 restart to retained native factory handoff proof digests. The separate build-only
