@@ -1012,6 +1012,7 @@ try {
   }
   $fullAppBundle = $payload.fullAppBundle -is [bool] -and $payload.fullAppBundle
   $completeAppPayloadRoot = $null
+  $fullAppAsarWebSocketVerified = $false
   $fullAppReceiptSha256 = [string]$payload.fullAppReceiptSha256
   $staleManagedArtifactPaths = @($payload.staleManagedArtifactPaths | ForEach-Object { [string]$_ })
   $allowDisruptiveCutover = [bool]$payload.allowDisruptiveCutover
@@ -2866,6 +2867,9 @@ requires_openai_auth = false
     )
     $missingChecks = New-Object System.Collections.Generic.List[string]
     foreach ($relativePath in $requiredChecks) {
+      # Standard Electron releases may keep this pure JavaScript module in ASAR.
+      # Accept that layout only after the staged executable actually loads it.
+      if ($fullAppBundle -and $fullAppAsarWebSocketVerified -and $relativePath -eq 'ws\package.json') { continue }
       if (-not (Test-Path -LiteralPath (Join-Path $NodeModulesRoot $relativePath))) {
         $missingChecks.Add($relativePath) | Out-Null
       }
@@ -3040,7 +3044,8 @@ requires_openai_auth = false
       [string]$ProbeScript,
       [hashtable]$ProbeEnvironment,
       [string]$SuccessMarker,
-      [string]$Context
+      [string]$Context,
+      [string]$ProbeExecutable = ''
     )
 
     $probeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("aglit-managed-readiness-{0}" -f [guid]::NewGuid().ToString('N'))
@@ -3051,7 +3056,7 @@ requires_openai_auth = false
       $probeScriptPath = Join-Path $probeRoot 'check.cjs'
       Set-Content -LiteralPath $probeScriptPath -Value $probeScript -Encoding ASCII
       $startInfo = New-Object System.Diagnostics.ProcessStartInfo
-      $startInfo.FileName = Join-Path $RuntimeRoot 'node.exe'
+      $startInfo.FileName = if ($ProbeExecutable) { $ProbeExecutable } else { Join-Path $RuntimeRoot 'node.exe' }
       # The only argument is a generated Windows file path (no trailing separator).
       $startInfo.Arguments = '"' + $probeScriptPath + '"'
       $startInfo.UseShellExecute = $false
@@ -3786,6 +3791,27 @@ const path = require('path');
 
   $guestStepStartedAt = Get-Date
   if (-not $fullAppBundle) { Copy-WindowsElectronRuntimePackagesToRootNodeModules }
+  if ($fullAppBundle) {
+    # This is a bounded Node-mode module probe, not an application launch. Use the
+    # verified candidate's Electron ASAR loader, as the embedded desktop API does.
+    $packedWsProbe = @'
+const path = require('node:path');
+const fs = require('node:fs');
+const archive = process.env.AGLIT_READINESS_APP_ASAR;
+if (!path.isAbsolute(archive || '') || !fs.statSync(archive).isFile()) throw new Error('Invalid candidate ASAR');
+const ws = require(path.join(archive, 'node_modules', 'ws'));
+if (typeof ws.WebSocket !== 'function' || typeof ws.WebSocketServer !== 'function') throw new Error('Candidate WebSocket exports unavailable');
+console.log('AGLIT_PACKED_WS_READY');
+'@
+    Invoke-ManagedWindowsReadinessProbe `
+      -RuntimeRoot '' `
+      -ProbeExecutable (Join-Path $completeAppPayloadRoot $completeReceipt.executable) `
+      -ProbeScript $packedWsProbe `
+      -ProbeEnvironment @{ ELECTRON_RUN_AS_NODE = '1'; AGLIT_READINESS_APP_ASAR = $destPath } `
+      -SuccessMarker 'AGLIT_PACKED_WS_READY' `
+      -Context 'immutable Windows ASAR WebSocket module'
+    $fullAppAsarWebSocketVerified = $true
+  }
   Ensure-WindowsElectronRuntimeNodeModules -NodeModulesRoot (Join-Path $appRuntimeRoot 'node_modules') -Context 'app.asar.unpacked root after runtime package mirror'
   Add-GuestTiming -Name 'mirror-windows-runtime-packages-to-root' -StartedAt $guestStepStartedAt
 
