@@ -235,7 +235,8 @@ func rejectEnvironmentOverrides() throws {
 func signedArtifact(_ path: String) throws {
     var code: SecStaticCode?; var requirement: SecRequirement?; var information: CFDictionary?
     try require(SecStaticCodeCreateWithPath(URL(fileURLWithPath: path) as CFURL, [], &code) == errSecSuccess)
-    try require(SecRequirementCreateWithString("anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\"" as CFString, [], &requirement) == errSecSuccess)
+    let publisher = "anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
+    try require(SecRequirementCreateWithString(publisher as CFString, [], &requirement) == errSecSuccess)
     try require(SecStaticCodeCheckValidity(code!, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess)
     try require(SecCodeCopySigningInformation(code!, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess)
     let values = information! as NSDictionary
