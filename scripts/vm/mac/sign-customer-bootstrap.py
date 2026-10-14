@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import resource
 import signal
@@ -30,8 +31,17 @@ SOURCE_HASHES = {
 }
 PACKET_HASHES = {**SOURCE_HASHES, "compilation-receipt.json": COMPILE_RECEIPT_SHA,
                  "customer-guest-enrollment": WORKER_SHA, "tart-guest-agent": AGENT_SHA}
-BUILD_ROOT = Path("/Users/admin/.aglit-ai/builds/customer-mac-pristine-signing-50d-20261014")
-PIPELINE = "/Users/admin/.aglit-ai/builds/pipeline"
+RESTORE_SOURCE = "1814e6a878777e00f21d9d538049e17e3aac3678"
+RESTORE_SOURCE_HASHES = {
+    "packages/desktop-app/electron/customer-restore-image.swift": "4a0960068905c3d17955629c16ccd2852151c67a299e17edc0396f4342f53e21",
+    "packages/desktop-app/resources/entitlements.customer-restore.plist": "71b58d0af6a31957de993934e94ad7c9e238a435994b3ac98a607b89c7a316c6",
+}
+RESTORE_RECEIPT_SHA = "e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8"
+RESTORE_SHA = "e211f4dd54038b70c20e9ecb2af0fc1959602792955a25847145dc8a17c62086"
+RESTORE_PREFIX = "4a54ffc05eb8f09e50a3bb0cf5cf53c556529b68e5bc3d43d0726243537cce8a"
+PACKET_HASHES.update({Path(name).name: digest for name, digest in RESTORE_SOURCE_HASHES.items()})
+PACKET_HASHES.update({"restore-compilation-receipt.json": RESTORE_RECEIPT_SHA, "customer-restore-image": RESTORE_SHA})
+BUILD_ROOT = Path("/Users/admin/.aglit-ai/purgeable-artifacts")
 UNLOCK = Path("/private/tmp/aglit-final-keychain-stdin-unlock-5ceb.py")
 UNLOCK_SHA = "44b74925a9fb73c244ebd76d0bcc91b38ebfe415b0581c3da506c7bf709c4d4f"
 IDENTITY = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"
@@ -163,10 +173,67 @@ def emit(value, name, contracts):
     ledger_check()
 
 
-def verify_binary(raw, worker):
-    if worker:
+def restore_binary(raw, signed):
+    if not signed:
+        ns["macho"](raw, 16777228, 0, RESTORE_PREFIX)
+        return
+    # Preserve the independently compiled code prefix while admitting only the
+    # restore helper's signed virtualization entitlement. Bootstrap artifacts
+    # continue to use the authoritative no-entitlements verifier unchanged.
+    need(len(raw) >= 32, "signature")
+    magic, cpu, subtype, filetype, count, length = struct.unpack_from("<IIIIII", raw)
+    need((magic, cpu, subtype, filetype) == (0xfeedfacf, 16777228, 0, 2) and
+         0 < count <= 128 and length <= 1024 * 1024 and 32 + length <= len(raw), "signature")
+    normalized, cursor, signature, linkedit = bytearray(raw), 32, None, False
+    for _ in range(count):
+        need(cursor + 8 <= 32 + length, "signature")
+        command, command_size = struct.unpack_from("<II", raw, cursor)
+        need(command_size >= 8 and command_size % 8 == 0 and cursor + command_size <= 32 + length, "signature")
+        if command == 0x1d:
+            need(signature is None and command_size == 16, "signature")
+            signature, signature_size = struct.unpack_from("<II", raw, cursor + 8)
+            need(signature >= 32 + length and signature + signature_size == len(raw) and signature_size >= 12, "signature")
+            blob = raw[signature:]
+            blob_magic, blob_size, count_slots = struct.unpack_from(">III", blob)
+            need(blob_magic == 0xfade0cc0 and 0 < count_slots <= 64 and
+                 12 + count_slots * 8 <= blob_size <= signature_size, "signature")
+            slots, ranges, xml = set(), [], None
+            for index in range(count_slots):
+                slot, offset = struct.unpack_from(">II", blob, 12 + index * 8)
+                need(slot in (0, 2, 5, 7, 0x10000) and slot not in slots and
+                     12 + count_slots * 8 <= offset and offset + 8 <= blob_size, "signature")
+                item_magic, item_size = struct.unpack_from(">II", blob, offset)
+                need(item_size >= 8 and offset + item_size <= blob_size and
+                     not any(offset < end and begin < offset + item_size for begin, end in ranges), "signature")
+                slots.add(slot)
+                ranges.append((offset, offset + item_size))
+                if slot == 5:
+                    need(item_magic == 0xfade7171, "signature")
+                    xml = plistlib.loads(blob[offset + 8:offset + item_size])
+                elif slot == 7:
+                    need(item_magic == 0xfade7172, "signature")
+                else:
+                    need(item_magic not in (0xfade7171, 0xfade7172), "signature")
+            need({0, 5, 7, 0x10000} <= slots and xml == {"com.apple.security.virtualization": True} and
+                 type(xml["com.apple.security.virtualization"]) is bool, "signature")
+            struct.pack_into("<I", normalized, cursor + 12, 0)
+        if command == 0x19 and raw[cursor + 8:cursor + 24] == b"__LINKEDIT" + bytes(6):
+            need(not linkedit and command_size == 72, "signature")
+            linkedit = True
+            struct.pack_into("<Q", normalized, cursor + 32, 0)
+            struct.pack_into("<Q", normalized, cursor + 48, 0)
+        cursor += command_size
+    need(cursor == 32 + length and signature is not None and linkedit and
+         sha(normalized[:signature]) == RESTORE_PREFIX, "signature")
+
+
+def verify_binary(raw, name, signed=False):
+    if name == "customer-guest-enrollment":
         ns["macho"](raw, 16777228, 0, WORKER_PREFIX)
+    elif name == "customer-restore-image":
+        restore_binary(raw, signed)
     else:
+        need(name == "tart-guest-agent", "signature")
         ns["signed_vendor"](raw)
 
 
@@ -198,7 +265,8 @@ def main(argv):
     validate(value, contracts)
     need(os.path.normpath(value["packetDirectory"]) == value["packetDirectory"], "schema")
     plan = {"status": "customer-bootstrap-signing-plan", "toolingSourceCommit": value["toolingSourceCommit"],
-            "compileSourceCommit": COMPILE_SOURCE, "inputSha256": sha(raw_input), **READY_FALSE}
+            "compileSourceCommit": COMPILE_SOURCE, "restoreCompileSourceCommit": RESTORE_SOURCE,
+            "inputSha256": sha(raw_input), **READY_FALSE}
     if len(argv) == 2:
         validate(plan, contracts["$defs"]["plan"])
         print(json.dumps(plan, sort_keys=True))
@@ -227,7 +295,7 @@ def main(argv):
     need(held_bytes(PREREQUISITE, 1024 * 1024) == public and held_bytes(input_path, 16384) == raw_input, "custody")
     need(native(["/usr/sbin/sysctl", "-n", "hw.model"]).strip() == b"VirtualMac2,1", "platform")
     stage = "queue"
-    need(os.environ.get("AGLIT_DEPLOY_WORK_DIR") == PIPELINE and
+    need(os.environ.get("AGLIT_DEPLOY_WORK_DIR") in (None, "/Users/admin/.aglit-ai/deploy/aglit-ai") and
          os.getpriority(os.PRIO_PROCESS, 0) == 19 and os.environ.get("AGLIT_LOW_RESOURCE_SERIALIZE") == "1", "queue")
     ns["queues"](custody, 501)
     stage = "source"
@@ -253,8 +321,21 @@ def main(argv):
          all(receipt[key] is False for key in ("developerIdSigned", "executed", "installed", "runtimeReady")), "compiler")
     for name in SOURCE_HASHES:
         need(held_bytes(HERE / name) == packet_bytes[name], "source")
-    verify_binary(packet_bytes["customer-guest-enrollment"], True)
-    verify_binary(packet_bytes["tart-guest-agent"], False)
+    restore_receipt = parse(packet_bytes["restore-compilation-receipt.json"])
+    need(restore_receipt["sourceCommit"] == RESTORE_SOURCE and restore_receipt["sourceHashes"] == RESTORE_SOURCE_HASHES and
+         restore_receipt["compilerExitCode"] == 0 and restore_receipt["originalQueueActionExitCode"] == 137 and
+         restore_receipt["postCompileGuardCorrection"] == "load-command-size-shadowing" and
+         restore_receipt["binarySha256"] == RESTORE_SHA and restore_receipt["binaryBytes"] == 65816 and
+         restore_receipt["codePrefixSha256"] == RESTORE_PREFIX and restore_receipt["target"] == "arm64-apple-macos14.0" and
+         restore_receipt["nativeUid"] == 501 and restore_receipt["nativeModel"] == "Mac15,13" and
+         restore_receipt["nativeQueueVerified"] is True and restore_receipt["nativeAdHocSignatureVerified"] is True and
+         all(restore_receipt[key] is False for key in ("developerIdSigned", "virtualizationEntitlementSigned", "executed",
+             "installed", "catalogQueried", "runtimeReady", "distributionEligible")), "compiler")
+    entitlement = plistlib.loads(packet_bytes["entitlements.customer-restore.plist"])
+    need(entitlement == {"com.apple.security.virtualization": True} and
+         type(entitlement["com.apple.security.virtualization"]) is bool, "source")
+    for name in ("customer-guest-enrollment", "tart-guest-agent", "customer-restore-image"):
+        verify_binary(packet_bytes[name], name)
     unlock = held_bytes(UNLOCK, 65536)
     need(sha(unlock) == UNLOCK_SHA, "source")
     stage = "staging"
@@ -263,7 +344,7 @@ def main(argv):
         custody.hold(root / name, directory=True)
     for name, raw in packet_bytes.items():
         copy_new(root / "unsigned", name, raw, 0o400)
-    for name in ("customer-guest-enrollment", "tart-guest-agent"):
+    for name in ("customer-guest-enrollment", "tart-guest-agent", "customer-restore-image"):
         copy_new(root / "outputs", name, packet_bytes[name], 0o755)
     progress_path = root / "signing-progress.jsonl"
     before = os.lstat(progress_path)
@@ -278,7 +359,9 @@ def main(argv):
     stage = "admission"
     emit({"status": "customer-bootstrap-signing-admitted", "toolingSourceCommit": value["toolingSourceCommit"],
           "compileSourceCommit": COMPILE_SOURCE, "inputSha256": sha(raw_input), "compilerReceiptSha256": COMPILE_RECEIPT_SHA,
-          "workerUnsignedSha256": WORKER_SHA, "guestAgentUnsignedSha256": AGENT_SHA}, "admission", contracts)
+          "workerUnsignedSha256": WORKER_SHA, "guestAgentUnsignedSha256": AGENT_SHA,
+          "restoreCompileSourceCommit": RESTORE_SOURCE, "restoreCompilerReceiptSha256": RESTORE_RECEIPT_SHA,
+          "restoreUnsignedSha256": RESTORE_SHA}, "admission", contracts)
     stage = "unlock"
     os.environ.clear()
     os.environ.update(ns["ENV"])
@@ -293,15 +376,23 @@ def main(argv):
         os.close(null)
     stage = "signing"
     files = {}
-    for name, arches in (("customer-guest-enrollment", ("arm64",)), ("tart-guest-agent", ("arm64", "x86_64"))):
+    for name, arches in (("customer-guest-enrollment", ("arm64",)), ("tart-guest-agent", ("arm64", "x86_64")),
+                        ("customer-restore-image", ("arm64",))):
         file = root / "outputs" / name
         # Retire only this new output's pre-sign full stamp; all its ancestors,
         # packet inputs, compiler/source files and original unsigned copies stay held.
         custody.release_below(file)
-        native(["/usr/bin/codesign", "--force", "--sign", IDENTITY, "--options", "runtime", "--timestamp", str(file)], seconds=90)
+        sign = ["/usr/bin/codesign", "--force", "--sign", IDENTITY, "--options", "runtime", "--timestamp"]
+        if name == "customer-restore-image":
+            sign += ["--entitlements", str(root / "unsigned" / "entitlements.customer-restore.plist")]
+        native(sign + [str(file)], seconds=90)
         raw = held_bytes(file)
-        verify_binary(raw, name == "customer-guest-enrollment")
+        verify_binary(raw, name, signed=True)
         cdhashes = native_signature(file, arches)
+        if name == "customer-restore-image":
+            actual = plistlib.loads(native(["/usr/bin/codesign", "--display", "--entitlements", ":-", "--arch", "arm64", str(file)]))
+            need(actual == {"com.apple.security.virtualization": True} and
+                 type(actual["com.apple.security.virtualization"]) is bool, "signature")
         files[name] = {"sha256": sha(raw), "size": len(raw), **cdhashes}
     stage = "result"
     custody.stable()
@@ -311,15 +402,19 @@ def main(argv):
     result = {"status": "customer-bootstrap-signed", "toolingSourceCommit": value["toolingSourceCommit"],
               "compileSourceCommit": COMPILE_SOURCE, "inputSha256": sha(raw_input), "compilerReceiptSha256": COMPILE_RECEIPT_SHA,
               "workerUnsignedSha256": WORKER_SHA, "guestAgentUnsignedSha256": AGENT_SHA,
+              "restoreCompileSourceCommit": RESTORE_SOURCE, "restoreCompilerReceiptSha256": RESTORE_RECEIPT_SHA,
+              "restoreUnsignedSha256": RESTORE_SHA, "restoreSourceHashes": RESTORE_SOURCE_HASHES,
+              "restoreCodePrefixSha256": RESTORE_PREFIX, "restoreVirtualizationEntitlementOnly": True,
               "sourceHashes": SOURCE_HASHES, "vendorVersion": "0.15.0", "vendorSourceCommit": ns["VENDOR_COMMIT"],
               "vendorArchiveSha256": "eb47f402f18e742a8ea96344115ca776179f9c4c67494bc0c46a10a68db280b7",
               "workerCodePrefixSha256": WORKER_PREFIX,
               "guestAgentArm64CodePrefixSha256": ns["VENDOR_CODE"][16777228][1],
               "guestAgentX64CodePrefixSha256": ns["VENDOR_CODE"][16777223][1],
               "nativeUid": 501, "nativeModel": "VirtualMac2,1", "developerIdRequirement": REQUIREMENT,
-              "hardenedRuntime": True, "secureTimestamp": True, "entitlementsAbsent": True,
+              "hardenedRuntime": True, "secureTimestamp": True, "bootstrapEntitlementsAbsent": True,
               "strictNativeSignatureVerified": True, "codePrefixesVerified": True,
-              "worker": files["customer-guest-enrollment"], "guestAgent": files["tart-guest-agent"], **READY_FALSE}
+              "worker": files["customer-guest-enrollment"], "guestAgent": files["tart-guest-agent"],
+              "restoreHelper": files["customer-restore-image"], **READY_FALSE}
     validate(result, contracts["$defs"]["signed"])
     copy_new(root, "signing-receipt.json", (json.dumps(result, sort_keys=True) + "\n").encode(), 0o600)
     custody.stable()

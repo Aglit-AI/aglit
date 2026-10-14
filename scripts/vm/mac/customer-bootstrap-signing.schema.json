@@ -11,7 +11,7 @@
   ],
   "properties": {
     "kind": {
-      "const": "aglit-customer-bootstrap-signing-input-v1"
+      "const": "aglit-customer-bootstrap-signing-input-v2"
     },
     "toolingSourceCommit": {
       "type": "string",
@@ -19,7 +19,7 @@
     },
     "packetDirectory": {
       "type": "string",
-      "pattern": "^/Users/admin/\\.aglit-ai/builds/customer-mac-pristine-signing-50d-20261014/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+      "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-bootstrap-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
     }
   },
   "$defs": {
@@ -38,7 +38,8 @@
         "firstGuiLoginVerified",
         "postLoginVolumeOwnershipVerified",
         "runtimeReady",
-        "distributionEligible"
+        "distributionEligible",
+        "restoreCompileSourceCommit"
       ],
       "properties": {
         "status": {
@@ -78,6 +79,9 @@
         },
         "distributionEligible": {
           "const": false
+        },
+        "restoreCompileSourceCommit": {
+          "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
         }
       }
     },
@@ -91,7 +95,10 @@
         "inputSha256",
         "compilerReceiptSha256",
         "workerUnsignedSha256",
-        "guestAgentUnsignedSha256"
+        "guestAgentUnsignedSha256",
+        "restoreCompileSourceCommit",
+        "restoreCompilerReceiptSha256",
+        "restoreUnsignedSha256"
       ],
       "properties": {
         "status": {
@@ -116,6 +123,15 @@
         },
         "guestAgentUnsignedSha256": {
           "const": "8bbbffe09d207164cbabc06a2b2f5085e041290e75247d28db0a0e1fa852646e"
+        },
+        "restoreCompileSourceCommit": {
+          "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
+        },
+        "restoreCompilerReceiptSha256": {
+          "const": "e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8"
+        },
+        "restoreUnsignedSha256": {
+          "const": "e211f4dd54038b70c20e9ecb2af0fc1959602792955a25847145dc8a17c62086"
         }
       }
     },
@@ -142,7 +158,6 @@
         "developerIdRequirement",
         "hardenedRuntime",
         "secureTimestamp",
-        "entitlementsAbsent",
         "worker",
         "guestAgent",
         "executed",
@@ -154,7 +169,15 @@
         "runtimeReady",
         "distributionEligible",
         "strictNativeSignatureVerified",
-        "codePrefixesVerified"
+        "codePrefixesVerified",
+        "restoreCompileSourceCommit",
+        "restoreCompilerReceiptSha256",
+        "restoreUnsignedSha256",
+        "restoreSourceHashes",
+        "restoreCodePrefixSha256",
+        "restoreVirtualizationEntitlementOnly",
+        "restoreHelper",
+        "bootstrapEntitlementsAbsent"
       ],
       "properties": {
         "status": {
@@ -231,9 +254,6 @@
           "const": true
         },
         "secureTimestamp": {
-          "const": true
-        },
-        "entitlementsAbsent": {
           "const": true
         },
         "worker": {
@@ -315,6 +335,63 @@
           "const": true
         },
         "codePrefixesVerified": {
+          "const": true
+        },
+        "restoreCompileSourceCommit": {
+          "const": "1814e6a878777e00f21d9d538049e17e3aac3678"
+        },
+        "restoreCompilerReceiptSha256": {
+          "const": "e232c03bb88758796508d75b38ef6b2967c3a20b933bd6f8aa8c168c675755c8"
+        },
+        "restoreUnsignedSha256": {
+          "const": "e211f4dd54038b70c20e9ecb2af0fc1959602792955a25847145dc8a17c62086"
+        },
+        "restoreSourceHashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "packages/desktop-app/electron/customer-restore-image.swift",
+            "packages/desktop-app/resources/entitlements.customer-restore.plist"
+          ],
+          "properties": {
+            "packages/desktop-app/electron/customer-restore-image.swift": {
+              "const": "4a0960068905c3d17955629c16ccd2852151c67a299e17edc0396f4342f53e21"
+            },
+            "packages/desktop-app/resources/entitlements.customer-restore.plist": {
+              "const": "71b58d0af6a31957de993934e94ad7c9e238a435994b3ac98a607b89c7a316c6"
+            }
+          }
+        },
+        "restoreCodePrefixSha256": {
+          "const": "4a54ffc05eb8f09e50a3bb0cf5cf53c556529b68e5bc3d43d0726243537cce8a"
+        },
+        "restoreVirtualizationEntitlementOnly": {
+          "const": true
+        },
+        "restoreHelper": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sha256",
+            "size",
+            "arm64"
+          ],
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "arm64": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        },
+        "bootstrapEntitlementsAbsent": {
           "const": true
         }
       }
