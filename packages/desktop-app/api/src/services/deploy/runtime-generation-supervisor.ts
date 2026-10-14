@@ -2548,7 +2548,7 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
-    if (runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
+    if (process.platform !== 'win32' && runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
       this.runtimePull = startRuntimePull({ profileRoot: PathManager.getUserDataPath(), feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
         directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
         nativeRoot: resolveRuntimeRootForAppPath(this.appPath),

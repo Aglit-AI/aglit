@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const zlib = require('node:zlib');
 const { promisify } = require('node:util');
 const gzip = promisify(zlib.gzip);
@@ -48,6 +49,10 @@ function privateDirectory(directory, strict = false) {
   const stat = fs.lstatSync(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & (strict ? 0o077 : 0o022) ||
       fs.realpathSync(directory) !== directory) throw Error('Runtime directory must belong to the original private OS profile');
+  if (strict && process.platform === 'darwin') {
+    const acl = execFileSync('/bin/ls', ['-lde', directory], { encoding: 'utf8', timeout: 5000, maxBuffer: 65536 });
+    if (acl.split('\n').some(line => /^\s*\d+:.*\ballow\b/.test(line))) throw Error('Runtime profile has an unqualified extended ACL grant');
+  }
   return stat;
 }
 function privateRuntimeTree(root, profileRoot) {
