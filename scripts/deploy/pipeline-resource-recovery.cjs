@@ -43,9 +43,28 @@ function inspect(config,job){
    return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
+  const failedUnsignedCloud=cloud=>{
+   const stat=fs.lstatSync(cloud);
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(cloud)!==cloud||fs.readdirSync(cloud).sort().join(',')!=='build.json,submission-started.json')return false;
+   const record=name=>{const file=path.join(cloud,name),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>2048)throw Error('Unsafe cloud receipt');return JSON.parse(fs.readFileSync(file,'utf8'));};
+   const buildRecord=record('build.json'),submission=record('submission-started.json');
+   if(!/^[a-f0-9-]{36}$/.test(buildRecord.id)||buildRecord.source!==job.sha||buildRecord.version!==version||String(buildRecord.build)!==build||submission.source!==job.sha||submission.jobId!==job.targetJobId||!Number.isSafeInteger(submission.startedAt))return false;
+   const source=[...sourceRoots].find(root=>fs.existsSync(root)&&sourceOnly(root));if(!source)return false;
+   const recipe=JSON.parse(fs.readFileSync(path.join(source,'packages/mobile-app/.eas/unsigned-release.json'),'utf8'));
+   if(recipe.source!==job.sha||recipe.version!==version||String(recipe.build)!==build)return false;
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>['HOME','PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','EXPO_TOKEN'].includes(key)));env.CI='1';env.EXPO_NO_DOTENV='1';
+   const observed=spawnSync('npm',['exec','--yes','--package=eas-cli@24.4.1','--','eas','build:view',buildRecord.id,'--json'],{cwd:path.join(source,'packages/mobile-app'),env,encoding:'utf8',timeout:30000,maxBuffer:1000000});
+   if(observed.status!==0)return false;
+   const b=JSON.parse(observed.stdout),project=app.expo.extra.eas.projectId;
+   // Terminal unsigned compile failure only. Artifacts, unknown submissions and
+   // every local export/upload attempt remain protected and are never retried.
+   return b.id===buildRecord.id&&['ERRORED','CANCELED'].includes(b.status)&&b.platform==='IOS'&&b.buildProfile==='fido-unsigned'&&(b.project?.id||b.app?.id)===project&&b.appIdentifier==='ai.aglit.mobile'&&b.isForIosSimulator===false&&b.gitCommitHash===job.sha&&!b.artifacts?.buildUrl&&!b.artifacts?.applicationArchiveUrl;
+  };
   const unstartedOutputs=root=>{
    if(emptyDirectory(root))return true;
-   const entries=fs.readdirSync(root);if(entries.length!==1||entries[0]!=='ios')return false;
+   const entries=fs.readdirSync(root);
+   if(entries.length===1&&entries[0]==='cloud')return failedUnsignedCloud(path.join(root,'cloud'));
+   if(entries.length!==1||entries[0]!=='ios')return false;
    const ios=path.join(root,'ios'),stat=fs.lstatSync(ios);
    if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios)return false;
    const prepared=fs.readdirSync(ios);
