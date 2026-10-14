@@ -8218,11 +8218,17 @@ function runManagedEmailGroupSanityCheck({
   success('Managed email group sanity check completed');
 }
 
-async function packageInstallers({ noSign = false, version = '' } = {}) {
+async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false } = {}) {
   // Determine target based on platform
   const platform = process.platform;
   const targets =
     platform === 'darwin' ? ['--mac'] : platform === 'win32' ? ['--win'] : ['--linux'];
+  if (standardArchiveOnly) {
+    if (!['darwin', 'win32'].includes(platform)) {
+      throw new Error('Standard archive packaging requires a native Mac or Windows builder');
+    }
+    targets.push('zip');
+  }
   const platformName = platform === 'darwin' ? 'Mac' : platform === 'win32' ? 'Windows' : 'Linux';
 
   log(
@@ -8282,12 +8288,12 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
   }
 
   // Ensure Windows differential update artifacts exist (blockmaps).
-  if (platform === 'win32') {
+  if (platform === 'win32' && !standardArchiveOnly) {
     ensureWindowsBlockmaps(releaseDir);
     validateWindowsReleaseArtifacts(releaseDir);
   }
   if (platform === 'darwin') {
-    validateMacReleaseArtifacts(releaseDir, version);
+    if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version);
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
       verifyMacNotarization(releaseDir);
@@ -11921,7 +11927,7 @@ async function main() {
         throw new Error('Pipeline installer output workspace failed its private-path check');
       }
       const version = getCurrentVersion();
-      await packageInstallers({ noSign, version });
+      await packageInstallers({ noSign, version, standardArchiveOnly: true });
       const stem = `Aglit.AI-${version}-${managedOs}-${process.arch}.zip`;
       const archive = path.join(releaseDir, stem);
       if (!fs.existsSync(archive)) throw new Error('Standard installer ZIP is missing: ' + stem);
