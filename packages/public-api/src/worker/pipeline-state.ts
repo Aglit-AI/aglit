@@ -31,6 +31,7 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_waiters (job_id TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS retention_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
   }
@@ -45,6 +46,16 @@ export class PipelineState {
   }
   private active(): PipelineJob[] {
     return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('queued','running','dispatching','uncertain') ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
+  }
+  private retentionEligible(job: PipelineJob): boolean {
+    // Failed builds cannot be promoted; preserve uncertain/recent/artifact owners.
+    if (job.action !== 'build' || job.state !== 'failed' || job.build || !job.sha ||
+        !/^[a-f0-9]{40}$/.test(job.sha) || Date.now() - job.updatedAt < 48 * 3600000 ||
+        (job.leaseExpiresAt ?? 0) >= Date.now()) return false;
+    const pins = [...this.ctx.storage.sql.exec<{id:string}>(
+      "SELECT id FROM jobs WHERE id != ? AND (json_extract(data, '$.releaseId') = ? OR (json_extract(data, '$.sha') = ? AND state IN ('queued','dispatching','running','uncertain')) OR (json_extract(data, '$.sha') = ? AND json_extract(data, '$.build') IS NOT NULL)) LIMIT 1",
+      job.id, job.id, job.sha, job.sha)];
+    return pins.length === 0;
   }
   private inventory(id: string): PipelineInventory | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM inventory WHERE device_id = ?', id)][0];
@@ -345,6 +356,27 @@ export class PipelineState {
         if(new Set(completions.map(c=>c.deviceId)).size!==completions.length||completions.some(c=>job.maintenance?.[c.deviceId]?.taskId!==c.taskId||job.maintenance?.[c.deviceId]?.runId!==c.runId||c.checkedAt<job.createdAt))throw Error('Cleanup completion receipt mismatch');
         this.ctx.storage.transactionSync(()=>{for(const c of completions){const old=job.maintenanceCompletion?.[c.deviceId];if(old&&old.checkedAt>=c.checkedAt)continue;if(old&&old.state!=='pending'&&c.state!==old.state)throw new Conflict('Terminal cleanup outcome cannot be overwritten');job.maintenanceCompletion={...(job.maintenanceCompletion??{}),[c.deviceId]:c};}this.save(job);if(job.deviceIds.every(id=>job.maintenanceCompletion?.[id]&&job.maintenanceCompletion[id].state!=='pending'))this.ctx.storage.sql.exec('DELETE FROM maintenance_waiters WHERE job_id = ?',job.id);});return Response.json({observed:true});
       }
+      if (body.action === 'retention-candidates' || body.action === 'retention-authorize') {
+        if (operation !== 'build-runner') throw new Conflict('Retention requires the build credential');
+        strictObject(body, body.action === 'retention-candidates' ? ['action'] : ['action','jobId','expectedUpdatedAt']);
+        if (body.action === 'retention-candidates') {
+          return this.ctx.storage.transactionSync(() => {
+            const cursor = [...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM retention_poll_cursor WHERE id = 1')][0] ?? {created_at:0,job_id:''};
+            const rows = [...this.ctx.storage.sql.exec<{id:string;created_at:number;data:string}>(
+              "SELECT id,created_at,data FROM jobs WHERE state = 'failed' AND json_extract(data, '$.action') = 'build' AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at,id LIMIT 100",cursor.created_at,cursor.created_at,cursor.job_id)];
+            const last = rows.at(-1);
+            if (rows.length === 100 && last) this.ctx.storage.sql.exec('INSERT INTO retention_poll_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id',last.created_at,last.id);
+            else this.ctx.storage.sql.exec('DELETE FROM retention_poll_cursor WHERE id = 1');
+            const jobs = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionEligible(job));
+            return Response.json({jobs:jobs.map(job => ({jobId:job.id,sha:job.sha,updatedAt:job.updatedAt}))});
+          });
+        }
+        if (typeof body.jobId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(body.jobId) || !Number.isSafeInteger(body.expectedUpdatedAt)) throw Error('Invalid retention owner');
+        const job = this.read(body.jobId);
+        if (!job || job.updatedAt !== body.expectedUpdatedAt || !this.retentionEligible(job)) throw new Conflict('Retention owner is protected or changed');
+        return Response.json({jobId:job.id,action:'build',status:'failed',sha:job.sha,observedAt:Date.now()/1000,
+          evidence:'https://pipeline.aglit.ai/api/pipeline/runner#'+job.id,authority:'authenticated-pipeline-runner'});
+      }
       strictObject(body, ['action', 'jobId', 'platform', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
@@ -368,7 +400,8 @@ export class PipelineState {
             job=this.active().find(j=>j.action==='resource-release'&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j));
             if(!job){
               if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
-              else throw new Conflict('GitHub workflow builds require an exact job ID');
+              // GitHub-owned desktop builds still require an exact ID. Return
+              // idle to the listener so guarded retention can run without claiming them.
             }
           }
         } else {for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !['build','resource-release'].includes(j.action) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}

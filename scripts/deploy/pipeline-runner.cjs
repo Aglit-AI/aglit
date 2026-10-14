@@ -471,6 +471,12 @@ async function execute(job){
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(watching){await watchDevices();return;}
+  let lastRetentionAt=0;
+  const retainIdleCandidates=async()=>{
+   if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;
+   lastRetentionAt=Date.now();
+   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
+  };
   let sourceTimer;
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
@@ -481,7 +487,7 @@ async function execute(job){
   try{
   while(!stopping){
    try{
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});if(job)await execute(job).catch(error=>console.error(error.message));else if(listeningBuilds)await retainIdleCandidates().catch(()=>console.error('Automatic retention deferred; original owners preserved'));
    }catch(error){console.error(String(error.message).slice(0,500));}
    if(process.argv.includes('--once'))break;await pause(5000);
   }

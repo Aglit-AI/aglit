@@ -3823,6 +3823,18 @@ components:
           additionalProperties: false
           required: [action]
           properties:
+            action: { type: string, const: retention-candidates }
+        - type: object
+          additionalProperties: false
+          required: [action, jobId, expectedUpdatedAt]
+          properties:
+            action: { type: string, const: retention-authorize }
+            jobId: { type: string, format: uuid }
+            expectedUpdatedAt: { type: integer }
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
             action: { type: string, const: maintenance-pending }
         - type: object
           additionalProperties: false
