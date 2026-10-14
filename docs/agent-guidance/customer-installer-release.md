@@ -111,6 +111,18 @@ distribution readiness false. The real factory crypto-user removal, fresh-user
 volume ownership and GUI login, signed vendor-agent boot behavior, cold reboot,
 SSH trust, OAuth reuse and browser action remain separate unverified gates.
 
+The missing factory boot-service payload preparer is also integrated after
+independent source review. It binds the actual official Tart guest-agent 0.15.0
+code for both architectures and the compiled worker source hashes, requires the
+full Aglit Developer ID signature with hardened runtime and no entitlements, and
+generates fixed root service, SSH policy, manifest and operator installer files.
+Its shared queue inspection reads only the leading PID field, leaving other
+jobs' arguments unread. Source, JSON, generated shell/plist parsing and inspection
+of the genuine public vendor Mach-O bytes passed. No signed payload preparation,
+factory installation, service activation or image admission ran. Its readiness
+states remain false; the unresolved factory crypto authority and cold-clone
+account/GUI proof still block consumer-runtime integration.
+
 The original authorized local Mac now reports 103,122,616,320 free bytes, removing
 the earlier fresh-VM disk blocker. Native computer control currently reports the
 Mac locked and unable to unlock automatically; the human has been asked to
