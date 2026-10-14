@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Public fleet RSA exclusions shared by native guest baseline packages",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "publicKeys"],
+  "properties": {
+    "kind": {"const": "aglit-fleet-public-key-exclusions-v1"},
+    "publicKeys": {"type": "array", "minItems": 1, "maxItems": 100, "uniqueItems": true,
+      "items": {"type": "string", "minLength": 80, "maxLength": 16384,
+        "pattern": "^-----BEGIN PUBLIC KEY-----\\n[A-Za-z0-9+/=\\n]+\\n-----END PUBLIC KEY-----\\n$"}}
+  }
+}
