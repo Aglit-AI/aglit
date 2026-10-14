@@ -46,6 +46,8 @@ export interface CustomerTartBootstrapOptions {
   /** All paths/PIDs are derived by original native custody; never renderer fields. */
   helper: string; cloneDirectory: string; vmChild: ChildProcess; input: Buffer;
   assertLive(): Promise<void>; signal: AbortSignal; deadline: number;
+  /** Native consumer joins this exact child close during Stop; never IPC input. */
+  onOwnedChild?(child: ChildProcess): void;
 }
 /** One fixed bidi RPC over the SAME once-connected, native-peer-checked FD.
  * No reconnect, second socket probe, arbitrary command/env, PTY or request file. */
@@ -83,6 +85,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   const frames: Buffer[] = []; const output: Buffer[] = []; let buffered = Buffer.alloc(0);
   child.on('error', terminate); child.stdin?.on('error', terminate);
   try {
+    options.onOwnedChild?.(child);
     const admission = await bounded(new Promise<Record<string, unknown>>((resolve, reject) => {
       const stream = child.stdio[3] as Readable; const parts: Buffer[] = []; let size = 0;
       stream.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 512) { terminate(); reject(failed()); } else parts.push(chunk); });

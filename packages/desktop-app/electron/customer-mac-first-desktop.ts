@@ -93,6 +93,7 @@ interface VncResult {
 }
 class PrivateVncSession {
   private child?: ChildProcess;
+  private childClosed?: Promise<void>;
   private output = Buffer.alloc(0);
   private active?: { nonce: string; resolve(value: VncResult): void; reject(): void };
   private stopped = false;
@@ -110,6 +111,7 @@ class PrivateVncSession {
     this.child = spawn(this.helper, ['--private-vnc'], { cwd: '/', detached: true, stdio: ['pipe', 'pipe', 'ignore'],
       env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8',
         HOME: os.homedir(), USER: os.userInfo().username, LOGNAME: os.userInfo().username } });
+    this.childClosed = new Promise<void>(resolve => this.child!.once('close', () => resolve()));
     this.signal.addEventListener('abort', this.abort, { once: true });
     this.child.stdin?.on('error', this.abort);
     this.child.once('error', this.abort); this.child.once('close', this.abort);
@@ -162,8 +164,11 @@ class PrivateVncSession {
     this.output.fill(0); this.output = Buffer.alloc(0); this.active?.reject(); this.active = undefined;
     this.closing = (async () => {
       const child = this.child;
-      if (!child || child.exitCode !== null || child.signalCode !== null) return;
-      child.stdin?.destroy(); const closed = new Promise<void>(resolve => child.once('close', () => resolve())); child.kill('SIGTERM');
+      if (!child) return;
+      const closed = this.childClosed;
+      if (!closed) throw unavailable();
+      child.stdin?.destroy();
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
       const kill = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
       let timer: ReturnType<typeof setTimeout> | undefined;
       try { await Promise.race([closed, new Promise<void>((_yes, no) => { timer = setTimeout(() => no(unavailable()), 5000); })]); }
@@ -197,8 +202,20 @@ export interface CustomerMacFirstDesktopDependencies {
 /** One continuation per native owner. No renderer-supplied proof, native path, target or credential admission. */
 export class CustomerMacFirstDesktop {
   private busy = false;
+  private stopped = false;
+  private readonly displays = new Set<PrivateVncSession>();
+  private closing?: Promise<void>;
   constructor(private readonly deps: CustomerMacFirstDesktopDependencies) {}
-  private deadlineCheck(deadline: number) { if (this.deps.signal.aborted || performance.now() >= deadline) throw unavailable(); }
+  private deadlineCheck(deadline: number) { if (this.stopped || this.deps.signal.aborted || performance.now() >= deadline) throw unavailable(); }
+  /** Only this coordinator's original native viewer children; no persisted target or adoption. */
+  closeOwnedDisplays(): Promise<void> {
+    if (this.closing) return this.closing;
+    this.stopped = true;
+    this.closing = Promise.allSettled([...this.displays].map(display => display.close())).then(results => {
+      if (results.some(result => result.status === 'rejected')) throw unavailable();
+    });
+    return this.closing;
+  }
   private async status(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment, deadline: number) {
     this.deadlineCheck(deadline); await this.deps.assertOriginal(context, enrolled); const challenge = nonce();
     const b = context.binding; const request = { factoryId: b.factoryId, ownerVmId: b.vmId.slice(6), requestNonce: challenge,
@@ -234,7 +251,9 @@ export class CustomerMacFirstDesktop {
   private async reach(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment,
     endpoint: PrivateTartVncEndpoint, deadline: number, previousBoot?: string): Promise<{ observation: CustomerMacDesktopObservation; frame: string }> {
     await this.deps.verifyDesktopPayload(); const helper = await this.deps.nativeVncHelper();
+    this.deadlineCheck(deadline);
     const vnc = new PrivateVncSession(helper, this.deps.signal, () => this.deps.assertOriginal(context, enrolled), deadline);
+    this.displays.add(vnc);
     let attemptedInput = false; let boot: string | undefined;
     try {
       await vnc.connect(endpoint);
@@ -258,10 +277,10 @@ export class CustomerMacFirstDesktop {
         // Native first-user prompts remain visible; unsupported layouts receive no input or shortcut mutation.
         await new Promise(resolve => setTimeout(resolve, Math.min(1000, Math.max(1, deadline - performance.now()))));
       }
-    } finally { endpoint.dispose(); await vnc.close(); }
+    } finally { endpoint.dispose(); await vnc.close(); this.displays.delete(vnc); }
   }
   async finish(context: CustomerMacDesktopContext): Promise<CustomerMacFirstDesktopCheckpoint> {
-    if (this.busy) throw unavailable(); this.busy = true;
+    if (this.busy || this.stopped || this.deps.signal.aborted) throw unavailable(); this.busy = true;
     // One process-local monotonic deadline spans first sign-in, observations and cold boot. Never IPC absolute clocks.
     const deadline = performance.now() + 360000;
     try {
