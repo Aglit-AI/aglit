@@ -177,20 +177,28 @@ def install_native_browser_host():
     """Register the official signed Chrome host without native credentials or restarts."""
     import hashlib
     import shutil
-    app = next((p for p in (Path('/Applications/ChatGPT.app'), Path('/Applications/Codex.app'))
+    app = next((p for p in (Path('/Applications/Codex.app'), Path('/Applications/ChatGPT.app'))
                 if p.is_dir() and bundle_identifier(p) == 'com.openai.codex'), None)
     if app is None:
         raise RuntimeError('Verified native Codex app is missing')
     run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)], timeout=30)
     signing_details(app, 'com.openai.codex', '2DC432GLL2')
     source = app / 'Contents/Resources/plugins/openai-bundled/plugins/chrome'
-    expected = {
-        'scripts/installManifest.mjs': 'f7d4fc58852ecffb17d1333598a3236936610918ad311e4e48305cfb89ced973',
-        'scripts/browser-client.mjs': '9c76ccc49ffef8d9082989e5c022f50a57d189fc84f1a12ce31678bde2f85367',
+    reviewed_versions = {
+        '26.930.51102': {
+            'scripts/installManifest.mjs': 'f7d4fc58852ecffb17d1333598a3236936610918ad311e4e48305cfb89ced973',
+            'scripts/browser-client.mjs': '9c76ccc49ffef8d9082989e5c022f50a57d189fc84f1a12ce31678bde2f85367',
+        },
+        '26.1007.30912': {
+            'scripts/installManifest.mjs': 'ad99f90b9a50203fe656413546f2050982ab88215b0227ebe53120f1d99d03b6',
+            'scripts/browser-client.mjs': 'ce253a7fdaaac7f1845283be71a57510feda7422e7e7b2194a72eb2b2ba1522e',
+        },
     }
     manifest = json.loads((source / '.codex-plugin/plugin.json').read_text())
-    if manifest.get('name') != 'chrome' or manifest.get('version') != '26.930.51102':
+    version = manifest.get('version')
+    if manifest.get('name') != 'chrome' or not isinstance(version, str) or version not in reviewed_versions:
         raise RuntimeError('Installed native Chrome bootstrap version requires review')
+    expected = reviewed_versions[version]
     for relative, digest in expected.items():
         if hashlib.sha256((source / relative).read_bytes()).hexdigest() != digest:
             raise RuntimeError('Installed native Chrome bootstrap bytes require review: ' + relative)
@@ -205,7 +213,7 @@ def install_native_browser_host():
     if 'Identifier=extension-host\n' not in signature or 'TeamIdentifier=2DC432GLL2\n' not in signature:
         raise RuntimeError('Native Chrome host signing identity differs')
     # Register persistent owned resources, never a temporary marketplace path.
-    destination = Path.home() / '.aglit-ai/native-browser-host/chrome-26.930.51102'
+    destination = Path.home() / ('.aglit-ai/native-browser-host/chrome-' + version)
     for directory in (destination.parent.parent, destination.parent, destination):
         if directory.is_symlink():
             raise RuntimeError('Unsafe native browser host directory')
