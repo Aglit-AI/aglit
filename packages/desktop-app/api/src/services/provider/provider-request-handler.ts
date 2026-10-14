@@ -1210,9 +1210,6 @@ const resolveAglitAvailableProviders = async (
   if (snapshot.claude.loggedIn) {
     availableProviders.add('claude');
   }
-  if (snapshot.gemini.loggedIn) {
-    availableProviders.add('gemini');
-  }
   if (snapshot.copilot.loggedIn) {
     availableProviders.add('copilot');
   }
