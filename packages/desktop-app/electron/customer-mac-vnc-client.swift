@@ -55,12 +55,13 @@ func displaySignature(_ path: String, noEntitlements: Bool) throws {
     if noEntitlements { try displayRequire(((values[kSecCodeInfoEntitlementsDict] as? NSDictionary)?.count ?? 0) == 0) }
 }
 func displayRunningPublisher(_ pid: Int32) throws {
-    var code: SecCode?; var requirement: SecRequirement?; var information: CFDictionary?
+    var code: SecCode?; var staticCode: SecStaticCode?; var requirement: SecRequirement?; var information: CFDictionary?
     let rule = "anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
     try displayRequire(SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: NSNumber(value: pid)] as CFDictionary, [], &code) == errSecSuccess &&
         SecRequirementCreateWithString(rule as CFString, [], &requirement) == errSecSuccess)
     try displayRequire(SecCodeCheckValidity(code!, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess &&
-        SecCodeCopySigningInformation(code!, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess)
+        SecCodeCopyStaticCode(code!, [], &staticCode) == errSecSuccess &&
+        SecCodeCopySigningInformation(staticCode!, SecCSFlags(rawValue: kSecCSSigningInformation), &information) == errSecSuccess)
     try displayRequire(((information! as NSDictionary)[kSecCodeInfoFlags] as? NSNumber).map { $0.uint32Value & 0x10000 != 0 } == true)
 }
 struct DisplayRect {
