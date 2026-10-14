@@ -22,7 +22,7 @@ const {
   assertGeneratedOutputsExcludedFromGit,
   knownDeployDeveloperCaches,
 } = require('./utils/generated-output-git-guard.cjs');
-const { extensionRevisionCount, stageManagedExtension } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+const { extensionRevisionCount, inspectPackagedExtension } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 const { resolveManagedHostConcurrency } = require('./utils/managed-host-concurrency.cjs');
 const {
@@ -5569,17 +5569,11 @@ function syncManagedActionToolsResources(resourcesDir) {
 }
 
 function syncManagedWebAuthnResources(resourcesDir) {
-  const source = path.join(REPO_ROOT, 'packages', 'chrome-extension');
+  // The shared installer already admits these exact bytes before signing. A
+  // rollout tooling checkout must never rewrite/re-version a signed app's copy.
   const target = path.join(resourcesDir, 'chrome-extension');
-  for (const file of ['manifest.json', 'background.js', 'native-host.cjs', 'install.cjs', 'popup.html', 'popup.js', 'scripts.html', 'scripts.js', 'user-scripts.js', 'managed-update.html', 'managed-update.js', 'managed-unpacked.cjs']) {
-    const sourceFile = path.join(source, file);
-    if (!fs.existsSync(sourceFile) || !fs.statSync(sourceFile).isFile()) {
-      throw new Error(`Managed FIDO2 proxy resource is missing: ${sourceFile}`);
-    }
-  }
-  fs.rmSync(path.join(resourcesDir, 'webauthn-proxy'), { recursive: true, force: true });
-  const version = stageManagedExtension({ repoRoot: REPO_ROOT, destination: target });
-  log(`Prepared managed scripts/FIDO2 extension ${version}.`);
+  const receipt = inspectPackagedExtension({ directory: target });
+  log(`Preserved packaged shared Chrome extension ${receipt.version}.`);
 }
 
 function prepareManagedPlatformBuildSources(platform) {
@@ -10940,6 +10934,7 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     'packages/desktop-app/scripts/utils/generated-output-git-guard.cjs',
     'scripts/deploy/managed-macos-tcc.py',
     'scripts/deploy/managed-chrome-extension-version.cjs',
+    'scripts/deploy/shared-chrome-extension-packaging.schema.json',
     'scripts/deploy/release-artifact-retention.cjs',
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/deploy-startup-cleanup.cjs`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/deploy-startup-cleanup.cjs'] : []),

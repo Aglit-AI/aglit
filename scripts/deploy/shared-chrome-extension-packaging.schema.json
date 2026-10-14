@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglit.ai/schemas/shared-chrome-extension-packaging-v1.json",
+  "description": "Public revision receipts must be generated from complete Git history and independently SHA-pinned by the reviewed native source admission. They are not credentials or authorization.",
+  "oneOf": [{ "$ref": "#/$defs/revision" }, { "$ref": "#/$defs/packaged" }],
+  "$defs": {
+    "sourceCommit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "treeOid": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "count": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "revision": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "sourceCommit", "extensionTreeOid", "revisionCount"],
+      "properties": {
+        "kind": { "const": "aglit-shared-chrome-extension-revision-v1" },
+        "sourceCommit": { "$ref": "#/$defs/sourceCommit" },
+        "extensionTreeOid": { "$ref": "#/$defs/treeOid" },
+        "revisionCount": { "$ref": "#/$defs/count" }
+      }
+    },
+    "file": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "bytes", "sha256"],
+      "properties": {
+        "path": { "enum": ["README.md", "background.js", "icons/icon-128x128.png", "icons/icon-16x16.png", "icons/icon-32x32.png", "icons/icon-48x48.png", "install.cjs", "managed-unpacked.cjs", "managed-update.html", "managed-update.js", "manifest.json", "native-host.cjs", "popup.html", "popup.js", "scripts.html", "scripts.js", "user-scripts.js"] },
+        "bytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "packaged": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "sourceCommit", "extensionTreeOid", "revisionCount", "version", "files"],
+      "properties": {
+        "kind": { "const": "aglit-shared-packaged-chrome-extension-v1" },
+        "sourceCommit": { "$ref": "#/$defs/sourceCommit" },
+        "extensionTreeOid": { "$ref": "#/$defs/treeOid" },
+        "revisionCount": { "$ref": "#/$defs/count" },
+        "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$" },
+        "files": { "type": "array", "minItems": 17, "maxItems": 17, "items": { "$ref": "#/$defs/file" } }
+      }
+    }
+  }
+}

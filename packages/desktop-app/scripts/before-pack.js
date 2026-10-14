@@ -101,6 +101,9 @@ function prunePythonVenvTemps(resourcesRoot) {
 module.exports = async function beforePack(context) {
   startTimer('beforePack');
   log('🔧 Running beforePack hook...');
+  const { prepareSharedChromeResources } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+  const extensionVersion = prepareSharedChromeResources(context);
+  log(`Prepared shared Chrome extension ${extensionVersion}.`);
 
   if (
     context.electronPlatformName === 'linux' &&

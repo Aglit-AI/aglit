@@ -1,4 +1,5 @@
 const path = require('path');
+const { randomUUID } = require('node:crypto');
 const baseConfig = require('./package.json').build || {};
 const {
   collectProviderRuntimeDependencyClosure,
@@ -39,6 +40,17 @@ const config = {
     },
   },
 };
+
+// Every shared customer/managed bundle copies the same prepared extension.
+// beforePack materializes this fresh task snapshot; afterPack verifies its exact
+// receipt and resources before signing. Never modify the tracked source manifest.
+const chromeResources = (config.extraResources || []).filter(entry => entry?.to === 'chrome-extension');
+if (chromeResources.length !== 1 || chromeResources[0].from !== '../chrome-extension') {
+  throw new Error('One canonical shared Chrome extension resource mapping is required');
+}
+const chromeStage = path.join(__dirname, '.cache', 'shared-chrome-extension', `stage-${randomUUID()}`);
+config.extraResources = config.extraResources.map(entry => entry === chromeResources[0]
+  ? { ...entry, from: chromeStage, filter: ['**/*'] } : entry);
 
 if (
   (process.env.SKIP_CODE_SIGNING || '').trim() === '1' ||
