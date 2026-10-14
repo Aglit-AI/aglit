@@ -77,6 +77,13 @@ only the read-only capacity branch, with no restore catalog request, image
 download, VM, account read or distribution admission. Its private local receipt
 SHA-256 is `637eb168ea7f8eee282ca40605b7f84f1986457a4af85b809835f7685c587700`.
 
+The actual native hardware check also now admits current physical `Mac` model
+families such as this authorized Mac15,13. The previous legacy-model-only regex
+rejected this machine before setup. The corrected production function was
+transpiled from the reviewed source and returned Mac15,13 with
+`native-physical-host` provenance from sysctl. VirtualMac and unknown families
+remain rejected. This observation read no accounts and created no VM.
+
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
 factory catalog for new setup, keeps original-clone custody and guards cleanup
@@ -124,6 +131,17 @@ authorization while using the upstream local runtime for other native browser
 sessions. Both passed targeted Node syntax compilation and independent guard
 review. This is branch preparation, not merging the PR or publishing a release.
 Full download-to-VM, account reuse and AI browser video acceptance remain open.
+
+The reviewed upstream merge through 024ca0dab is now checkpointed on this isolated
+draft branch. Runtime schema conflict resolution retains both protected customer
+guest/session routes and upstream authenticated terminal routes. Canonical runtime
+API generation passed with all three required input schemas: 210 schemas,
+85 base operations and 48 remote operations. An initial sparse-input invocation
+reported zero remote operations because its tracked remote schema was absent;
+that incomplete output was regenerated after admitting the exact missing leaf.
+Targeted syntax/transpilation passed for Electron main/preload, Codex native
+command selection and physical-host observation. This did not merge the PR or
+publish a release.
 
 A fresh read-only product check clicked the live Home Download control in the
 connected Chrome browser. The public Home still shows `HIRE EMPLOYEE`, and its

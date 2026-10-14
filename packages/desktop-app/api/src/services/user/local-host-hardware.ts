@@ -45,7 +45,7 @@ export async function readNativePhysicalHost(): Promise<Host> {
   const model = stdout.trim();
   // macOS guests report VirtualMac. Unknown model families fail closed.
   if (
-    !/^(?:MacBookPro|MacBookAir|MacBook|Macmini|MacPro|MacStudio|iMacPro|iMac)\d+,\d+$/.test(model)
+    !/^(?:Mac|MacBookPro|MacBookAir|MacBook|Macmini|MacPro|MacStudio|iMacPro|iMac)\d+,\d+$/.test(model)
   ) {
     throw new Error('Native runtime is not a recognized physical Mac');
   }
