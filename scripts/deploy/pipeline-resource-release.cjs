@@ -7,7 +7,26 @@ const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPEL
 if(!['public-worker','testflight','google-play'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
 function run(exe,args){const result=spawnSync(exe,args,{cwd:root,env:process.env,stdio:'inherit'});if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');}
 function loadEnv(file){if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const match=line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);if(match&&!process.env[match[1]])process.env[match[1]]=match[2].replace(/^(['"])(.*)\1$/,'$2');}}
-function archiveFiles(dir){let files=[];for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const file=path.join(dir,entry.name);if(entry.isSymbolicLink())throw Error('Release artifact symlink rejected');if(entry.isDirectory())files=files.concat(archiveFiles(file));else if(/\.(ipa|aab)$/.test(entry.name))files.push(file);}return files;}
+function artifactMetadata(file){
+ const stat=fs.lstatSync(file),canonical=fs.realpathSync(file),canonicalOutput=fs.realpathSync(output);
+ if(!stat.isFile()||stat.isSymbolicLink()||canonical!==file||canonicalOutput!==output||!canonical.startsWith(output+path.sep))throw Error('Release artifact or its ancestors are not private regular paths');
+ const hash=crypto.createHash('sha256'),buffer=Buffer.alloc(65536),fd=fs.openSync(file,'r');
+ try{let count;while((count=fs.readSync(fd,buffer,0,buffer.length,null))>0)hash.update(buffer.subarray(0,count));const after=fs.fstatSync(fd);if(after.ino!==stat.ino||after.dev!==stat.dev||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw Error('Release artifact changed during hashing');}finally{fs.closeSync(fd);}
+ return {file:path.relative(output,file),sha256:hash.digest('hex')};
+}
+function iosArtifactMetadata(file){
+ const metadata=artifactMetadata(file);
+ // Read only the known app plist. Xcode DerivedData and xcarchive contain
+ // legitimate symlinks and never participate in artifact discovery.
+ const plist=execFileSync('unzip',['-p',file,'Payload/AglitAI.app/Info.plist'],{maxBuffer:256000,timeout:20000});
+ const converted=spawnSync('plutil',['-convert','json','-o','-','-'],{input:plist,encoding:'utf8',timeout:10000,maxBuffer:256000});
+ if(converted.status!==0)throw Error('Exported IPA metadata could not be verified');
+ const native=JSON.parse(converted.stdout),version=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/package.json'),'utf8')).version;
+ const sourcePlist=fs.readFileSync(path.join(root,'packages/mobile-app/ios/AglitAI/Info.plist'),'utf8');
+ const build=sourcePlist.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)?.[1];
+ if(!build||native.CFBundleShortVersionString!==version||String(native.CFBundleVersion)!==build||typeof native.CFBundleIdentifier!=='string')throw Error('Exported IPA version/build differs from the frozen source');
+ return {...metadata,version,build,bundleId:native.CFBundleIdentifier};
+}
 (async()=>{
  const configRoot=process.env.AGLIT_DEPLOY_CONFIG_ROOT;if(!configRoot||!path.isAbsolute(configRoot))throw Error('Operator configuration unavailable');
  loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
@@ -23,16 +42,26 @@ function archiveFiles(dir){let files=[];for(const entry of fs.readdirSync(dir,{w
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
   await authorizePipelineRelease();
   if(resource==='testflight'){
-   run(process.execPath,[script,'--skip-version-bump','--skip-git','--no-submit-for-review','--testflight','--output-dir',output]);
-   artifacts=archiveFiles(output);evidence='Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
+   const iosOutput=path.join(output,'ios');
+   if(fs.existsSync(iosOutput))throw Error('iOS release output must be a fresh per-job directory');
+   run(process.execPath,[script,'--build-only','--skip-version-bump','--skip-git','--output-dir',iosOutput]);
+   if(fs.readdirSync(iosOutput).filter(name=>name.endsWith('.ipa')).join(',')!=='AglitAI.ipa')throw Error('Exactly one new exported IPA is required');
+   const artifact=path.join(iosOutput,'AglitAI.ipa'),metadata=iosArtifactMetadata(artifact);
+   await authorizePipelineRelease();
+   run(process.execPath,[script,'--upload-only','--skip-git','--no-submit-for-review','--testflight','--output-dir',iosOutput]);
+   if(artifactMetadata(artifact).sha256!==metadata.sha256)throw Error('Uploaded IPA changed after admission');
+   artifacts=[metadata];evidence='Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
   }else{
-   run(process.execPath,[script,'--no-bump','--skip-git','--track','production','--send-for-review','--no-console-automation']);
+   run(process.execPath,[script,'--build-only','--no-bump','--skip-git']);
    const artifact=path.join(root,'packages/mobile-app/android/app/build/outputs/bundle/release/app-release.aab');
-   const retained=path.join(output,'app-release.aab');fs.copyFileSync(artifact,retained,fs.constants.COPYFILE_EXCL);artifacts=[retained];
+   const retained=path.join(output,'app-release.aab');fs.copyFileSync(artifact,retained,fs.constants.COPYFILE_EXCL);artifacts=[artifactMetadata(retained)];
+   await authorizePipelineRelease();
+   run(process.execPath,[script,'--submit-only','--artifact',retained,'--no-bump','--skip-git','--track','production','--send-for-review','--no-console-automation']);
+   if(artifactMetadata(retained).sha256!==artifacts[0].sha256)throw Error('Uploaded Android bundle changed after admission');
    evidence='Signed Android bundle submitted on production track for review; store publication is separate';
   }
   if(artifacts.length!==1)throw Error('Exactly one newly built signed mobile artifact is required');
  }
- const receipt={version:1,jobId,sha,resourceId:resource,createdAt:Date.now(),evidence,artifacts:artifacts.map(file=>({file:path.basename(file),sha256:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')}))};
+ const receipt={version:1,jobId,sha,resourceId:resource,createdAt:Date.now(),evidence,artifacts};
  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
 })().catch(()=>{console.error('Resource release failed; retained exact source and outputs for inspection');process.exitCode=1;});
