@@ -14,6 +14,14 @@ const HOST_OR_HELPER = /^packages\/desktop-app\/electron\/customer-(?:host-|setu
 // controller/publisher baseline comparison. Until separated from those bundles,
 // changed transitive controller bytes still require a native release.
 const GUEST_WORKER_IMPLEMENTATION = /^packages\/desktop-app\/electron\/customer-(?:(?:mac|windows)-guest-(?:models|worker)|windows-gemini-inference)\.(?:ts|js)$/;
+// These implementation leaves enter the separately bundled guest workers, not
+// either native broker. Keep vaults and dispatch/browser contracts conservative.
+// Final compiled controller/publisher comparison remains authoritative.
+const GUEST_MODEL_PROXY_IMPLEMENTATION = new Set([
+  'packages/model-proxy-service/src/server.ts',
+  'packages/model-proxy-service/src/glm-fallback.ts',
+  'packages/model-proxy-service/src/sanitize-codex-responses.ts',
+]);
 const HOST_SETUP_UI = /^packages\/desktop-app\/src\/components\/setup\/Customer/;
 const NATIVE_CONTRACT = /(?:^|\/)(?:deployment-control|customer-local-setup-contract)[./-]|(?:customer|runtime|deployment|native|helper|publisher)[^/]*\.schema\.json$/i;
 
@@ -27,7 +35,7 @@ function changedSourceNeedsNativeRelease(name) {
       /^packages\/desktop-app\/electron-builder/.test(name)) return true;
   // Unrelated documentation/operations source does not enter the app payload.
   if (!name.startsWith('packages/')) return false;
-  if (!APPLICATION_ROOTS.some(root => name.startsWith(root))) return true;
+  if (!APPLICATION_ROOTS.some(root => name.startsWith(root)) && !GUEST_MODEL_PROXY_IMPLEMENTATION.has(name)) return true;
   return NATIVE_FORMAT.test(name) || IMMUTABLE_BOUNDARY.test(name) ||
     (HOST_OR_HELPER.test(name) && !GUEST_WORKER_IMPLEMENTATION.test(name)) ||
     HOST_SETUP_UI.test(name) || NATIVE_CONTRACT.test(name);
