@@ -1,4 +1,5 @@
 import type { FileStorageManager } from '../core/file-storage-manager';
+import type { RuntimeApi } from '@aglit-ai/types';
 import { OAuthStorageHelper, type UnifiedOAuthStorage } from '../core/oauth-storage-schema';
 import type { ChatHistoryService } from '../chat/chat-history-service';
 import type { TaskService } from '../task/task-service';
@@ -7,6 +8,38 @@ import { readSessionTerminalReason } from '../chat/session-lifecycle-state-servi
 import { wasSessionUserCancelled } from '../chat/chat-orchestrator-service';
 import { LocalHostTargetError } from '../../standalone/local-host-shell-target';
 import { readCustomerGuestLocalOwner, matchesCustomerGuestLocalConfigurationReceipt } from './customer-guest-local-owner';
+
+/** Read-only private SDK observation. A held session is not a completed job. */
+export async function readCustomerGuestSessionJobState(
+  deps: Parameters<typeof authorizeCustomerGuestSession>[0], sessionId: string
+): Promise<RuntimeApi.CustomerGuestSessionJobStateResult> {
+  const denied = () => new LocalHostTargetError(403, 'original_customer_session_scope_required');
+  if (process.env.AGLIT_LOCAL_GUEST !== '1') throw denied();
+  const local = readCustomerGuestLocalOwner();
+  if (!local) throw denied();
+  const receipt = await deps.storage.get<Record<string, unknown>>('customer-local-guest-configuration-v1', 'agent');
+  if (!matchesCustomerGuestLocalConfigurationReceipt(receipt, local)) throw denied();
+  const readConversation = () => deps.chats.getConversationById(sessionId, null, {
+    includeMessages: false, includeToolExecutions: false, includeFullToolData: false,
+  });
+  const conversation = await readConversation();
+  if (!conversation || conversation.id !== sessionId || conversation.agentId !== receipt.agentId) throw denied();
+  const taskId = conversation.taskId || (conversation.sessionContext as { taskId?: string })?.taskId;
+  const task = taskId ? await deps.tasks.getTask(taskId) : null;
+  if (taskId && (!task || task.id !== taskId)) throw denied();
+  // Async storage reads can race owner/configuration or canonical task rebinding.
+  const currentConversation = await readConversation();
+  const currentTaskId = currentConversation?.taskId || (currentConversation?.sessionContext as { taskId?: string })?.taskId;
+  const currentReceipt = await deps.storage.get('customer-local-guest-configuration-v1', 'agent');
+  if (!currentConversation || currentConversation.id !== sessionId || currentConversation.agentId !== receipt.agentId || currentTaskId !== taskId ||
+      JSON.stringify(readCustomerGuestLocalOwner()) !== JSON.stringify(local) ||
+      JSON.stringify(currentReceipt) !== JSON.stringify(receipt)) throw denied();
+  const terminal = readSessionTerminalReason(sessionId, currentConversation.agentId);
+  const state = wasSessionUserCancelled(sessionId) || terminal === 'cancelled' || terminal === 'stopped'
+    ? 'cancelled' : terminal === 'completed' ? 'completed' : task && task.status !== 'active' ? 'held' : 'active';
+  return { kind: 'customer-local-session-job-state-v1' as const,
+    local_installation_id: local.installationId, sessionId, state };
+}
 
 /** SDK-authenticated enrolled-guest transport only. IDs locate records; they grant no authority. */
 export async function authorizeCustomerGuestSession(deps: {

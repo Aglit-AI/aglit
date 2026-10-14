@@ -196,3 +196,16 @@ Worker leases independently retain the actual generation and code directory,
 including during explicit reaping; update completion must not delete their code.
 Provider implementation must be bundled only into the fixed platform worker
 entry, not into either immutable supervisor artifact.
+
+
+Native worker affinity uses `observeRuntimeJob(sessionId)` rather than response
+counters or elapsed-time guesses. Its private SDK observation resolves the sealed
+original installation, exact configured receipt and canonical selected-agent
+conversation/task. `held` keeps the prior worker. Only positive `completed` or
+user stop/`cancelled` state permits terminal retirement; generic 403, unavailable
+transport, missing/malformed registry data and conflicting ownership are unknown.
+A live registered CLI is matched to its actual generation process tree, with a
+job identity derived from stream/start time/owner PID/provider PID. This identity
+observes work and grants no session rights. Every request still passes the original
+native broker and private SDK authorization. A later job in the same conversation
+has a distinct identity; in-flight multi-request work retains its exact old worker.

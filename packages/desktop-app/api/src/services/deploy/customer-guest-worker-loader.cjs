@@ -8,7 +8,7 @@ const stamp = st => [st.dev, st.ino, st.uid, st.mode, st.nlink, st.size, st.mtim
 
 // Native supervisor supplies the admitted file record and custody assertion.
 // Compile the bytes read from a held FD, never require a mutable named entry.
-function holdCustomerGuestWorkerFile({ file, record, assertRootCurrent }) {
+function readHeldCustomerGuestWorkerFile({ file, record, assertRootCurrent }) {
   if (!path.isAbsolute(file) || !record || !Number.isSafeInteger(record.bytes) || record.bytes <= 0 ||
       record.bytes > 64 * 1024 * 1024 || !/^[a-f0-9]{64}$/.test(record.sha256) || typeof assertRootCurrent !== 'function') {
     throw Error('Verified guest worker admission required');
@@ -38,8 +38,14 @@ function holdCustomerGuestWorkerFile({ file, record, assertRootCurrent }) {
   } catch (error) { close(); throw error; }
 }
 
+function holdCustomerGuestWorkerFile(options) {
+  // A child needs its held identity, not a second retained copy of its whole JS bundle.
+  const { file, assertCurrent, close } = readHeldCustomerGuestWorkerFile(options);
+  return { file, assertCurrent, close };
+}
+
 function loadHeldCustomerGuestWorker(options) {
-  const held = holdCustomerGuestWorkerFile(options);
+  const held = readHeldCustomerGuestWorkerFile(options);
   try {
     const { file, bytes } = held;
     // A parent Module permanently retains children even without require.cache.

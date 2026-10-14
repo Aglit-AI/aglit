@@ -144,6 +144,22 @@ components:
             ownerId: { type: string, minLength: 1 }
             agentId: { type: string, format: uuid }
             configured: { type: boolean, enum: [true] }
+    CustomerGuestSessionJobStateRequest:
+      type: object
+      additionalProperties: false
+      required: [sessionId]
+      properties:
+        sessionId: { type: string, minLength: 1, maxLength: 128, pattern: '^[A-Za-z0-9._-]+$' }
+    CustomerGuestSessionJobStateResult:
+      description: Read-only original local installation observation, never a session execution or remote account grant. Held work retains its worker.
+      type: object
+      additionalProperties: false
+      required: [kind, local_installation_id, sessionId, state]
+      properties:
+        kind: { type: string, enum: [customer-local-session-job-state-v1] }
+        local_installation_id: { type: string, format: uuid }
+        sessionId: { type: string, minLength: 1, maxLength: 128 }
+        state: { type: string, enum: [active, held, completed, cancelled] }
     CustomerGuestSessionAuthorityRequest:
       oneOf:
         - type: object
@@ -1592,6 +1608,35 @@ paths:
         '403': { description: Foreign owner, expired grant or nonlocal caller }
         '409': { description: Configuration pending }
         '503': { description: Guest configuration unavailable }
+  /customer-guest/session-job-state:
+    post:
+      operationId: readCustomerGuestSessionJobState
+      tags: [Auth]
+      summary: Observe original local guest session lifetime for native worker retention
+      description: >-
+        Read-only private loopback SDK route. Requires sealed original guest OS owner,
+        exact owner-bound configuration receipt and genuine canonical conversation
+        belonging to that registered local agent. IDs only locate records. Held work
+        retains its worker; only authoritative completed or user stop/cancellation
+        state proves that session work ended. Foreign scope, unavailable data and
+        generic authorization failures are not terminal proof. Returns no token or
+        credential and grants no execution, public access or backend account authority.
+      security: [{ localSdk: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomerGuestSessionJobStateRequest' }
+      responses:
+        '200':
+          description: Verified original local session state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerGuestSessionJobStateResult' }
+        '400': { description: Unknown or invalid input }
+        '401': { description: Missing private SDK authorization }
+        '403': { description: Foreign, unconfigured or nonlocal guest scope }
+        '503': { description: Session observation unavailable }
   /customer-guest/session-authority:
     post:
       operationId: authorizeCustomerGuestSession
