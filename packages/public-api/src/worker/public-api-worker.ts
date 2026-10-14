@@ -731,7 +731,10 @@ app.route('/api/push', pushNotificationApp);
 app.route('/api/models', modelsApp);
 
 validatePublicApiRouteSpecCoverage({
-  topLevelRouteKeys: PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+  topLevelRouteKeys: [
+    ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+    ...pipelineApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
+  ],
   serviceConfigs: [
     {
       ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.serviceConfigs[0],
