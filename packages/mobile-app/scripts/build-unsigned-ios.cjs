@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const appRoot=path.resolve(__dirname,'..'),root=path.resolve(appRoot,'../..');
+if(path.resolve(process.env.EAS_BUILD_WORKINGDIR||'')!==root)throw Error('Cloud repository root is not bound');
 const recipe=JSON.parse(fs.readFileSync(path.join(appRoot,'.eas/unsigned-release.json'),'utf8'));
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
 if(!/^[a-f0-9]{40}$/.test(recipe.source)||process.env.EAS_BUILD_GIT_COMMIT_HASH!==recipe.source||!/^[A-Z0-9]{10}$/.test(recipe.prefix))throw Error('Unsigned source binding failed');
