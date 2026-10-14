@@ -1,3 +1,4 @@
+import { callLocalSdkHttp } from '@aglit-ai/sdk';
 import { googleOauthBaseUrls } from './google-oauth-endpoint';
 export type GoogleWorkspaceMethodSpec = {
   action: string;
@@ -390,20 +391,21 @@ export const resolveGoogleAccessToken = async (options: {
 
   const preferredEmail = toNonEmptyString(options.input.userEmail);
   let lastError = 'Google OAuth service is unavailable.';
-  for (const baseUrl of OAUTH_BASE_CANDIDATES) {
+  {
     try {
-      const requestUrl = new URL('/oauth/google/workspace-token', baseUrl);
+      const requestUrl = new URL('/oauth/google/workspace-token', 'http://localhost');
       requestUrl.searchParams.set('scopes', options.requiredScopes.join(','));
       if (preferredEmail) requestUrl.searchParams.set('email', preferredEmail);
-      const response = await fetch(requestUrl, { signal: AbortSignal.timeout(8_000) });
-      if (!response.ok) {
-        lastError = `Google OAuth service returned HTTP ${response.status}.`;
-        continue;
-      }
-      const payload: unknown = await response.json();
+      // SDK transport resolves the owning runtime and authenticates locally; never send
+      // its credential to an arbitrary configured OAuth origin.
+      const payload: unknown = await callLocalSdkHttp({
+        method: 'GET',
+        path: `${requestUrl.pathname}${requestUrl.search}`,
+        signal: AbortSignal.timeout(8_000),
+      });
       if (!isObjectRecord(payload)) {
         lastError = 'Google OAuth service returned an invalid response.';
-        continue;
+        throw new Error(lastError);
       }
       if (payload.ok === true) {
         const accessToken = toNonEmptyString(payload.accessToken);
@@ -411,7 +413,7 @@ export const resolveGoogleAccessToken = async (options: {
         const scopes = normalizeScopes(payload.scopes);
         if (!accessToken || !accountEmail || !hasAllScopes(scopes, options.requiredScopes)) {
           lastError = 'Google OAuth service returned an incomplete token response.';
-          continue;
+          throw new Error(lastError);
         }
         return {
           ok: true,

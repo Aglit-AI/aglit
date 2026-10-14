@@ -21,6 +21,7 @@ import {
   createDesktopPublicApiClient,
   normalizePublicApiRefreshProvider,
 } from '../utils/public-api-client';
+import { hasValidLocalSdkHttpAuthorization } from '../services/sdk/local-sdk-authorization';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { getInternalAdminEmail, isInternalAdminEmail } from '../utils/internal-admin';
 import { normalizePreviewFramePathForRemote } from './remote-preview-frame-path';
@@ -1344,6 +1345,9 @@ export class UserOAuthRouter {
    * Handle Google OAuth callback
    */
   private async getGoogleWorkspaceToken(req: Request, res: Response) {
+    if (!hasValidLocalSdkHttpAuthorization(req.headers)) {
+      return res.status(401).json({ ok: false, reason: 'local_sdk_unauthorized' });
+    }
     const remoteAddress = req.socket.remoteAddress || '';
     if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(remoteAddress)) {
       return res.status(403).json({ ok: false, reason: 'local_access_required' });
