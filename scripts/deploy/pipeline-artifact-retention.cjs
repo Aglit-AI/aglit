@@ -104,7 +104,7 @@ function collectArtifacts(config) {
         const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
         if (typeof manifest.sourceRoot !== 'string' || fs.realpathSync(manifest.sourceRoot) !== path.join(stage, 'source') ||
             !(manifest.dependenciesStatus === 'completed' || manifest.status === 'failed')) continue;
-        installs.push({ stage, source: manifest.sourceRoot, time: Date.parse(manifest.dependenciesCompletedAt) || 0 });
+        installs.push({ stage, source: path.join(stage, 'source'), time: Date.parse(manifest.dependenciesCompletedAt) || 0 });
       } catch { rows.push({ path: stage, action: 'preserved', reason: 'unknown-dependency-owner' }); }
     }
     installs.sort((a, b) => b.time - a.time);
