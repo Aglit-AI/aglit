@@ -8,7 +8,7 @@ import { Readable, Transform } from 'node:stream';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
-  type CustomerMacFactoryCatalog, type FactoryRequestBinding } from './customer-mac-factory-contract';
+  type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
 import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson,
   type CustomerMacDesktopContext, type CustomerMacDesktopEnrollment } from './customer-mac-desktop-credential-store';
@@ -62,7 +62,7 @@ export class CustomerMacFactoryConsumer {
   private transportPublisherSha256?: string;
   private desktopPublisherSha256?: string;
   private readonly onAbort = () => { void this.revokePending(); };
-  constructor(private readonly deps: CustomerMacFactoryConsumerDependencies) {
+  constructor(protected readonly deps: CustomerMacFactoryConsumerDependencies) {
     this.root = path.join(deps.profile, 'customer-mac-factory-v1');
     this.desktopCredentials = new CustomerMacDesktopCredentialStore(deps.profile, deps.protectedStorage);
     this.signal = AbortSignal.any([deps.signal, this.cancellation.signal]);
@@ -104,13 +104,21 @@ export class CustomerMacFactoryConsumer {
       return { sha256: hash.digest('hex'), size: s.size, ...(limit !== undefined ? { bytes: Buffer.concat(chunks) } : {}) };
     } finally { await handle.close(); }
   }
-  private async catalog() {
+  /** Ordinary customer admission always requires the complete qualified catalog.
+   * A separately bundled build-only subclass can share the native operations;
+   * no IPC input, environment flag or customer fallback selects that subclass. */
+  protected async catalog(): Promise<{ catalog: CustomerMacFactoryMaterial; sha256: string }> {
+    return this.admitInstalledMaterial('customer-mac-factory.json', parseCustomerMacFactoryCatalog);
+  }
+  protected async admitInstalledMaterial(leaf: 'customer-mac-factory.json' | 'customer-mac-factory-qualification.json',
+    parse: (raw: string) => CustomerMacFactoryMaterial): Promise<{ catalog: CustomerMacFactoryMaterial; sha256: string }> {
+    if (!['customer-mac-factory.json', 'customer-mac-factory-qualification.json'].includes(leaf)) throw unavailable();
     await this.deps.verifyPublisher();
-    const file = path.join(this.deps.appBundle, 'Contents/Resources/customer-mac-factory.json');
+    const file = path.join(this.deps.appBundle, 'Contents/Resources', leaf);
     let data: Awaited<ReturnType<CustomerMacFactoryConsumer['file']>>;
     try { data = await this.file(file, 65536, false); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw unavailable(); throw e; }
-    const catalog = parseCustomerMacFactoryCatalog(data.bytes!.toString('utf8'));
+    const catalog = parse(data.bytes!.toString('utf8'));
     const helper = path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel');
     try { if ((await this.file(helper, undefined, false)).sha256 !== catalog.transportHelperSha256) throw new Error('Signed native bootstrap transport differs from this release'); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw unavailable(); throw e; }
@@ -126,7 +134,7 @@ export class CustomerMacFactoryConsumer {
     await this.verifyDesktopPayload(catalog);
     return { catalog, sha256: data.sha256 };
   }
-  private async verifyDesktopPayload(catalog: CustomerMacFactoryCatalog) {
+  private async verifyDesktopPayload(catalog: CustomerMacFactoryMaterial) {
     const payload = catalog.desktopPayload;
     const signature = payload.vncHelperSha256 + payload.observerSha256;
     for (const [leaf, digest, expectedBytes] of [
@@ -297,9 +305,11 @@ export class CustomerMacFactoryConsumer {
     if (!identifier.length || identifier.length > 8192 || identifier.toString('base64') !== v.ecid) throw new Error('Canonical native VZ machine identity required');
     return { sha256: file.sha256, mac: v.macAddress.toLowerCase(), vz: createHash('sha256').update(identifier).digest('hex') };
   }
-  private async download(catalog: CustomerMacFactoryCatalog, file: string, live: () => Promise<void>, vmId: string) {
+  protected async download(catalog: CustomerMacFactoryMaterial, file: string, live: () => Promise<void>, vmId: string) {
+    const archive = catalog.archive as CustomerMacFactoryMaterial['archive'] & { url?: string };
+    if (typeof archive.url !== 'string') throw new Error('Normal customer setup requires a qualified publisher archive');
     await live(); const signal = AbortSignal.any([this.signal, AbortSignal.timeout(3600000)]);
-    const response = await fetch(catalog.archive.url, { redirect: 'error', credentials: 'omit', signal });
+    const response = await fetch(archive.url, { redirect: 'error', credentials: 'omit', signal });
     if (!response.ok || !response.body || (response.headers.get('content-encoding') ?? 'identity') !== 'identity' ||
         (response.headers.has('content-length') && response.headers.get('content-length') !== String(catalog.archive.bytes))) {
       await response.body?.cancel(); throw new Error('Verified mini computer download unavailable');

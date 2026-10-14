@@ -179,6 +179,17 @@ qualification hashes. It must be excluded from normal installer resources. Actua
 native outcome receipts will be the inputs for release sealing; no placeholder
 hash or environment bypass is a qualification mechanism.
 
+The shared native controller exposes source-only protected material/installed-input
+and archive acquisition hooks for that separately bundled build entry. Its normal
+`catalog()` always invokes the complete existing qualified catalog parser, and its
+normal archive acquisition still requires the publisher HTTPS URL. Neither a
+renderer action nor an environment variable selects a subclass or alternate input.
+`CustomerMacFactoryMaterial` contains real image/worker/payload pins without any
+qualification assertion; the ordinary catalog extends it with its required
+qualification fields. Worker proof checks still use the exact original receipt
+schema and actual native challenge bindings. The pure schema-validator export
+consumes trusted compiled rules; it does not establish owner or release authority.
+
 ## Remaining native acceptance
 
 This source is not a factory export, qualification record or distributable release.

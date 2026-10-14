@@ -74,13 +74,24 @@ function check(value: unknown, rule: Rule): void {
   if (rule.anyOf && !rule.anyOf.some(matches)) throw closed();
 }
 
-export interface CustomerMacFactoryCatalog {
-  kind: 'aglit-customer-mac-factory-catalog-v1'; tartVersion: '2.32.1'; factorySourceCommit: string;
-  workerProtocolSchemaSha256: string; archive: { url: string; sha256: string; bytes: number };
+/** Pure source-schema validation for separately bundled native build tooling.
+ * Rules must be trusted compiled source; this does not admit any runtime owner,
+ * resource path, qualification claim or customer configuration. */
+export function validateCustomerMacFactorySourceValue(value: unknown, rule: Rule): void { check(value, rule); }
+
+/** Pinned real image/worker/payload material, without any qualification assertion.
+ * Only the normal qualified catalog can admit the ordinary customer create path. */
+export interface CustomerMacFactoryMaterial {
+  tartVersion: '2.32.1'; factorySourceCommit: string;
+  workerProtocolSchemaSha256: string; archive: { sha256: string; bytes: number };
   transportHelperSha256: string;
   desktopPayload: { sourceCommit: string; schemaSha256: string; vncHelperSha256: string; observerSha256: string; observerBytes: number };
   image: { diskSha256: string; diskBytes: number; nvramSha256: string };
-  manifest: Record<string, string>; qualification: Record<string, string>;
+  manifest: Record<string, string>;
+}
+export interface CustomerMacFactoryCatalog extends CustomerMacFactoryMaterial {
+  kind: 'aglit-customer-mac-factory-catalog-v1'; archive: CustomerMacFactoryMaterial['archive'] & { url: string };
+  qualification: Record<string, string>;
 }
 export function validateCustomerMacFactoryRequest(raw: string): void {
   check(parseFactoryJson(raw), (schema.$defs as unknown as Record<string, Rule>).enrollmentRequest);
@@ -103,7 +114,7 @@ export interface FactoryRequestBinding {
 }
 /** Echoed host digests bind a challenge; independently observed clone files prove randomization. */
 export function parseCustomerMacFactoryProof(raw: string, action: 'identify' | 'enroll' | 'status',
-  catalog: CustomerMacFactoryCatalog, request: FactoryRequestBinding, clientKey?: string): PublicObject {
+  catalog: CustomerMacFactoryMaterial, request: FactoryRequestBinding, clientKey?: string): PublicObject {
   const value = parseFactoryJson(raw);
   check(value, (schema.$defs as unknown as Record<string, Rule>)[action === 'identify' ? 'identity' : 'receipt']);
   const v = value as PublicObject;
