@@ -257,34 +257,6 @@ const resolveCodexPlanInfo = (): ProviderPlanInfo => {
   return best ?? UNKNOWN_PLAN_INFO;
 };
 
-const resolveGeminiPlanInfo = (): ProviderPlanInfo => {
-  const apiKeyPlan = apiKeyPlanInfo('gemini', ['GEMINI_API_KEY', 'GOOGLE_API_KEY']);
-  if (apiKeyPlan) {
-    return apiKeyPlan;
-  }
-
-  const candidates = Array.from(
-    new Set([
-      path.join(PathManager.getGeminiConfigDir(), 'settings.json'),
-      path.join(PathManager.getGeminiConfigDir(), 'state.json'),
-      path.join(PathManager.getGeminiConfigDir(), 'google_accounts.json'),
-      path.join(os.homedir(), '.gemini', 'settings.json'),
-      path.join(os.homedir(), '.gemini', 'state.json'),
-      path.join(os.homedir(), '.gemini', 'google_accounts.json'),
-    ])
-  );
-
-  let best: ProviderPlanInfo | null = null;
-  for (const candidatePath of candidates) {
-    best = chooseHigherPriorityPlan(
-      best,
-      findPlanInfoInObject('gemini', readJsonFile(candidatePath), candidatePath)
-    );
-  }
-
-  return best ?? FREE_PLAN_INFO;
-};
-
 const resolveCopilotPlanInfo = (): ProviderPlanInfo => {
   const candidates = Array.from(
     new Set([
@@ -314,8 +286,6 @@ export const resolveProviderPlanInfo = (provider: AglitRouteTarget): ProviderPla
       return resolveClaudePlanInfo();
     case 'codex':
       return resolveCodexPlanInfo();
-    case 'gemini':
-      return resolveGeminiPlanInfo();
     case 'copilot':
       return resolveCopilotPlanInfo();
     case 'grok':
