@@ -2860,10 +2860,11 @@ requires_openai_auth = false
       return
     }
 
+    # Validate the shipped provider entry. Its declared dependency closure is packaged
+    # and native CLI/SDK readiness is verified separately; retired provider transitive
+    # packages must not become mandatory top-level runtime dependencies.
     $requiredChecks = @(
-      '@openai\codex\package.json',
-      'debug\package.json',
-      'long\package.json'
+      '@openai\codex\package.json'
     )
     $missingChecks = New-Object System.Collections.Generic.List[string]
     foreach ($relativePath in $requiredChecks) {
