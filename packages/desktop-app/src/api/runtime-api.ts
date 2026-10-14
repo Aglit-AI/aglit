@@ -4002,6 +4002,17 @@ export class RuntimeAPI {
     }
 
     if (this.isUserRemoteContext()) {
+      const identityAccount = getRemoteUserEmail()?.trim().toLowerCase();
+      const identityDeviceId = getRemoteDeviceId();
+      if (!identityAccount || !identityDeviceId) {
+        throw new Error('Account-scoped device identity is required');
+      }
+      const assertIdentityScope = () => {
+        if (getRemoteUserEmail()?.trim().toLowerCase() !== identityAccount ||
+            getRemoteDeviceId() !== identityDeviceId) {
+          throw new Error('Remote account or device changed during identity verification');
+        }
+      };
       const authUrl = getApiUrl('/auth');
       const headers: Record<string, string> = {
         ...getRemoteUserAuthHeaders(),
@@ -4067,14 +4078,23 @@ export class RuntimeAPI {
       const serverKey = payload.serverEncryptionPublicKey.trim();
       const localEncryption = await getEncryptionKeyInfo();
       const localSigning = await remoteSecurity().getSigningKeyInfo();
+      assertIdentityScope();
+      if (typeof payload.authenticatedEmail !== 'string' ||
+          payload.authenticatedEmail.trim().toLowerCase() !== identityAccount) {
+        throw new Error('Remote authentication account mismatch');
+      }
       await verifyRemoteBootstrapIdentity(payload, {
-        deviceId: getRemoteDeviceId() ?? '', sessionId: payload.remoteSessionId || payload.sessionId || '',
+        identityScope: JSON.stringify([identityAccount, identityDeviceId]),
+        authenticatedEmail: identityAccount,
+        deviceId: identityDeviceId, sessionId: payload.remoteSessionId || payload.sessionId || '',
         sessionToken: payload.sessionToken || getRemoteSessionToken() || '',
         clientEncryptionPublicKey: localEncryption?.publicKeyBase64 || '',
         clientSigningPublicKey: localSigning?.publicKeyBase64 || '', serverEncryptionPublicKey: serverKey,
       });
+      assertIdentityScope();
       if (serverKey.length > 0) {
         const storedKey = await getStoredServerPublicKey().catch(() => null);
+        assertIdentityScope();
         if (storedKey !== serverKey) {
           await setServerEncryptionPublicKey(serverKey, true);
           clearDerivedKeyCache();

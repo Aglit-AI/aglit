@@ -324,3 +324,5 @@ flowchart LR
 ```
 
 Employee bootstrap errors retain the shared employee selector and recovery page on web and embedded mobile. Error recovery must not mount the failed runtime or grant runtime readiness; selecting another employee restarts the existing scoped authorization flow.
+
+Remote bootstrap repair must verify the device proof with the existing signed-in account and selected device. Pass the same account/device identity scope used by scoped remote requests; never infer the trusted account from a claimed response email. A missing local account or selected device remains an authentication failure.
