@@ -84,12 +84,28 @@ transpiled from the reviewed source and returned Mac15,13 with
 `native-physical-host` provenance from sysctl. VirtualMac and unknown families
 remain rejected. This observation read no accounts and created no VM.
 
-The subsequent read-only native Apple restore-catalog query failed. A bounded
-diagnostic retry returned native exit 1 with the helper's fixed public
-`Apple restore image unavailable or invalid` error. The unchanged helper's
-post-operation custody check passed. No restore URL or image download, VM or
-account access was obtained from either attempt. This is an unresolved native
-catalog result, not a successful download or installation.
+The first read-only native Apple restore-catalog query and bounded diagnostic
+retry failed with the helper's fixed public `Apple restore image unavailable or
+invalid` error. A later native diagnosis reported VZErrorDomain 10001. These
+locally compiled binaries lacked the required virtualization entitlement; the
+result did not establish an Apple service outage. Separate fresh ad-hoc copies
+carrying only `com.apple.security.virtualization:true` passed strict signature and
+entitlement checks, then the actual restore helper's catalog query exited zero.
+The unsigned originals remained unchanged. Production signing already supplies
+and independently checks that exact entitlement; the ad-hoc diagnostic copies
+are not Developer ID distribution artifacts.
+
+The clean Apple image then downloaded into a fresh private central artifact
+directory on the authorized current Mac15,13. Actual transfer completed in
+608.902 seconds: 19,772,231,540 bytes, SHA-256
+`885503b7f4b06609e9a512f2befd40f59730640a3f1233e3892d60affdd51c95`.
+The same entitled actual helper loaded the finalized local IPSW and returned
+supported true, native exit zero in 0.492 seconds. The receipt SHA-256 is
+`f2a14542e208b6ef21e34ea6b0324b0354f693127e2f758dfc7a0475c516f95c`.
+The owner-only image was atomically finalized and fsynced, with no redirect or
+compression and approximately 84.20 GB immediately free afterward. All owned
+jobs exited. No VM, account import, installer or recording occurred; an IPSW
+compatibility pass does not supply the missing qualified factory catalog.
 
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
