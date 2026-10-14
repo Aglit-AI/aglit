@@ -2092,10 +2092,12 @@ export class PodmanContainerBackend implements ContainerBackend {
       );
       if (prepared.exitCode !== 0) throw new Error('Container execution control directory unavailable');
       let result;
+      let commandDispatched = false;
       try {
         if (options.abortSignal?.aborted) throw new Error('Container execution was cancelled before user command');
         const refreshed = await this.resolveCommandPolicy(session.agentId, receipt.profileId);
         if (refreshed.policy !== receipt.policy) throw new Error('Container terminal profile changed during startup');
+        commandDispatched = true;
         result = await getCodexNativeIoService().exec(
           [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c', this.containerExecSupervisor(token, shellSteps, timeoutMs)],
           { timeoutMs: timeoutMs + 10000, abortSignal: options.abortSignal,
@@ -2113,6 +2115,15 @@ export class PodmanContainerBackend implements ContainerBackend {
           { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
         );
         if (cleanup.exitCode !== 0) throw new Error('Owned container execution cleanup failed');
+        if (!commandDispatched) {
+          // No worker was submitted, so there is no late startup to protect.
+          const removed = await getCodexNativeIoService().exec(
+            [executable, 'exec', '--user', user.userSpec, containerId, '/bin/sh', '-c',
+              `/bin/busybox rm -rf ${shellQuote(`/tmp/aglit-exec-${token}`)}`],
+            { cwd: process.cwd(), externalSandbox: true, networkAccess: true, timeoutMs: 10000, outputBytesCap: 4096 }
+          );
+          if (removed.exitCode !== 0) throw new Error('Unused container execution directory cleanup failed');
+        }
       }
       const duration = Date.now() - startTime;
 
