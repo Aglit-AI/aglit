@@ -8,6 +8,12 @@ const { spawn, execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const root = path.resolve(__dirname, '../../../..');
 const entry = path.join(__dirname, 'build.cjs');
+const portableEntry = path.join(root, 'scripts/deploy/build-customer-mac-portable-git.cjs');
+const programs = new Map([
+  [entry, Object.freeze({entry,relative:'scripts/vm/mac/customer-factory-qualification/build.cjs',flag:'--confirm-native-qualification-build',receipt:'aglit-customer-mac-factory-qualification-build-receipt-v1'})],
+  [portableEntry, Object.freeze({entry:portableEntry,relative:'scripts/deploy/build-customer-mac-portable-git.cjs',flag:'--confirm-native-portable-git-build',receipt:'aglit-customer-mac-portable-git-build-receipt-v1'})],
+]);
+let workerProgram;
 const failure = () => new Error('Native qualification build supervision rejected; original inputs are preserved');
 const need = value => { if (!value) throw failure(); };
 const sourcePins = Object.freeze({
@@ -109,14 +115,15 @@ function admitCanonicalQueues(repo) {
   }
   need(finitePid); return Object.freeze({ heavyPid: heavy.pid, finitePid, finiteRoot, heavyRoot });
 }
-function existingKeychainEnvironment() {
+function nativeEnvironment(notary) {
   const info = os.userInfo(); uid(); need(process.env.HOME === undefined || process.env.HOME === info.homedir);
   const env = { PATH: '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'C', LC_ALL: 'C',
     GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0',
     GOMAXPROCS: '1', RAYON_NUM_THREADS: '1', UV_THREADPOOL_SIZE: '1', NX_DAEMON: 'false' };
   if (process.env.HOME !== undefined) env.HOME = process.env.HOME;
   for (const key of ['USER','LOGNAME']) if (process.env[key] !== undefined) { need(process.env[key] === info.username); env[key] = process.env[key]; }
-  const profile = process.env.APPLE_NOTARY_PROFILE; need(typeof profile === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile)); env.APPLE_NOTARY_PROFILE = profile;
+  if (notary) { const profile = process.env.APPLE_NOTARY_PROFILE; need(typeof profile === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile)); env.APPLE_NOTARY_PROFILE = profile; }
+  else env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
   for (const key of ['TMPDIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_HEAVY_DEPLOY_LOCK_ROOT','AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID',
     'AGLIT_LOW_RESOURCE_LOCK_ROOT','AGLIT_LOW_RESOURCE_ACTIVE','AGLIT_LOW_RESOURCE_LEASE_HELD','AGLIT_LOW_RESOURCE_SERIALIZE','AGLIT_LOW_RESOURCE_NICE']) {
     if (process.env[key] !== undefined) env[key] = process.env[key];
@@ -125,9 +132,12 @@ function existingKeychainEnvironment() {
   // passwords/API keys, NODE_OPTIONS and model/provider accounts, are dropped.
   return env;
 }
+function existingKeychainEnvironment() { return nativeEnvironment(true); }
+function workerEnvironment(program) { return nativeEnvironment(program.entry === entry); }
 function context(value) {
-  need(value && value.repo === root && value.entry === entry && path.isAbsolute(value.input) && !/[\0\r\n]/.test(value.input));
-  directory(root); ownedBytes(entry); ownedBytes(__filename); ownedBytes(value.input,65536); return value;
+  need(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => ['repo','entry','input','deadlineMs'].includes(key)) &&
+    value.repo === root && programs.has(value.entry) && path.isAbsolute(value.input) && !/[\0\r\n]/.test(value.input));
+  directory(root); ownedBytes(value.entry); ownedBytes(__filename); ownedBytes(value.input,65536); return programs.get(value.entry);
 }
 function closedFrame(value, kind) { return value && typeof value === 'object' && !Array.isArray(value) && value.kind === kind; }
 function groupExists(group) {
@@ -157,14 +167,14 @@ function childCompletion(child) {
   return new Promise(resolve => { child.once('error', () => resolve({ code: null, failed: true })); child.once('close', code => resolve({ code, failed: false })); });
 }
 async function assertOwnedWorker(value) {
-  context(value); need(process.connected && process.channel && process.send && process.argv.at(-1) === '--worker');
+  need(process.connected && process.channel && process.send && process.argv.at(-1) === '--worker'); const program = context(value);
   const own = processRecord(process.pid); need(own.group === process.pid);
-  const parent = processRecord(process.ppid); need(scriptOf(parent.pid) === entry);
-  need(nativeArguments(parent.pid).endsWith([entry,'--input',value.input,'--build','--confirm-native-qualification-build'].join(' ')) ||
-    nativeArguments(parent.pid).endsWith(['scripts/vm/mac/customer-factory-qualification/build.cjs','--input',value.input,'--build','--confirm-native-qualification-build'].join(' ')));
+  const parent = processRecord(process.ppid); need(scriptOf(parent.pid) === program.entry && scriptOf(own.pid) === program.entry);
+  need(nativeArguments(parent.pid).endsWith([program.entry,'--input',value.input,'--build',program.flag].join(' ')) ||
+    nativeArguments(parent.pid).endsWith([program.relative,'--input',value.input,'--build',program.flag].join(' ')));
   admitCanonicalQueues(root);
   // The parent has already stripped every non-allowlisted alias before spawning.
-  const allowed = existingKeychainEnvironment(); need(Object.keys(process.env).every(key => Object.hasOwn(allowed,key)));
+  const allowed = workerEnvironment(program); need(Object.keys(process.env).every(key => Object.hasOwn(allowed,key)));
   await new Promise((resolve,reject) => {
     const timer = setTimeout(() => done(false),15000);
     const received = message => done(closedFrame(message,'aglit-qualification-worker-start-v1') && Object.keys(message).length === 1);
@@ -174,19 +184,21 @@ async function assertOwnedWorker(value) {
     process.send({ kind: 'aglit-qualification-worker-waiting-v1' }, error => { if (error) done(false); });
   });
   need(sameProcess(own,processRecord(process.pid)) && sameProcess(parent,processRecord(process.ppid))); admitCanonicalQueues(root);
+  workerProgram = program;
 }
 async function sendWorkerResult(receipt) {
   need(process.connected && process.channel && process.send && receipt && typeof receipt === 'object' && !Array.isArray(receipt) &&
-    receipt.kind === 'aglit-customer-mac-factory-qualification-build-receipt-v1' && Buffer.byteLength(JSON.stringify(receipt)) <= 65536);
+    workerProgram && receipt.kind === workerProgram.receipt && Buffer.byteLength(JSON.stringify(receipt)) <= 65536);
   await new Promise((resolve,reject) => process.send({kind:'aglit-qualification-worker-result-v1',receipt}, error => error ? reject(failure()) : resolve()));
   process.disconnect();
 }
 async function guardianMain(args) {
-  need(args.length === 4 && args[0] === '--guardian' && process.connected && process.channel && process.send);
+  need((args.length === 4 || (args.length === 5 && args[4] === portableEntry)) && args[0] === '--guardian' && process.connected && process.channel && process.send);
+  const program = programs.get(args.length === 5 ? portableEntry : entry);
   const owner = Number(args[1]); const group = { id: Number(args[2]), retired: false }; const budget = Number(args[3]);
   need(owner === process.ppid && Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
   const original = processRecord(group.id); group.birth = original;
-  need(original.parent === owner && original.group === group.id && scriptOf(group.id) === entry && nativeArguments(group.id).endsWith(' --worker'));
+  need(original.parent === owner && original.group === group.id && scriptOf(group.id) === program.entry && nativeArguments(group.id).endsWith(' --worker'));
   let requested = false; const stop = () => { requested = true; };
   for (const signal of ['SIGINT','SIGTERM','SIGHUP']) process.on(signal,stop);
   process.on('disconnect',stop); process.on('message',message => { if (!closedFrame(message,'aglit-qualification-guardian-stop-v1') || Object.keys(message).length !== 1) requested = true; else requested = true; });
@@ -205,9 +217,9 @@ async function guardianMain(args) {
   if (process.connected) process.disconnect();
 }
 async function runOwnedWorker(value) {
-  context(value); admitCanonicalQueues(root); const budget = value.deadlineMs;
+  const program = context(value); admitCanonicalQueues(root); const budget = value.deadlineMs;
   need(Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
-  const env = existingKeychainEnvironment(); let child, guardian, completed, guardianDone, group, result, rejected = false, waiting = false, ready = false;
+  const env = workerEnvironment(program); let child, guardian, completed, guardianDone, group, result, rejected = false, waiting = false, ready = false;
   let outputBytes = 0; const started = performance.now(); let escalation;
   const abort = () => {
     rejected = true;
@@ -216,7 +228,7 @@ async function runOwnedWorker(value) {
   };
   const timer = setTimeout(abort,budget); const signals = ['SIGINT','SIGTERM','SIGHUP']; signals.forEach(signal => process.on(signal,abort));
   try {
-    child = spawn(process.execPath,[entry,'--input',value.input,'--build','--confirm-native-qualification-build','--worker'],
+    child = spawn(process.execPath,[program.entry,'--input',value.input,'--build',program.flag,'--worker'],
       { cwd: root, env, detached: true, stdio: ['ignore','pipe','pipe','ipc'] });
     completed = childCompletion(child); child.on('error',abort);
     need(Number.isSafeInteger(child.pid) && child.pid > 1); group = { id: child.pid, retired: false };
@@ -225,11 +237,11 @@ async function runOwnedWorker(value) {
     child.on('message',message => {
       if (closedFrame(message,'aglit-qualification-worker-waiting-v1') && Object.keys(message).length === 1 && !waiting) { waiting = true; gate(); }
       else if (closedFrame(message,'aglit-qualification-worker-result-v1') && Object.keys(message).sort().join(',') === 'kind,receipt' && !result &&
-        message.receipt && message.receipt.kind === 'aglit-customer-mac-factory-qualification-build-receipt-v1' && Buffer.byteLength(JSON.stringify(message.receipt)) <= 65536) result = message.receipt;
+        message.receipt && message.receipt.kind === program.receipt && Buffer.byteLength(JSON.stringify(message.receipt)) <= 65536) result = message.receipt;
       else abort();
     });
     for (const stream of [child.stdout,child.stderr]) stream.on('data',bytes => { outputBytes += bytes.length; bytes.fill(0); if (outputBytes > 1048576) abort(); });
-    guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget)],
+    guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget),...(program.entry === portableEntry ? [portableEntry] : [])],
       { cwd: root, env, detached: true, stdio: ['ignore','ignore','ignore','ipc'] });
     guardianDone = childCompletion(guardian); guardian.on('error',abort);
     need(Number.isSafeInteger(guardian.pid) && guardian.pid > 1); guardian.on('message',message => {
