@@ -43,6 +43,10 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     res.status(400).json({ error: 'unknown_query_parameter' });
     return;
   }
+  if (definition.rejectUnknownQuery && Object.values(req.query).some(value => typeof value !== 'string')) {
+    res.status(400).json({ error: 'malformed_query_parameter' });
+    return;
+  }
   const requiredSchemes = definition.security;
   if (!requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
     next();
