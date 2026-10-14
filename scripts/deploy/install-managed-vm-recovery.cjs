@@ -94,6 +94,7 @@ function install(input, options = {}) {
     ...enrolled.map((entry) => entry.device),
   ];
   const script = path.join(root, "managed-vm-recovery.cjs");
+  if (fs.existsSync(script)) protectWindowsFile(script);
   fs.copyFileSync(path.join(__dirname, "managed-vm-recovery.cjs"), script);
   const temporaryConfig = configPath + ".tmp";
   fs.writeFileSync(
@@ -111,6 +112,7 @@ function install(input, options = {}) {
   if (new Set(devices.map((device) => device.vm_name)).size !== devices.length)
     throw new Error("VM bindings must be unique");
   for (const entry of enrolled) {
+    if (fs.existsSync(entry.device.key_path)) protectWindowsFile(entry.device.key_path);
     fs.writeFileSync(entry.device.key_path, entry.key, { mode: 0o600 });
     fs.chmodSync(entry.device.key_path, 0o600);
   }
