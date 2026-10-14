@@ -1,4 +1,9 @@
 import {customerWindowsPrivateFilePrelude} from './customer-windows-private-file';
+import {customerNativePublicAssetsSource} from '../shared/customer-native-public-assets';
+const windowsPublicAssetsProgram=customerNativePublicAssetsSource+String.raw`
+let input='';process.stdin.on('data',b=>{input+=b;if(input.length>16384)process.exit(1)});
+process.stdin.on('end',()=>{try{const result=prepareCustomerNativePublicAssets(JSON.parse(input));if(result.prepared!==true||result.credentialFilesCreated!==false||result.nativeRuntimeHandoff!=='unverified')throw Error();process.stdout.write('prepared');}catch{process.exitCode=1}});`;
+const windowsPublicAssetsCode=Buffer.from(windowsPublicAssetsProgram,'utf8').toString('base64');
 /** Fixed guest-only programs. Inputs arrive through private guestcontrol stdin. */
 export const customerWindowsSharedAppBootstrap=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
@@ -43,24 +48,98 @@ if(!(Test-Path -LiteralPath $chrome)){
 }
 $sig=Get-AuthenticodeSignature -LiteralPath $chrome
 if($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=Google LLC(,|$)'){throw 'Verified guest Chrome required'}
-# Official Store application is a separate prerequisite from the bundled CLI.
-# Attest the OS-registered Store package; an app-name claim/file is insufficient.
+# Fixed reviewed official package, registered for this enrolled guest user only.
+# Existing differing installations are preserved; there is no Store-page fallback.
 $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue)
-if($vendor.Count -ne 1 -or $vendor[0].SignatureKind -ne 'Store'){
- $taskName='Aglit Browser Setup '+$r.owner.installationId
- $storeUri='ms-windows-store://pdp/?ProductId=9PLM9XGG6VKS'
- $task=Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
- if($task){if($task.Principal.UserId -ne $sid.Value -or $task.Principal.LogonType -ne 'Interactive' -or $task.Principal.RunLevel -ne 'Limited' -or @($task.Actions).Count -ne 1 -or $task.Actions[0].Execute -ne (Join-Path $env:SystemRoot 'explorer.exe') -or $task.Actions[0].Arguments -ne $storeUri){throw 'Existing Store onboarding preserved'}}else{
-  $action=New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'explorer.exe') -Argument $storeUri
-  $principal=New-ScheduledTaskPrincipal -UserId $sid.Value -LogonType Interactive -RunLevel Limited
-  Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal|Out-Null
- }
- Start-ScheduledTask -TaskName $taskName
-  [pscustomobject]@{state='waiting-for-codex-installation';sourceCommit=$entry.sourceCommit;version=$entry.version;nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
-  exit 0
+if($vendor.Count -eq 0){
+ $package=Join-Path $parent ('codex-'+[guid]::NewGuid().ToString()+'.msix')
+ try{
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://persistent.oaistatic.com/codex-app-prod/ChatGPT-x64.msix' -OutFile $package -MaximumRedirection 0 -TimeoutSec 240
+  $st=Get-Item -LiteralPath $package -Force
+  if(($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -lt 1MB -or $st.Length -gt 2GB){throw 'Reviewed official Codex package required'}
+  # Hold exact reviewed bytes against replacement/writes through OS registration.
+  $held=[IO.File]::Open($package,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+  try{
+  $sha=[Security.Cryptography.SHA256]::Create()
+  try{$digest=([BitConverter]::ToString($sha.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+  if($held.Length -ne $st.Length -or $digest -cne '230573079dc6ec7060c76778d470c029be90dddcc1efcb79427a3620864c816e'){throw 'Reviewed official Codex package required'}
+  $held.Position=0
+  $signature=Get-AuthenticodeSignature -LiteralPath $package
+  if($signature.Status -ne 'Valid' -or !$signature.SignerCertificate -or $signature.SignerCertificate.Subject -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Verified official Codex publisher required'}
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip=[IO.Compression.ZipFile]::OpenRead($package)
+  try{
+   $manifestEntry=$zip.GetEntry('AppxManifest.xml');if(!$manifestEntry -or $manifestEntry.Length -lt 1 -or $manifestEntry.Length -gt 65536){throw 'Bounded official app manifest required'}
+   $settings=New-Object Xml.XmlReaderSettings;$settings.DtdProcessing='Prohibit';$settings.XmlResolver=$null
+   $stream=$manifestEntry.Open();$reader=[Xml.XmlReader]::Create($stream,$settings)
+   try{$manifest=New-Object Xml.XmlDocument;$manifest.XmlResolver=$null;$manifest.Load($reader)}finally{$reader.Dispose();$stream.Dispose()}
+   $identity=$manifest.DocumentElement.Identity
+   if($identity.Name -cne 'OpenAI.Codex' -or $identity.Version -cne '26.1007.9446.0' -or $identity.ProcessorArchitecture -cne 'x64' -or $identity.Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B'){throw 'Reviewed official app identity required'}
+  }finally{$zip.Dispose()}
+  Add-AppxPackage -Path $package -ErrorAction Stop|Out-Null
+  $vendor=@(Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction Stop)
+  if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $vendor[0].Version.ToString() -cne '26.1007.9446.0'){throw 'Reviewed current-user Store registration required'}
+  }finally{$held.Dispose()}
+ }finally{if(Test-Path -LiteralPath $package){Remove-Item -LiteralPath $package -Force}}
 }
+if($vendor.Count -ne 1 -or $vendor[0].Status -ne 'Ok' -or $vendor[0].SignatureKind -ne 'Store' -or $vendor[0].Publisher -cne 'CN=50BDFD77-8903-4850-9FFE-6E8522F64D5B' -or $vendor[0].Version.ToString() -cne '26.1007.9446.0'){throw 'Reviewed current-user official Codex Store registration required'}
 $vendorPackage=$vendor[0]
 if($vendorPackage.Name -ne 'OpenAI.Codex' -or !$vendorPackage.PackageFamilyName -or !$vendorPackage.InstallLocation){throw 'Actual OpenAI Store package required'}
+# Only public signed vendor resources enter profile/codex-home/.codex.
+$vendorResources=Join-Path $vendorPackage.InstallLocation 'app\resources'
+$nativeNode=Join-Path $vendorResources 'cua_node\bin\node.exe'
+$nodeItem=Get-Item -LiteralPath $nativeNode -Force
+if($nodeItem.PSIsContainer -or ($nodeItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Actual signed native runtime required'}
+$nativeInput=[pscustomobject]@{profile=$profile;resources=$vendorResources;vendorVersion=$vendorPackage.Version.ToString()}|ConvertTo-Json -Compress
+$nativeCode='${windowsPublicAssetsCode}'
+$nativeStart=New-Object Diagnostics.ProcessStartInfo
+$nativeStart.FileName=$nativeNode;$nativeStart.Arguments='-e "eval(Buffer.from('''+$nativeCode+''',''base64'').toString(''utf8''))"'
+$nativeStart.UseShellExecute=$false;$nativeStart.CreateNoWindow=$true;$nativeStart.RedirectStandardInput=$true;$nativeStart.RedirectStandardOutput=$true;$nativeStart.RedirectStandardError=$true
+$nativeStart.EnvironmentVariables.Clear()
+foreach($name in @('SystemRoot','USERPROFILE','HOME')){$nativeStart.EnvironmentVariables[$name]=if($name -eq 'SystemRoot'){$env:SystemRoot}else{[Environment]::GetFolderPath('UserProfile')}}
+$nativeStart.EnvironmentVariables['PATH']=Join-Path $env:SystemRoot 'System32'
+Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32.SafeHandles;
+public sealed class AglitCustomerNativeAssetJob : IDisposable {
+ [StructLayout(LayoutKind.Sequential)] struct Limits {public long ProcessTime,JobTime;public uint Flags;public UIntPtr MinWorkingSet,MaxWorkingSet;public uint ActiveLimit;public UIntPtr Affinity;public uint Priority,Scheduling;}
+ [StructLayout(LayoutKind.Sequential)] struct Io {public ulong ReadOperations,WriteOperations,OtherOperations,ReadBytes,WriteBytes,OtherBytes;}
+ [StructLayout(LayoutKind.Sequential)] struct Extended {public Limits Limits;public Io Io;public UIntPtr ProcessMemory,JobMemory,PeakProcessMemory,PeakJobMemory;}
+ [StructLayout(LayoutKind.Sequential)] struct Accounting {public long UserTime,KernelTime,PeriodUserTime,PeriodKernelTime;public uint PageFaults,TotalProcesses,ActiveProcesses,TerminatedProcesses;}
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateJobObject(IntPtr security,string name);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetInformationJobObject(SafeFileHandle job,int kind,ref Extended data,uint length);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool AssignProcessToJobObject(SafeFileHandle job,IntPtr process);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool TerminateJobObject(SafeFileHandle job,uint code);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool QueryInformationJobObject(SafeFileHandle job,int kind,out Accounting data,uint length,IntPtr returned);
+ SafeFileHandle handle;
+ public AglitCustomerNativeAssetJob(){handle=CreateJobObject(IntPtr.Zero,null);Extended data=new Extended();data.Limits.Flags=0x2000;if(handle.IsInvalid||!SetInformationJobObject(handle,9,ref data,(uint)Marshal.SizeOf(typeof(Extended)))){Dispose();throw new InvalidOperationException("Private native asset job unavailable");}}
+ public void Assign(Process process){if(!AssignProcessToJobObject(handle,process.Handle))throw new InvalidOperationException("Owned native asset process required");}
+ public void Settle(bool terminate){if(terminate&&!TerminateJobObject(handle,1))throw new InvalidOperationException("Owned native asset interruption unavailable");Stopwatch timer=Stopwatch.StartNew();for(;;){Accounting data;if(!QueryInformationJobObject(handle,1,out data,(uint)Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero))throw new InvalidOperationException("Owned native asset settlement unavailable");if(data.ActiveProcesses==0)return;if(timer.ElapsedMilliseconds>=5000)throw new InvalidOperationException("Owned native asset children remain active");Thread.Sleep(50);}}
+ public void Dispose(){if(handle!=null){handle.Dispose();handle=null;}}
+}
+'@
+$nativeProcess=New-Object Diagnostics.Process;$nativeProcess.StartInfo=$nativeStart
+$nativeJob=New-Object AglitCustomerNativeAssetJob
+$nativeStarted=$false;$nativeAssigned=$false;$nativeSettled=$false
+try{
+ if(!$nativeProcess.Start()){throw 'Native assets process unavailable'}
+ $nativeStarted=$true
+ # The fixed worker waits for private stdin before it can start any native child.
+ $nativeJob.Assign($nativeProcess);$nativeAssigned=$true
+ $out=$nativeProcess.StandardOutput.ReadToEndAsync();$err=$nativeProcess.StandardError.ReadToEndAsync()
+ $nativeProcess.StandardInput.Write($nativeInput);$nativeProcess.StandardInput.Close()
+ if(!$nativeProcess.WaitForExit(180000)){throw 'Native asset preparation timed out'}
+ if($nativeProcess.ExitCode -ne 0 -or $out.GetAwaiter().GetResult() -cne 'prepared'){throw 'Reviewed guest native assets unavailable'}
+ $null=$err.GetAwaiter().GetResult()
+ $nativeJob.Settle($false);$nativeSettled=$true
+}finally{
+ try{if($nativeAssigned -and !$nativeSettled){$nativeJob.Settle($true)}elseif($nativeStarted -and !$nativeAssigned){if(!$nativeProcess.HasExited){$nativeProcess.Kill()};if(!$nativeProcess.WaitForExit(5000)){throw 'Owned native asset worker remains active'}}}finally{$nativeJob.Dispose();$nativeProcess.Dispose()}
+}
+$current=Get-Content -LiteralPath (Join-Path $profile 'native-local-owner.json') -Raw|ConvertFrom-Json
+foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','guestHardwareId','enrollmentRevision')){if($current.$name -ne $r.owner.$name){throw 'Guest enrollment changed'}}
 $vendorManifest=Get-AppxPackageManifest -Package $vendorPackage
 $vendorApps=@($vendorManifest.Package.Applications.Application)
 if(!$vendorApps.Count -or $vendorApps[0].Id -notmatch '^[A-Za-z0-9._-]{1,128}$'){throw 'Actual OpenAI application entry required'}

@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import type { NativeCustomerGuestEnrollment } from './customer-mac-guest-authority';
 import { customerGuestSshOptions, shellQuote } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions } from './local-mac-guest';
+import { customerNativePublicAssetsSource } from '../shared/customer-native-public-assets';
 
 export interface CustomerGuestNativeInstalledReceipt {
   state: 'installed';
@@ -14,16 +15,23 @@ export interface CustomerGuestNativeInstalledReceipt {
 
 // Fixed vendor installation program executed only inside the enrolled fresh VM.
 // Public URLs match the official Codex CLI installer and shared Chrome bootstrap.
-const guestSource = String.raw`
+const guestSource = customerNativePublicAssetsSource + String.raw`
 const fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_process');
 const run=(exe,args,timeout=60000)=>{const r=cp.spawnSync(exe,args,{encoding:'utf8',timeout,maxBuffer:1024*1024,env:{HOME:os.homedir(),PATH:'/usr/bin:/bin:/usr/sbin:/sbin'}});if(r.error||r.status!==0)throw Error('Native prerequisite command failed: '+path.basename(exe));return r.stdout.trim()};
 let stage,mounted;
 const cleanup=()=>{if(mounted){try{run('/usr/bin/hdiutil',['detach',mounted,'-quiet'],30000)}catch{}mounted=undefined}if(stage){fs.rmSync(stage,{recursive:true,force:true});stage=undefined}};
 process.on('SIGHUP',()=>{cleanup();process.exit(1)});process.on('SIGTERM',()=>{cleanup();process.exit(1)});
-try{
+let input='';process.stdin.on('data',b=>{input+=b;if(input.length>4096)process.exit(1)});
+process.stdin.on('end',()=>{try{
  if(!/^VirtualMac/.test(run('/usr/sbin/sysctl',['-n','hw.model']))||run('/usr/bin/uname',['-m'])!=='arm64')throw Error('Fresh Apple Silicon VM required');
  const uid=process.getuid();const root=path.join(os.homedir(),'Library/Application Support/Aglit Customer Guest');
  const st=fs.lstatSync(root);if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==uid||(st.mode&63))throw Error('Private guest installation required');
+ const profile=path.join(root,'profile'),pst=fs.lstatSync(profile);if(!pst.isDirectory()||pst.isSymbolicLink()||pst.uid!==uid||(pst.mode&63)||fs.realpathSync(profile)!==profile)throw Error('Private enrolled guest profile required');
+ const expected=JSON.parse(input);if(!expected||Object.keys(expected).sort().join(',')!=='enrollmentRevision,hostBinding,installationId,kind,vmId'||expected.kind!=='customer-local-guest-owner-v1')throw Error('Native guest enrollment required');
+ const ownerFile=path.join(profile,'native-local-owner.json');
+ const readOwner=()=>{const fd=fs.openSync(ownerFile,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const st=fs.fstatSync(fd);if(!st.isFile()||st.uid!==uid||st.nlink!==1||(st.mode&511)!==384||st.size<1||st.size>4096)throw Error('Private native enrollment required');const value=fs.readFileSync(fd,'utf8'),after=fs.fstatSync(fd),current=fs.lstatSync(ownerFile);if(after.size!==st.size||after.mtimeMs!==st.mtimeMs||after.ctimeMs!==st.ctimeMs||current.dev!==st.dev||current.ino!==st.ino)throw Error('Native guest enrollment changed');return JSON.parse(value);}finally{fs.closeSync(fd)}};
+ const owner=readOwner();
+ if(Object.keys(owner).sort().join(',')!=='enrollmentRevision,guestUid,hostBinding,installationId,kind,vmId'||owner.guestUid!==uid||Object.entries(expected).some(([key,value])=>owner[key]!==value))throw Error('Native guest enrollment changed');
  stage=fs.mkdtempSync(path.join(root,'native-install-'));fs.chmodSync(stage,448);
  const applications=path.join(os.homedir(),'Applications');if(!fs.existsSync(applications))fs.mkdirSync(applications,{mode:448});
  const ast=fs.lstatSync(applications);if(!ast.isDirectory()||ast.isSymbolicLink()||ast.uid!==uid||fs.realpathSync(applications)!==applications)throw Error('Guest Applications ownership invalid');
@@ -53,10 +61,12 @@ try{
  const helper=path.join(codex.app,'Contents/Resources/cua_node/lib/node_modules/@oai/sky/Codex Computer Use.app');
  if(!fs.existsSync(helper))throw Error('Installed OpenAI app lacks the expected native computer helper');
  run('/usr/bin/codesign',['--verify','--deep','--strict','-R','=identifier "com.openai.sky.CUAService" and anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2"',helper]);
+ prepareCustomerNativePublicAssets({profile,resources:path.join(codex.app,'Contents/Resources'),vendorVersion:codex.version});
+ const current=readOwner();if(JSON.stringify(current)!==JSON.stringify(owner))throw Error('Native guest enrollment changed');
  // No account/profile/config transfer. CODEX_HOME handoff remains unverified.
  run('/usr/bin/open',[codex.app]);
  process.stdout.write(JSON.stringify({state:'installed',chrome:{version:chrome.version,installedByBootstrap:chrome.installedByBootstrap},codex:{version:codex.version,installedByBootstrap:codex.installedByBootstrap}}));
-}catch(error){process.stderr.write(String(error.message).slice(0,200));process.exitCode=1}finally{cleanup()}
+}catch{process.exitCode=1}finally{cleanup()}});
 `;
 
 /** Installation receipt only. Native permission, plugin and actual tool admission are separate. */
@@ -73,13 +83,16 @@ export async function bootstrapCustomerGuestNative(deps: {
   const output = await new Promise<string>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', [...customerGuestSshOptions(options),
       `${options.sshUser}@${deps.privateIp}`, node + ' -e ' + shellQuote(guestSource)],
-      { stdio: ['ignore', 'pipe', 'pipe'], signal: deps.signal });
+      { stdio: ['pipe', 'pipe', 'pipe'], signal: deps.signal });
     let output = ''; let exceeded = false;
     const timer = setTimeout(() => child.kill(), 12 * 60 * 1000);
     child.stdout.on('data', bytes => { output += bytes; if (output.length > 4096) { exceeded = true; child.kill(); } });
     child.stderr.resume(); // Never forward guest/vendor output into host logs or UI.
+    child.stdin.on('error', () => child.kill());
     child.once('error', () => { clearTimeout(timer); reject(new Error('Guest native installation transport unavailable')); });
     child.once('close', code => { clearTimeout(timer); if (code !== 0 || exceeded) reject(new Error('Guest native prerequisite installation failed; review the VM vendor installer and retry')); else resolve(output); });
+    child.stdin.end(JSON.stringify({kind:'customer-local-guest-owner-v1',installationId:deps.enrollment.owner.installationId,
+      hostBinding:deps.enrollment.owner.hostBinding,vmId:options.vmId,enrollmentRevision:deps.enrollment.revision}));
   });
   await deps.assertLive();
   const result = JSON.parse(output);
