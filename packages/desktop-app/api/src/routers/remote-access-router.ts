@@ -39,6 +39,7 @@ import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TaskService } from '../services/task/task-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 import { invitationConversationHandler } from './invitation-conversation-router';
+import { notificationRecipientHandler } from './notification-recipient-router';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from '../services/live-stream/stream-state-repository';
@@ -1015,6 +1016,9 @@ const createSurfaceApiRouter = (): Router => {
   const sharedChatsRouter = lazyMount(() => createChatsRouter());
   const alreadyAuthenticated: RequestHandler = (_req, _res, next) => next();
   router.use(requireAuthenticatedRemoteChannel);
+  router.post('/notification-recipients', notificationRecipientHandler(
+    () => container.resolve<FileStorageManager>('StorageManager')
+  ));
   router.post(
     '/invitation-conversations',
     invitationConversationHandler({

@@ -32,6 +32,9 @@ export const X_OAUTH_REQUEST_STORAGE_KEY = 'aglit_x_oauth_request';
 export const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
 
 interface SharedKeychainModuleInterface {
+  setNotificationTrust(userEmail: string, deviceId: string, managedPublicKeyPem: string): Promise<boolean>;
+  clearNotificationTrust(): Promise<boolean>;
+  setNotificationKeyFingerprint(publicKeyBase64: string): Promise<boolean>;
   storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
   getEncryptionKey(): Promise<string | null>;
   deleteEncryptionKey(): Promise<boolean>;
