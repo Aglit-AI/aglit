@@ -602,6 +602,10 @@ function ensureReleaseKeystore() {
     return true;
   }
 
+  if (process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+    throw new Error('Pipeline requires the admitted existing Android release signer; key generation is forbidden');
+  }
+
   log('Release keystore not found. Generating one...');
 
   const password = process.env.ANDROID_KEYSTORE_PASSWORD || crypto.randomBytes(16).toString('hex');

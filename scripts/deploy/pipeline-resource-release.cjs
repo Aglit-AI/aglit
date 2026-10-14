@@ -5,7 +5,31 @@ const {authorizePipelineRelease}=require('./pipeline-release-authorize.cjs');
 const resource=process.argv[2],output=process.argv[3],root=path.resolve(__dirname,'../..');
 const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
 if(!['public-worker','testflight','google-play'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
-function run(exe,args){const result=spawnSync(exe,args,{cwd:root,env:process.env,stdio:'inherit'});if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');}
+function run(exe,args,cwd=root){const result=spawnSync(exe,args,{cwd,env:process.env,stdio:'inherit'});if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');}
+function preserveAndroidSigner(configRoot){
+ const source=path.join(configRoot,'packages/mobile-app/android/app/release.keystore');
+ const target=path.join(root,'packages/mobile-app/android/app/release.keystore');
+ if(!['ANDROID_KEYSTORE_PASSWORD','ANDROID_KEY_ALIAS','ANDROID_KEY_PASSWORD'].every(key=>typeof process.env[key]==='string'&&process.env[key].trim()))throw Error('Existing Android signing credentials are required');
+ const stat=fs.lstatSync(source);
+ if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(source)!==source||stat.size===0||stat.size>1024*1024||fs.existsSync(target))throw Error('Existing private Android signer is unavailable or job signer already exists');
+ const fd=fs.openSync(source,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{
+  const opened=fs.fstatSync(fd);
+  if(opened.ino!==stat.ino||opened.dev!==stat.dev)throw Error('Android signer changed before admission');
+  const bytes=fs.readFileSync(fd),after=fs.fstatSync(fd);
+  if(after.ino!==stat.ino||after.dev!==stat.dev||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw Error('Android signer changed during admission');
+  fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
+  const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
+  if(digest(fs.readFileSync(target))!==digest(bytes))throw Error('Job Android signer differs from admitted operator signer');
+ }finally{fs.closeSync(fd);}
+}
+function verifySharedGeneratedImports(){
+ const typesRoot=path.join(root,'packages/types/src');
+ const index=fs.readFileSync(path.join(typesRoot,'index.ts'),'utf8');
+ for(const match of index.matchAll(/(?:from\s*|import\s*)['"](\.\/generated\/[^'"]+)['"]/g)){
+  if(!fs.existsSync(path.join(typesRoot,match[1]+'.ts')))throw Error('Shared generated mobile contract is missing');
+ }
+}
 function loadEnv(file){if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const match=line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);if(match&&!process.env[match[1]])process.env[match[1]]=match[2].replace(/^(['"])(.*)\1$/,'$2');}}
 function artifactMetadata(file){
  const stat=fs.lstatSync(file),canonical=fs.realpathSync(file),canonicalOutput=fs.realpathSync(output);
@@ -38,10 +62,16 @@ function iosArtifactMetadata(file){
  }else{
   const script=resource==='testflight'?'packages/mobile-app/scripts/deploy-ios.js':'packages/mobile-app/scripts/deploy-android.js';
   if(!fs.readFileSync(path.join(root,script),'utf8').includes('authorizePipelineRelease'))throw Error('Source predates guarded Pipeline store upload support');
+  if(resource==='testflight'){
+   run('xcodebuild',['-version']);run('pod',['--version']);
+  }else preserveAndroidSigner(configRoot);
   run('pnpm',['install','--frozen-lockfile','--filter','@aglit-ai/mobile-app...']);
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
+  verifySharedGeneratedImports();
   await authorizePipelineRelease();
   if(resource==='testflight'){
+   run('pod',['install','--deployment'],path.join(root,'packages/mobile-app/ios'));
+   if(!fs.existsSync(path.join(root,'packages/mobile-app/ios/Pods/Manifest.lock')))throw Error('Frozen iOS native dependencies were not installed');
    const iosOutput=path.join(output,'ios');
    if(fs.existsSync(iosOutput))throw Error('iOS release output must be a fresh per-job directory');
    run(process.execPath,[script,'--build-only','--skip-version-bump','--skip-git','--output-dir',iosOutput]);
