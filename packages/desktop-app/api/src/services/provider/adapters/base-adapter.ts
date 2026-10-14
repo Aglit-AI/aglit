@@ -169,7 +169,7 @@ export interface ProviderPlanInfo {
 }
 
 /**
- * Agent-loop adapter (Codex CLI, Grok CLI, Claude, Gemini, Hermes, …).
+ * Agent-loop adapter (Codex CLI, Grok CLI, Claude, Hermes, …).
  * Pick a harness and a model; inference stays on the Aglit signed proxy.
  */
 export interface HarnessAdapter {

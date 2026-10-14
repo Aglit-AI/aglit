@@ -6,7 +6,6 @@ export type ProviderAuthMode = 'login' | 'relogin';
 const PROVIDER_QUOTA_UTM = 'utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota';
 
 const PROVIDER_UPGRADE_URLS: Partial<Record<Provider, string>> = {
-  gemini: `https://one.google.com/intl/en/about/google-ai-plans/?${PROVIDER_QUOTA_UTM}`,
   claude: `https://claude.ai/upgrade?${PROVIDER_QUOTA_UTM}`,
   codex: `https://chatgpt.com/pricing?${PROVIDER_QUOTA_UTM}`,
   copilot: `https://github.com/features/copilot/plans?${PROVIDER_QUOTA_UTM}`,
@@ -35,7 +34,6 @@ export const buildProviderAuthSequence = (provider: Provider, mode: ProviderAuth
 export type ProviderCliStatusSnapshot = {
   claudeCodeLoggedIn?: boolean;
   codexLoggedIn?: boolean;
-  geminiCodeLoggedIn?: boolean;
   qwenLoggedIn?: boolean;
   grokLoggedIn?: boolean;
   copilotLoggedIn?: boolean;
@@ -65,9 +63,6 @@ export const isProviderAuthenticated = (
         if (target === 'codex') {
           return Boolean(cliStatus?.codexLoggedIn);
         }
-        if (target === 'gemini') {
-          return Boolean(cliStatus?.geminiCodeLoggedIn);
-        }
         if (target === 'copilot') {
           return Boolean(cliStatus?.copilotLoggedIn);
         }
@@ -81,8 +76,6 @@ export const isProviderAuthenticated = (
       return Boolean(cliStatus?.claudeCodeLoggedIn);
     case 'codex':
       return Boolean(cliStatus?.codexLoggedIn);
-    case 'gemini':
-      return Boolean(cliStatus?.geminiCodeLoggedIn);
     case 'qwen':
       return Boolean(cliStatus?.qwenLoggedIn);
     case 'grok':

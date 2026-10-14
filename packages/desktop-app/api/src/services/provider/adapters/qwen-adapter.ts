@@ -557,7 +557,7 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
-    // Qwen CLI handles images through @filepath syntax in the prompt (similar to Gemini CLI).
+    // Qwen CLI handles images through @filepath syntax in the prompt.
     // The image path should be included in the prompt for Qwen to reference.
     const cliArgs = [...sanitizedArgs.cliArgs];
     let promptText = sanitizedArgs.promptText;
