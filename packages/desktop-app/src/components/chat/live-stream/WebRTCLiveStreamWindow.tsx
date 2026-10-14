@@ -1321,7 +1321,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           selectedPeripheral ? undefined : () => setViewerMicrophoneEnabled(value => !value)
         }
         onToggleSpeaker={selectedPeripheral ? undefined : handleToggleSpeakerAudio}
-        onOpenPasskeys={streamType === 'desktop' && !registeredDeviceId ? desktopWebAuthn.openPanel : undefined}
+        onOpenPasskeys={streamType === 'desktop' && !registeredDeviceId ? desktopWebAuthn.toggle : undefined}
         passkeysEnabled={desktopWebAuthn.enabled}
         onToggleFramesVisible={
           canToggleFramesVisible ? () => setFramesVisible(value => !value) : undefined

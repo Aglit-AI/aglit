@@ -1,4 +1,4 @@
-import { Alert, AppState, NativeModules } from 'react-native';
+import { AppState, NativeModules } from 'react-native';
 import { parseNativeWebAuthnMessage } from '../../desktop-app/shared/desktop-webauthn-native';
 
 type Scope = { scopeId: string; accountId: string | null; deviceId: string | null; sessionId: string | null; sessionToken: string | null };
@@ -11,7 +11,7 @@ const credentialModule = NativeModules.MobileWebAuthnModule as NativeModule | un
 
 /** One authenticated native owner; the credential response is never logged or persisted. */
 export function createMobileNativeWebAuthn(readScope: () => Scope) {
-  let pending: { id: string; scope: string; reject: (error: Error) => void; timer?: ReturnType<typeof setTimeout>; approved?: boolean } | null = null;
+  let pending: { id: string; scope: string; reject: (error: Error) => void; timer?: ReturnType<typeof setTimeout> } | null = null;
   const fingerprint = () => JSON.stringify(readScope());
   const cancel = () => {
     const owner = pending; pending = null;
@@ -41,17 +41,16 @@ export function createMobileNativeWebAuthn(readScope: () => Scope) {
         const expiry = setTimeout(() => { if (pending === owner) cancel(); }, 120000);
         owner.timer = expiry;
         const finish = () => { clearTimeout(expiry); if (pending === owner) pending = null; };
-        Alert.alert('Use a passkey or security key?', `${x.operation === 'create' ? 'Create a credential for' : 'Sign in to'} ${x.origin}\n\nContinue only if you requested this on your streamed desktop.`, [
-          { text: 'Cancel', style: 'cancel', onPress: () => { if (pending === owner) cancel(); clearTimeout(expiry); } },
-          { text: 'Continue', onPress: () => {
-            if (pending !== owner || fingerprint() !== identity || AppState.currentState !== 'active') { finish(); reject(new Error('AbortError')); return; }
-            owner.approved = true;
-            void credentialModule.perform(x.id, x.operation, x.optionsJson!, x.origin!).then(result => {
-              if (pending !== owner || fingerprint() !== identity) { finish(); reject(new Error('AbortError')); return; }
-              finish(); resolve(result);
-            }).catch(error => { finish(); reject(new Error(typeof error?.code === 'string' ? error.code : 'NotAllowedError')); });
-          } },
-        ], { cancelable: true, onDismiss: () => { if (pending === owner && !owner.approved) cancel(); clearTimeout(expiry); } });
+        // Forwarding was enabled by the viewer; the OS/provider presents the
+        // credential prompt and owns user verification without a second Alert.
+        if (pending !== owner || fingerprint() !== identity || AppState.currentState !== 'active') { finish(); reject(new Error('AbortError')); return; }
+        void Promise.resolve().then(() => {
+          if (pending !== owner || fingerprint() !== identity || AppState.currentState !== 'active') throw new Error('AbortError');
+          return credentialModule.perform(x.id, x.operation, x.optionsJson!, x.origin!);
+        }).then(result => {
+          if (pending !== owner || fingerprint() !== identity) { finish(); reject(new Error('AbortError')); return; }
+          finish(); resolve(result);
+        }).catch(error => { finish(); reject(new Error(typeof error?.code === 'string' ? error.code : 'NotAllowedError')); });
       });
     },
   };
