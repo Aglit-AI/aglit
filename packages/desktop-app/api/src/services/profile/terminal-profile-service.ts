@@ -770,11 +770,17 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
 
   private async ensureManagedProfile(definition: ManagedTerminalProfileDefinition): Promise<void> {
     const existingById = this.profiles.get(definition.id) || null;
-    const existingByNameEntry = Array.from(this.profiles.entries()).find(
-      ([, profile]) => profile.name?.toLowerCase() === definition.name.toLowerCase()
-    );
-
-    const baseProfile = existingById || existingByNameEntry?.[1] || null;
+    const isManagedDefinition = (profile: TerminalProfile): boolean =>
+      profile.settings?.metadata?.managed === true &&
+      profile.settings.metadata.slug === definition.slug;
+    // Names and reserved IDs alone cannot authorize replacing stored policy.
+    // Preserve user profiles, including a same-name profile with proxy networking.
+    if (existingById && !isManagedDefinition(existingById)) {
+      throw new Error('Canonical terminal profile ID is occupied by unrelated stored policy');
+    }
+    // Noncanonical profiles remain separate even if an import copied managed
+    // markers. Only the existing canonical record can be reconciled here.
+    const baseProfile = existingById;
     const now = new Date();
 
     const definitionSecurity = definition.securitySettings || {};
@@ -814,6 +820,7 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
         metadata.managed !== true ||
         JSON.stringify(existingCategories) !== JSON.stringify(definitionCategories) ||
         existingSecurity.shell !== definitionSecurity.shell ||
+        existingSecurity.executionMode !== definitionSecurity.executionMode ||
         existingSecurity.timeoutSeconds !== definitionSecurity.timeoutSeconds ||
         existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
         existingSecurity.primaryProvider !== definitionSecurity.primaryProvider ||
@@ -861,12 +868,6 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
         metadata: mergedMetadata,
       },
     };
-
-    if (!existingById && existingByNameEntry && existingByNameEntry[0] !== definition.id) {
-      const [previousId] = existingByNameEntry;
-      this.profiles.delete(previousId);
-      await this.storageManager.delete(this.databaseKey, previousId);
-    }
 
     await this.saveProfile(managedProfile);
     this.profiles.set(managedProfile.id, managedProfile);
