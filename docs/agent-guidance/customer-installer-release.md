@@ -48,6 +48,18 @@ version requirement. The Windows input helper is 67,503,198 bytes, SHA-256
 `7dd7b98b73f6b7888e7b664940b4a30419cf7c6ba7573bb6fad982118c540aeb`,
 matching the exact compiled manifest. Every owned packaging/observer job exited.
 
+Fresh Windows source09f preparation separately reached the mandatory worktree
+helper, which exited one before creating its checkout. The exported manifest had
+55 total patterns, including the helper profile's ten optional stock root paths;
+passing all 55 as explicit required paths rejected the absent stock `.nvmrc`.
+The correction retains the pinned 55-pattern manifest and source pack, reads the
+exact frozen 935-byte profile, and passes only the 45 explicit needed paths.
+Independent readback confirmed the actual source-only seed/ref/shallow/pack state,
+absent checkout/receipt/task branch and preserved prior attempts. The corrected
+driver/runner were admitted natively on original allens-windows. The resumed
+preparation is queued behind another live shared build owner; no fresh dependency
+installation, compilation or installer acceptance is claimed yet.
+
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
 producing 65,816 unsigned bytes with SHA-256
@@ -64,6 +76,21 @@ packet is prepared: the compiled worker, vendor guest agent and retained restore
 helper, their public source and actual compilation receipts. It is 26,504,847
 bytes; its reviewed d1f5 tooling admits the existing protected central parent
 without changing its permissions. Specific source-transfer approval is pending.
+
+The later reviewed version3 signing path now admits all six retained binaries:
+the enrollment worker, vendor agent, restore helper, peer relay, VM viewer and
+desktop observer. The concrete twenty-file packet is 27,069,280 bytes. Including
+its source pack, source/artifact inventories and closed input yields twenty-four
+proposed transfer files totaling 28,076,216 bytes. Tooling remains bound to its
+actual preparation source e77fb1964; integration does not relabel the original
+compiler or packet records. Independent original-byte/source/receipt/code-prefix
+checks passed, and all preparation jobs exited. The fixed mandatory worktree
+profile needs 113 tracked source leaves; a narrower unusable pack was discarded
+without changing the real packet. Bounded inspection of those exact leaves found
+no private-key blocks, known live-token patterns, embedded credential URLs or
+hard-coded credential literals. No account files, environment files or private
+unlock source are included. Updated transfer approval is pending; nothing was
+sent to Agle or signed with Developer ID.
 
 A later read-only storage observation ran that unchanged, hash-admitted restore
 helper's `--important-capacity` branch on the authorized current Mac15,13. The
@@ -106,6 +133,10 @@ The owner-only image was atomically finalized and fsynced, with no redirect or
 compression and approximately 84.20 GB immediately free afterward. All owned
 jobs exited. No VM, account import, installer or recording occurred; an IPSW
 compatibility pass does not supply the missing qualified factory catalog.
+The existing full-copy factory preparer requires the image plus 64 GiB:
+88,491,708,276 bytes. At that last native free-space observation, its admission
+threshold still exceeded immediate capacity by 4,289,335,156 bytes. No capacity
+guard was relaxed and no factory VM was created.
 
 The isolated draft branch now includes reviewed factory-consumer source through
 f9a8b05d. It preserves legacy enrollment, accepts only a qualified installed
@@ -209,6 +240,19 @@ manifest paths are rejected. Final app packaging also verifies the exact Aglit
 publisher requirement. A read-only native metadata observation on the retained
 helper returned `0x20002(adhoc,linker-signed)` and correctly rejected it as lacking
 hardened runtime. This did not execute or sign that helper.
+
+Pinned signing-source review then found that the ordinary Mac signer force
+re-signs nested helpers. That would change the three catalog-pinned signed helper
+hashes and make final package admission fail. The selected customer signing
+callback now preserves exactly those three paths, composing inherited ignores
+through the pinned API's supported single function. It rechecks actual copied
+hashes, publisher, hardened-runtime flag and architecture before and after the
+existing App/restore signer. Empty/null inherited ignores retain their original
+meaning; the restore helper remains selected and receives only virtualization.
+Both changed CJS leaves passed syntax and independent source/API review. The
+app-builder-lib 26.15.3 source was read from its official lock-SHA-512-verified
+artifact; no dependency or signing code was executed by that inspection. Actual
+App packaging/signing remains unrun.
 
 Read-only original Agle readiness confirmed UID501, VirtualMac2,1, its original
 Tailscale identity and existing valid Aglit Developer ID. Its private-key usability
