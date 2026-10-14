@@ -59,14 +59,18 @@ function prepareCustomerNativePublicAssets(input) {
  const inventory=(source,privatePath=false)=>{const result=[];let total=0;const walk=(dir,prefix)=>{inspect(dir,true,privatePath);for(const name of fs.readdirSync(dir).sort()){
    if(!name||/[\\/\x00-\x1f]/.test(name)||/^(?:auth\.json|config\.toml|\.env(?:\..*)?|credentials?(?:\.json)?)$/i.test(name))fail();
    const relative=prefix?prefix+'/'+name:name,file=path.join(dir,name),st=fs.lstatSync(file);if(st.isSymbolicLink())fail();
-   if(st.isDirectory()){result.push({relative,directory:true});walk(file,relative);}else{const value=bytes(file);total+=value.length;result.push({relative,directory:false,value,executable:!windows&&Boolean(st.mode&0o111)});}
+   if(st.isDirectory()){result.push({relative,directory:true});walk(file,relative);}else{const value=bytes(file);if(privatePath)inspect(file,false,true);total+=value.length;result.push({relative,directory:false,value,executable:!windows&&Boolean(st.mode&0o111)});}
    if(result.length>4096||total>128*1024*1024)fail();}};walk(source,'');return result;};
  const equal=(file,value,privatePath=true,executable=false)=>{const st=inspect(file,false,privatePath);if(!windows&&Boolean(st.mode&0o100)!==executable)fail();if(!windows&&!privatePath&&(st.uid!==uid||(st.mode&0o022)))fail();return bytes(file).equals(value);};
  const write=(file,value,privatePath=true,executable=false)=>{if(fs.existsSync(file)){if(windows&&privatePath)protectWindows([file]);if(!equal(file,value,privatePath,executable))fail();return;}const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,executable?0o700:0o600);try{fs.writeFileSync(fd,value);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}inspect(file,false,privatePath);};
  const installTree=(source,parent,name,rewrite)=>{const leaves=inventory(source);if(rewrite){const leaf=leaves.find(item=>item.relative==='.mcp.json'&&!item.directory);if(!leaf)fail();leaf.value=Buffer.from(JSON.stringify(rewrite(JSON.parse(leaf.value.toString('utf8')))));}
   const destination=path.join(parent,name);if(fs.existsSync(destination)){inspect(destination,true,true);const actual=inventory(destination,true);protectWindows(Array.from(privatePaths));if(actual.length!==leaves.length)fail();for(let index=0;index<leaves.length;index++){const a=actual[index],b=leaves[index];if(a.relative!==b.relative||a.directory!==b.directory||(!a.directory&&!equal(path.join(destination,a.relative),b.value,true,b.executable)))fail();}return destination;}
   const stage=fs.mkdtempSync(path.join(parent,'.native-assets-'));fs.chmodSync(stage,0o700);freshWindowsDirectory(stage);try{inspect(stage,true,true);for(const leaf of leaves){const target=path.join(stage,leaf.relative);if(leaf.directory)directory(stage,leaf.relative);else{const rel=path.posix.dirname(leaf.relative);if(rel!=='.')directory(stage,rel);write(target,leaf.value,true,leaf.executable);}}
-   protectWindows(Array.from(privatePaths));if(fs.existsSync(destination))fail();fs.renameSync(stage,destination);inspect(destination,true,true);return destination;
+   protectWindows(Array.from(privatePaths));if(fs.existsSync(destination))fail();fs.renameSync(stage,destination);
+   // Native ACL checks must follow the same owned files after exclusive staging.
+   // Retaining removed staging names would reject every fresh second-tree install.
+   for(const collection of [privatePaths,checkedDirectories])for(const file of Array.from(collection))if(file===stage||file.startsWith(stage+path.sep)){collection.delete(file);collection.add(destination+file.slice(stage.length));}
+   inspect(destination,true,true);return destination;
   }finally{if(fs.existsSync(stage))fs.rmSync(stage,{recursive:true,force:true});}};
  const root=directory(profile,'codex-home/.codex'),marketParent=directory(root,'.tmp/bundled-marketplaces'),cacheParent=directory(root,'plugins/cache/openai-bundled/unified-computer-use');
  installTree(vendor,marketParent,'openai-bundled');
