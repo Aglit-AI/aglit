@@ -500,13 +500,13 @@ export function AnywhereAccessSetupDialog({
         role="dialog"
         aria-modal="true"
       >
-        <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-slate-800/70 bg-slate-950 text-slate-100 shadow-[0_30px_80px_rgba(0,0,0,0.45)]">
-          <div className="flex items-center justify-between border-b border-slate-800/70 px-6 py-4">
+        <div className="relative w-full max-w-md overflow-hidden rounded-3xl border border-neutral-200 bg-white text-black shadow-2xl">
+          <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-4">
             <div className="flex items-center gap-3">
               {step === 'connecting' ? (
-                <Wifi className="h-5 w-5 text-sky-400" />
+                <Wifi className="h-5 w-5 text-black" />
               ) : (
-                <WifiOff className="h-5 w-5 text-amber-400" />
+                <WifiOff className="h-5 w-5 text-black" />
               )}
               <h2 className="text-lg font-semibold">
                 {step === 'connecting' ? 'Connecting...' : 'Desktop Unreachable'}
@@ -515,7 +515,7 @@ export function AnywhereAccessSetupDialog({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full border border-slate-700/70 bg-slate-900/70 p-2 text-slate-400 transition hover:border-slate-500 hover:text-slate-200"
+              className="rounded-full border border-neutral-200 bg-white p-2 text-neutral-600 transition hover:border-black hover:text-black"
               aria-label={t('webApp.setupInstructions.closeDialog')}
             >
               <X className="h-4 w-4" />
@@ -526,12 +526,12 @@ export function AnywhereAccessSetupDialog({
             {step === 'connecting' ? (
               <div className="flex flex-col items-center gap-4 py-8">
                 <div className="relative">
-                  <Monitor className="h-16 w-16 text-slate-600" />
-                  <div className="absolute -bottom-1 -right-1 rounded-full bg-slate-950 p-1">
-                    <Loader2 className="h-5 w-5 animate-spin text-sky-400" />
+                  <Monitor className="h-16 w-16 text-neutral-500" />
+                  <div className="absolute -bottom-1 -right-1 rounded-full bg-white p-1">
+                    <Loader2 className="h-5 w-5 animate-spin text-black" />
                   </div>
                 </div>
-                <p className="text-center text-sm text-slate-400">
+                <p className="text-center text-sm text-neutral-600">
                   Looking for your desktop app...
                 </p>
               </div>
@@ -540,57 +540,56 @@ export function AnywhereAccessSetupDialog({
                 {connectionError !== ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE && (
                   <>
                     <div className="flex flex-col items-center gap-3 py-4">
-                      <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
-                        <Monitor className="h-12 w-12 text-amber-400" />
+                      <div className="rounded-2xl border border-neutral-300 bg-neutral-100 p-4">
+                        <Monitor className="h-12 w-12 text-black" />
                       </div>
                     </div>
 
                     {connectionError && (
-                      <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-center text-sm text-amber-200">
+                      <p className="rounded-xl border border-neutral-300 bg-neutral-100 px-4 py-3 text-center text-sm text-neutral-800">
                         {connectionError}
                       </p>
                     )}
                   </>
                 )}
 
-                <div className="space-y-3 rounded-2xl border border-slate-800/70 bg-slate-900/60 p-4">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="space-y-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">
                     To enable Anywhere Access:
                   </p>
-                  <ol className="space-y-2 text-sm text-slate-300">
+                  <ol className="space-y-2 text-sm text-neutral-700">
                     <li className="flex items-start gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-xs font-semibold text-neutral-600">
                         1
                       </span>
                       <span>{t('webApp.setupInstructions.openDesktopApp')}</span>
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-xs font-semibold text-neutral-600">
                         2
                       </span>
                       <span>{t('webApp.setupInstructions.goToSettings')}</span>
                     </li>
                     <li className="flex items-start gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-neutral-200 text-xs font-semibold text-neutral-600">
                         3
                       </span>
                       <span>{t('webApp.setupInstructions.enableAnywhereAccess')}</span>
                     </li>
                   </ol>
                   {connectionError === ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE && screenshotSrc && (
-                    <div className="relative mt-2 overflow-hidden rounded-xl border-2 border-sky-500/40 shadow-[0_0_20px_rgba(56,189,248,0.15)]">
+                    <div className="relative mt-2 overflow-hidden rounded-xl border-2 border-neutral-300 shadow-sm">
                       <img
                         src={screenshotSrc}
                         alt={t('webApp.setupInstructions.howToEnable')}
                         className="w-full"
                       />
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-sky-500/10 via-transparent to-indigo-500/10" />
                     </div>
                   )}
                 </div>
 
                 <div className="space-y-3">
-                  <p className="text-sm text-slate-400">
+                  <p className="text-sm text-neutral-600">
                     Managed computers are provisioned by Aglit AI. If this device is missing,
                     contact your administrator to have it enrolled.
                   </p>
@@ -598,7 +597,7 @@ export function AnywhereAccessSetupDialog({
                     type="button"
                     onClick={requestChallenge}
                     disabled={isLoading}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-sky-400/40 bg-sky-500/20 px-4 py-3 text-sm font-semibold text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-black bg-black px-4 py-3 text-sm font-semibold text-white transition hover:border-black hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isLoading ? (
                       <Loader2 className="h-4 w-4 animate-spin" />
@@ -616,32 +615,32 @@ export function AnywhereAccessSetupDialog({
     );
   }
 
-  // Dialog 2: Two-Factor Verification (styled to match RemoteTwoFactorPage)
+  // Dialog 2: Two-Factor Verification
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black px-4 py-8"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4 py-8"
       role="dialog"
       aria-modal="true"
     >
-      <div className="relative w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 text-blue-100 shadow-xl backdrop-blur-2xl">
+      <div className="relative w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8 text-black shadow-xl backdrop-blur-2xl">
         <button
           type="button"
           onClick={onClose}
-          className="absolute right-4 top-4 rounded-full border border-blue-400/30 bg-slate-900/70 p-2 text-blue-200/60 transition hover:border-blue-400/60 hover:text-blue-100"
+          className="absolute right-4 top-4 rounded-full border border-neutral-300 bg-white p-2 text-neutral-600 transition hover:border-black hover:text-black"
           aria-label={t('webApp.setupInstructions.closeDialog')}
         >
           <X className="h-4 w-4" />
         </button>
 
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-500/20 text-blue-200">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-black">
             <Shield className="h-5 w-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-blue-50">
+            <h1 className="text-xl font-semibold text-black">
               {t('webApp.setupInstructions.verifyDevice')}
             </h1>
-            <p className="text-xs text-blue-200/70">
+            <p className="text-xs text-neutral-600">
               {t('webApp.setupInstructions.enterOneTimeCode')}
             </p>
           </div>
@@ -650,14 +649,14 @@ export function AnywhereAccessSetupDialog({
         <div className="space-y-6">
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-600">
                 6-digit code
               </label>
               <button
                 type="button"
                 onClick={handleResend}
                 disabled={isRequestingNewCode || isLoading}
-                className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.2em] text-neutral-700 transition hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isRequestingNewCode ? 'Sending...' : 'Send new code'}
               </button>
@@ -673,12 +672,12 @@ export function AnywhereAccessSetupDialog({
               maxLength={TWO_FACTOR_CODE_LENGTH}
               disabled={isVerifying}
               autoFocus
-              className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
+              className="w-full rounded-2xl border border-neutral-300 bg-white px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-black shadow-inner focus:border-black focus:outline-none focus:ring-2 focus:ring-black/20 disabled:opacity-60"
             />
           </div>
 
           <div className="space-y-2">
-            <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+            <label className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-600">
               Device name
             </label>
             <input
@@ -687,15 +686,15 @@ export function AnywhereAccessSetupDialog({
               value={twoFactorDeviceLabel}
               onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
               disabled={isVerifying}
-              className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
+              className="w-full rounded-2xl border border-neutral-300 bg-white px-4 py-2.5 text-sm text-black shadow-inner focus:border-black focus:outline-none focus:ring-2 focus:ring-black/20 disabled:opacity-60"
             />
-            <p className="text-[11px] text-blue-200/60">
+            <p className="text-[11px] text-neutral-600">
               This name appears in the desktop app when approving remote devices.
             </p>
           </div>
 
           {twoFactorError && (
-            <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
+            <div className="rounded-2xl border border-neutral-300 bg-neutral-100 px-4 py-2 text-xs text-neutral-800">
               {twoFactorError}
             </div>
           )}
@@ -704,7 +703,7 @@ export function AnywhereAccessSetupDialog({
             type="button"
             onClick={handleSubmit}
             disabled={isVerifying || twoFactorCode.length !== TWO_FACTOR_CODE_LENGTH}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-black px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {isVerifying ? (
               <>
@@ -717,7 +716,7 @@ export function AnywhereAccessSetupDialog({
           </button>
         </div>
 
-        <p className="text-[11px] text-blue-200/60">
+        <p className="text-[11px] text-neutral-600">
           Need the code? Open the Aglit desktop app and look for the Anywhere Access approval
           dialog.
         </p>

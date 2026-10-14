@@ -1,5 +1,28 @@
 # Aglit guidance
 
+## Managed identity bootstrap
+
+Shared browser and native mobile bootstrap verify enabled managed computers against
+the source-bundled ID-to-SHA256(SPKI DER) anchors in
+`packages/crypto/src/managed-device-identity-anchors.ts`. These hashes identify the
+registered signer; they grant no account or team access. The existing authenticated
+bootstrap and full RSA transcript verification still bind the account, device,
+session token, client keys, server key and expiry. An unexpected managed key or
+conflicting account-scoped stored pin fails closed. Runtime flags cannot establish
+managed trust, and automatic registered verification never claims human verification.
+
+Personal computers retain target-local fingerprint verification, and explicitly
+configured desktop approval codes remain required. The existing shared approval
+dialog keeps its six-digit-code layout with a monochrome palette.
+
+Regenerate only from a reviewed registry using
+`node scripts/workspaces/generate-managed-device-identity-anchors.cjs --write` on a
+fresh output path; `--check` compares the bundled bytes to the current reviewed
+registry. The generator rejects duplicate IDs or keys, weak RSA keys and incorrect
+declared fingerprints. Browser delivery alone cannot seed an older native mobile
+verifier's SecureStore on first pairing: the matching native JavaScript must also
+be delivered. Previously pinned native identities still use their own stored pin.
+
 ## Employee connection recovery
 
 The employee-unavailable fallback uses `RemoteWorkspaceHeader` inside the standard
