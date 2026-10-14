@@ -28,6 +28,7 @@ import {
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import { Footer } from '../components/Footer';
+import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
 import {
   APP_CHAT_BASE_URL,
   LOCAL_DEV_APP_HOSTNAME,
@@ -45,6 +46,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+import { customerDownloadCaption, useCustomerDownload } from '../hooks/useCustomerDownload';
 import { useWebPushNotifications } from '../hooks/useWebPushNotifications';
 import { useTypedTranslation } from '../i18n';
 import { webPublicApiClient } from '../lib/publicApiClient';
@@ -1141,6 +1143,7 @@ function CapabilityMachine({ visual }: { visual: ProductScene['visual'] }) {
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
+  const customerDownload = useCustomerDownload();
   const {
     user,
     isAuthenticated,
@@ -2652,14 +2655,7 @@ function MarketingHomePage() {
               work happen live—then review the proof.
             </p>
             <div className="home-reference-cta">
-              <button
-                type="button"
-                onClick={openHireEmployeeFlow}
-                data-analytics-skip="true"
-                className="home-reference-button home-reference-button-primary"
-              >
-                Hire Employee
-              </button>
+              <CustomerDownloadButton state={customerDownload} className="home-reference-button home-reference-button-primary" />
               <button
                 type="button"
                 onClick={() => {
@@ -2670,10 +2666,12 @@ function MarketingHomePage() {
               >
                 Console
               </button>
-              <a href="/download" className="home-reference-button">
-                Download app
-              </a>
             </div>
+            {customerDownloadCaption(customerDownload) && (
+              <div className="mt-3 text-xs text-black/55" role="status">
+                {customerDownloadCaption(customerDownload)}
+              </div>
+            )}
           </div>
 
           <div className="hero-scene-wrap aglit-entry-wrap w-full">
@@ -2812,25 +2810,25 @@ function MarketingHomePage() {
         <section className="home-platforms w-full max-w-[1600px]">
           <div className="home-platforms-copy">
             <div className="home-section-index">
-              NATIVE COMPUTER SUPPORT <span>006</span>
+              MINI COMPUTER SUPPORT <span>006</span>
             </div>
-            <small>RUN IT WHERE YOUR WORK ALREADY LIVES</small>
-            <h2>Every major desktop. One workforce.</h2>
+            <small>AN AI COMPUTER OF ITS OWN</small>
+            <h2>A mini computer for Mac and Windows.</h2>
             <p>
-              Aglit virtual employees can operate full computers across macOS, Windows, and Linux—
-              using the browser, terminal, files, and native apps available on each machine.
+              Set up a separate mini computer on an Apple Silicon Mac or a Windows 11 PC
+              with an Intel or AMD processor.
+              Your AI can use its browser, files, and apps while you keep working on your own computer.
             </p>
           </div>
-          <div className="home-platforms-deck" aria-label="Supported desktop platforms">
+          <div className="home-platforms-deck" aria-label="Supported computers">
             {[
-              ['01', 'macOS', 'NATIVE APPS + TERMINAL', '⌘'],
-              ['02', 'Windows', 'DESKTOP APPS + POWERSHELL', '⊞'],
-              ['03', 'Linux', 'DESKTOP + SHELL', '>_'],
+              ['01', 'Apple Silicon Mac', 'MAC APPS + BROWSER', '⌘'],
+              ['02', 'Windows 11', 'WINDOWS APPS + BROWSER', '⊞'],
             ].map(([index, name, detail, mark], platformIndex) => (
               <article key={name} style={{ '--platform-index': platformIndex } as CSSProperties}>
                 <header>
                   <span>{index}</span>
-                  <i /> READY
+                  <i /> SUPPORTED
                 </header>
                 <div className="home-platforms-mark">{mark}</div>
                 <div>
