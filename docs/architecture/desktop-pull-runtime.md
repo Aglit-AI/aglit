@@ -5,8 +5,11 @@ the AI application and its processes. Routine application updates fetch prebuilt
 minified production files from GitHub; they do not run a dev server, dependency
 installation, native rebuild, packaging, signing or notarization on the device.
 Downloadable-host packaging/profile integration stays with that task's owner.
-This change provides the guest runtime boundary, not a smaller replacement host
-installer or proof that the downloadable installer is ready.
+This change provides the runtime transport boundary, not a smaller replacement
+host installer or proof that the downloadable installer is ready. Existing
+managed MCP admission requires a managed employee identity. Anonymous customer
+guest readiness still needs a separate local OS-principal canary wired to the
+signed installer enrollment; no login/identity gate is bypassed by this draft.
 
 ```mermaid
 flowchart LR
@@ -103,9 +106,10 @@ Application files are bounded to 128 MiB expanded and 12,000 files; the Git cach
 has a 384 MiB ceiling and is pruned after a changed release. Native dependencies
 are linked from the installed baseline. Windows uses a same-volume hard link for
 Node. Retired runtime directories are deleted only after their process references
-are gone, preserving active/draining and rollback generations. Abandoned staged
-releases and an interrupted fetch-owner directory currently require owner cleanup;
-a crash must not be interpreted as permission to delete potentially used files.
+are gone, preserving active/draining and rollback generations. A fetch claim records its exact PID and nonce; only a proven dead owner is
+replaced after a crash. Before fetching, the supervisor reclaims verified abandoned
+code older than ten minutes only when its state and process snapshot retain no
+references. Unknown directories or ownership remain deferred for inspection.
 There is no watcher, development server or extra always-running updater process.
 
 The target is 1–2 minutes from approved production branch advancement to fresh

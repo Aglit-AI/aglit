@@ -29,7 +29,7 @@ import { pipeline } from 'stream';
 import { runtimeReleasePublicKey, runtimeReleaseFeedUrl } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease } = require('./runtime-release.cjs');
 const { startRuntimePull } = require('./runtime-release-pull.cjs');
-const { fetchRuntimeGit, gitFeed, parseRuntimePointer } = require('./runtime-release-git.cjs');
+const { fetchRuntimeGit, gitFeed, parseRuntimePointer, reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
@@ -2547,6 +2547,7 @@ export class RuntimeGenerationSupervisor {
       this.runtimePull = startRuntimePull({ feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
         directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
         nativeRoot: resolveRuntimeRootForAppPath(this.appPath),
+        reclaim: () => this.reclaimUnusedRuntimeCode(),
         current: () => {
           const active = this.getActiveGeneration();
           return { generationId: active?.id ?? null,
@@ -6449,6 +6450,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           const staged = await fetchRuntimeGit({ pointer: body.runtimeGitRelease, feedUrl: runtimeReleaseFeedUrl,
             directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
             publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(appPath),
+            reclaim: () => this.reclaimUnusedRuntimeCode(),
             nativeRoot: resolveRuntimeRootForAppPath(appPath) });
           runtimeReleasePath = staged.root;
         } catch (error) {
@@ -7601,6 +7603,21 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     cleanup.completedAt = now();
     cleanup.error = undefined;
     await this.persistStateDurably();
+  }
+
+  private async reclaimUnusedRuntimeCode(): Promise<void> {
+    const processes = await parseProcessList();
+    if (this.isClosing) return;
+    // Re-read state after the process snapshot yields. Prepared, live, draining,
+    // unverified retirement and rollback owners all retain their exact bytes.
+    const retainedPaths = Object.values(this.state.generations).filter(g =>
+      g.runtimeReleasePath && (g.id === this.state.activeGenerationId || g.id === this.state.rollbackGenerationId ||
+        isPidAlive(g.pid) || g.status !== 'stopped' || !g.retirementVerifiedAt))
+      .map(g => g.runtimeReleasePath!);
+    reclaimRuntimeDirectories({ directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
+      publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(this.appPath),
+      nativeRoot: resolveRuntimeRootForAppPath(this.appPath), retainedPaths,
+      processReferences: processes.map(entry => entry.command) });
   }
 
   private async verifyAndDeleteRetiredGeneration(generation: RuntimeGeneration): Promise<void> {

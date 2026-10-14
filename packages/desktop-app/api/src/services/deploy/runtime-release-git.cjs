@@ -2,7 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { MAX_BYTES, MANIFEST, sha, readEnvelope, assertBaseline, stageRuntimeFiles } = require('./runtime-release.cjs');
+const crypto = require('node:crypto');
+const { MAX_BYTES, MANIFEST, sha, readEnvelope, assertBaseline, stageRuntimeFiles, verifyRuntimeDirectory } = require('./runtime-release.cjs');
 
 function gitFeed(value) {
   const url = new URL(value);
@@ -108,13 +109,67 @@ async function fetchRuntimeGitUnlocked(options) {
   await git(['gc', '--prune=now'], cache, options);
   return { ...staged, commit, cacheBytes: cacheSize(cache), applicationBytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0) };
 }
+function deadPid(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 1) return false;
+  try { process.kill(pid, 0); return false; }
+  catch (error) { return error.code === 'ESRCH'; }
+}
+function claimFetch(directory) {
+  const lock = path.join(directory, '.fetch-owner');
+  const owner = { version: 1, pid: process.pid, nonce: crypto.randomBytes(16).toString('hex'), createdAt: Date.now() };
+  try { fs.mkdirSync(lock, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const file = path.join(lock, 'owner.json');
+    const stat = fs.lstatSync(file);
+    if (fs.lstatSync(lock).isSymbolicLink() || !stat.isFile() || stat.isSymbolicLink() || stat.size > 1024 ||
+        process.platform !== 'win32' && (stat.uid !== process.getuid() || stat.mode & 0o077)) throw Error('Unverified runtime fetch ownership; defer update');
+    const prior = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (Object.keys(prior).sort().join(',') !== 'createdAt,nonce,pid,version' || prior.version !== 1 ||
+        !/^[a-f0-9]{32}$/.test(prior.nonce || '') || !Number.isSafeInteger(prior.createdAt) ||
+        prior.createdAt > Date.now() || !deadPid(prior.pid)) throw Error('Another runtime fetch is active; defer update');
+    // Rename the exact dead-owner claim before replacing it. Concurrent claimants
+    // can never remove the new owner's directory.
+    const retired = path.join(directory, '.dead-fetch-' + prior.nonce);
+    fs.renameSync(lock, retired);
+    // Retain the small nonempty tombstone: a delayed competing claimant cannot
+    // rename a replacement live owner over this already occupied nonce slot.
+    fs.mkdirSync(lock, { mode: 0o700 });
+  }
+  try { fs.writeFileSync(path.join(lock, 'owner.json'), JSON.stringify(owner), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { fs.rmdirSync(lock); throw error; }
+  return () => {
+    const file = path.join(lock, 'owner.json');
+    try { const actual = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (actual.nonce === owner.nonce && actual.pid === process.pid) { fs.unlinkSync(file); fs.rmdirSync(lock); }
+    } catch { /* Unknown/replaced ownership requires inspection, never force removal. */ }
+  };
+}
+function reclaimRuntimeDirectories(options) {
+  const directory = path.join(options.directory, 'releases');
+  if (!fs.existsSync(directory)) return 0;
+  if (fs.lstatSync(directory).isSymbolicLink()) throw Error('Runtime release storage must not be a link');
+  const root = fs.realpathSync(directory);
+  const retained = new Set(options.retainedPaths.map(value => path.resolve(value)));
+  let reclaimed = 0;
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
+    const candidate = path.join(root, entry.name), stat = fs.lstatSync(candidate);
+    if (retained.has(candidate) || Date.now() - stat.mtimeMs < 10 * 60 * 1000 ||
+        options.processReferences.some(command => command.replace(/\\/g, '/').toLowerCase().includes(candidate.replace(/\\/g, '/').toLowerCase()))) continue;
+    // Only verified code in this supervisor's exact cache may be reclaimed.
+    // Unrecognized directories, active processes and retained rollback bytes stay.
+    try { verifyRuntimeDirectory(candidate, options.publicKey, options.baseline, options.nativeRoot); }
+    catch { continue; }
+    fs.rmSync(candidate, { recursive: true }); reclaimed++;
+  }
+  return reclaimed;
+}
 async function fetchRuntimeGit(options) {
   fs.mkdirSync(options.directory, { recursive: true, mode: 0o700 });
   if (fs.lstatSync(options.directory).isSymbolicLink()) throw Error('Runtime storage must not be a link');
-  const lock = path.join(options.directory, '.fetch-owner');
-  try { fs.mkdirSync(lock, { mode: 0o700 }); }
-  catch { throw Error('Another runtime fetch is active; defer update'); }
-  try { return await fetchRuntimeGitUnlocked(options); }
-  finally { fs.rmdirSync(lock); }
+  const release = claimFetch(options.directory);
+  try { if (options.reclaim) await options.reclaim(); return await fetchRuntimeGitUnlocked(options); }
+  finally { release(); }
 }
-module.exports = { gitFeed, parseRuntimePointer, git, fetchRuntimeGit };
+module.exports = { gitFeed, parseRuntimePointer, git, fetchRuntimeGit, claimFetch, reclaimRuntimeDirectories };
