@@ -122,10 +122,11 @@ export const MANAGED_TERMINAL_PROFILE_DEFINITIONS: readonly ManagedTerminalProfi
     slug: 'no-sandbox',
     name: 'Full Terminal Access',
     description: 'Full terminal access with no restrictions. Use with caution.',
-    version: 3, // Updated name and system category
+    version: 4, // Explicit native networking for the unrestricted managed profile.
     securitySettings: {
       shell: 'bash',
       executionMode: 'unrestricted',
+      networkAccess: 'host',
       allowedCommands: ['*'],
       allowedReadDirectories: ['*', '${session}', '${session_tools}'],
       allowedWriteDirectories: ['*', '${session}', '${session_tools}'],

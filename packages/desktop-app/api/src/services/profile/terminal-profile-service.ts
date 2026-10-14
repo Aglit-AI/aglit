@@ -814,6 +814,7 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
         metadata.managed !== true ||
         JSON.stringify(existingCategories) !== JSON.stringify(definitionCategories) ||
         existingSecurity.shell !== definitionSecurity.shell ||
+        existingSecurity.executionMode !== definitionSecurity.executionMode ||
         existingSecurity.timeoutSeconds !== definitionSecurity.timeoutSeconds ||
         existingSecurity.maxProcesses !== definitionSecurity.maxProcesses ||
         existingSecurity.primaryProvider !== definitionSecurity.primaryProvider ||
