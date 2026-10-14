@@ -102,7 +102,7 @@ export function CustomerLocalSetupPage() {
     stopBusy.current = true; actionCancelled.current = actionBusy.current;
     setStopping(true); setError(null);
     try { await bridge.stopVm(); }
-    catch { if (live.current) setError('The VM runtime could not stop. Reopen setup and try again.'); }
+    catch { if (live.current) setError('Your mini computer could not stop. Reopen setup and try again.'); }
     finally {
       if (live.current) {
         try { await readState(); } catch { /* Preserve the stop error. */ }
@@ -189,6 +189,8 @@ export function CustomerLocalSetupPage() {
           </div>}
         </>}
         {state?.vm.state === 'enrolled' && <p>Your mini computer is connected. Choose your AI providers next.</p>}
+        {factorySetup && (state?.vm.state === 'creating' || factoryPending) && <button className={button}
+          disabled={stopping} onClick={() => void stop()}>{stopping ? 'Stopping…' : 'Stop setup'}</button>}
       </section>
       {state?.vm.state === 'enrolled' && <section hidden={step !== 2} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Finish setup">
           <h2 className="text-lg font-semibold">Finish setup</h2>

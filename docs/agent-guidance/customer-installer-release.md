@@ -22,9 +22,17 @@ supplies the task-only native alias. Its actual native version and metadata
 checks passed. Canonical compilation reached `build:deps`, then stopped because
 the sparse checkout omitted the frozen 625-byte
 `scripts/music/generate-contract.cjs`. No new dependency is needed. The only
-generated source difference was OpenAPI line endings; failed logs and bytes are
-preserved while that source closure and deterministic output are corrected.
-There is still no sourcecf9 installer.
+generated source difference was OpenAPI trailing whitespace, not CRLF alone.
+Native YAML comparison proved the parsed value equal to the frozen schema. The
+file had two hardlinks: its source name and one injected dependency alias, both
+inside this owned task. An exclusive atomic source replacement restored the
+canonical bytes while preserving the dependency alias. The one-leaf sparse
+supplement passed with the original exclusions and dependencies retained.
+Canonical application compilation, the required Windows input helper and final
+stamping then exited zero. Packaging stopped at build-info file admission; its
+exact path/metadata diagnosis is in progress. There is no sourcecf9 installer,
+and cf9 remains evidence for its frozen onboarding boundary rather than the
+latest combined release source.
 
 The current Mac retained the actual source50d bootstrap compilation. A separate
 source1814 restore-helper compilation also returned native Swift exit zero,
@@ -49,10 +57,21 @@ factory catalog for new setup, keeps original-clone custody and guards cleanup
 from replacing another current record. The new progress screen hides legacy
 Terminal/SSH instructions. A qualified image/catalog does not yet exist. Before
 enrollment, the credential-bearing socket must be bound to the retained original
-Tart process; a separate peer probe does not prove a later connection. Actual
-retained-connection transport, first desktop sign-in and restart recovery remain
-required. Enrollment alone never marks GUI, model-account import or runtime
-ready. No factory was booted and no credential was sent by this source work.
+Tart process; a separate peer probe does not prove a later connection. The new
+fixed bootstrap RPC now uses a once-connected native FD checked with
+`LOCAL_PEERPID`, native peer credentials and Tart's actual fcntl configuration
+lock. Its same FD carries the private HTTP/2 traffic, with bounded cancellation
+and no reconnect. The relay's targeted current-Mac Swift compilation passed:
+arm64 macOS 14, 86,680 bytes, SHA-256
+`192c09f025f5c1af8c550c691534307a31cb4e2b36278cb692eb841c9960a4a8`.
+This proves compilation, not actual transport, signing or execution. The existing
+Stop setup action now selects the original owned factory operation internally.
+First-desktop/restart source is being implemented with a separately protected
+credential entry and Tart's private hypervisor display, without enabling Screen
+Sharing. Actual first desktop, SecureToken/volume ownership, cold reboot and
+native transport remain required. Enrollment alone never marks GUI, model-account
+import or runtime ready. No factory was booted and no credential was sent by this
+source work.
 
 Current main-branch changes are being integrated into the isolated draft branch.
 The two browser conflict resolutions preserve private customer guest/session
