@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MobileNativeDeviceAssetRead",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["type", "id", "scopeId", "deviceId", "path"],
+  "properties": {
+    "type": { "const": "nativeDeviceAssetRead" },
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,100}$" },
+    "scopeId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "deviceId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,256}$" },
+    "path": { "type": "string", "maxLength": 4096, "pattern": "^/remote-access/api/session-assets/(sessions|root-agent)/device-latest-frame/desktop/latest\\.png(\\?[^#]*)?$" }
+  }
+}

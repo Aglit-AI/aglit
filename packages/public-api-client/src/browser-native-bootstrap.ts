@@ -22,6 +22,112 @@ export function getNativeRemoteDeviceId(): string | null {
   return typeof deviceId === 'string' && deviceId.trim() ? deviceId.trim() : null;
 }
 
+type NativeDeviceReadInput = {
+  deviceId: string;
+  signal?: AbortSignal;
+};
+const nativeDeviceReads = new Map<string, {
+  accept(value: unknown): void;
+  reject(error: Error): void;
+}>();
+let nativeDeviceReadActive = 0;
+const nativeDeviceReadQueue: Array<() => void> = [];
+
+async function requestNativeDeviceRead(
+  input: NativeDeviceReadInput,
+  fields: Record<string, unknown>
+): Promise<unknown> {
+  if (!isNativeRemoteSessionContext()) throw Object.assign(new Error('Native device read unavailable'), { status: 403 });
+  const target = window as any;
+  if (target.__AGLIT_NATIVE_DEVICE_READ_VERSION__ !== 1) {
+    throw Object.assign(new Error('Update Aglit to load other employees on this phone'), { status: 403 });
+  }
+  const assertCurrent = captureNativeScope();
+  const scopeId = target.__AGLIT_NATIVE_SESSION_SCOPE__;
+  const deadline = Date.now() + 20000;
+  if (nativeDeviceReadQueue.length >= 64) throw Object.assign(new Error('Native device reads busy'), { status: 429 });
+  await new Promise<void>((resolve, reject) => {
+    if (input.signal?.aborted) { reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' })); return; }
+    if (nativeDeviceReadActive < 4) { nativeDeviceReadActive += 1; resolve(); }
+    else {
+      const cleanup = () => { clearTimeout(timer); input.signal?.removeEventListener('abort', abort); };
+      const remove = () => { const index = nativeDeviceReadQueue.indexOf(admit); if (index >= 0) nativeDeviceReadQueue.splice(index, 1); cleanup(); };
+      const abort = () => { remove(); reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' })); };
+      const admit = () => { cleanup(); resolve(); };
+      const timer = setTimeout(() => { remove(); reject(Object.assign(new Error('Native device read timed out'), { status: 408 })); }, 20000);
+      input.signal?.addEventListener('abort', abort, { once: true });
+      nativeDeviceReadQueue.push(admit);
+    }
+  });
+  try {
+    assertCurrent();
+    if (input.signal?.aborted) throw Object.assign(new Error('Device read cancelled'), { name: 'AbortError' });
+    if (typeof target.ReactNativeWebView?.postMessage !== 'function') throw Object.assign(new Error('Native device read unavailable'), { status: 403 });
+    target.__AGLIT_HANDLE_NATIVE_DEVICE_READ_RESPONSE__ = (response: any) => {
+      if (!response || typeof response.id !== 'string') return;
+      const pending = nativeDeviceReads.get(response.id);
+      if (!pending) return;
+      if (response.error) pending.reject(Object.assign(new Error('Device read failed'), { status: response.error.status }));
+      else pending.accept(response.result);
+    };
+    const id = crypto.randomUUID();
+    const result = await new Promise<unknown>((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        input.signal?.removeEventListener('abort', abort);
+        nativeDeviceReads.delete(id);
+      };
+      const abort = () => { cleanup(); reject(Object.assign(new Error('Device read cancelled'), { name: 'AbortError' })); };
+      const timer = setTimeout(() => { cleanup(); reject(Object.assign(new Error('Native device read timed out'), { status: 408 })); }, Math.max(0, deadline - Date.now()));
+      nativeDeviceReads.set(id, {
+        accept(value) { cleanup(); resolve(value); },
+        reject(error) { cleanup(); reject(error); },
+      });
+      input.signal?.addEventListener('abort', abort, { once: true });
+      try { target.ReactNativeWebView.postMessage(JSON.stringify({ ...fields, id, scopeId, deviceId: input.deviceId })); }
+      catch (error) { cleanup(); reject(error); }
+    });
+    assertCurrent();
+    if (input.signal?.aborted) throw Object.assign(new Error('Device read cancelled'), { name: 'AbortError' });
+    return result;
+  } finally {
+    const next = nativeDeviceReadQueue.shift();
+    if (next) next();
+    else nativeDeviceReadActive -= 1;
+  }
+}
+
+/** Only native-held, account-pinned device sessions can serve this bounded image read. */
+export async function requestNativeDeviceAssetRead(
+  input: NativeDeviceReadInput & { path: string }
+): Promise<{ dataBase64: string; contentType: string }> {
+  const value = await requestNativeDeviceRead(input, { type: 'nativeDeviceAssetRead', path: input.path }) as {
+    dataBase64?: unknown; contentType?: unknown;
+  };
+  if (!value || typeof value.dataBase64 !== 'string' || value.dataBase64.length === 0 ||
+      value.dataBase64.length > 5592408 || value.dataBase64.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value.dataBase64) ||
+      !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(String(value.contentType))) {
+    throw Object.assign(new Error('Invalid native image response'), { status: 403 });
+  }
+  return { dataBase64: value.dataBase64, contentType: value.contentType as string };
+}
+
+export async function requestNativeDeviceRecentChats(input: NativeDeviceReadInput & {
+  limit: number;
+  offset: number;
+  agentId?: string;
+  remoteAuthUserEmail?: string;
+  includeHidden?: boolean;
+}): Promise<unknown> {
+  return requestNativeDeviceRead(input, {
+    type: 'nativeDeviceRecentChats', limit: input.limit, offset: input.offset,
+    ...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+    ...(input.remoteAuthUserEmail !== undefined ? { remoteAuthUserEmail: input.remoteAuthUserEmail } : {}),
+    ...(input.includeHidden !== undefined ? { includeHidden: input.includeHidden } : {}),
+  });
+}
+
 function captureNativeScope(): () => void {
   const target = window as any;
   const scope = target.__AGLIT_NATIVE_SESSION_SCOPE__;

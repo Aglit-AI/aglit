@@ -1494,6 +1494,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (includeActiveSessions) {
       visibleStreamingSessionEntries.forEach(([sessionId, activeEntry]) => {
         const existing = entries.get(sessionId);
+        const persistedContext = existing?.summary.sessionContext ?? conversations[sessionId]?.sessionContext;
+        const ownerDeviceId = activeEntry.deviceId?.trim() ||
+          (typeof persistedContext?.deviceId === 'string' ? persistedContext.deviceId.trim() : '');
+        // A lifecycle row may outlive its history page. Retain its authenticated
+        // target; an unknown remote owner must not become the selected employee.
+        if (isRemoteWorkspaceContext && !existing && !ownerDeviceId) return;
         const lastActivity = activeEntry.lastActivity ?? activeEntry.startedAt;
         // pausedAction and hasPendingApproval are managed by backend and reflected in conversation history
         // We'll get these from the existing summary if available
@@ -1528,10 +1534,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           pausedAction,
           preview: undefined,
           status: 'active',
-          sessionContext:
-            existing?.summary.sessionContext ??
-            (conversations[sessionId]
-              ?.sessionContext as P1ChatConversationSummary['sessionContext']),
+          sessionContext: {
+            ...persistedContext,
+            ...(ownerDeviceId ? { deviceId: ownerDeviceId } : {}),
+          } as P1ChatConversationSummary['sessionContext'],
         };
 
         const activeExecutionStatus = activeEntry.executionStatus;
@@ -1630,6 +1636,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     visibleStreamingSessionEntries,
     summaries,
     taskPresentationBySessionId,
+    isRemoteWorkspaceContext,
   ]);
   const visibleDisplaySummaries = React.useMemo(
     () =>

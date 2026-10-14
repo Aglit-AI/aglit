@@ -13,7 +13,6 @@ type LoggedInStatus = {
 export type CliStatusSnapshot = {
   codex: LoggedInStatus;
   claude: LoggedInStatus;
-  gemini: LoggedInStatus;
   qwen: LoggedInStatus;
   grok: LoggedInStatus;
   copilot: LoggedInStatus;
@@ -546,7 +545,6 @@ export const getProviderCliStatusSnapshot = async (): Promise<CliStatusSnapshot>
   const snapshot: CliStatusSnapshot = {
     codex: determineCodexLoginStatus(),
     claude: determineClaudeCodeLoginStatus(),
-    gemini: { loggedIn: false, evidencePaths: [] },
     qwen: determineQwenLoginStatus(),
     grok: determineGrokLoginStatus(),
     copilot: determineCopilotLoginStatus(),

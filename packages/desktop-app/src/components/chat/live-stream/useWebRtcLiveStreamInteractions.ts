@@ -5314,6 +5314,13 @@ export const useWebRtcLiveStreamInteractions = ({
     remoteDesktopPlatform,
   ]);
 
+  const handlePasswordSubmit = useCallback(async (text: string) => {
+    if (!isInteractive || !interaction.isReady || !text || text.length > 4096) {
+      throw new Error('Reconnect the desktop before filling a password.');
+    }
+    await interaction.type({ text, sensitive: true, directOnly: true });
+  }, [interaction, isInteractive]);
+
   const handleTypeSubmit = useCallback(() => {
     // Native mobile automation and some IME/secure-input paths can update the DOM value
     // without React committing the controlled-input state before the user taps Send.
@@ -5576,6 +5583,7 @@ export const useWebRtcLiveStreamInteractions = ({
   );
 
   return {
+    handlePasswordSubmit,
     handleClick,
     handleContextMenu,
     handleDoubleClick,

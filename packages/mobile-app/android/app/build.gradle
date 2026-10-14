@@ -92,8 +92,8 @@ android {
         applicationId 'ai.aglit.mobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '67')
-        versionName findProperty('ANDROID_VERSION_NAME') ?: '1.0.272'
+        versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '68')
+        versionName findProperty('ANDROID_VERSION_NAME') ?: '1.0.273'
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -214,8 +214,9 @@ dependencies {
     // The version of react-native is set by the React Native Gradle Plugin
     implementation("com.facebook.react:react-android")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
-    implementation("androidx.credentials:credentials:1.5.0")
-    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.yubico.yubikit:android:2.4.0")
+    implementation("com.yubico.yubikit:fido:2.4.0")
+    runtimeOnly("org.slf4j:slf4j-nop:2.0.16")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Keep Firebase Android SDK versions aligned across messaging + analytics.
     implementation(platform("com.google.firebase:firebase-bom:34.9.0"))

@@ -390,6 +390,14 @@ async function execute(job){
  const results=[],maintenance=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
+   if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
+   await authorize();
+   const raw=await run(process.execPath,[path.join(__dirname,'pipeline-resource-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:60000});
+   const reconciliation=JSON.parse(raw);
+   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
+   return;
+  }
   if(job.action==='resource-release'){
    if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play'].includes(job.resourceId))throw Error('Invalid native resource release');
    await authorize();

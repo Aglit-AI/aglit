@@ -2862,7 +2862,8 @@ export const useWebRtcLiveStreamViewer = ({
       const transientDisconnectedViewer =
         peer?.connectionState === 'disconnected' || peer?.iceConnectionState === 'disconnected';
       const hasUnavailableState = Boolean(webRtcUnavailableMessage);
-      const returnedFromBackground = reason === 'visibilitychange' || reason === 'pageshow';
+      const returnedFromBackground =
+        reason === 'visibilitychange' || reason === 'pageshow' || reason === 'focus';
       const disconnectedAfterBackground = returnedFromBackground && transientDisconnectedViewer;
       const shouldRebuild = shouldRebuildWebRtcViewerOnForeground({
         missingViewer,

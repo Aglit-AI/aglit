@@ -231,6 +231,33 @@ IDs supersede the earlier mobile candidates; no Store release is yet verified.
 
 ### Current release checkpoint
 
+- **October 14 native hardware-key and Password AutoFill candidate:**
+  The separate Passwords control focuses a local secure HTML input with
+  `autocomplete="current-password"`; the mobile WebView now retains the native
+  keyboard accessory bar. The user selects a credential through their configured
+  AutoFill provider and explicitly fills the focused remote field. Values remain
+  outside React state, chat, storage and clipboard; remote input is marked
+  sensitive, redacted from input audit, and restricted to the private input
+  channel without HTTP fallback/retry. Closing, losing input control, changing
+  stream/authentication, backgrounding or leaving clears the local value.
+  The hardware provider now signs real existing FIDO2 credentials directly via
+  YubiKit: NFC on iPhone, USB/NFC on Android. It preserves remote origin/RP ID,
+  challenge, allowed credentials and required verification, with local PIN/touch
+  handling and no Aglit consent modal. Synced platform passkeys, registration,
+  legacy AppID/U2F and multi-account discoverable selection are not supported by
+  this initial provider. Unsupported extensions fail explicitly.
+  Targeted iOS compilation used the real iPhoneOS SDK, React Native headers and
+  pinned YubiKit headers; Android compilation used the real Android SDK, React
+  Native and YubiKit artifacts. Both passed. Changed TS/TSX syntax, plist and
+  Podfile syntax checks passed. The pinned iOS pod resolved successfully in an
+  isolated CocoaPods project. Full signed app compilation, installation, native
+  AutoFill/key interaction and a real website credential ceremony remain open.
+  The manual TestFlight pipeline currently reports an uncertain prior release
+  and disables Build and upload. Do not change its state, retry another owner's
+  upload or bypass this release guard. No candidate build/upload has started.
+  The user's scheduled monitor remains deleted.
+
+
 Earlier cloud IDs above are superseded. Do not rebuild or resubmit completed releases.
 
 - **Console:** source `fb3239626dcca9fe308a989fcf6e14c40d449fda`, worker
@@ -317,3 +344,37 @@ The existing heartbeat continues from this checkpoint, preserving build-slot
 holds and artifact/identity/promotion guards. Arbitrary-site mobile provider
 eligibility, actual physical-phone FIDO ceremonies, first-time extension/script
 permission acceptance and receipt-gated Tampermonkey retirement remain open.
+
+### TestFlight preparation recovery
+
+Pipeline exposes **Check failed TestFlight preparation** only for expired,
+uncertain TestFlight releases without an upload receipt. A separate native Mac
+resource inspector uses the existing build credential and its own process lock;
+it never claims a build or interrupts another runner. It checks the frozen
+mobile identity, current and legacy preparation locations, worktree registration,
+process ownership, and an exact App Store Connect build query. Only idle plus
+absent preparation plus absent Apple build marks the original preparation failed.
+Retained candidates, uploaded builds and unavailable evidence remain quarantined.
+The original failure is preserved; recovery never declares an upload successful.
+
+New uploads check Apple before building and immediately before uploading, and
+retain an exclusive upload-started marker. NFC releases reject incompatible
+manual provisioning profiles and use normal automatic provisioning. Production
+rollout and installed-device credential acceptance remain separate gates.
+
+The native TestFlight adapter sets an explicit UTF-8 locale because LaunchAgents
+have no interactive-shell locale and CocoaPods otherwise rejects path normalization.
+Read-only recovery also recognizes unchanged, revision-bound source/dependencies
+with an empty external output directory as an unstarted preparation. It retains
+those inputs in place. Any partial output, upload marker, noncanonical path,
+changed mobile source, active process or matching Apple build keeps quarantine.
+
+For native Pipeline archives, build the CocoaPods aggregate and app project target
+against the installed iPhoneOS SDK with explicitly shared, fresh product and
+intermediate directories. This avoids Xcode scheme destination discovery requiring
+an unavailable simulator platform. The app still uses Xcode archive/export,
+provisioning, signature verification and release scanning. No simulator is installed
+or launched. Recovery recognizes only an empty output directory or a sole validated
+reserved-output marker; a DerivedData directory, log, archive, IPA or upload marker
+still protects the preparation. CocoaPods-generated source/metadata is retained and
+never reused as the next job's release source.

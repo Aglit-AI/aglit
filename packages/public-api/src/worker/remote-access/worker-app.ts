@@ -1,3 +1,4 @@
+import { requestKvMiddleware } from '../request-kv';
 import { persistRemoteSessionMapping } from './remote-session-mapping';
 import {
   assertInvitationProxyTarget,
@@ -2420,6 +2421,7 @@ const removeCookiesByName = (
 };
 
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
+app.use('*', requestKvMiddleware());
 app.use('*', async (c, next) => {
   initializeInfoLogging(getRemoteEnv(c));
   if ((c.req.method === 'GET' || c.req.method === 'HEAD') &&
@@ -2988,7 +2990,8 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
     if (!userId) return c.json({ error: 'auth_required' }, 401);
     try {
       // Read stored ownership once. Managed policy overrides stale ownership.
-      const owned = await env.USER_TUNNELS.get(userId, 'json') as TunnelRegistration | null;
+      let ownership: Promise<TunnelRegistration | null> | undefined;
+      const loadOwned = () => ownership ??= env.USER_TUNNELS.get(userId, 'json') as Promise<TunnelRegistration | null>;
       const records = new Map<string, ScopedRemoteDeviceRecord>();
       const devices = new Map<string, DeviceRegistration>();
       const decisions = new Map<string, boolean>();
@@ -3001,7 +3004,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         if (decisions.has(deviceId)) return decisions.get(deviceId)!;
         const managed = MANAGED_DEVICE_REGISTRY_BY_ID.has(deviceId.toLowerCase());
         let record: ScopedRemoteDeviceRecord | null = null;
-        const ownedDevice = owned?.devices?.find(device => remoteDeviceIdsMatch(device.deviceId, deviceId));
+        const ownedDevice = managed ? undefined : (await loadOwned())?.devices?.find(device => remoteDeviceIdsMatch(device.deviceId, deviceId));
         const allowed = managed
           ? (catalogPolicy ? catalogPolicy.has(deviceId.toLowerCase()) : await isManagedDeviceViewerAuthorizedWithTeamAccess(env, deviceId, viewer.email))
           : Boolean((record = ownedDevice ?? await loadScopedSharedDeviceForUser(env, userId, deviceId) ??
@@ -3039,7 +3042,16 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       // and reauthorize every other device on each poll or stream connection.
       const needsDeviceCatalog = inputs.isDocument || inputs.isAuth || !deviceId;
       let visible: DeviceRegistration[] = [];
-      if (workspaceId) {
+      const registeredTargetWorkspace = !needsDeviceCatalog && deviceId && workspaceId &&
+        MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.toLowerCase())?.workspaces?.some(w => w.workspaceId === workspaceId) &&
+        GENERATED_ENTERPRISE_WORKSPACES.some(w => w.workspaceId === workspaceId && w.companyId);
+      if (registeredTargetWorkspace) {
+        // Fresh team policy and live global registration have already authorized
+        // this target. Scope is from the canonical registry, never the caller's ID.
+        const target = devices.get(deviceId!);
+        if (!target) return c.json({ error: 'device_forbidden' }, 403);
+        visible.push(target);
+      } else if (workspaceId) {
         const reference = await loadPublishedWorkspaceReferenceById(env, workspaceId);
         if (!reference) return c.json({ error: 'device_forbidden' }, 403);
         const scoped = reference.scopeType && reference.scopeId ? await loadIndexedScopeDevices(env, reference.scopeType, reference.scopeId) : [];
@@ -3063,6 +3075,7 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
         if ((deviceId && !belongs(deviceId)) || (!member && !visible.length)) return c.json({ error: 'device_forbidden' }, 403);
       } else {
         if (needsDeviceCatalog) {
+          const owned = await loadOwned();
           await prepareCatalogPolicy((owned?.devices ?? []).map(candidate => candidate.deviceId));
           for (const candidate of owned?.devices ?? []) if (await authorizeDevice(candidate.deviceId)) visible.push(devices.get(candidate.deviceId)!);
         }

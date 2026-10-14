@@ -114,6 +114,8 @@ export interface TypeParams {
   reason?: string;
   /** Whether the text is sensitive and should not be persisted verbatim */
   sensitive?: boolean;
+  /** Never send a selected password through the HTTP/tool fallback. */
+  directOnly?: boolean;
 }
 
 export interface ClipboardParams {
@@ -437,6 +439,8 @@ export function useVisualStreamInteraction({
       return;
     }
     return directInputTransport.subscribeReliableDeliveryFailures(payload => {
+      // Never retry selected credentials through the HTTP/tool lane.
+      if (payload.sensitive === true) return;
       void fallbackInputScheduler.sendPreparedReliable(payload);
     });
   }, [
@@ -881,8 +885,9 @@ export function useVisualStreamInteraction({
 
   // Type handler using p1_desktop tool
   const type = useCallback(
-    async ({ text, reason, sensitive }: TypeParams) => {
+    async ({ text, reason, sensitive, directOnly }: TypeParams) => {
       if (!isReady) {
+        if (directOnly) throw new Error('Remote input is disconnected.');
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
       }
@@ -901,6 +906,7 @@ export function useVisualStreamInteraction({
         });
         return;
       }
+      if (directOnly) throw new Error('The private input channel is disconnected.');
       if (
         await sendFallbackInput({
           type: 'type',

@@ -1,3 +1,4 @@
+import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
 /* eslint-disable max-lines */
 import { useTypedTranslation } from '@/i18n';
 
@@ -13,7 +14,7 @@ import {
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
-import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
@@ -707,6 +708,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleTouchMove,
     handleTouchStart,
     handleTypeSubmit,
+    handlePasswordSubmit,
     handleVideoLoadedMetadata,
     handleWheel,
     interactiveContainerRef,
@@ -1300,6 +1302,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         handleReturnKeySubmit={handleReturnKeySubmit}
         handleSearchShortcut={handleSearchShortcut}
         handleTypeSubmit={handleTypeSubmit}
+        onFillPassword={streamType === 'desktop' && !registeredDeviceId ? handlePasswordSubmit : undefined}
+        passwordScopeKey={JSON.stringify([deviceId, sessionId, streamId, webRtcSessionId ?? webRtcSessionIdRef.current])}
         framesVisible={framesVisible}
         isInteractive={isRtcInteractive}
         isPreview={isPreview}

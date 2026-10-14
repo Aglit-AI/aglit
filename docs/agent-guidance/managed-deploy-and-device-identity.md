@@ -23,3 +23,5 @@ flowchart LR
   F --> E
   E --> H[Health and identity checks with rollback protection]
 ```
+
+Pipeline standard-archive packaging accepts the isolated job directory alongside its candidate artifact root as well as the original sibling build root. Both layouts require the exact job/source/output manifest binding and canonical, non-symlink private candidate and output directories. A retention migration must not weaken those checks or redirect packaging into a shared release directory.

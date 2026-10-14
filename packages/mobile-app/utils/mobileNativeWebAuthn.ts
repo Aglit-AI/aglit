@@ -6,6 +6,7 @@ type NativeModule = {
   capability(): Promise<{ available: boolean; isUvpaa: boolean; reason?: string }>;
   perform(id: string, operation: string, optionsJson: string, origin: string): Promise<string>;
   cancel(id: string): void;
+  isForeground?(): Promise<boolean>;
 };
 const credentialModule = NativeModules.MobileWebAuthnModule as NativeModule | undefined;
 
@@ -17,7 +18,16 @@ export function createMobileNativeWebAuthn(readScope: () => Scope) {
     const owner = pending; pending = null;
     if (owner) { if (owner.timer) clearTimeout(owner.timer); credentialModule?.cancel(owner.id); owner.reject(new Error('AbortError')); }
   };
-  const subscription = AppState.addEventListener('change', state => { if (state === 'background') cancel(); });
+  const subscription = AppState.addEventListener('change', state => {
+    if (state !== 'background') return;
+    const owner = pending;
+    if (!credentialModule?.isForeground) { cancel(); return; }
+    // Android's system USB permission sheet pauses ReactActivity while it is
+    // still visible. Native onActivityStopped cancels actual backgrounding.
+    void credentialModule.isForeground().then(visible => {
+      if (pending === owner && !visible) cancel();
+    }).catch(() => { if (pending === owner) cancel(); });
+  });
   const timer = setInterval(() => { if (pending && pending.scope !== fingerprint()) cancel(); }, 250);
   return {
     dispose() { cancel(); subscription.remove(); clearInterval(timer); },

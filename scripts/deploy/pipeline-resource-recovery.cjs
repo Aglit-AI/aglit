@@ -1,0 +1,103 @@
+'use strict';
+// Read-only recovery for releases which failed before creating a candidate.
+// A retained candidate or an Apple build always preserves quarantine.
+const fs=require('node:fs'),path=require('node:path');
+const {execFileSync,spawnSync}=require('node:child_process');
+const {parseEnv}=require('node:util');
+const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
+
+function inspect(config,job){
+ if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight'||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ const read=file=>execFileSync('git',['show',job.sha+':'+file],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:256000});
+ const app=JSON.parse(read('packages/mobile-app/app.json'));
+ const pkg=JSON.parse(read('packages/mobile-app/package.json'));
+ const plist=read('packages/mobile-app/ios/AglitAI/Info.plist');
+ const version=app.expo?.version,build=app.expo?.ios?.buildNumber;
+ if(app.expo?.ios?.bundleIdentifier!=='ai.aglit.mobile'||version!==pkg.version||!/^\d+\.\d+\.\d+$/.test(version)||!/^\d+$/.test(build)||plist.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)?.[1]!==build)throw Error('Frozen mobile identity is inconsistent');
+ const workspace=buildWorkspace(config,job.targetJobId);
+ const legacy=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',job.targetJobId);
+ const roots=[workspace.root,workspace.source,legacy,path.join(config.stateDirectory,'candidates',job.targetJobId),path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId)];
+ if(config.artifactDirectory){
+  if(!path.isAbsolute(config.artifactDirectory))throw Error('Invalid artifact root');
+  roots.push(path.join(config.artifactDirectory,'jobs',job.targetJobId),path.join(config.artifactDirectory,'candidates',job.targetJobId));
+ }
+ let preparationState='absent';
+ try{
+  const sourceRoots=new Set([workspace.source,path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId),path.join(legacy,'source')]);
+  const sourceOnly=root=>{
+   const stat=fs.lstatSync(root);
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root)!==root) return false;
+   if(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
+   // CocoaPods/Expo rewrite these two metadata files during preparation. They
+   // are retained for inspection, never reused by a subsequent release job.
+   execFileSync('git',['diff','--quiet','HEAD','--','packages/mobile-app','scripts/deploy/pipeline-resource-release.cjs',':(exclude)packages/mobile-app/ios/AglitAI.xcodeproj/project.pbxproj',':(exclude)packages/mobile-app/ios/AglitAI/Info.plist'],{cwd:root,timeout:5000});
+   const native=fs.readFileSync(path.join(root,'packages/mobile-app/ios/AglitAI/Info.plist'),'utf8');
+   if(native.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)?.[1]!==build||native.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1]!==version)return false;
+   // Only the reviewed external-output adapter can leave reusable source-only
+   // preparation. Preserve every partial output and every upload marker.
+   const adapter=read('scripts/deploy/pipeline-resource-release.cjs');
+   if(!adapter.includes("path.join(output,'ios')")||!adapter.includes("'upload-started.json'"))return false;
+   if(['build','release'].some(p=>fs.existsSync(path.join(root,'packages/mobile-app',p))))return false;
+   const generated=path.join(root,'packages/mobile-app/ios/build');
+   if(fs.existsSync(generated)){const s=fs.lstatSync(generated);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(generated)!==generated||fs.readdirSync(generated).some(name=>name!=='generated'))return false;}
+   return true;
+  };
+  const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
+  const unstartedOutputs=root=>{
+   if(emptyDirectory(root))return true;
+   const entries=fs.readdirSync(root);if(entries.length!==1||entries[0]!=='ios')return false;
+   const ios=path.join(root,'ios'),stat=fs.lstatSync(ios);
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios||fs.readdirSync(ios).join(',')!=='.aglit-release-output.json')return false;
+   const marker=path.join(ios,'.aglit-release-output.json'),m=fs.lstatSync(marker);
+   if(!m.isFile()||m.isSymbolicLink()||m.size>1024)return false;
+   const value=JSON.parse(fs.readFileSync(marker,'utf8'));
+   return Object.keys(value).sort().join(',')==='build,createdAt,status,version'&&value.status==='reserved'&&value.version===version&&String(value.build)===build&&Number.isFinite(Date.parse(value.createdAt));
+  };
+  for(const root of new Set(roots)){
+   if(!fs.existsSync(root)){try{fs.lstatSync(root);preparationState='unknown';}catch(error){if(error.code!=='ENOENT')throw error;}continue;}
+   const stat=fs.lstatSync(root);
+   if(stat.isSymbolicLink()||!stat.isDirectory()){preparationState='unknown';break;}
+   if(sourceRoots.has(root)){if(!sourceOnly(root)){preparationState='present';break;}continue;}
+   const entries=fs.readdirSync(root);
+   if(entries.length){
+    const jobRoot=[workspace.root,legacy,config.artifactDirectory&&path.join(config.artifactDirectory,'jobs',job.targetJobId)].includes(root);
+    if(!jobRoot||entries.some(name=>name==='outputs'?!unstartedOutputs(path.join(root,name)):name==='source'&&sourceRoots.has(path.join(root,name))?!sourceOnly(path.join(root,name)):true)){preparationState='present';break;}
+   }
+  }
+  const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
+  for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
+ }catch{preparationState='unknown';}
+ let runnerState='unknown';
+ const processes=()=>execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000}).split('\n').some(line=>{
+  const m=line.match(/^\s*(\d+)\s+(.*)$/);return m&&Number(m[1])!==process.pid&&m[2].includes(job.targetJobId);
+ });
+ try{runnerState=processes()?'active':'idle';}catch{}
+ let storeState='unknown';
+ try{
+  const env={...process.env};
+  const operator=config.operatorConfigRoot;
+  if(!path.isAbsolute(operator))throw Error('Operator configuration missing');
+  for(const file of ['.env.shared','.env.production','.env.local','packages/mobile-app/.env.local']){
+   const p=path.join(operator,file);if(fs.existsSync(p))Object.assign(env,parseEnv(fs.readFileSync(p,'utf8')));
+  }
+  for(const key of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','ASC_KEY_PATH'])if(env[key]&&!path.isAbsolute(env[key]))env[key]=path.resolve(operator,'packages/mobile-app',env[key]);
+  const script=path.resolve(__dirname,'../../packages/mobile-app/scripts/asc-status.js');
+  // No upload, account mutation, key export or provider permission change.
+  const result=spawnSync(process.execPath,[script,'--builds','--build',build,'--limit','5','--json'],{env,encoding:'utf8',timeout:45000,maxBuffer:256000});
+  if(result.status!==0)throw Error('Apple observation failed');
+  const json=JSON.parse(result.stdout.slice(result.stdout.indexOf('{'))),data=json.builds;
+  const url=new URL(data.links.self);
+  if(url.origin!=='https://api.appstoreconnect.apple.com'||url.pathname!=='/v1/builds'||url.searchParams.get('filter[app]')!=='6754395814'||url.searchParams.get('filter[version]')!==build||!Array.isArray(data.data)||!Number.isSafeInteger(data.meta?.paging?.total))throw Error('Unbound Apple observation');
+  storeState=data.data.length||data.meta.paging.total?'present':'absent';
+ }catch{}
+ try{if(runnerState==='idle'&&processes())runnerState='active';}catch{runnerState='unknown';}
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState}};
+}
+module.exports={inspect};
+if(require.main===module){
+ try{
+  const raw=fs.readFileSync(0,'utf8');if(Buffer.byteLength(raw)>16000)throw Error('Inspection input exceeds limit');
+  const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
+  console.log(JSON.stringify(inspect(config,JSON.parse(raw))));
+ }catch{console.error('Read-only resource inspection failed; ownership remains quarantined');process.exitCode=1;}
+}

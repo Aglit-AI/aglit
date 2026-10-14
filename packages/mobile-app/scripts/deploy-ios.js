@@ -789,6 +789,16 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       if (!requested.has(bundleId)) {
         continue;
       }
+      // Adding native NFC requires a newly provisioned app profile. Never
+      // select an older App Store profile which strips the requested capability.
+      if (bundleId === (process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile')) {
+        const appEntitlements = fs.readFileSync(path.join(IOS_PROJECT_PATH, 'AglitAI', 'AglitAI.entitlements'), 'utf8');
+        if (appEntitlements.includes('<key>com.apple.developer.nfc.readersession.formats</key>') &&
+            !/<key>com.apple.developer.nfc.readersession.formats<\/key>\s*<array>\s*<string>TAG<\/string>/.test(profileXml)) {
+          log('Ignoring app profile without the requested NFC tag-reading capability.');
+          continue;
+        }
+      }
       if (isXcodeManagedProvisioningProfile(profileXml, name)) {
         log(
           `Ignoring Xcode-managed App Store profile for manual export (${bundleId}: ${name}). Export can still use it through automatic signing.`
@@ -1022,6 +1032,10 @@ function syncIosAppIcon() {
 }
 
 function cleanBuild() {
+  if (process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1') {
+    log('Using exclusively reserved archive, products and intermediates; preserving prior build directories.');
+    return;
+  }
   log('Cleaning previous builds...');
   // Use the installed iPhoneOS SDK; some Xcode installs reject generic iOS destinations.
   run(
@@ -1090,11 +1104,10 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
     process.env.ENTRY_FILE || path.join(__dirname, '..', 'index.js')
   );
   const commonArgs = xcodebuildCommand(`archive \
-      -workspace ${WORKSPACE} \
-      -scheme ${SCHEME} \
+      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? '-project AglitAI.xcodeproj -target AglitAI' : `-workspace ${WORKSPACE} -scheme ${SCHEME}`} \
       -configuration Release \
       -archivePath ${quotedArchivePath} \
-      -derivedDataPath ${quoteShellArg(path.join(path.dirname(archivePath), 'DerivedData'))} \
+      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? projectArchiveBuildPaths(path.dirname(archivePath)) : `-derivedDataPath ${quoteShellArg(path.join(path.dirname(archivePath), 'DerivedData'))}`} \
       -sdk iphoneos \
       COMPILER_INDEX_STORE_ENABLE=NO \
       CLANG_INDEX_STORE_ENABLE=NO \
@@ -1118,6 +1131,11 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
       ${xcodeAuthArgs}`;
 }
 
+function projectArchiveBuildPaths(output) {
+  const derived = path.join(output, 'DerivedData');
+  return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} CONFIGURATION_BUILD_DIR=${quoteShellArg(path.join(derived, 'Build', 'Products', 'Release-iphoneos'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
+}
+
 function buildArchive(exportPath, signingConfig) {
   log('Building iOS archive...');
   log('This may take several minutes...');
@@ -1127,6 +1145,13 @@ function buildArchive(exportPath, signingConfig) {
   // Fresh exclusively reserved output only; never delete prior signed artifacts.
   if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
     throw new Error('Archive output is not empty; select a new --output-dir');
+  }
+
+  if (process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1') {
+    // A project target uses the installed device SDK without scheme destination
+    // discovery. Build the workspace's CocoaPods aggregate into the exact same
+    // product directory first; no simulator platform or runtime is installed.
+    run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(exportPath)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
   }
 
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,

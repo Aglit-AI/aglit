@@ -30,6 +30,9 @@ const nativeApi = (): NativeCredentialApi | null => {
   const candidate = (window as unknown as { __AGLIT_NATIVE_WEB_AUTHN__?: NativeCredentialApi }).__AGLIT_NATIVE_WEB_AUTHN__;
   return candidate?.version === 1 && typeof candidate.perform === 'function' ? candidate : null;
 };
+export const hasNativeWebAuthnProvider = (): boolean => nativeApi() !== null;
+export const WEB_AUTHN_APP_GUIDANCE =
+  'Security-key forwarding is not supported by this browser configuration. Install the Aglit desktop app or use the Aglit mobile app with a supported security key.';
 export const desktopWebAuthnIsUvpaa = (): Promise<boolean> => {
   const native = nativeApi();
   if (native) return Promise.resolve(native.capability.available && native.capability.isUvpaa);
@@ -39,7 +42,7 @@ export const desktopWebAuthnIsUvpaa = (): Promise<boolean> => {
 
 export const getDesktopWebAuthnUnavailableReason = (): string | null => {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
-    return 'Open this stream in a supported Chrome or Edge browser.';
+    return WEB_AUTHN_APP_GUIDANCE;
   }
   const native = nativeApi();
   if (native) { native.refreshCapability?.(); return native.capability.available ? null : native.capability.reason || 'Native credential forwarding is unavailable.'; }
@@ -47,7 +50,7 @@ export const getDesktopWebAuthnUnavailableReason = (): string | null => {
   const isIos = /iPad|iPhone|iPod/.test(ua) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   if (isIos || !/Chrome\//.test(ua) || /Electron\//.test(ua)) {
-    return 'Passkey forwarding requires Chrome or Edge on desktop or Android. Safari and iOS are not supported.';
+    return WEB_AUTHN_APP_GUIDANCE;
   }
   if (!window.isSecureContext || window.location.protocol !== 'https:') {
     return 'Open the desktop stream over HTTPS to use passkey forwarding.';
@@ -60,7 +63,7 @@ export const getDesktopWebAuthnUnavailableReason = (): string | null => {
     typeof navigator.credentials?.create !== 'function' ||
     typeof navigator.credentials?.get !== 'function'
   ) {
-    return 'Update Chrome or Edge to a version with WebAuthn JSON support.';
+    return WEB_AUTHN_APP_GUIDANCE;
   }
   // Browser policy authorization cannot be queried from this page.
   return null;

@@ -4,6 +4,9 @@ const {spawnSync,execFileSync}=require('node:child_process');
 const {authorizePipelineRelease}=require('./pipeline-release-authorize.cjs');
 const resource=process.argv[2],output=process.argv[3],root=path.resolve(__dirname,'../..');
 const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
+// LaunchAgents do not inherit the interactive shell's UTF-8 locale. CocoaPods
+// normalizes paths before installation and rejects the default ASCII encoding.
+if(resource==='testflight'){process.env.LANG='en_US.UTF-8';process.env.LC_ALL='en_US.UTF-8';process.env.AGLIT_IOS_PROJECT_ARCHIVE='1';}
 if(!['public-worker','testflight','google-play'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
 function run(exe,args,cwd=root){const result=spawnSync(exe,args,{cwd,env:process.env,stdio:'inherit'});if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');}
 function preserveAndroidSigner(configRoot){
@@ -31,6 +34,15 @@ function verifySharedGeneratedImports(){
  }
 }
 function loadEnv(file){if(!fs.existsSync(file))return;for(const line of fs.readFileSync(file,'utf8').split(/\r?\n/)){const match=line.trim().match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/);if(match&&!process.env[match[1]])process.env[match[1]]=match[2].replace(/^(['"])(.*)\1$/,'$2');}}
+function requireUnusedIosBuild(){
+ const app=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'),'utf8'));
+ const build=app.expo?.ios?.buildNumber;
+ if(app.expo?.ios?.bundleIdentifier!=='ai.aglit.mobile'||!/^\d+$/.test(build))throw Error('Invalid mobile build identity');
+ const observed=spawnSync(process.execPath,['packages/mobile-app/scripts/asc-status.js','--builds','--build',build,'--limit','5','--json'],{cwd:root,env:process.env,encoding:'utf8',timeout:45000,maxBuffer:256000});
+ if(observed.status!==0)throw Error('Apple build observation unavailable; no upload started');
+ const data=JSON.parse(observed.stdout.slice(observed.stdout.indexOf('{'))).builds,url=new URL(data.links.self);
+ if(url.origin!=='https://api.appstoreconnect.apple.com'||url.pathname!=='/v1/builds'||url.searchParams.get('filter[app]')!=='6754395814'||url.searchParams.get('filter[version]')!==build||!Array.isArray(data.data)||data.data.length||data.meta?.paging?.total!==0)throw Error('This build is already uploaded or its availability is unverified; preserve it');
+}
 function artifactMetadata(file){
  const stat=fs.lstatSync(file),canonical=fs.realpathSync(file),canonicalOutput=fs.realpathSync(output);
  if(!stat.isFile()||stat.isSymbolicLink()||canonical!==file||canonicalOutput!==output||!canonical.startsWith(output+path.sep))throw Error('Release artifact or its ancestors are not private regular paths');
@@ -53,7 +65,10 @@ function iosArtifactMetadata(file){
 }
 (async()=>{
  const configRoot=process.env.AGLIT_DEPLOY_CONFIG_ROOT;if(!configRoot||!path.isAbsolute(configRoot))throw Error('Operator configuration unavailable');
- loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
+ loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'.env.local'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
+ // Keep private keys in the existing operator store; source worktrees never
+ // receive copied key files or reinterpret relative paths inside release source.
+ for(const key of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','APP_STORE_CONNECT_API_KEY_PATH','ASC_KEY_PATH','GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH'])if(process.env[key]&&!path.isAbsolute(process.env[key]))process.env[key]=path.resolve(configRoot,'packages/mobile-app',process.env[key]);
  await authorizePipelineRelease();
  let evidence,artifacts=[];
  if(resource==='public-worker'){
@@ -64,6 +79,7 @@ function iosArtifactMetadata(file){
   if(!fs.readFileSync(path.join(root,script),'utf8').includes('authorizePipelineRelease'))throw Error('Source predates guarded Pipeline store upload support');
   if(resource==='testflight'){
    run('xcodebuild',['-version']);run('pod',['--version']);
+   requireUnusedIosBuild();
   }else preserveAndroidSigner(configRoot);
   run('pnpm',['install','--frozen-lockfile','--filter','@aglit-ai/mobile-app...']);
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
@@ -78,6 +94,8 @@ function iosArtifactMetadata(file){
    if(fs.readdirSync(iosOutput).filter(name=>name.endsWith('.ipa')).join(',')!=='AglitAI.ipa')throw Error('Exactly one new exported IPA is required');
    const artifact=path.join(iosOutput,'AglitAI.ipa'),metadata=iosArtifactMetadata(artifact);
    await authorizePipelineRelease();
+   requireUnusedIosBuild();
+   fs.writeFileSync(path.join(iosOutput,'upload-started.json'),JSON.stringify({jobId,source:sha,...metadata,startedAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
    run(process.execPath,[script,'--upload-only','--skip-git','--no-submit-for-review','--testflight','--output-dir',iosOutput]);
    if(artifactMetadata(artifact).sha256!==metadata.sha256)throw Error('Uploaded IPA changed after admission');
    artifacts=[metadata];evidence='Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';

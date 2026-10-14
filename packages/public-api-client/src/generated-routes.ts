@@ -906,7 +906,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","jobId","expectedUpdatedAt","completions","source","observations","results","lease","success","error","resourceReceipt","build","reconciliation","maintenance","platform"],
+    requestBodyKeys: ["action","platform","jobId","expectedUpdatedAt","completions","source","observations","results","lease","success","error","resourceReceipt","build","reconciliation","maintenance"],
   },
   '/pipeline/runner/connection': {
     pathTemplate: '/pipeline/runner/connection',

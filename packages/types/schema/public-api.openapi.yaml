@@ -3974,6 +3974,17 @@ components:
         expectedUpdatedAt: { type: integer }
         checkedAt: { type: integer }
         runnerState: { type: string, enum: [idle, active, unknown] }
+        resource:
+          type: object
+          additionalProperties: false
+          required: [resourceId, sha, version, build, preparationState, storeState]
+          properties:
+            resourceId: { type: string, const: testflight }
+            sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+            version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+            build: { type: string, pattern: '^\d+$' }
+            preparationState: { type: string, enum: [absent, present, unknown] }
+            storeState: { type: string, enum: [absent, present, unknown] }
         devices:
           type: array
           maxItems: 20
@@ -4011,6 +4022,12 @@ components:
             body: { type: object, additionalProperties: true }
     PipelineRunnerRequest:
       oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, platform]
+          properties:
+            action: { type: string, const: claim-resource-inspection }
+            platform: { type: string, const: mac }
         - type: object
           additionalProperties: false
           required: [action]
@@ -4295,7 +4312,7 @@ components:
           readOnly: true
           maxItems: 20
           items: { type: string, pattern: '^[a-f0-9]{16}$' }
-        reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset] }
+        reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset, resource-release] }
         verifyLegacyController: { type: boolean }
         targetJobId: { type: string }
         expectedUpdatedAt: { type: integer }

@@ -5,7 +5,6 @@ import type { DiscoveredProvider, ProviderHome } from './provider-home-discovery
 
 const accountFile: Partial<Record<DiscoveredProvider, string>> = {
   claude: '.credentials.json',
-  gemini: 'oauth_creds.json',
   grok: 'auth.json',
 };
 

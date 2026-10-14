@@ -11884,7 +11884,14 @@ async function main() {
       const stateDirectory = path.dirname(path.dirname(candidateJobRoot));
       const expectedCandidatePayload = path.join(stateDirectory, 'candidates', releaseId, 'payload');
       const { buildWorkspace } = require('../../../scripts/deploy/pipeline-build-workspace.cjs');
-      const build = buildWorkspace({ stateDirectory }, releaseId);
+      // Retention may move candidates and jobs together beneath an artifact root.
+      // Keep the legacy job root valid, but never infer an arbitrary output path.
+      const relocatedRoot = path.join(stateDirectory, 'jobs', releaseId);
+      const relocatedOutputs = path.join(relocatedRoot, 'outputs');
+      const legacyBase = path.join(path.dirname(stateDirectory), 'builds', 'pipeline');
+      const build = path.resolve(releaseDir) === relocatedOutputs
+        ? { root: relocatedRoot, outputs: relocatedOutputs, manifest: path.join(relocatedRoot, 'build.json') }
+        : buildWorkspace({ stateDirectory, buildDirectory: legacyBase, artifactDirectory: legacyBase }, releaseId);
       if (candidatePayload !== expectedCandidatePayload || path.resolve(releaseDir) !== build.outputs) {
         throw new Error('Pipeline installer output must use its isolated build workspace');
       }

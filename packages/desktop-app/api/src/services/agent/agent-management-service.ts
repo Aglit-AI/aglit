@@ -7678,15 +7678,15 @@ export class AgentManagementService {
     if (!isResolvedCustomTool && !hasResolvedLocalCustomTool) {
       const targetLabel = this.describeCustomToolTarget(customToolName);
       const nextStepHint = targetLabel
-        ? `Custom tool "${customToolName}" is unavailable. Continue with p1_browser for the same ${targetLabel} flow.`
-        : `Custom tool "${customToolName}" is unavailable. Continue with p1_browser web control for the same task.`;
+        ? `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser for the same ${targetLabel} flow. Read its native API documentation before acting.`
+        : `Custom tool "${customToolName}" is unavailable. Continue with p1_codex_browser web control for the same task. Read its native API documentation before acting.`;
       return this.buildToolValidationErrorResult({
         code: 'INVALID_TOOL_REFERENCE',
         error: `Invalid custom tool reference: ${customToolName}`,
         providedParameters: providedTopLevelParameters,
         toolId: 'p1_custom',
         invalidParameter: 'x_aglit_tool_name',
-        fallbackToolId: 'p1_browser',
+        fallbackToolId: 'p1_codex_browser',
         fallbackReason: 'custom_tool_unavailable',
         nextStepHint,
       });

@@ -17,7 +17,7 @@ import {
 const OFF: DesktopWebAuthnViewerState = { phase: 'off', request: null, message: null };
 
 // Kept only in memory, never shown or logged. A matching email is not authentication.
-const readAuthFingerprint = (): string => JSON.stringify([
+export const readDesktopCredentialAuthFingerprint = (): string => JSON.stringify([
   getRemoteUserEmail(),
   getRemoteUserToken(),
   getPublicChatAuthSessionId(),
@@ -53,7 +53,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
   const consentIsCurrent = useCallback(() => {
     const consent = consentRef.current;
     if (!consent || consent.scope !== currentScopeRef.current) return false;
-    const fingerprint = readAuthFingerprint();
+    const fingerprint = readDesktopCredentialAuthFingerprint();
     return consentRef.current === consent && consent.auth === fingerprint;
   }, []);
 
@@ -63,7 +63,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
       setState({ ...OFF, message: reason });
       return;
     }
-    consentRef.current = { scope: currentScopeRef.current, auth: readAuthFingerprint() };
+    consentRef.current = { scope: currentScopeRef.current, auth: readDesktopCredentialAuthFingerprint() };
     setEnabled(true);
     setState({ phase: 'connecting', request: null, message: null });
   }, []);
