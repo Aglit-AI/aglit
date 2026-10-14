@@ -318,7 +318,6 @@ export class CodexComputerService {
         capabilities: { experimentalApi: true, mcpServerOpenaiFormElicitation: true } });
       this.send(runtime, { method: 'initialized', params: {} });
       if (preparedPlugin) {
-        if (browserRelay) runtime.browserAuthDeadline = Date.now() + 24 * 60 * 60_000 - 60_000;
         // Native installation materializes this owned plugin into this isolated
         // CODEX_HOME. Marketplace configuration alone does not load MCP tools.
         const installed = await this.request(runtime, 'plugin/install', {
