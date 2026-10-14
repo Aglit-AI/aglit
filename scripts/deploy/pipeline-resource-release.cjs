@@ -4,6 +4,9 @@ const {spawnSync,execFileSync}=require('node:child_process');
 const {authorizePipelineRelease}=require('./pipeline-release-authorize.cjs');
 const resource=process.argv[2],output=process.argv[3],root=path.resolve(__dirname,'../..');
 const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
+// LaunchAgents do not inherit the interactive shell's UTF-8 locale. CocoaPods
+// normalizes paths before installation and rejects the default ASCII encoding.
+if(resource==='testflight'){process.env.LANG='en_US.UTF-8';process.env.LC_ALL='en_US.UTF-8';}
 if(!['public-worker','testflight','google-play'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
 function run(exe,args,cwd=root){const result=spawnSync(exe,args,{cwd,env:process.env,stdio:'inherit'});if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');}
 function preserveAndroidSigner(configRoot){

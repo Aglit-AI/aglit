@@ -23,14 +23,32 @@ function inspect(config,job){
  }
  let preparationState='absent';
  try{
+  const sourceRoots=new Set([workspace.source,path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId),path.join(legacy,'source')]);
+  const sourceOnly=root=>{
+   const stat=fs.lstatSync(root);
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root)!==root) return false;
+   if(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
+   execFileSync('git',['diff','--quiet','HEAD','--','packages/mobile-app','scripts/deploy/pipeline-resource-release.cjs'],{cwd:root,timeout:5000});
+   // Only the reviewed external-output adapter can leave reusable source-only
+   // preparation. Preserve every partial output and every upload marker.
+   const adapter=read('scripts/deploy/pipeline-resource-release.cjs');
+   if(!adapter.includes("path.join(output,'ios')")||!adapter.includes("'upload-started.json'"))return false;
+   return !['ios/build','build','release'].some(p=>fs.existsSync(path.join(root,'packages/mobile-app',p)));
+  };
+  const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
   for(const root of new Set(roots)){
    if(!fs.existsSync(root)){try{fs.lstatSync(root);preparationState='unknown';}catch(error){if(error.code!=='ENOENT')throw error;}continue;}
    const stat=fs.lstatSync(root);
    if(stat.isSymbolicLink()||!stat.isDirectory()){preparationState='unknown';break;}
-   if(fs.readdirSync(root).length){preparationState='present';break;}
+   if(sourceRoots.has(root)){if(!sourceOnly(root)){preparationState='present';break;}continue;}
+   const entries=fs.readdirSync(root);
+   if(entries.length){
+    const jobRoot=[workspace.root,legacy,config.artifactDirectory&&path.join(config.artifactDirectory,'jobs',job.targetJobId)].includes(root);
+    if(!jobRoot||entries.some(name=>name==='outputs'?!emptyDirectory(path.join(root,name)):name==='source'&&sourceRoots.has(path.join(root,name))?!sourceOnly(path.join(root,name)):true)){preparationState='present';break;}
+   }
   }
   const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
-  if(registered.includes(job.targetJobId))preparationState='present';
+  for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
  }catch{preparationState='unknown';}
  let runnerState='unknown';
  const processes=()=>execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000}).split('\n').some(line=>{
