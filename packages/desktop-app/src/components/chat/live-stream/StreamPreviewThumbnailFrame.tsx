@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { CSSProperties, ReactNode, Ref } from 'react';
 
 /** Shared visual body for stream cards and cached employee desktop thumbnails. */
 export function StreamPreviewThumbnailFrame({
@@ -9,6 +9,7 @@ export function StreamPreviewThumbnailFrame({
   liveControls = false,
   className = '',
   style,
+  frameRef,
 }: {
   children: ReactNode;
   label?: string | null;
@@ -17,9 +18,10 @@ export function StreamPreviewThumbnailFrame({
   liveControls?: boolean;
   className?: string;
   style?: CSSProperties;
+  frameRef?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div className={`relative inline-flex shrink-0 ${className}`}>
+    <div ref={frameRef} className={`relative inline-flex shrink-0 ${className}`}>
       {icon || label ? (
         <div className="stream-preview-label pointer-events-none absolute bottom-1.5 right-1 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {icon}

@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react';
+
 import { SecureImage } from '@/components/shared/SecureMedia';
 import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import {
@@ -101,10 +103,45 @@ export function EmployeeStreamThumbnail({
   className = 'h-12 w-16 rounded-[10px]',
   onError,
 }: EmployeeStreamThumbnailProps) {
-  const refreshVersion = useEmployeePreviewRefresh(Boolean(src && isDeviceLatestFrameRequest(src)));
-  const refreshedSrc = src ? appendEmployeePreviewRefreshParam(src, refreshVersion) : undefined;
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [inViewport, setInViewport] = useState(false);
+  const [hasEnteredViewport, setHasEnteredViewport] = useState(false);
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+    const updateVisibility = (visible: boolean) => {
+      setInViewport(visible);
+      if (visible) setHasEnteredViewport(true);
+    };
+    if (typeof IntersectionObserver === 'undefined') {
+      updateVisibility(true);
+      return;
+    }
+    // Start nearby previews before scrolling reveals them; clipped menus stay idle.
+    const observer = new IntersectionObserver(
+      entries => updateVisibility(entries.some(entry => entry.isIntersecting)),
+      { rootMargin: '128px' }
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const pageVisible = useDocumentVisibility();
+  const refreshVersion = useEmployeePreviewRefresh(
+    Boolean(src && isDeviceLatestFrameRequest(src) && inViewport)
+  );
+  const displayedSource = useRef<{ source: string | null | undefined; url: string | undefined }>(undefined);
+  if (inViewport && pageVisible) {
+    displayedSource.current = {
+      source: src,
+      url: src ? appendEmployeePreviewRefreshParam(src, refreshVersion) : undefined,
+    };
+  }
+  // Keep the already-loaded image while offscreen without initiating another fetch.
+  const refreshedSrc =
+    displayedSource.current?.source === src ? displayedSource.current?.url : undefined;
   return (
     <StreamPreviewThumbnailFrame
+      frameRef={frameRef}
       className={`bg-neutral-100 text-neutral-800 ${className}`}
       label={displayName}
       selected={selected}
@@ -119,7 +156,7 @@ export function EmployeeStreamThumbnail({
         ) : undefined
       }
     >
-      {src ? (
+      {src && hasEnteredViewport && refreshedSrc ? (
         <SecureImage
           src={refreshedSrc}
           loading="eager"
@@ -167,7 +204,10 @@ export function EmployeeDesktopPreviewPrefetch({
         .filter((src): src is string => Boolean(src))
     )
   ).slice(0, 8);
-  const refreshVersion = useEmployeePreviewRefresh(sources.some(isDeviceLatestFrameRequest));
+  // Warm once per metadata version, not on the live thumbnail's 30-second clock.
+  // Visible thumbnails own periodic refreshes; hidden prefetches must not own a timer.
+  const currentRefreshVersion = useEmployeePreviewRefresh(false);
+  const [refreshVersion] = useState(currentRefreshVersion);
   if (!visible) return null;
   return (
     <div hidden aria-hidden="true">
