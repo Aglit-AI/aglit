@@ -948,6 +948,7 @@ $guestInstallPayloadJson = [ordered]@{
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
   codexSignedProxyJsBase64 = $CodexSignedProxyJsBase64
   deploymentCleanupScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'remove-managed-windows-deployments.ps1'))
+  nativeControlBootstrapScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'managed-windows-native-controls.ps1'))
   hostUtcIso = $hostUtcIsoForLaunch
   launchWaitSeconds = $LaunchWaitSeconds
   guestHealthWaitSeconds = $GuestHealthWaitSeconds
@@ -2004,6 +2005,10 @@ requires_openai_auth = false
 
   }
   if (-not $freshInstall) { Install-ManagedCodexProxy }
+
+  $guestStepStartedAt = Get-Date
+  & ([scriptblock]::Create([string]$payload.nativeControlBootstrapScript)) -RuntimeUserName $runtimeUserName -RuntimeProfileRoot $runtimeProfileRoot
+  Add-GuestTiming -Name 'prepare-native-codex-controls' -StartedAt $guestStepStartedAt
 
   function Remove-DirectoryRobust {
     param(
