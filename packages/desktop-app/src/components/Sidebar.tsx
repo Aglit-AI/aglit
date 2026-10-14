@@ -951,9 +951,9 @@ export const Sidebar = memo(function Sidebar({
     },
     {
       view: 'container',
-      label: t('common.sidebar.security.items.containers.label'),
+      label: 'Terminal and files',
       Icon: ContainerIcon,
-      title: t('common.sidebar.security.items.containers.description'),
+      title: 'Device execution and native tool previews',
     },
   ];
   const primaryPillItems: Array<{

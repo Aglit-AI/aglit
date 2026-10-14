@@ -1385,13 +1385,6 @@ function AppShell({
       }
 
       if (view === 'container') {
-        if (typeof data.containerProfileId === 'string' && data.containerProfileId.trim()) {
-          useProfileNavigationStore.getState().requestNavigation({
-            type: 'container',
-            profileId: data.containerProfileId.trim(),
-            createdAt: Date.now(),
-          });
-        }
         setCurrentView(remoteScoped ? 'new-chat' : 'container');
         return;
       }
