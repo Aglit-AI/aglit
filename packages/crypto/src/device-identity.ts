@@ -1,3 +1,11 @@
+import { managedDeviceIdentityAnchors } from './managed-device-identity-anchors';
+
+/** Bundled independently of the runtime/relay proof. This grants no account access. */
+export const getManagedDeviceIdentityFingerprint = (deviceId: string): string | null =>
+  Object.prototype.hasOwnProperty.call(managedDeviceIdentityAnchors.fingerprints, deviceId)
+    ? managedDeviceIdentityAnchors.fingerprints[deviceId as keyof typeof managedDeviceIdentityAnchors.fingerprints]
+    : null;
+
 export type DeviceIdentityTranscript = {
   protocol: 'aglit-bootstrap-v2';
   deviceId: string;

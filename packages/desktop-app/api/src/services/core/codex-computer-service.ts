@@ -65,8 +65,21 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     }
   }
   const pythonHome = PathManager.getBundledPythonHomePath();
-  if (!pythonHome) throw new Error('Managed native capture consent requires the bundled Python runtime.');
-  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONHOME: pythonHome, PYTHONNOUSERSITE: '1' };
+  const interpreter = pythonHome ? path.join(pythonHome, 'bin', 'python3.11') : '/usr/bin/python3';
+  if (!pythonHome) {
+    // Signed Mac releases omit runtime Python. Managed bootstrap already uses
+    // this fixed OS interpreter for the same protected consent helper.
+    for (const candidate of ['/usr', '/usr/bin', interpreter]) {
+      const stat = fs.lstatSync(candidate);
+      if (stat.isSymbolicLink() || stat.uid !== 0 || (stat.mode & 0o022) !== 0 ||
+        (candidate === interpreter ? !stat.isFile() : !stat.isDirectory())) {
+        throw new Error('Managed native capture consent requires a protected Python interpreter.');
+      }
+    }
+  }
+  const env: NodeJS.ProcessEnv = { ...process.env, PYTHONNOUSERSITE: '1' };
+  if (pythonHome) env.PYTHONHOME = pythonHome;
+  else delete env.PYTHONHOME;
   delete env.PYTHONPATH;
   let stopped = false, finished = false;
   let child: ChildProcessWithoutNullStreams | undefined;
@@ -101,7 +114,7 @@ function watchManagedCaptureConsent(): CaptureConsentWatch | undefined {
     if (stopped) return;
     let output = '';
     try {
-      child = spawn(path.join(pythonHome, 'bin', 'python3.11'),
+      child = spawn(interpreter,
         ['-s', '-B', helper, '--watch-native-capture-prompts', '--max-wait-seconds', '35'],
         // Own a process group so cleanup includes only this helper and its osascript.
         { env, stdio: 'pipe', detached: true, windowsHide: true });
@@ -194,6 +207,18 @@ export class CodexComputerService {
       try { turn = JSON.parse(meta['x-codex-turn-metadata']); } catch { /* deny */ }
       // Only access prompts for this exact already-approved registry execution.
       // Native filesystem/network grants and unknown request kinds remain denied.
+      // Reviewed Windows Sky 0.7.7 app consent omits tool_name. Accept only its
+      // low-risk app-only shape; the registry and exact native turn still authorize it.
+      const appConsent = process.platform === 'win32' && !runtime.browserOnly &&
+        meta.connector_id === 'computer-use' && meta.connector_name === 'Computer Use' &&
+        meta.codex_approval_kind === 'mcp_tool_call' && meta.tool_name === undefined &&
+        meta.codex_request_type === undefined && meta.riskLevel === 'low' &&
+        meta.tool_params && typeof meta.tool_params === 'object' && !Array.isArray(meta.tool_params) &&
+        Object.keys(meta.tool_params).length === 1 &&
+        typeof meta.tool_params.app === 'string' && meta.tool_params.app.trim().length > 0 &&
+        meta.tool_params.app.length <= 4096 && meta.tool_params.app !== 'computer-audio' &&
+        Array.isArray(meta.persist) && (meta.persist.length === 1 || meta.persist.length === 2) &&
+        meta.persist[0] === 'session' && (meta.persist.length === 1 || meta.persist[1] === 'always');
       const access =
         (meta.connector_id === 'browser-use' &&
           ['access_browser_origin', 'access_browser_origin_with_raw_cdp'].includes(meta.tool_name) &&
@@ -201,7 +226,7 @@ export class CodexComputerService {
         (!runtime.browserOnly && meta.connector_id === 'computer-use' &&
           ['get_app_state', 'click', 'drag', 'scroll', 'select_text', 'set_value',
             'perform_secondary_action', 'paste', 'press_key', 'type_text', 'launch_app'].includes(meta.tool_name) &&
-          typeof meta.tool_params?.app === 'string');
+          typeof meta.tool_params?.app === 'string') || appConsent;
       const approved = message.method === 'mcpServer/elicitation/request' &&
         params.serverName === 'cua_repl' && params.mode === 'form' &&
         params.threadId === runtime.threadId && runtime.activeTurn &&

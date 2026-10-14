@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bundled managed device identity anchors",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "fingerprints"],
+  "properties": {
+    "version": { "const": 1 },
+    "fingerprints": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1024,
+      "propertyNames": { "pattern": "^[0-9a-f]{16}$" },
+      "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+    }
+  }
+}
