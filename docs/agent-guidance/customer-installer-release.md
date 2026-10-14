@@ -9,21 +9,46 @@ grey disabled button with `Only Available on Apple Silicon and Windows 11`.
 Browser hints must identify Apple silicon or Windows 11 x64; generic WebKit
 `Apple GPU` is insufficient because Intel Macs can return it. Browsers that
 withhold usable architecture/version hints therefore remain disabled. The five
-changed modules passed focused syntax compilation and independent source review;
-rendered validation is being prepared. This change is on the isolated task
-branch only, with no public deployment or merge.
+changed modules passed focused syntax compilation and independent source review.
+A genuine private Home build was loaded in the connected browser: navigating to
+`/download` redirected to Home, whose hero shows Download and Console. The real
+anonymous customer-feed request returned HTTP 403, so Download truthfully showed
+temporary unavailability. This is rendered CTA evidence, not a successful
+installer download. The exact owned preview was stopped after capture. The
+remaining platform section now describes Apple Silicon Macs and Windows 11 PCs
+with Intel or AMD processors, rather than promising Linux or every desktop.
+Its final copy passed focused TSX compilation; the saved Home screenshot predates
+that separate copy correction. These changes are on the isolated task branch
+only, with no public deployment or merge.
 
 The Mac runtime source is frozen at
 `1814e6a878777e00f21d9d538049e17e3aac3678`; the delta from sourceea55 is the
 generated restore-compiler ignore rule and guidance, not runtime code. The
 corrected normal customer packaging reached Apple notarization at approximately
-19:03 UTC. At 20:12 UTC it was still waiting. No duplicate submission or unsigned
-Mac fallback was started. A held-file read of the actual sealed app reports
-entry source/version matches, build source1814, `dirty: false` and final build ID
-`3c61bc24e5eb`. The prepared build ID was `35bdcb977582`; native signing can change
-the aggregate fingerprint. Exact signed artifact hashes, Apple acceptance,
-stapling, Gatekeeper and the DMG remain separate required gates. A first read-only
-history query did not establish status; profile use needs further diagnosis.
+19:03 UTC and completed normally at 20:15 UTC with exit zero. No duplicate
+submission or unsigned Mac fallback was started. A held-file read of the actual
+sealed app reports entry source/version matches, build source1814,
+`dirty: false` and final build ID `3c61bc24e5eb`. The prepared build ID was
+`35bdcb977582`; the canonical native sealing recipe incorporates signed helper
+bytes. A subsequent queued observer verified all 855 recorded artifact hashes,
+supervisor/publisher/aggregate fingerprints, exact Developer ID subject/team and
+hardened runtime, the app staple, and enabled Gatekeeper explicitly accepting
+`Notarized Developer ID`. Its final fingerprint is
+`3c61bc24e5eba80716698510e43bd6fc884fd9ba5804929765f0b516b3f29329`;
+the app ASAR is 457,437,240 bytes with SHA-256
+`7b116ca43901cf8e5dfb4ba894820f43234abad4bf04a87be15b3d47d63bd9a2`.
+The observer includes sealed UI metadata in the aggregate but does not claim
+independent UI-fingerprint recomputation; strict outer signing protects those
+resources. This macOS version omits `spctl`'s informational origin line. Exact
+publisher authority remains verified through native `codesign`; an origin line,
+when supplied, must agree. No Gatekeeper setting changed. The standard DMG
+packager was admitted afterward with the same source and actual final build ID.
+At 20:40 UTC its signed DMG existed at 1,067,078,620 bytes. The normal packager
+subsequently exited with code 2 at an `xcrun` step; no ZIP or installer manifest
+was completed. The closed error does not distinguish a notarization wait timeout
+from a later Apple-tool failure. The existing DMG is preserved for an exact
+submission/hash check before any retry; there has been no duplicate submission,
+publication, installation or assertion that the DMG passed acceptance.
 
 Three exact obsolete native notarization wait processes from earlier owned
 attempts were stopped after native identity guards; their parent processes also
@@ -34,7 +59,8 @@ archives were preserved. Free space then measured 12,340,789,248 bytes. A later
 read-only check found all eight expanded apps in the older
 `shared-installers-20261011/release` checkout already absent and free space at
 33,174,085,632 bytes; this task does not claim those other removals. The current
-source1814 candidate and its live queues are protected.
+source1814 app and retained DMG are protected; both owned packaging jobs have
+ended normally and released their queues.
 
 The real Windows NSIS candidate below passed the new closed Windows artifact
 inspector against its exact executable and manifest. The shared private Download
@@ -44,6 +70,12 @@ performs storage readback, and retains the explicit unsigned-Windows decision.
 It has not published anything. Actual download-click, fresh VM setup, account
 reuse, AI browser control and recording remain unaccepted on both platforms.
 PR 754 stays draft and unmerged until those checks succeed.
+
+The original authorized local Mac now reports 103,122,616,320 free bytes, removing
+the earlier fresh-VM disk blocker. Native computer control currently reports the
+Mac locked and unable to unlock automatically; the human has been asked to
+unlock it for installation and recording. Browser DOM access remains available.
+No native installer or recording has been started while it is locked.
 
 ### Earlier build and SSH validation findings — October 13, 2026
 
