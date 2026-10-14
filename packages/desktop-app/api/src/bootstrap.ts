@@ -26,14 +26,11 @@ import { ApiKeyOAuthProvider } from './services/auth/api-key-oauth-provider';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { SessionManager } from './services/core/session-manager';
 import { BrowserProfileService } from './services/profile/browser-profile-service';
-import { TerminalProfileService } from './services/profile/terminal-profile-service';
 import { DesktopAppProfileService } from './services/profile/desktop-app-profile-service';
 import { SystemSettingsService } from './services/system-settings-service';
 import { DesktopService } from './services/core/desktop-automation-service';
 import { WindowRecordingService } from './services/core/window';
 import { TerminalService } from './services/core/terminal/terminal-automation-service';
-import { ContainerBackendManager } from './services/core/container-service';
-import { WarmSessionManager } from './services/core/warm-session-manager';
 import { DesktopAppSecurityService } from './services/core/desktop/desktop-app-security-service';
 
 import { ChatHistoryService } from './services/chat/chat-history-service';
@@ -168,10 +165,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance(LiveStreamControllerService, liveStreamControllerService);
 
   // Initialize container and warm session managers
-  const containerBackendManager = container.resolve(ContainerBackendManager);
-  container.registerInstance('ContainerBackendManager', containerBackendManager);
-  const warmSessionManager = container.resolve(WarmSessionManager);
-  container.registerInstance('WarmSessionManager', warmSessionManager);
 
   // Initialize chat services
   const chatHistoryService = container.resolve<ChatHistoryService>(ChatHistoryService);
@@ -212,7 +205,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('ApiKeyService', apiKeyService);
 
   const oauthManager = container.resolve<OAuthManager>(OAuthManager);
-  const terminalProfileService = container.resolve<TerminalProfileService>(TerminalProfileService);
 
   // Initialize terminal support services
   const { TerminalSecurityService } =
@@ -270,7 +262,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   } catch (error) {
     console.warn('[Bootstrap] Failed to initialize Microsoft OAuth provider:', error);
   }
-  container.registerInstance('TerminalProfileService', terminalProfileService);
   container.registerInstance('TerminalService', terminalService);
   container.registerInstance('SystemSettingsService', systemSettingsService);
   container.registerInstance(SystemSettingsService, systemSettingsService);
@@ -372,23 +363,6 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
     }
   }
   console.log(`[Bootstrap] Registered ${systemAgents.length} system agent(s)`);
-
-  // Prewarm containers for agents (limit to 2 to conserve memory)
-  const MAX_PREWARM_AGENTS = 2;
-  const allAgentIds = agentManagementService.getAllAgentIds();
-  const startupAgentPrewarmEnabled =
-    String(process.env.AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP ?? '').trim() === '1';
-  if (allAgentIds.length > 0 && !options.skipWarmup && startupAgentPrewarmEnabled) {
-    const agentsToWarm = allAgentIds.slice(0, MAX_PREWARM_AGENTS);
-    console.log(
-      `[Bootstrap] Scheduling warm containers for ${agentsToWarm.length}/${allAgentIds.length} agent(s)`
-    );
-    void warmSessionManager.prewarmAgents(agentsToWarm);
-  } else if (!options.skipWarmup && allAgentIds.length > 0) {
-    console.log(
-      '[Bootstrap] Skipping startup agent prewarm; sessions will warm lazily on first user request'
-    );
-  }
 
   if (!options.skipWarmup) {
     const prewarmPhotosOnStartup =

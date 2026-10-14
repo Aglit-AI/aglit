@@ -7,6 +7,7 @@ import * as SecureStore from 'expo-secure-store';
 
 import {
   type PushRegistration,
+  type RegisteredMobileNotificationRecipient,
   registerDeviceWithBackend as registerDeviceWithBackendWithContext,
   registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
 } from '../notifications/mobilePushRegistration';
@@ -47,6 +48,8 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
   } = props;
 
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [registeredRecipient, setRegisteredRecipient] =
+    useState<RegisteredMobileNotificationRecipient | null>(null);
   const updateNotificationsEnabled = useCallback(
     (enabled: boolean) => {
       setNotificationsEnabled(enabled);
@@ -74,6 +77,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
   useEffect(() => {
     if (!hasSession || !userEmail || !remoteAuthBootstrapReady) {
       pushRegistrationStateRef.current.completedKey = null;
+      setRegisteredRecipient(null);
       return;
     }
 
@@ -105,6 +109,13 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
         const normalizedEncryptionPublicKey = encryptionIdentity.publicKeyBase64;
+        if (!notificationEncryptionKeyStore?.setNotificationKeyFingerprint ||
+            !await notificationEncryptionKeyStore.setNotificationKeyFingerprint(
+              normalizedEncryptionPublicKey
+            )) {
+          updateNotificationsEnabled(false);
+          return;
+        }
 
         const registrationKey = `${userEmail}::${Platform.OS}::${normalizedEncryptionPublicKey}`;
         if (pushRegistrationStateRef.current.completedKey === registrationKey) {
@@ -130,6 +141,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           appVersion,
         });
         if (success) {
+          setRegisteredRecipient(success);
           await SecureStore.setItemAsync(pushTokenStorageKey, JSON.stringify(registration));
           console.log('[PushNotifications] Device registration active', {
             platform: registration.platform,
@@ -197,6 +209,17 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     if (Platform.OS === 'web') {
       return;
     }
+    const tokenSubscription = Notifications.addPushTokenListener(() => {
+      pushRegistrationStateRef.current.completedKey = null;
+      setRegistrationRetryRevision(revision => revision + 1);
+    });
+    return () => tokenSubscription.remove();
+  }, []);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return;
+    }
     const subscription = Notifications.addNotificationReceivedListener(notification => {
       console.log('[PushNotifications] Notification received', {
         requestId: notification.request.identifier,
@@ -209,6 +232,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
   }, []);
 
   return {
+    registeredRecipient,
     notificationsEnabled,
     setNotificationsEnabled,
   };

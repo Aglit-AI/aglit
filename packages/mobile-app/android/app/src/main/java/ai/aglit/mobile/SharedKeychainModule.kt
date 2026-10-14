@@ -11,6 +11,24 @@ class SharedKeychainModule(private val reactContext: ReactApplicationContext) :
   override fun getName(): String = "SharedKeychainModule"
 
   @ReactMethod
+  fun setNotificationKeyFingerprint(publicKeyBase64: String, promise: Promise) {
+    if (EncryptionKeyStore.storeNotificationKeyFingerprint(reactContext, publicKeyBase64)) promise.resolve(true)
+    else promise.reject("KEYSTORE_ERROR", "Failed to persist notification key fingerprint")
+  }
+
+  @ReactMethod
+  fun setNotificationTrust(userEmail: String, deviceId: String, managedPublicKeyPem: String, promise: Promise) {
+    if (EncryptionKeyStore.storeNotificationTrust(reactContext, userEmail, deviceId, managedPublicKeyPem)) promise.resolve(true)
+    else promise.reject("KEYSTORE_ERROR", "Failed to persist verified notification trust")
+  }
+
+  @ReactMethod
+  fun clearNotificationTrust(promise: Promise) {
+    if (EncryptionKeyStore.clearNotificationTrust(reactContext)) promise.resolve(true)
+    else promise.reject("KEYSTORE_ERROR", "Failed to clear notification trust")
+  }
+
+  @ReactMethod
   fun storeEncryptionKey(privateKeyBase64: String, promise: Promise) {
     val success = EncryptionKeyStore.storePrivateKey(reactContext, privateKeyBase64)
     if (success) {

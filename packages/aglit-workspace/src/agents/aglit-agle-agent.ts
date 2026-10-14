@@ -5,7 +5,6 @@ import type { AgentConfig } from '@aglit-ai/types';
 import {
   DEFAULT_BROWSER_PROFILE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
-  DEFAULT_TERMINAL_PROFILE_IDS,
 } from '@aglit-ai/types';
 
 import { AGLIT_MODEL_CONFIG } from '../model-config';
@@ -57,7 +56,6 @@ export const AGLIT_AGLE_AGENT: AgentConfig = extendRootIC({
   startDirectory: '~/Projects/aglit-ai',
   securityConfig: {
     browserProfileId: DEFAULT_BROWSER_PROFILE_IDS.NO_SANDBOX,
-    terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
   providerSettings: {

@@ -9,7 +9,6 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
   const request = state.request;
   const working = state.phase === 'working';
   const nativeViewer = typeof window !== 'undefined' && Boolean((window as unknown as { __AGLIT_NATIVE_WEB_AUTHN__?: unknown }).__AGLIT_NATIVE_WEB_AUTHN__);
-  const pageOrigin = typeof window === 'undefined' ? '' : window.location.origin;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -34,7 +33,7 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
       <div className="flex items-start justify-between gap-3">
         <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold">
           <KeyRound className="h-5 w-5 shrink-0" aria-hidden="true" />
-          Use this device’s passkeys
+          Security keys & passkeys
         </h2>
         <button
           type="button"
@@ -96,15 +95,11 @@ export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnVi
         </div>
       )}
 
-      <div className="mt-4 space-y-2 border-t border-white/15 pt-3 text-xs text-slate-400">
-        <p>Requires the Aglit AI extension in Chrome on the remote desktop.</p>
-        {nativeViewer ? <p>Your phone’s credential provider must authorize forwarding for the remote website. A provider or platform restriction will appear when you continue.</p> : <><p>
-          Your administrator must allow this page’s HTTPS origin in Chrome or Edge’s{' '}
-          <span className="break-all font-mono">WebAuthenticationRemoteDesktopAllowedOrigins</span>{' '}
-          policy. Aglit cannot check that policy from this page.
+      {nativeViewer ? (
+        <p className="mt-4 border-t border-white/15 pt-3 text-xs text-slate-400">
+          Your phone’s credential provider must authorize forwarding for the remote website. Any restriction will appear when you continue.
         </p>
-        <p dir="ltr" className="break-all font-mono text-slate-300">{pageOrigin}</p></>}
-      </div>
+      ) : null}
     </dialog>
   );
 }

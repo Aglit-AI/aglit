@@ -1,5 +1,38 @@
 # Aglit guidance
 
+## Managed identity bootstrap
+
+Shared browser and native mobile bootstrap verify enabled managed computers against
+the source-bundled ID-to-SHA256(SPKI DER) anchors in
+`packages/crypto/src/managed-device-identity-anchors.ts`. These hashes identify the
+registered signer; they grant no account or team access. The existing authenticated
+bootstrap and full RSA transcript verification still bind the account, device,
+session token, client keys, server key and expiry. An unexpected managed key or
+conflicting account-scoped browser/new-native stored pin fails closed. Runtime flags cannot establish
+managed trust, and automatic registered verification never claims human verification.
+
+Personal computers retain target-local fingerprint verification, and explicitly
+configured desktop approval codes remain required. The existing shared approval
+dialog keeps its six-digit-code layout with a monochrome palette.
+
+Regenerate only from a reviewed registry using
+`node scripts/workspaces/generate-managed-device-identity-anchors.cjs --write` on a
+fresh output path; `--check` compares the bundled bytes to the current reviewed
+registry. The generator rejects duplicate IDs or keys, weak RSA keys and incorrect
+declared fingerprints.
+
+The browser's native adapter independently re-verifies the bundled managed anchor
+and full proof against the native vault's public keys before calling the existing
+bridge. For legacy native JavaScript, its `identityVerifiedByUser` wire field means
+out-of-band pin admission, including verified managed administrative trust. Only
+this adapter serializes that bit for a proven managed identity; the shared result
+and UI still report human verification as false. Legacy native then independently
+verifies the proof, account, session and local keys before storing the admitted
+fingerprint. It can replace an older cached managed fingerprint with the current
+registered signer after this full verification; the new native verifier retains
+strict mismatch denial. Unknown/personal computers keep the original pairing
+flow. No account access or device/registry key rotation is granted by this shim.
+
 ## Employee connection recovery
 
 The employee-unavailable fallback uses `RemoteWorkspaceHeader` inside the standard
@@ -326,3 +359,18 @@ flowchart LR
 Employee bootstrap errors retain the shared employee selector and recovery page on web and embedded mobile. Error recovery must not mount the failed runtime or grant runtime readiness; selecting another employee restarts the existing scoped authorization flow.
 
 Remote bootstrap repair must verify the device proof with the existing signed-in account and selected device. Pass the same account/device identity scope used by scoped remote requests; never infer the trusted account from a claimed response email. A missing local account or selected device remains an authentication failure.
+# Homepage downloads
+
+The public homepage has two actions: **Download** and **Console**. Download selects
+the supported computer's installer directly, without a sign-in or an intermediate
+download page. Old `/download` bookmarks return to the homepage.
+
+Apple Silicon Macs and Windows 11 Intel/AMD computers are supported. Other or
+unconfirmed platforms see a disabled Download action and the support caption.
+A supported platform also stays disabled until a public, schema-valid release
+manifest and its matching asset are available; pending installer validation must
+never enable an unavailable or unreviewed release.
+
+Homepage publication and installer publication are separate release boundaries.
+Do not hold the homepage wording correction behind an unfinished installer, and
+do not treat publishing the homepage as proof of installer acceptance.

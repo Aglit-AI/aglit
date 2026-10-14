@@ -23,6 +23,59 @@ object EncryptionKeyStore {
     )
   }
 
+  private fun gate(context: Context) = context.getSharedPreferences("aglit_notification_gate", Context.MODE_PRIVATE)
+
+  fun notificationTrustAllowed(context: Context): Boolean = !gate(context).getBoolean("denied", true)
+
+  @Synchronized
+  fun storeNotificationTrust(context: Context, email: String, deviceId: String, pem: String): Boolean {
+    if (!gate(context).edit().putBoolean("denied", true).commit()) return false
+    return try {
+      val account = java.security.MessageDigest.getInstance("SHA-256").digest(email.trim().lowercase().toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+      val previous = getNotificationTrust(context)
+      val anchors = if (previous?.optString("activeAccountHash") == account)
+        previous?.optJSONObject("anchors") ?: org.json.JSONObject() else org.json.JSONObject()
+      anchors.put(deviceId, pem)
+      val trust = org.json.JSONObject().put("activeAccountHash", account).put("anchors", anchors)
+      if (!getPrefs(context).edit().putString("notification_trust", trust.toString()).commit()) false
+      else gate(context).edit().putBoolean("denied", false).commit()
+    } catch (_: Exception) { false }
+  }
+
+  @Synchronized
+  fun clearNotificationTrust(context: Context): Boolean {
+    if (!gate(context).edit().putBoolean("denied", true).commit()) return false
+    return try { getPrefs(context).edit().remove("notification_trust").commit() } catch (_: Exception) { false }
+  }
+
+  fun getNotificationTrust(context: Context): org.json.JSONObject? = try {
+    getPrefs(context).getString("notification_trust", null)?.let { org.json.JSONObject(it) }
+  } catch (_: Exception) { null }
+
+  @Synchronized
+  fun recordNotificationProof(context: Context, id: String, expiry: Long): Boolean = try {
+    if (!notificationTrustAllowed(context)) false else {
+      val prefs = getPrefs(context)
+      val seen = org.json.JSONObject(prefs.getString("notification_replay", "{}") ?: "{}")
+      val now = System.currentTimeMillis()
+      seen.keys().asSequence().toList().forEach { if (seen.optLong(it) <= now) seen.remove(it) }
+      if (seen.has(id) || seen.length() >= 512) false
+      else { seen.put(id, expiry); prefs.edit().putString("notification_replay", seen.toString()).commit() }
+    }
+  } catch (_: Exception) { false }
+
+  fun storeNotificationKeyFingerprint(context: Context, publicKeyBase64: String): Boolean = try {
+    val fingerprint = java.security.MessageDigest.getInstance("SHA-256")
+      .digest(android.util.Base64.decode(publicKeyBase64, android.util.Base64.DEFAULT))
+      .joinToString("") { "%02x".format(it) }
+    getPrefs(context).edit().putString("notification_key_fingerprint", fingerprint).commit()
+  } catch (_: Exception) { false }
+
+  fun getNotificationKeyFingerprint(context: Context): String? = try {
+    getPrefs(context).getString("notification_key_fingerprint", null)
+  } catch (_: Exception) { null }
+
   fun storePrivateKey(context: Context, privateKeyBase64: String): Boolean {
     return try {
       getPrefs(context).edit().putString(KEY_PRIVATE, privateKeyBase64).commit()

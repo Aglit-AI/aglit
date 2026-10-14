@@ -513,6 +513,60 @@ components:
         - success
         - sessions
 paths:
+  /notification-recipients:
+    post:
+      operationId: updateNotificationRecipient
+      summary: Enroll or revoke an account-bound native notification recipient on this device
+      description: Requires the authenticated signed and encrypted viewer channel. Account and remote session are derived from the verified principal, never request fields. Relay registration alone grants no enrollment authority.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, pushDeviceId]
+              properties:
+                action: { type: string, enum: [enroll, revoke] }
+                pushDeviceId: { type: string, minLength: 1, maxLength: 200 }
+                pushToken: { type: string, minLength: 1, maxLength: 4096 }
+                encryptionPublicKey: { type: string, minLength: 1, maxLength: 512 }
+                platform: { type: string, enum: [ios, android] }
+                service: { type: string, enum: [apns, fcm] }
+              allOf:
+                - if:
+                    properties:
+                      action: { const: enroll }
+                  then:
+                    required: [pushToken, encryptionPublicKey, platform, service]
+                    oneOf:
+                      - properties:
+                          platform: { const: ios }
+                          service: { const: apns }
+                      - properties:
+                          platform: { const: android }
+                          service: { const: fcm }
+                  else:
+                    properties:
+                      pushToken: false
+                      encryptionPublicKey: false
+                      platform: false
+                      service: false
+      responses:
+        '200':
+          description: Recipient binding updated
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [success]
+                properties:
+                  success: { type: boolean }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Authenticated encrypted viewer session required }
+        '403': { description: Account-bound viewer session required }
+        '503': { description: Recipient persistence unavailable }
   /invitation-conversations:
     post:
       operationId: prepareInvitationConversation

@@ -40,7 +40,7 @@ info:
     ### Security
 
     - **Browser tools**: Use `browserProfileId` to control cookies, storage, and sandbox settings
-    - **Shell tools**: Use `terminalProfileId` to control mounts, allowlists, and environment variables
+    - **Shell tools**: Execute through the native terminal backend in the managed VM
 
     ### Live Streams
 
@@ -933,7 +933,8 @@ components:
       description: |
         Security configuration for tool execution.
 
-        Profiles control sandboxing, permissions, and isolation.
+        Browser profiles control browser configuration. Terminal execution uses the managed VM.
+      additionalProperties: false
       properties:
         browserProfileId:
           type: string
@@ -942,14 +943,6 @@ components:
             - Cookie and storage isolation
             - Security sandbox settings
             - Default browser preferences
-        terminalProfileId:
-          type: string
-          description: |
-            Container profile controlling:
-            - Filesystem mounts
-            - Command allowlists
-            - Environment variables
-
     ToolTestCase:
       type: object
       description: Test case for validating tool behavior

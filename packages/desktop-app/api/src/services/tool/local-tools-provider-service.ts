@@ -66,7 +66,6 @@ type StoredToolDefinition = {
   oauthProviderId?: string;
   security?: {
     browserProfileId?: string;
-    terminalProfileId?: string;
   };
   [key: string]: unknown;
 };
@@ -2860,7 +2859,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const security =
       record.tool && typeof record.tool.security === 'object'
-        ? { ...(record.tool.security as { browserProfileId?: string; terminalProfileId?: string }) }
+        ? (record.tool.security.browserProfileId ? { browserProfileId: record.tool.security.browserProfileId } : undefined)
         : undefined;
 
     return {
@@ -4232,21 +4231,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const existingSecurity =
       existing?.tool?.security && typeof existing.tool.security === 'object'
-        ? (existing.tool.security as { browserProfileId?: string; terminalProfileId?: string })
+        ? (existing.tool.security as { browserProfileId?: string })
         : undefined;
 
     const incomingSecurity =
       incomingTool.security && typeof incomingTool.security === 'object'
-        ? (incomingTool.security as { browserProfileId?: string; terminalProfileId?: string })
+        ? (incomingTool.security as { browserProfileId?: string })
         : undefined;
 
     const profileOverrides =
       incomingTool.profiles && typeof incomingTool.profiles === 'object'
         ? (incomingTool.profiles as {
             browser?: string;
-            terminal?: string;
             browserProfileId?: string;
-            terminalProfileId?: string;
           })
         : undefined;
 
@@ -4272,27 +4269,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return undefined;
     })();
 
-    const terminalProfileId = (() => {
-      if (typeof incomingSecurity?.terminalProfileId === 'string') {
-        const value = incomingSecurity.terminalProfileId.trim();
-        if (value) return value;
-      }
-      if (profileOverrides) {
-        if (typeof profileOverrides.terminal === 'string' && profileOverrides.terminal.trim()) {
-          return profileOverrides.terminal.trim();
-        }
-        if (
-          typeof profileOverrides.terminalProfileId === 'string' &&
-          profileOverrides.terminalProfileId.trim()
-        ) {
-          return profileOverrides.terminalProfileId.trim();
-        }
-      }
-      if (typeof existingSecurity?.terminalProfileId === 'string') {
-        return existingSecurity.terminalProfileId;
-      }
-      return undefined;
-    })();
 
     // Start with existing tool fields, then incoming tool fields, then override with validated fields
     // This preserves extra fields like isReadOnly, author, tags, etc.
@@ -4330,18 +4306,15 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       tool.sampleUtterances = normalizeSampleUtterances(existing.tool.sampleUtterances);
     }
 
-    const security: { browserProfileId?: string; terminalProfileId?: string } = {};
+    const security: { browserProfileId?: string } = {};
     if (browserProfileId) {
       security.browserProfileId = browserProfileId;
-    }
-    if (terminalProfileId) {
-      security.terminalProfileId = terminalProfileId;
     }
 
     if (Object.keys(security).length > 0) {
       tool.security = security;
-    } else if (existingSecurity && Object.keys(existingSecurity).length > 0) {
-      tool.security = { ...existingSecurity };
+    } else {
+      delete tool.security;
     }
 
     const testCases = Array.isArray(payload?.testCases) ? payload.testCases : [];

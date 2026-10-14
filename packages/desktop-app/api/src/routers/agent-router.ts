@@ -21,7 +21,6 @@ import {
 } from '../services/agent/agent-skills-storage';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { DesktopService } from '../services/core/desktop-automation-service';
-import { WarmSessionManager } from '../services/core/warm-session-manager';
 import {
   getAllAppMemories,
   updateAppMemory,
@@ -55,7 +54,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const agentManagementService =
     deps.agentManagementService || container.resolve(AgentManagementService);
   const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-  const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);

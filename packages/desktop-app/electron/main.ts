@@ -660,7 +660,6 @@ const WINDOWS_POWERSHELL =
 
 const ADDITIONAL_BINARY_PATHS = [
   '/usr/local/bin',
-  '/opt/podman/bin',
   '/opt/homebrew/bin',
   path.join(getUserDataPathEarly(), 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
@@ -1661,18 +1660,6 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
   }
 };
 
-// Providers now execute on the host; disable container prewarming by default.
-if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
-  process.env.AGLIT_CONTAINER_WARM_ENABLED =
-    process.env.AGLIT_DESKTOP_CONTAINER_PREWARM === '1' ? '1' : '0';
-}
-
-// Container tools start their backend on demand. Do not launch Podman and its
-// polling/build work for every desktop generation when no container is requested.
-// Explicitly configured prewarming remains available.
-if (!process.env.AGLIT_DESKTOP_CONTAINER_PREWARM) {
-  process.env.AGLIT_DESKTOP_CONTAINER_PREWARM = '0';
-}
 // Conditional Electron imports - only when running in Electron context
 let BrowserWindow: any,
   Menu: any,
@@ -2969,7 +2956,6 @@ import {
   ChatHistoryService,
   ChatOrchestratorService,
   ClaudeDesktopManager,
-  ContainerBackendManager,
   ConversationSearchService,
   createAgentRouter,
   createBugReportRouter,
@@ -3017,12 +3003,10 @@ import {
   SystemSettingsService,
   TaskSchedulerService,
   TaskService,
-  TerminalProfileService,
   TerminalService,
   ToolMetricsService,
   ToolsProviderService,
   UserInformationService,
-  WarmSessionManager,
   WorkspaceStartStreamHeartbeatService,
   WindowRecordingService,
 } from '../api/src';
@@ -4318,6 +4302,8 @@ if (runtimeMode === 'bundled') {
 let mainWindow: any = null;
 let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
+let managedDesktopHostWindow: any = null;
+let managedDesktopHostDocumentUrl: string | null = null;
 let disposeDesktopWebAuthn: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
   const windows: any[] = [];
@@ -6447,13 +6433,21 @@ const registerAppLevelIpcHandlers = () => {
   disposeDesktopWebAuthn?.();
   disposeDesktopWebAuthn = registerDesktopWebAuthnIpc({
     ipcMain,
-    userDataPath: app.getPath('userData'),
-    isTrustedHost: event => Boolean(
-      remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed() &&
-      event.sender === remoteDesktopHostWindow.webContents &&
-      event.senderFrame === event.sender.mainFrame &&
-      remoteDesktopHostDocumentUrl && event.senderFrame?.url === remoteDesktopHostDocumentUrl
-    ),
+    userDataPath: PathManager.getUserDataPath(),
+    isTrustedHost: event => {
+      // Managed generations use their main window exclusively as the isolated
+      // host. A normal product window must never acquire this credential lease.
+      const hosts = [
+        [remoteDesktopHostWindow, remoteDesktopHostDocumentUrl],
+        [managedDesktopHostWindow, managedDesktopHostDocumentUrl],
+      ] as const;
+      return hosts.some(([host, documentUrl]) => Boolean(
+        host && !host.isDestroyed() && documentUrl &&
+        event.sender === host.webContents &&
+        event.senderFrame === event.sender.mainFrame &&
+        event.senderFrame?.url === documentUrl
+      ));
+    },
     getSession: sessionId => container.resolve(RemoteDesktopWebRtcService).getSession(sessionId),
   });
 
@@ -7436,7 +7430,7 @@ function installManagedChromeExtensionResources(): void {
     console.warn('[ChromeExtension] Packaged extension or native Node runtime is missing.');
     return;
   }
-  const result = spawnSync(node, [installer, '--user-data', app.getPath('userData'),
+  const result = spawnSync(node, [installer, '--user-data', PathManager.getUserDataPath(),
     '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'], { timeout: 10_000, stdio: 'ignore' });
   if (result.status !== 0) console.warn('[ChromeExtension] Native host registration failed.');
   else console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
@@ -7500,7 +7494,7 @@ if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
 const shouldStartElectronApp =
   isElectronContext && hasSingleInstanceLock && !shouldRunRuntimeSupervisor;
 
-// Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
+// Dependencies (python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
 
 let runtimeEnsurePromise: Promise<boolean> | null = null;
@@ -7740,12 +7734,6 @@ async function initializeServices() {
       container.registerInstance('SessionManager', sessionManager);
       console.log('✅ SessionManager initialized and registered');
 
-      const containerBackendManager = container.resolve(ContainerBackendManager);
-      container.registerInstance('ContainerBackendManager', containerBackendManager);
-      const warmSessionManager = container.resolve(WarmSessionManager);
-      container.registerInstance('WarmSessionManager', warmSessionManager);
-      console.log('✅ Container backend and warm session managers registered');
-
       // Initialize and register SessionHistoryService (depends on StorageManager)
       const sessionService = container.resolve<ChatHistoryService>(ChatHistoryService);
       container.registerInstance('SessionService', sessionService);
@@ -7821,8 +7809,6 @@ async function initializeServices() {
 
       // Register and resolve core services using dependency injection
       const oauthManager = container.resolve<OAuthManager>(OAuthManager);
-      const terminalProfileService =
-        container.resolve<TerminalProfileService>(TerminalProfileService);
 
       // Register terminal support services before TerminalService (which depends on them)
       const { TerminalSecurityService } =
@@ -7841,7 +7827,6 @@ async function initializeServices() {
 
       // Register core services in container first
       container.registerInstance('OAuthManager', oauthManager);
-      container.registerInstance('TerminalProfileService', terminalProfileService);
       container.registerInstance('TerminalService', terminalService);
       container.registerInstance('SystemSettingsService', systemSettingsService);
       container.registerInstance(SystemSettingsService, systemSettingsService);
@@ -7928,25 +7913,6 @@ async function initializeServices() {
         container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
       container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
-      const startupAgentPrewarmEnabled =
-        String(process.env.AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP ?? '').trim() === '1';
-      if (startupAgentPrewarmEnabled) {
-        const allAgents = await agentManagementService.getAllAgents(true);
-        const agentsToWarm = allAgents
-          .filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true)
-          .map(agent => agent.id);
-        if (agentsToWarm.length > 0) {
-          console.log(
-            `🔥 Scheduling warm containers for ${agentsToWarm.length} agent(s): ${agentsToWarm.join(', ')}`
-          );
-          // Don't await - let prewarm run in background
-          void warmSessionManager.prewarmAgents(agentsToWarm);
-        }
-      } else {
-        console.log(
-          '🧊 Startup agent prewarm scan skipped (lazy-on-demand mode). Set AGLIT_ENABLE_AGENT_PREWARM_ON_STARTUP=1 to enable.'
-        );
-      }
       logTiming('ServicesBeforeExpress', startTime);
 
       // Initialize EvaluationStorageService
@@ -11078,6 +11044,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const devAppURL =
       process.env.VITE_DEV_SERVER_URL || `http://${devFrontendHost}:${devFrontendPort}`;
     const devURL = managedHostOnlyWindow ? buildRemoteDesktopHostUrl(devAppURL) : devAppURL;
+    if (managedHostOnlyWindow) {
+      managedDesktopHostWindow = mainWindow;
+      managedDesktopHostDocumentUrl = new URL(devURL).href;
+    }
     const devFallbackUrl = `http://127.0.0.1:${serverPort}`;
 
     // Wait for frontend server to be available
@@ -11219,6 +11189,10 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const productionURL = managedHostOnlyWindow
       ? buildRemoteDesktopHostUrl(productionAppURL)
       : productionAppURL;
+    if (managedHostOnlyWindow) {
+      managedDesktopHostWindow = mainWindow;
+      managedDesktopHostDocumentUrl = new URL(productionURL).href;
+    }
 
     console.log(`📁 Loading built frontend from Express server: ${productionURL}`);
 
@@ -11358,8 +11332,13 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     }
   });
 
-  mainWindow.on('closed', () => {
-    mainWindow = null;
+  const createdMainWindow = mainWindow;
+  createdMainWindow.on('closed', () => {
+    if (managedDesktopHostWindow === createdMainWindow) {
+      managedDesktopHostWindow = null;
+      managedDesktopHostDocumentUrl = null;
+    }
+    if (mainWindow === createdMainWindow) mainWindow = null;
   });
 
   // Set up auto-updater with main window
@@ -11936,7 +11915,7 @@ if (shouldRunRuntimeSupervisor) {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
   (async () => {
-    // Dependencies (podman, ffmpeg, whisper, piper, etc.) are now managed through
+    // Dependencies (ffmpeg, whisper, piper, etc.) are now managed through
     // Settings → Dependencies dialog instead of auto-installing at startup
     await ensureRuntime('node');
 

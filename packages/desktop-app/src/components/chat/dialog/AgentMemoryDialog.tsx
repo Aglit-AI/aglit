@@ -1067,26 +1067,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       ),
     [agentSessionProfiles.browserProfile?.allowedOrigins, agentSessionProfiles.browserProfileId]
   );
-  const folderAccessList = useMemo(() => {
-    const readDirectories = formatAccessList(
-      agentSessionProfiles.terminalProfile?.allowedReadDirectories,
-      agentSessionProfiles.terminalProfileId
-        ? `Managed terminal profile: ${agentSessionProfiles.terminalProfileId}`
-        : 'No folder allowlist exposed.'
-    );
-    const writeDirectories = Array.isArray(
-      agentSessionProfiles.terminalProfile?.allowedWriteDirectories
-    )
-      ? agentSessionProfiles.terminalProfile.allowedWriteDirectories
-          .map(value => (typeof value === 'string' ? value.trim() : ''))
-          .filter(Boolean)
-      : [];
-    return Array.from(new Set([...readDirectories, ...writeDirectories]));
-  }, [
-    agentSessionProfiles.terminalProfile?.allowedReadDirectories,
-    agentSessionProfiles.terminalProfile?.allowedWriteDirectories,
-    agentSessionProfiles.terminalProfileId,
-  ]);
+  const folderAccessList = ['Files on the assigned device; managed employees execute inside their VM.'];
   const appAccessList = useMemo(
     () =>
       formatAccessList(

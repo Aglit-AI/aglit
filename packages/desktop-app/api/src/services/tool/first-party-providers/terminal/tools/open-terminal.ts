@@ -3,7 +3,6 @@ import os from 'os';
 import { inject, singleton } from 'tsyringe';
 import { SessionManager } from '../../../../core/session-manager';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
-import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
 import {
@@ -18,7 +17,6 @@ import {
 @singleton()
 export class OpenTerminalTool {
   constructor(
-    @inject('TerminalProfileService') private terminalProfileService: TerminalProfileService,
     @inject('SessionManager') private sessionManager: SessionManager
   ) {}
   get name(): string {
@@ -70,11 +68,6 @@ export class OpenTerminalTool {
         };
       }
 
-      // Extract browserProfile from agent tool context security settings
-      const browserProfile = context?.toolContext?.securitySettings?.browserProfile;
-      console.log(`🔍 [OpenTerminalTool] Browser profile from agent context:`, browserProfile);
-      // Create security options from the provided arguments
-      // Terminal profile integration would be handled by the terminal service or agent context
       let resolvedWorkingDirectory: string | undefined;
 
       const requestedWorkingDirectory = (() => {
@@ -128,98 +121,16 @@ export class OpenTerminalTool {
           ? args.windowId.trim()
           : undefined;
 
-      const securityOptions: any = {
+      if (!context) throw new Error('Terminal creation requires an authenticated registry context');
+      const admission = await terminalService.admitRegistryTerminal(context);
+      const securityOptions = {
+        ...admission.securitySettings,
         workingDirectory: resolvedWorkingDirectory,
         displayName: args.name.trim(),
-        environmentVariables: {},
-        profileId: args.terminalProfileId,
-        nativeRegistryAdmission: (context as any)?.nativeRegistryTerminalAdmission,
+        profileId: admission.profileId,
+        nativeRegistryAdmission: admission.receipt,
         ...(requestedWindowId ? { windowId: requestedWindowId } : {}),
       };
-
-      // Use terminal profile settings from context if available (already loaded by terminal-provider)
-      const terminalProfileSettings = (context as any)?.terminalProfileSettings;
-      if (terminalProfileSettings?.securitySettings) {
-        const securitySettings = terminalProfileSettings.securitySettings;
-        if (securitySettings.executionMode) {
-          securityOptions.executionMode = securitySettings.executionMode;
-        }
-        if (securitySettings.containerRuntime) {
-          securityOptions.containerRuntime = securitySettings.containerRuntime;
-        }
-        if (securitySettings.allowedCommands) {
-          securityOptions.allowedCommands = [...securitySettings.allowedCommands];
-        }
-        if (securitySettings.allowedReadDirectories) {
-          securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
-        }
-        if (securitySettings.allowedWriteDirectories) {
-          securityOptions.allowedWriteDirectories = [...securitySettings.allowedWriteDirectories];
-        }
-        if (securitySettings.environmentVariables) {
-          securityOptions.environmentVariables = {
-            ...securitySettings.environmentVariables,
-            ...securityOptions.environmentVariables,
-          };
-        }
-        if (securitySettings.portMappings) {
-          securityOptions.portMappings = [...securitySettings.portMappings];
-        }
-        if (securitySettings.networkAccess) {
-          securityOptions.networkAccess = securitySettings.networkAccess;
-        }
-        // IMPORTANT: Don't override workingDirectory if we already resolved it from session path
-        // Profile workingDirectory should only be used if no explicit directory was provided
-        // if (securitySettings.workingDirectory && !resolvedWorkingDirectory) {
-        //   console.log(
-        //     `🔍 [OpenTerminalTool] Using working directory from profile: ${securitySettings.workingDirectory}`
-        //   );
-        //   securityOptions.workingDirectory = securitySettings.workingDirectory;
-        // }
-      } else if (args.terminalProfileId) {
-        // Fallback: load profile if not already in context
-        try {
-          const profile = await this.terminalProfileService.getProfile(args.terminalProfileId);
-          const securitySettings = profile?.settings?.securitySettings;
-          if (securitySettings) {
-            if (securitySettings.executionMode) {
-              securityOptions.executionMode = securitySettings.executionMode;
-            }
-            if (securitySettings.containerRuntime) {
-              securityOptions.containerRuntime = securitySettings.containerRuntime;
-            }
-            if (securitySettings.allowedCommands) {
-              securityOptions.allowedCommands = [...securitySettings.allowedCommands];
-            }
-            if (securitySettings.allowedReadDirectories) {
-              securityOptions.allowedReadDirectories = [...securitySettings.allowedReadDirectories];
-            }
-            if (securitySettings.allowedWriteDirectories) {
-              securityOptions.allowedWriteDirectories = [
-                ...securitySettings.allowedWriteDirectories,
-              ];
-            }
-            if (securitySettings.environmentVariables) {
-              securityOptions.environmentVariables = {
-                ...securitySettings.environmentVariables,
-                ...securityOptions.environmentVariables,
-              };
-            }
-            if (securitySettings.portMappings) {
-              securityOptions.portMappings = [...securitySettings.portMappings];
-            }
-            if (securitySettings.networkAccess) {
-              securityOptions.networkAccess = securitySettings.networkAccess;
-            }
-            securityOptions.workingDirectory = resolvedWorkingDirectory;
-          }
-        } catch (profileError) {
-          console.warn(
-            `⚠️ [OpenTerminalTool] Failed to load terminal profile ${args.terminalProfileId}:`,
-            profileError
-          );
-        }
-      }
 
       const windowId =
         securityOptions.windowId && typeof securityOptions.windowId === 'string'
@@ -327,7 +238,6 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           shell: session.shell,
           executionMode: session.executionMode,
           displayName: session.displayName,
-          browserProfile: browserProfile, // Include browserProfile from agent context for security section display
           action: 'open',
           reason,
           toolReason: reason,
@@ -398,7 +308,6 @@ Please check your configuration and try again.`,
           error: error.message,
           toolName: 'terminal_session',
           headless: true,
-          browserProfile: context?.toolContext?.securitySettings?.browserProfile,
           action: 'open',
           reason,
           toolReason: reason,

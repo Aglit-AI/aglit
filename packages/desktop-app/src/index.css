@@ -2905,7 +2905,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   }
   html.aglit-mobile-webview-embed .aglit-remote-workspace-header,
   body.aglit-mobile-webview-embed .aglit-remote-workspace-header {
-    height: 48px;
+    /* Reserve both rows when the selector and actions wrap on a phone. */
+    height: auto;
+    min-height: 48px;
   }
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded) {
@@ -3125,7 +3127,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   html.aglit-mobile-webview-embed .aglit-remote-workspace-header,
   body.aglit-mobile-webview-embed .aglit-remote-workspace-header {
     min-height: 44px;
-    height: 44px;
+    height: auto;
     padding-inline: max(0.5rem, env(safe-area-inset-left)) max(0.5rem, env(safe-area-inset-right));
   }
 

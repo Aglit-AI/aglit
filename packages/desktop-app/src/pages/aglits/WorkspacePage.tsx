@@ -74,7 +74,6 @@ type TrackedReference = {
     agents: number;
     tasks: number;
     browserProfiles: number;
-    terminalProfiles: number;
     desktopAppProfiles: number;
     customTools: number;
     skills?: number;
@@ -117,7 +116,6 @@ type ReferenceResources = {
   customTools: AglitResource[];
   skills: AglitResource[];
   browserProfiles: AglitResource[];
-  containerProfiles: AglitResource[];
   desktopAppProfiles: AglitResource[];
 };
 
@@ -208,7 +206,6 @@ type ResourceKind =
   | 'skill'
   | 'custom_tool'
   | 'browser_profile'
-  | 'container_profile'
   | 'desktop_app_profile';
 
 type ResourceRowsProps = {
@@ -274,7 +271,6 @@ const EMPTY_RESOURCES: ReferenceResources = {
   customTools: [],
   skills: [],
   browserProfiles: [],
-  containerProfiles: [],
   desktopAppProfiles: [],
 };
 
@@ -399,13 +395,6 @@ function ResourcesTab({
       kind: 'browser_profile',
       icon: <Globe className="h-4 w-4" />,
       resources: resources.browserProfiles,
-    },
-    {
-      id: 'containers',
-      label: t('aglitsPage.tabs.containers'),
-      kind: 'container_profile',
-      icon: <Terminal className="h-4 w-4" />,
-      resources: resources.containerProfiles,
     },
     {
       id: 'apps',
@@ -968,9 +957,6 @@ const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceR
     customTools: Array.isArray(resources?.customTools) ? resources.customTools : [],
     skills: Array.isArray(resources?.skills) ? resources.skills : [],
     browserProfiles: Array.isArray(resources?.browserProfiles) ? resources.browserProfiles : [],
-    containerProfiles: Array.isArray(resources?.containerProfiles)
-      ? resources.containerProfiles
-      : [],
     desktopAppProfiles: Array.isArray(resources?.desktopAppProfiles)
       ? resources.desktopAppProfiles
       : [],
@@ -1969,16 +1955,6 @@ export function WorkspacePage() {
           createdAt: Date.now(),
         });
         setCurrentView('browser');
-        return;
-      }
-
-      if (kind === 'container_profile') {
-        requestProfileNavigation({
-          type: 'container',
-          profileId: resourceId,
-          createdAt: Date.now(),
-        });
-        setCurrentView('container');
         return;
       }
 

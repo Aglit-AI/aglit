@@ -70,7 +70,10 @@ export function mergeMobileWebSessionMaterial(
   if (
     previous?.sessionId === next.sessionId &&
     previous.sessionToken === next.sessionToken &&
-    previous.serverPublicKey === next.serverPublicKey
+    previous.serverPublicKey === next.serverPublicKey &&
+    previous.verifiedIdentityPublicKey === next.verifiedIdentityPublicKey &&
+    previous.verifiedIdentityFingerprint === next.verifiedIdentityFingerprint &&
+    previous.verifiedAccountId === next.verifiedAccountId
   )
     return null;
   return { ...sessions, [deviceId]: next as RemoteSessionRecord };

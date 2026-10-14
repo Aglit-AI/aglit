@@ -7,7 +7,6 @@ import { p1_profileTools, p1_todoTools } from '../../../generated/tool-client';
 
 interface SessionProfiles {
   browserProfileId?: string | null;
-  terminalProfileId?: string | null;
   desktopAppProfileId?: string | null;
 }
 
@@ -202,26 +201,6 @@ export function useSessionActions({
             )
             .catch((error: unknown) => {
               console.warn('⚠️ Failed to close browser resources:', error);
-            })
-        );
-      }
-
-      if (sessionProfileIds.terminalProfileId) {
-        closeTasks.push(
-          p1_profileTools
-            .profile(
-              {
-                profile: 'terminal',
-                action: 'close_resources',
-                args: {
-                  profileId: sessionProfileIds.terminalProfileId,
-                  sessionId: targetSessionId,
-                },
-              },
-              'Closing terminal resources for session'
-            )
-            .catch((error: unknown) => {
-              console.warn('⚠️ Failed to close terminal resources:', error);
             })
         );
       }

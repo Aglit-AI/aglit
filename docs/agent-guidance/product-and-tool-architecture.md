@@ -88,6 +88,13 @@ session links remain supported.
 
 ## Approval wait and recovery
 
+`PENDING_EXECUTION` is an executing or deferred tool receipt. It must never be
+projected into a pending approval or Approve/Reject dialog. Restore approvals only
+from approval-specific state such as `PENDING_APPROVAL`, explicit pending approval
+metadata, or the authoritative scoped `pendingApprovals` snapshot. An execution
+wait or deferred search does not require an approval notification unless the
+backend actually created an approval.
+
 Keep Codex `code_mode_host=true`: the host transports Aglit MCP calls through
 `functions.exec` and retains cells waiting for approval. Disabling the host removes
 tool access; it is not an approval control. Aglit `p1_system action=execute_tools`

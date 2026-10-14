@@ -156,7 +156,6 @@ const SCREEN_OVERLAY_MIN_VISIBLE_MS = 6000;
 
 const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
   chrome: 'common.startup.dependencies.chrome',
-  podman: 'common.startup.dependencies.containers',
   cloudflared: 'common.startup.dependencies.anywhereAccess',
   ffmpeg: 'common.startup.dependencies.mediaTools',
   python: 'common.startup.dependencies.python',
@@ -1385,13 +1384,6 @@ function AppShell({
       }
 
       if (view === 'container') {
-        if (typeof data.containerProfileId === 'string' && data.containerProfileId.trim()) {
-          useProfileNavigationStore.getState().requestNavigation({
-            type: 'container',
-            profileId: data.containerProfileId.trim(),
-            createdAt: Date.now(),
-          });
-        }
         setCurrentView(remoteScoped ? 'new-chat' : 'container');
         return;
       }

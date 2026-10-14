@@ -1,7 +1,7 @@
 $defs:
   P1ProfileTarget:
     type: string
-    enum: [browser, terminal, desktop]
+    enum: [browser, desktop]
 
   P1ProfileEmptyArgs:
     type: object
@@ -18,7 +18,6 @@ $defs:
   P1ProfileSecuritySettings:
     oneOf:
       - $ref: ../memory/p1_memory.yaml#/$defs/BrowserSecuritySettings
-      - $ref: ../memory/p1_memory.yaml#/$defs/TerminalSecuritySettings
       - $ref: '#/$defs/P1ProfileDesktopSecuritySettings'
 
   P1ProfileListInput:

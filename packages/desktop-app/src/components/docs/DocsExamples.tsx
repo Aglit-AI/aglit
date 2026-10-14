@@ -41,7 +41,6 @@ type DocsExampleContext = {
   sessionId?: string;
   profileId?: string;
   browserProfileId?: string;
-  terminalProfileId?: string;
   desktopProfileId?: string;
   toolId?: string;
   toolName?: string;
@@ -142,7 +141,6 @@ const generateToolArgs = (
     { match: /^sessionId$/i, value: context.sessionId },
     { match: /^session_id$/i, value: context.sessionId },
     { match: /browserProfileId/i, value: context.browserProfileId },
-    { match: /terminalProfileId/i, value: context.terminalProfileId },
     { match: /desktopProfileId/i, value: context.desktopProfileId },
     { match: /^challengeId$/i, value: context.challengeId },
     { match: /^challenge_id$/i, value: context.challengeId },
@@ -164,14 +162,6 @@ const generateToolArgs = (
     Object.keys(args).forEach(key => {
       if (/^profileId$/i.test(key)) {
         args[key] = context.browserProfileId!;
-      }
-    });
-  }
-
-  if (toolId && /terminal_profile/i.test(toolId) && context.terminalProfileId) {
-    Object.keys(args).forEach(key => {
-      if (/^profileId$/i.test(key)) {
-        args[key] = context.terminalProfileId!;
       }
     });
   }
@@ -333,14 +323,6 @@ const extractContext = (
     }
   }
 
-  if (toolId && /terminal_profile/i.test(toolId)) {
-    const profileId = result?.profile?.id || result?.profileId;
-    if (typeof profileId === 'string' && profileId.trim().length > 0) {
-      updates.terminalProfileId = profileId;
-      updates.profileId = profileId;
-    }
-  }
-
   const toolIdCandidate =
     result?.toolId || result?.tool_id || result?.id || result?.tool?.id || responseObj?.tool?.id;
   if (typeof toolIdCandidate === 'string' && toolIdCandidate.trim().length > 0) {
@@ -358,8 +340,7 @@ const extractContext = (
       updates.profileId = profileIdFromResponse;
       if (normalizedPath.includes('/browser-profiles')) {
         updates.browserProfileId = profileIdFromResponse;
-      } else if (normalizedPath.includes('/terminal-profiles')) {
-        updates.terminalProfileId = profileIdFromResponse;
+
       } else if (normalizedPath.includes('/desktop-app-profiles')) {
         updates.desktopProfileId = profileIdFromResponse;
       }

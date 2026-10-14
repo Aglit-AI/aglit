@@ -3,12 +3,11 @@ import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BrowserProfileTool } from './browser-profile-tool';
 import { DesktopAppProfileTool } from './desktop-app-profile-tool';
-import { TerminalProfileTool } from './terminal-profile-tool';
 
-type ProfileTarget = 'browser' | 'terminal' | 'desktop';
+type ProfileTarget = 'browser' | 'desktop';
 
 /**
- * Consolidated profile tool for browser, terminal, and desktop profiles.
+ * Consolidated profile tool for browser and desktop profiles.
  */
 export class ProfileTool extends BaseTool {
   private readonly tools: Map<ProfileTarget, BaseTool>;
@@ -17,7 +16,6 @@ export class ProfileTool extends BaseTool {
     super();
     this.tools = new Map<ProfileTarget, BaseTool>([
       ['browser', new BrowserProfileTool()],
-      ['terminal', new TerminalProfileTool()],
       ['desktop', new DesktopAppProfileTool()],
     ]);
   }
@@ -35,7 +33,7 @@ export class ProfileTool extends BaseTool {
   }
 
   get description(): string {
-    return getToolSchema('p1_profile')?.description ?? 'Manage browser/terminal/desktop profiles.';
+    return getToolSchema('p1_profile')?.description ?? 'Manage browser/desktop profiles.';
   }
 
   get categories(): string[] {

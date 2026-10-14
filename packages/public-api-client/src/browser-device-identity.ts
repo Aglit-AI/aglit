@@ -2,6 +2,7 @@ import {
   verifyDeviceIdentityProof,
   deviceIdentityFingerprint,
   normalizeDeviceFingerprint,
+  getManagedDeviceIdentityFingerprint,
   type DeviceIdentityProof,
   type ExpectedDeviceIdentity,
 } from '@aglit-ai/crypto/device-identity';
@@ -95,6 +96,14 @@ export async function verifyRemoteBootstrapIdentity(
     );
   const scopeKey = pinKey(expected.deviceId, expected.identityScope ?? '');
   const stored = readVerifiedDeviceFingerprint(expected.deviceId, expected.identityScope ?? '');
+  const managedFingerprint = getManagedDeviceIdentityFingerprint(expected.deviceId);
+  if (managedFingerprint) {
+    if (stored && stored !== managedFingerprint)
+      throw new Error('Managed computer identity changed. Connection refused.');
+    await verifyDeviceIdentityProof(proof, expected, managedFingerprint);
+    if (!stored) localStorage.setItem(scopeKey, managedFingerprint);
+    return { verifiedIdentityFingerprint: managedFingerprint, identityVerifiedByUser: false };
+  }
   let explicitlyVerified = !stored;
   let fingerprint = stored;
   if (stored && (await deviceIdentityFingerprint(proof.identityPublicKey)) !== stored) {

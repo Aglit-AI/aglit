@@ -99,6 +99,7 @@ import {
 } from '../RemoteCameraCapture';
 import { TaskAdmissionBanner } from '../TaskAdmissionBanner';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
+import { resolveEmployeeDesktopPreview } from '../../aglit/EmployeeStreamThumbnail';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
 import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
@@ -585,6 +586,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const effectiveRemoteDevice = useRemoteBootstrapStore(state =>
     state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId)
   );
+  const effectiveRemoteDesktopPreviewSrc = useRemoteBootstrapStore(state => {
+    if (!state.remoteAuthenticated || !effectiveRemoteDeviceId) return null;
+    const device = state.remoteHeaderDevices.find(device => device.deviceId === effectiveRemoteDeviceId);
+    return device ? resolveEmployeeDesktopPreview(device).src : null;
+  });
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const routeRemoteSurfaceChatOpen = useRemoteRouteStore(state => state.remoteSurfaceChatOpen);
   const setRouteRemoteSurfaceChatOpen = useRemoteRouteStore(
@@ -3502,7 +3508,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => ({
       ...sessionProfileIds,
       browserProfile: fetchedProfiles.browserProfile,
-      terminalProfile: fetchedProfiles.terminalProfile,
       desktopAppProfile: fetchedProfiles.desktopAppProfile,
     }),
     [sessionProfileIds, fetchedProfiles]
@@ -7286,6 +7291,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                           : (stream.displayName ?? stream.windowName ?? stream.appName ?? null)
                       }
                       deviceId={effectiveRemoteDeviceId}
+                      previewImageSrc={
+                        isDesktopStream(stream) && stream.status === 'running' &&
+                        (!stream.registeredDeviceId || stream.registeredDeviceId === effectiveRemoteDeviceId)
+                          ? effectiveRemoteDesktopPreviewSrc
+                          : null
+                      }
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
                       allowLiveWebRtcPreview={

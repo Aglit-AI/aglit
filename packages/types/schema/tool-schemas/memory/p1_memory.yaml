@@ -340,12 +340,6 @@ $defs:
             items:
               type: string
             description: Allowed commands.
-          containerRuntime:
-            type: string
-            enum:
-              - podman
-              - docker
-            description: Container runtime.
         description: Sandbox.
         additionalProperties: false
       shellPreferences:
@@ -390,15 +384,8 @@ $defs:
       executionMode:
         type: string
         enum:
-          - container
           - unrestricted
         description: How commands are executed.
-      containerRuntime:
-        type: string
-        enum:
-          - podman
-          - docker
-        description: Container runtime to use.
       allowedReadDirectories:
         type: array
         items:
@@ -489,7 +476,6 @@ $defs:
         type: string
         enum:
           - native
-          - container
         description: Whether this is a native terminal.
       isActive:
         type: boolean

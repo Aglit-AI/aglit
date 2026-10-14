@@ -22,4 +22,17 @@ RCT_EXTERN_METHOD(deleteEncryptionKey:(RCTPromiseResolveBlock)resolver
 RCT_EXTERN_METHOD(hasEncryptionKey:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)
 
+RCT_EXTERN_METHOD(setNotificationTrust:(NSString *)userEmail
+                  deviceId:(NSString *)deviceId
+                  managedPublicKeyPem:(NSString *)managedPublicKeyPem
+                  resolver:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
+RCT_EXTERN_METHOD(clearNotificationTrust:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
+RCT_EXTERN_METHOD(setNotificationKeyFingerprint:(NSString *)publicKeyBase64
+                  resolver:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
 @end

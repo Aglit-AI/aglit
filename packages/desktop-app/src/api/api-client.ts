@@ -641,6 +641,7 @@ class ApiClient {
         body = undefined;
       }
 
+      const requestUrl = this.getApiUrl(resolvedPath);
       if (shouldSignRemoteRequests) {
         try {
           // Sign the body object (not stringified) - server does the same
@@ -655,7 +656,7 @@ class ApiClient {
             useSymmetricRemoteCrypto && ownerAuthSessionId
               ? await getSymmetricSigningHeaders(ownerAuthSessionId, signingTarget ?? {})
               : await runtimeAPI.getSecuritySigningHeaders(signingTarget ?? {}, {
-                  method: request.method, path: resolvedPath,
+                  method: request.method, path: requestUrl,
                   sessionToken: headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? '',
                 });
           if (signingHeaders) {
@@ -693,7 +694,7 @@ class ApiClient {
       const responseKeySnapshot = isRemoteSessionMode && !isPublicAuthPath
         ? await runtimeAPI.tryGetSecurityDerivedAesKeyBase64() : null;
       if (isRemoteSessionMode) assertRequestScope();
-      let response = await fetch(this.getApiUrl(resolvedPath), fetchOptions);
+      let response = await fetch(requestUrl, fetchOptions);
       if (isRemoteSessionMode) assertRequestScope();
       if (isRemoteSessionMode && !isPublicAuthPath) {
         response = await decodeRemoteHttpResponse(response, {

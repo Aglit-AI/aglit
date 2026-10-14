@@ -1,4 +1,5 @@
 import { providerMessageType } from './provider-message-type';
+import { TerminalService } from '../core/terminal/terminal-automation-service';
 import { projectTaskMessageTimelineEntry } from './task-message-presentation';
 import { readCanonicalStandupSessionNames } from './canonical-standup-chat';
 import {
@@ -53,7 +54,6 @@ import {
 import { PausedToolService } from '../agent/paused-tool-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
-import { WarmSessionManager } from '../core/warm-session-manager';
 import { TaskService } from '../task/task-service';
 import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
 import { stripPastedTags } from '../../utils/text-utils';
@@ -693,8 +693,7 @@ type ExtractedLLMInfo = {
   source?: string;
   profiles?: {
     browserProfileId?: string;
-    terminalProfileId?: string;
-    desktopAppProfileId?: string;
+      desktopAppProfileId?: string;
   };
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
@@ -1076,7 +1075,6 @@ export class ChatHistoryService {
     private liveStreamController: LiveStreamControllerService,
     @inject(PausedToolService) private pausedToolService: PausedToolService,
     @inject(TaskService) private taskService: TaskService,
-    @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}
 
@@ -6401,6 +6399,11 @@ ${toolsList}
     }
 
     try {
+      const config = readSessionConfig(sessionPath);
+      if (config?.agentId !== agentId) {
+        throw new Error('Session owner does not match the requested agent');
+      }
+      await container.resolve(TerminalService).closeSession(sessionId);
       fs.rmSync(sessionPath, { recursive: true, force: true });
       this.clearCache();
       verboseLog(`🗑️  [SessionHistoryService] Deleted session: ${sessionId}`);
@@ -6532,17 +6535,6 @@ ${toolsList}
    * Delete all agent session data from filesystem
    */
   async deleteAllSessions(): Promise<number> {
-    if (this.warmSessionManager) {
-      try {
-        await this.warmSessionManager.resetAllWarmSessions();
-      } catch (error) {
-        console.warn(
-          '⚠️  [SessionHistoryService] Failed to reset warm sessions before deletion:',
-          error
-        );
-      }
-    }
-
     const sessionsPath = this.storageManager.getFullFilePath(['sessions']);
     const legacyAgentsPath = this.storageManager.getFullFilePath(['agents'], {
       ensureParent: false,
@@ -6582,6 +6574,8 @@ ${toolsList}
     for (const sessionEntry of sessionPaths) {
       const sessionPath = sessionEntry.path;
       try {
+        // Close native terminal sessions before removing their history and evidence.
+        await container.resolve(TerminalService).closeSession(path.basename(sessionPath));
         // Delete the session directory recursively
         fs.rmSync(sessionPath, { recursive: true, force: true });
         if (this.isWarmSessionStub(sessionPath)) {
@@ -6866,7 +6860,6 @@ ${toolsList}
 
 export interface SessionConfigProfiles {
   browserProfileId?: string;
-  terminalProfileId?: string;
   desktopAppProfileId?: string;
 }
 
@@ -6921,8 +6914,8 @@ export async function updateSessionProfiles(
     return;
   }
 
-  const { browserProfileId, terminalProfileId, desktopAppProfileId } = updates;
-  if (!browserProfileId && !terminalProfileId && !desktopAppProfileId) {
+  const { browserProfileId, desktopAppProfileId } = updates;
+  if (!browserProfileId && !desktopAppProfileId) {
     return;
   }
 
@@ -6947,10 +6940,6 @@ export async function updateSessionProfiles(
     let changed = false;
     if (browserProfileId && nextProfiles.browserProfileId !== browserProfileId) {
       nextProfiles.browserProfileId = browserProfileId;
-      changed = true;
-    }
-    if (terminalProfileId && nextProfiles.terminalProfileId !== terminalProfileId) {
-      nextProfiles.terminalProfileId = terminalProfileId;
       changed = true;
     }
     if (desktopAppProfileId && nextProfiles.desktopAppProfileId !== desktopAppProfileId) {

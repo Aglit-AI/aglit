@@ -47,11 +47,9 @@ import { getLocalSessionDeviceId } from '../../../../chat/session-config-utils';
 import { resolveTaskContinuationSender } from '../../../../chat/task-continuation-sender';
 import { resolveMessageOrigin } from '../../../../chat/message-origin-runtime';
 import { FileStorageManager } from '../../../../core/file-storage-manager';
-import { WarmSessionManager } from '../../../../core/warm-session-manager';
 import { delegatedTaskExecution } from '../../../../devices/canonical-employee-task';
 import { assertEmployeeTaskBinding } from '../../../../devices/employee-task-binding';
 import { executeEmployeeTaskOperation } from '../../../../devices/employee-task-dispatch';
-import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { withResolvedTaskChatTarget } from '../../../../task/task-chat-target';
@@ -3200,11 +3198,11 @@ export class TaskTool extends BaseTool {
         {
           agentManagementService,
           storageManager: container.resolve(FileStorageManager),
-          warmSessionManager: container.resolve(WarmSessionManager),
+
           systemSettingsService: container.resolve(SystemSettingsService),
           pendingUserMessageService: container.resolve(PendingUserMessageService),
           agentLearningService: container.resolve(AgentLearningService),
-          terminalProfileService: container.resolve(TerminalProfileService),
+
           taskService: this.taskService,
         }
       ));

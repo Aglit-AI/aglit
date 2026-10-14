@@ -109,8 +109,6 @@ interface ChatSessionSettingsDialogProps {
   deleteDisabled?: boolean;
   /** Callback to navigate to a browser profile page */
   onNavigateToBrowserProfile?: (profileId: string) => void;
-  /** Callback to navigate to a terminal profile page */
-  onNavigateToTerminalProfile?: (profileId: string) => void;
   /** Callback when a tool row is clicked */
   onToolClick?: (toolId: string) => void;
   sessionProviderSettings?: ProviderModelSettings | null;
@@ -160,7 +158,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   onDeleteChat,
   deleteDisabled = false,
   onNavigateToBrowserProfile: _onNavigateToBrowserProfile,
-  onNavigateToTerminalProfile: _onNavigateToTerminalProfile,
   onToolClick,
   sessionProviderSettings,
   onProviderSettingsChange,
@@ -181,7 +178,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   });
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
-  void _onNavigateToTerminalProfile;
 
   const closeReasonRef = useRef<'header_close' | 'dialog_dismiss' | 'unknown'>('unknown');
   const previousIsOpenRef = useRef(false);

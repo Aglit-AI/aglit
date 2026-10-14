@@ -8,6 +8,8 @@
 
 import Foundation
 import Security
+import CryptoKit
+import os.log
 import React
 
 @objc(SharedKeychainModule)
@@ -24,6 +26,94 @@ class SharedKeychainModule: NSObject {
 
         let normalizedPrefix = prefix.hasSuffix(".") ? prefix : "\(prefix)."
         return "\(normalizedPrefix)\(keychainAccessGroupSuffix)"
+    }
+
+    static func verifiedNotificationPayload(_ userInfo: [AnyHashable: Any]) -> [String: Any]? {
+        var encrypted = userInfo["encryptedPayload"] as? [String: Any]
+        if encrypted == nil, let text = userInfo["encryptedPayload"] as? String,
+           let data = text.data(using: .utf8) {
+            encrypted = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        }
+        guard let encrypted else { return nil }
+        return NativeNotificationVerifier().verifiedPayload(encrypted)
+    }
+
+    @objc
+    func setNotificationKeyFingerprint(_ publicKeyBase64: String, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        guard let data = Data(base64Encoded: publicKeyBase64), !data.isEmpty else {
+            rejecter("INVALID_KEY", "Notification public key is invalid", nil); return
+        }
+        // iOS verifies the fingerprint against the actual private key when receiving.
+        resolver(true)
+    }
+
+    private static func notificationDenyMarker(_ denied: Bool) -> Bool {
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else { return false }
+        defaults.set(denied, forKey: "notificationTrustDenied")
+        return defaults.synchronize()
+    }
+
+    private static let notificationTrustService = "ai.aglit.mobile.notificationTrust"
+
+    @objc
+    func setNotificationTrust(_ userEmail: String, deviceId: String, managedPublicKeyPem: String,
+                              resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        guard Self.notificationDenyMarker(true) else {
+            rejecter("KEYCHAIN_ERROR", "Cannot persist notification deny marker", nil); return
+        }
+        let email = userEmail.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !email.isEmpty, !deviceId.isEmpty, managedPublicKeyPem.contains("BEGIN PUBLIC KEY") else {
+            rejecter("INVALID_TRUST", "Notification trust identity is incomplete", nil); return
+        }
+        let accountHash = SHA256.hash(data: Data(email.utf8)).map { String(format: "%02x", $0) }.joined()
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.notificationTrustService,
+            kSecAttrAccessGroup as String: Self.resolveKeychainAccessGroup()]
+        var read = query
+        read[kSecReturnData as String] = true
+        read[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        var anchors: [String: String] = [:]
+        if SecItemCopyMatching(read as CFDictionary, &result) == errSecSuccess,
+           let data = result as? Data,
+           let previous = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           previous["activeAccountHash"] as? String == accountHash {
+            anchors = previous["anchors"] as? [String: String] ?? [:]
+        }
+        anchors[deviceId] = managedPublicKeyPem
+        guard let data = try? JSONSerialization.data(withJSONObject: ["activeAccountHash": accountHash, "anchors": anchors]) else {
+            rejecter("INVALID_TRUST", "Notification trust cannot be encoded", nil); return
+        }
+        let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if updated == errSecSuccess {
+            guard Self.notificationDenyMarker(false) else {
+                rejecter("KEYCHAIN_ERROR", "Cannot activate notification trust", nil); return
+            }
+            resolver(true); return
+        }
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let status = updated == errSecItemNotFound ? SecItemAdd(add as CFDictionary, nil) : updated
+        if status == errSecSuccess {
+            guard Self.notificationDenyMarker(false) else {
+                rejecter("KEYCHAIN_ERROR", "Cannot activate notification trust", nil); return
+            }
+            resolver(true)
+        } else { rejecter("KEYCHAIN_ERROR", "Cannot persist verified notification trust", nil) }
+    }
+
+    @objc
+    func clearNotificationTrust(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        guard Self.notificationDenyMarker(true) else {
+            rejecter("KEYCHAIN_ERROR", "Cannot persist notification deny marker", nil); return
+        }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.notificationTrustService,
+            kSecAttrAccessGroup as String: Self.resolveKeychainAccessGroup()]
+        let status = SecItemDelete(query as CFDictionary)
+        if status == errSecSuccess || status == errSecItemNotFound { resolver(true) }
+        else { rejecter("KEYCHAIN_ERROR", "Cannot clear notification trust", nil) }
     }
 
     /// Store the encryption private key in the shared keychain
@@ -131,4 +221,251 @@ class SharedKeychainModule: NSObject {
     static func requiresMainQueueSetup() -> Bool {
         return false
     }
+}
+
+private let logger = OSLog(subsystem: "ai.aglit.mobile", category: "NotificationVerification")
+private let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
+private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
+private final class NativeNotificationVerifier {
+    func verifiedPayload(_ encrypted: [String: Any]) -> [String: Any]? {
+        guard verifyNotificationSender(encrypted, recordReplay: false),
+              let sender = encrypted["senderPublicKey"] as? String,
+              let envelope = encrypted["envelope"] as? [String: Any],
+              let data = decryptEnvelopeData(senderPublicKeyBase64: sender, envelope: envelope),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return payload
+    }
+    private func verifyNotificationSender(_ encrypted: [String: Any], recordReplay: Bool) -> Bool {
+        guard UserDefaults(suiteName: "group.ai.aglit.mobile")?.object(forKey: "notificationTrustDenied") as? Bool == false else { return false }
+        guard let auth = encrypted["authentication"] as? [String: Any],
+              (auth["version"] as? NSNumber)?.intValue == 1,
+              let source = auth["sourceDeviceId"] as? String,
+              let account = auth["recipientAccountHash"] as? String,
+              let fingerprint = auth["recipientKeyFingerprint"] as? String,
+              let created = auth["createdAt"] as? NSNumber,
+              let expires = auth["expiresAt"] as? NSNumber,
+              let messageId = auth["messageId"] as? String, UUID(uuidString: messageId) != nil,
+              let sender = encrypted["senderPublicKey"] as? String,
+              let envelope = encrypted["envelope"] as? [String: Any],
+              let nonce = envelope["nonce"] as? String,
+              let ciphertext = envelope["ciphertext"] as? String,
+              let signatureText = auth["signature"] as? String,
+              let signature = Data(base64Encoded: signatureText),
+              let privateText = getPrivateKeyFromKeychain(), let privateData = Data(base64Encoded: privateText),
+              let privateKey = try? importPrivateKey(from: privateData) else { return false }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let createdAt = created.int64Value, expiresAt = expires.int64Value
+        guard createdAt <= now + 60_000, expiresAt > now, expiresAt > createdAt,
+              expiresAt - createdAt <= 86_400_000 else { return false }
+        let actualFingerprint = SHA256.hash(data: privateKey.publicKey.derRepresentation)
+            .map { String(format: "%02x", $0) }.joined()
+        guard fingerprint == actualFingerprint else { return false }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let trustData = result as? Data,
+              let trust = try? JSONSerialization.jsonObject(with: trustData) as? [String: Any],
+              trust["activeAccountHash"] as? String == account,
+              let anchors = trust["anchors"] as? [String: String],
+              let pem = anchors[source], let keyData = rsaKeyData(pem),
+              let key = SecKeyCreateWithData(keyData as CFData,
+                [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPublic] as CFDictionary, nil)
+        else { return false }
+        let canonical = ["aglit-notification-v1", source, account, fingerprint,
+            String(createdAt), String(expiresAt), messageId, sender, nonce, ciphertext].joined(separator: "\n")
+        guard SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256,
+            Data(canonical.utf8) as CFData, signature as CFData, nil) else { return false }
+        if !recordReplay { return true }
+        var all: AnyObject?
+        let list: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnAttributes as String: true, kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitAll]
+        let listStatus = SecItemCopyMatching(list as CFDictionary, &all)
+        guard listStatus == errSecSuccess || listStatus == errSecItemNotFound else { return false }
+        var retained = 0
+        for row in (all as? [[String: Any]] ?? []) {
+            guard let id = row[kSecAttrAccount as String] as? String,
+                  let data = row[kSecValueData as String] as? Data,
+                  let text = String(data: data, encoding: .utf8), let expiry = Int64(text) else { return false }
+            if expiry <= now {
+                SecItemDelete([kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
+                    kSecAttrAccount as String: id,
+                    kSecAttrAccessGroup as String: resolveKeychainAccessGroup()] as CFDictionary)
+            } else { retained += 1 }
+        }
+        // Never evict an unexpired proof: at capacity fail closed until expiry.
+        guard retained < 512 else { return false }
+        let replayId = SHA256.hash(data: Data("\(account)\n\(source)\n\(messageId)".utf8))
+            .map { String(format: "%02x", $0) }.joined()
+        let replayQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
+            kSecAttrAccount as String: replayId,
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecValueData as String: Data(String(expiresAt).utf8)]
+        // Keychain insertion is atomic across concurrent extension processes.
+        guard SecItemAdd(replayQuery as CFDictionary, nil) == errSecSuccess else { return false }
+        return true
+    }
+
+    private func rsaKeyData(_ pem: String) -> Data? {
+        let text = pem.components(separatedBy: .newlines).filter { !$0.hasPrefix("-----") }.joined()
+        guard let data = Data(base64Encoded: text) else { return nil }
+        let bytes = [UInt8](data)
+        func field(_ offset: inout Int, tag: UInt8) -> Range<Int>? {
+            guard offset + 2 <= bytes.count, bytes[offset] == tag else { return nil }
+            offset += 1
+            var length = Int(bytes[offset]); offset += 1
+            if length & 0x80 != 0 {
+                let count = length & 0x7f
+                guard count > 0, count <= 4, offset + count <= bytes.count else { return nil }
+                length = 0
+                for _ in 0..<count { length = (length << 8) | Int(bytes[offset]); offset += 1 }
+            }
+            guard length >= 0, offset + length <= bytes.count else { return nil }
+            return offset..<(offset + length)
+        }
+        var offset = 0
+        guard let sequence = field(&offset, tag: 0x30) else { return nil }
+        offset = sequence.lowerBound
+        guard let algorithm = field(&offset, tag: 0x30) else { return nil }
+        offset = algorithm.upperBound
+        guard let bitString = field(&offset, tag: 0x03), bitString.count > 1,
+              bytes[bitString.lowerBound] == 0 else { return nil }
+        return Data(bytes[(bitString.lowerBound + 1)..<bitString.upperBound])
+    }
+
+    private func decryptEnvelopeData(senderPublicKeyBase64: String, envelope: [String: Any]) -> Data? {
+        guard envelope["_aglitEncrypted"] as? Bool == true,
+              let algorithm = envelope["algorithm"] as? String,
+              algorithm == "AES-256-GCM",
+              let nonceBase64 = envelope["nonce"] as? String,
+              let ciphertextBase64 = envelope["ciphertext"] as? String else {
+            os_log("Invalid encrypted envelope structure", log: logger, type: .error)
+            return nil
+        }
+
+        guard let privateKeyBase64 = getPrivateKeyFromKeychain() else {
+            os_log("Failed to retrieve private key from keychain", log: logger, type: .error)
+            return nil
+        }
+
+        guard let privateKeyData = Data(base64Encoded: privateKeyBase64),
+              let senderPublicKeyData = Data(base64Encoded: senderPublicKeyBase64),
+              let nonceData = Data(base64Encoded: nonceBase64),
+              let ciphertextData = Data(base64Encoded: ciphertextBase64) else {
+            os_log("Failed to decode base64 envelope data", log: logger, type: .error)
+            return nil
+        }
+
+        do {
+            let privateKey = try importPrivateKey(from: privateKeyData)
+            let senderPublicKey = try importPublicKey(from: senderPublicKeyData)
+            let sharedSecret = try privateKey.sharedSecretFromKeyAgreement(with: senderPublicKey)
+
+            let aesKeyData = sharedSecret.withUnsafeBytes { ptr -> Data in
+                let hash = SHA256.hash(data: Data(ptr))
+                return Data(hash)
+            }
+            let aesKey = SymmetricKey(data: aesKeyData)
+
+            let nonce = try AES.GCM.Nonce(data: nonceData)
+            let sealedBox = try AES.GCM.SealedBox(
+                nonce: nonce,
+                ciphertext: ciphertextData.dropLast(16),
+                tag: ciphertextData.suffix(16)
+            )
+            return try AES.GCM.open(sealedBox, using: aesKey)
+        } catch {
+            os_log("Envelope decryption failed: %{public}@", log: logger, type: .error, error.localizedDescription)
+            return nil
+        }
+    }
+
+    /// Import a P-256 private key from PKCS8 DER format
+    private func importPrivateKey(from data: Data) throws -> P256.KeyAgreement.PrivateKey {
+        // PKCS8 format for P-256:
+        // SEQUENCE { version, algorithm, privateKey }
+        // We need to extract the raw 32-byte private key
+        // The structure is: 30 81 87 02 01 00 30 13 06 07 2a 86 48 ce 3d 02 01 06 08 2a 86 48 ce 3d 03 01 07 04 6d 30 6b 02 01 01 04 20 [32 bytes] ...
+
+        // Look for the 04 20 marker followed by 32 bytes
+        var index = 0
+        while index < data.count - 34 {
+            if data[index] == 0x04 && data[index + 1] == 0x20 {
+                let keyStart = index + 2
+                let keyEnd = keyStart + 32
+                if keyEnd <= data.count {
+                    let rawKey = data[keyStart..<keyEnd]
+                    return try P256.KeyAgreement.PrivateKey(rawRepresentation: rawKey)
+                }
+            }
+            index += 1
+        }
+
+        // Try parsing as raw key if it's 32 bytes
+        if data.count == 32 {
+            return try P256.KeyAgreement.PrivateKey(rawRepresentation: data)
+        }
+
+        throw NSError(domain: "NotificationService", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to parse PKCS8 private key"])
+    }
+
+    /// Import a P-256 public key from SPKI DER format
+    private func importPublicKey(from data: Data) throws -> P256.KeyAgreement.PublicKey {
+        // SPKI format for P-256:
+        // SEQUENCE { algorithm, BIT STRING { 04 [32 bytes x] [32 bytes y] } }
+        // The uncompressed public key is 65 bytes: 04 || x || y
+
+        // Look for 04 marker followed by 64 bytes at the end
+        if data.count >= 65 {
+            let suffix = data.suffix(65)
+            if suffix.first == 0x04 {
+                return try P256.KeyAgreement.PublicKey(x963Representation: suffix)
+            }
+        }
+
+        // Try parsing directly as x963 representation
+        return try P256.KeyAgreement.PublicKey(x963Representation: data)
+    }
+
+    /// Get the device's encryption private key from the shared keychain
+    private func getPrivateKeyFromKeychain() -> String? {
+        let accessGroup = resolveKeychainAccessGroup()
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: encryptionKeyKeychainKey,
+            kSecAttrAccessGroup as String: accessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+
+        if status == errSecSuccess, let data = result as? Data, let string = String(data: data, encoding: .utf8) {
+            os_log("Successfully retrieved private key from keychain", log: logger, type: .info)
+            return string
+        } else {
+            os_log("Failed to retrieve private key: %d", log: logger, type: .error, status)
+            return nil
+        }
+    }
+    private func resolveKeychainAccessGroup() -> String {
+        guard let prefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String,
+              !prefix.isEmpty else {
+            return keychainAccessGroupSuffix
+        }
+
+        let normalizedPrefix = prefix.hasSuffix(".") ? prefix : "\(prefix)."
+        return "\(normalizedPrefix)\(keychainAccessGroupSuffix)"
+    }
+
+
 }

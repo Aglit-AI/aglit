@@ -382,29 +382,6 @@ export class AgentSyncService {
       }
     }
 
-    // Import terminal profiles (check both new and legacy paths for backward compatibility)
-    const terminalEntry =
-      zip.getEntry('defaults/terminals/terminal-profiles.json') ||
-      zip.getEntry('defaults/containers/container-profiles.json');
-    if (terminalEntry) {
-      try {
-        const profiles = JSON.parse(terminalEntry.getData().toString('utf8'));
-        if (Array.isArray(profiles)) {
-          for (const profile of profiles) {
-            if (!profile?.id) continue;
-            await this.storageManager.put('terminal-profiles', profile.id, {
-              ...profile,
-              id: profile.id,
-              name: this.normalizeResourceName(profile.name),
-              importSource,
-            });
-          }
-        }
-      } catch (error) {
-        console.warn('⚠️ [AgentSync] Failed to import terminal profiles:', error);
-      }
-    }
-
     // Import desktop app profiles
     const desktopEntry = zip.getEntry('defaults/desktop-apps/desktop-app-profiles.json');
     if (desktopEntry) {
@@ -472,25 +449,6 @@ export class AgentSyncService {
           for (const profile of profiles) {
             if (profile?.id) {
               browserProfiles[profile.id] = profile;
-            }
-          }
-        }
-      } catch {
-        // Ignore parse errors
-      }
-    }
-
-    // Extract terminal profiles (check both new and legacy paths for backward compatibility)
-    const terminalEntry2 =
-      zip.getEntry('defaults/terminals/terminal-profiles.json') ||
-      zip.getEntry('defaults/containers/container-profiles.json');
-    if (terminalEntry2) {
-      try {
-        const profiles = JSON.parse(terminalEntry2.getData().toString('utf8'));
-        if (Array.isArray(profiles)) {
-          for (const profile of profiles) {
-            if (profile?.id) {
-              terminalProfiles[profile.id] = profile;
             }
           }
         }

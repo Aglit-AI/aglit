@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-type ProfileNavigationType = 'browser' | 'container' | 'desktop';
+type ProfileNavigationType = 'browser' | 'desktop';
 
 interface ProfileNavigationRequest {
   type: ProfileNavigationType;

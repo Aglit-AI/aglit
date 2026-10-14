@@ -1,4 +1,3 @@
-import { container } from 'tsyringe';
 import { getCodexNativeIoService } from '../../../provider/codex-native-io-service';
 import { resolveSessionPath } from '../../../chat/session-path-resolver';
 import * as fs from 'fs';
@@ -34,37 +33,6 @@ const storageManager = new FileStorageManager();
 type CanonicalFilePermissions = { read: string[]; write: string[] };
 const canonicalFilePermissions = new WeakMap<object, CanonicalFilePermissions>();
 
-async function loadAssignedFileSecurity(agentId: string): Promise<Partial<TerminalSecurityOptions>> {
-  // The registry supplies the authenticated actor. Claimed tool/profile IDs and
-  // globally active profiles never select an agent's filesystem grants.
-  const agents = container.resolve('AgentManagementService') as {
-    getAgent(id: string, options?: { skipProviderHydration?: boolean }): Promise<{ securityConfig?: { terminalProfileId?: string }; security?: { terminalProfileId?: string } } | null>;
-  };
-  const agent = await agents.getAgent(agentId, { skipProviderHydration: true });
-  if (!agent) throw new Error('File actor no longer exists in authoritative agent configuration.');
-  const profileId = agent.securityConfig?.terminalProfileId || agent.security?.terminalProfileId;
-  if (!profileId) return {};
-  const profiles = container.resolve('TerminalProfileService') as {
-    getProfile(id: string): Promise<{ id: string; settings?: { securitySettings?: Partial<TerminalSecurityOptions> } } | null>;
-  };
-  const profile = await profiles.getProfile(profileId);
-  if (!profile || profile.id !== profileId || !profile.settings?.securitySettings) {
-    throw new Error('Assigned file security profile is missing or invalid.');
-  }
-  const settings = profile.settings.securitySettings;
-  const dirs = (value: unknown): string[] => {
-    if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !item.trim())) {
-      throw new Error('Assigned file profile requires explicit valid directory grants.');
-    }
-    return [...value];
-  };
-  return { profileId, allowedReadDirectories: dirs(settings.allowedReadDirectories),
-    allowedWriteDirectories: dirs(settings.allowedWriteDirectories),
-    ...(Array.isArray(settings.allowedCommands) ? { allowedCommands: [...settings.allowedCommands] } : {}),
-    ...(settings.workingDirectory ? { workingDirectory: settings.workingDirectory } : {}),
-    ...(settings.executionMode ? { executionMode: settings.executionMode } : {}),
-  };
-}
 
 function bindCanonicalFilePermissions(scope: NonNullable<ReturnType<TerminalService['getSession']>>, settings: Partial<TerminalSecurityOptions>, agentId: string, sessionId: string): void {
   const sessionPath = buildSessionPath(agentId, sessionId);
@@ -94,7 +62,14 @@ export async function ensureTerminalSessionForFileOps(
   if (!agentId || !conversationSessionId) {
     throw new Error('File access requires an authenticated agent and chat execution context.');
   }
-  const assignedSecurity = await loadAssignedFileSecurity(agentId);
+  // Authorization comes from the current registry scope. Persisted terminal
+  // profile IDs are historical metadata; the managed VM is the IO boundary.
+  const admission = await terminalService.admitRegistryTerminal(context!);
+  const assignedSecurity: Partial<TerminalSecurityOptions> = {
+    ...admission.securitySettings,
+    profileId: admission.profileId,
+    nativeRegistryAdmission: admission.receipt,
+  };
   let sessionId: string | undefined = conversationSessionId;
   let contextTerminalId: string | undefined;
   let resolvedTerminalId: string | undefined;
@@ -118,8 +93,8 @@ export async function ensureTerminalSessionForFileOps(
   if (existingScope && (existingScope.agentId !== agentId || existingScope.sessionId !== conversationSessionId)) {
     throw new Error('File permission scope belongs to another agent or chat.');
   }
-  if (existingScope && assignedSecurity.profileId && existingScope.profileId !== assignedSecurity.profileId) {
-    throw new Error('File permission scope does not match the actor’s assigned security profile. Open a new scoped terminal.');
+  if (existingScope) {
+    await terminalService.refreshRegistryTerminalAdmission(existingScope.windowId, context!, admission.receipt);
   }
 
   if (!resolvedTerminalId) {

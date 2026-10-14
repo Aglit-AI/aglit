@@ -95,7 +95,6 @@ import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
-import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
 import {
   resolveNotificationSessionScope,
@@ -4236,7 +4235,7 @@ export class AgentManagementService {
       }
       const { profiles } = req.body as any;
 
-      // Extract browser and terminal profile IDs from request body
+      // Extract browser profile IDs from request body
       // These are sent when testing tools via the UI to override agent defaults
       if (profiles && typeof profiles === 'object') {
         if (
@@ -4245,13 +4244,6 @@ export class AgentManagementService {
           toolInputDeclaresProperty(rawToolName, 'browserProfileId', args.action)
         ) {
           args.browserProfileId = profiles.browser;
-        }
-        if (
-          profiles.terminal &&
-          typeof profiles.terminal === 'string' &&
-          toolInputDeclaresProperty(rawToolName, 'terminalProfileId', args.action)
-        ) {
-          args.terminalProfileId = profiles.terminal;
         }
       }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
@@ -4785,9 +4777,19 @@ export class AgentManagementService {
           });
       const operation = this.getToolOperation(args)?.toLowerCase();
       const neverRequiresApproval =
-        !consumerMode &&
-        (autoApproveSessionScopedFileRead ||
-          this.isNeverApprovalToolAction(toolName || tool.id || tool.name || '', operation));
+        autoApproveSessionScopedFileRead ||
+        this.isNeverApprovalToolAction(
+          toolName || tool.id || tool.name || '',
+          operation,
+          Boolean(consumerMode)
+        ) ||
+        (Boolean(consumerMode) &&
+          this.isConsumerExecuteToolsApprovalExempt({
+            toolName,
+            args,
+            agentId,
+            requestSessionId,
+          }));
       const intelligentPolicyRequiresApproval =
         toolApprovalMode === 'intelligent'
           ? this.resolveIntelligentApprovalPolicyRequiresApproval({
@@ -4814,12 +4816,14 @@ export class AgentManagementService {
           requestedToolName: toolName || tool.id || tool.name || '',
           args,
         });
-        requiresApproval = consumerToolRequiresApproval({
-          mode: consumerMode,
-          readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
-          riskScore: normalizedToolRiskScore,
-          sensitive: actionPolicy === true,
-        });
+        requiresApproval =
+          !neverRequiresApproval &&
+          consumerToolRequiresApproval({
+            mode: consumerMode,
+            readOnly: schemaReadOnly || this.isCustomInvokeReadOnlyAction(args),
+            riskScore: normalizedToolRiskScore,
+            sensitive: actionPolicy === true,
+          });
       }
 
       // Prefer sessionPath from _meta if provided (e.g., from MCP stdio server)
@@ -4884,11 +4888,6 @@ export class AgentManagementService {
         agentSecurity.browserProfileId.trim().length > 0
           ? agentSecurity.browserProfileId.trim()
           : undefined;
-      const inheritedTerminalProfileId =
-        typeof agentSecurity?.terminalProfileId === 'string' &&
-        agentSecurity.terminalProfileId.trim().length > 0
-          ? agentSecurity.terminalProfileId.trim()
-          : undefined;
       const inheritedDesktopAppProfileId =
         typeof agentSecurity?.desktopAppProfileId === 'string' &&
         agentSecurity.desktopAppProfileId.trim().length > 0
@@ -4901,17 +4900,6 @@ export class AgentManagementService {
         toolInputDeclaresProperty(tool.id || tool.name || toolName, 'browserProfileId', args.action)
       ) {
         args.browserProfileId = inheritedBrowserProfileId;
-      }
-      if (
-        !args.terminalProfileId &&
-        inheritedTerminalProfileId &&
-        toolInputDeclaresProperty(
-          tool.id || tool.name || toolName,
-          'terminalProfileId',
-          args.action
-        )
-      ) {
-        args.terminalProfileId = inheritedTerminalProfileId;
       }
       if (
         !args.desktopAppProfileId &&
@@ -4931,10 +4919,6 @@ export class AgentManagementService {
             typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
               ? args.browserProfileId.trim()
               : inheritedBrowserProfileId,
-          terminalProfileId:
-            typeof args.terminalProfileId === 'string' && args.terminalProfileId.trim().length > 0
-              ? args.terminalProfileId.trim()
-              : inheritedTerminalProfileId,
         });
       }
 
@@ -5641,14 +5625,10 @@ export class AgentManagementService {
           // Instead, we poll for approval and return the result directly.
 
           // Send push notification for tool approval
-          // Re-check autoApproveTools before sending notification to handle race conditions
-          // where agent mode was enabled after our initial check
-          // Check in-memory cache first (faster), then fall back to disk
-          // Use cached session config for auto-approve check
-          // Note: cachedSessionConfig was read earlier in this request
-          const skipPushNotification =
-            !credentialConsumption &&
-            (sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true);
+          // Use the effective approval policy computed for this request. Consumer
+          // modes override legacy autoApproveTools; rereading that raw flag here
+          // can suppress notification for an approval that is actually pending.
+          const skipPushNotification = !credentialConsumption && sessionAutoApprove;
 
           if (skipPushNotification) {
             console.log(
@@ -5667,12 +5647,12 @@ export class AgentManagementService {
               hasDisplayName: !!tool.displayName,
               toolReason: normalizedToolReason,
             });
-            const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
-              captureNotificationApprovalImage
-            );
-            if (
-              this.toolApprovalService.getPendingApproval(pendingEntry.id)?.status === 'pending'
-            ) {
+            // Approval execution must not wait for image capture or an unavailable
+            // OS push relay. Delivery remains bounded, audited and independently caught.
+            void (async () => {
+              const notificationApprovalImage = await captureApprovalNotificationWithDeadline(
+                captureNotificationApprovalImage
+              );
               await this.sendToolApprovalPushNotification(
                 agentId,
                 agentConfig.name || 'Agent',
@@ -5686,7 +5666,9 @@ export class AgentManagementService {
                 notificationToolArgs,
                 notificationApprovalImage ?? undefined
               );
-            }
+            })().catch(error => {
+              console.warn('[AgentManagementService] Approval notification delivery failed:', error);
+            });
           }
         }
 
@@ -7170,7 +7152,6 @@ export class AgentManagementService {
           : agentConfig.securityConfig
             ? {
                 browserProfileId: agentConfig.securityConfig.browserProfileId,
-                terminalProfileId: agentConfig.securityConfig.terminalProfileId,
                 desktopAppProfileId: agentConfig.securityConfig.desktopAppProfileId,
               }
             : undefined;
@@ -7179,15 +7160,12 @@ export class AgentManagementService {
         securitySnapshot = existing.securitySnapshot as SessionSecuritySnapshot;
       } else if (agentConfig.securityConfig) {
         const browserProfileId = agentConfig.securityConfig.browserProfileId;
-        const terminalProfileId = agentConfig.securityConfig.terminalProfileId;
         const desktopAppProfileId = agentConfig.securityConfig.desktopAppProfileId;
         try {
           const browserProfileService = container.resolve(BrowserProfileService);
-          const terminalProfileService = container.resolve(TerminalProfileService);
           const desktopProfileService = container.resolve(DesktopAppProfileService);
-          const [browserProfile, terminalProfile, desktopProfile] = await Promise.all([
+          const [browserProfile, desktopProfile] = await Promise.all([
             browserProfileId ? browserProfileService.getProfile(browserProfileId) : null,
-            terminalProfileId ? terminalProfileService.getProfile(terminalProfileId) : null,
             desktopAppProfileId ? desktopProfileService.getProfile(desktopAppProfileId) : null,
           ]);
           securitySnapshot = {
@@ -7202,22 +7180,6 @@ export class AgentManagementService {
                 }
               : browserProfileId
                 ? { browserProfile: { id: browserProfileId } }
-                : {}),
-            ...(terminalProfile
-              ? {
-                  terminalProfile: {
-                    id: terminalProfile.id,
-                    name: terminalProfile.name,
-                    description: terminalProfile.description,
-                    allowedCommands: terminalProfile.settings?.securitySettings?.allowedCommands,
-                    allowedReadDirectories:
-                      terminalProfile.settings?.securitySettings?.allowedReadDirectories,
-                    allowedWriteDirectories:
-                      terminalProfile.settings?.securitySettings?.allowedWriteDirectories,
-                  },
-                }
-              : terminalProfileId
-                ? { terminalProfile: { id: terminalProfileId } }
                 : {}),
             ...(desktopProfile
               ? {
@@ -7235,7 +7197,6 @@ export class AgentManagementService {
         } catch (error) {
           securitySnapshot = {
             ...(browserProfileId ? { browserProfile: { id: browserProfileId } } : {}),
-            ...(terminalProfileId ? { terminalProfile: { id: terminalProfileId } } : {}),
             ...(desktopAppProfileId ? { desktopAppProfile: { id: desktopAppProfileId } } : {}),
           };
         }
@@ -8648,11 +8609,16 @@ export class AgentManagementService {
     return null;
   }
 
-  private isNeverApprovalToolAction(requestedToolName: string, operation?: string | null): boolean {
+  private isNeverApprovalToolAction(
+    requestedToolName: string,
+    operation?: string | null,
+    consumerApproval = false
+  ): boolean {
     const normalizedToolId = normalizeToolIdentifier(requestedToolName).toLowerCase();
     const normalizedOperation = (operation || '').toLowerCase();
     if (normalizedToolId === 'p1_passwords') {
-      return !normalizedOperation || normalizedOperation === 'get';
+      // Consumer sessions retain their configured credential approval policy.
+      return !consumerApproval && (!normalizedOperation || normalizedOperation === 'get');
     }
     if (
       normalizedToolId === 'p1_custom' &&
@@ -8679,6 +8645,43 @@ export class AgentManagementService {
       return true;
     }
     return false;
+  }
+
+  private isConsumerExecuteToolsApprovalExempt(params: {
+    toolName: string;
+    args?: Record<string, any>;
+    agentId: string;
+    requestSessionId?: string;
+  }): boolean {
+    if (!this.isExecuteToolsWrapperAction({
+      toolName: params.toolName,
+      resolvedToolId: params.toolName,
+      args: params.args ?? {},
+    })) {
+      return false;
+    }
+    const children = this.getExecuteToolsChildCalls(params.args);
+    if (children.length === 0 || children.length !== params.args?.calls?.length) {
+      return false;
+    }
+    return children.every(child =>
+      this.isNeverApprovalToolAction(
+        child.toolName,
+        this.getToolOperation(child.parameters)?.toLowerCase(),
+        true
+      ) ||
+      this.shouldAutoApproveSessionScopedFileRead({
+        requestedToolName: child.toolName,
+        args: child.parameters,
+        agentId: params.agentId,
+        requestSessionId: params.requestSessionId,
+      }) ||
+      this.isConsumerExecuteToolsApprovalExempt({
+        ...params,
+        toolName: child.toolName,
+        args: child.parameters,
+      })
+    );
   }
 
   private getExecuteToolsChildCalls(
@@ -9040,6 +9043,27 @@ export class AgentManagementService {
     }
 
     if (consumerMode) {
+      if (
+        this.isNeverApprovalToolAction(
+          toolName,
+          this.getToolOperation(childArgs)?.toLowerCase(),
+          true
+        ) ||
+        this.shouldAutoApproveSessionScopedFileRead({
+          requestedToolName: toolName,
+          args: childArgs,
+          agentId,
+          requestSessionId: params.sessionId,
+        }) ||
+        this.isConsumerExecuteToolsApprovalExempt({
+          toolName,
+          args: childArgs,
+          agentId,
+          requestSessionId: params.sessionId,
+        })
+      ) {
+        return false;
+      }
       return consumerToolRequiresApproval({
         mode: consumerMode,
         readOnly:
@@ -10558,13 +10582,18 @@ export class AgentManagementService {
       return;
     }
 
-    // Relay credentials are optional for publishing authorized in-app attention.
-    const accessToken = await this.getCurrentUserAccessToken();
-
     try {
+      // Relay credentials are optional for publishing authorized in-app attention.
+      const accessToken = await this.getCurrentUserAccessToken();
       const notificationAgentName = await this.resolveNotificationAgentName(agentId, agentName, {
         sessionId,
       });
+      const taskContext = await this.resolveNotificationTaskContext(sessionId);
+      const isStillPending = () => {
+        const entry = this.toolApprovalService.getPendingApproval(toolExecutionId);
+        return entry?.status === 'pending' && entry.agentId === agentId && entry.sessionId === sessionId;
+      };
+      if (!isStillPending()) return;
       const results = await this.pushNotificationService.sendToolApprovalNotification(
         accessToken,
         agentId,
@@ -10579,8 +10608,9 @@ export class AgentManagementService {
           appIcon,
           toolArgs,
           approvalImage,
-          ...(await this.resolveNotificationTaskContext(sessionId)),
+          ...taskContext,
           ...this.resolveNotificationSessionScope(agentId, sessionId),
+          isStillPending,
         }
       );
 
