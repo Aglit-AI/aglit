@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const {spawn,execFileSync}=require('node:child_process');
+const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
 const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
@@ -271,23 +271,67 @@ function consumeEmergencyBuildCapacityGrant(job,workspace){
  console.log('PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE '+JSON.stringify(safeAudit));
  return {audit,ledgerPath};
 }
-function removeAdmittedBuildOutputs(workspace,job){
- // The standard archive has already been copied to the separately pinned
- // Pipeline candidate and admitted. Only this job's reproducible installer
- // staging tree is disposable; keep its source, receipt and admitted archive.
+function removeAdmittedBuildOutputs(workspace,job,binding){
+ // Admission already verified the retained archive. Only this owning build's
+ // reproducible installer staging is disposable; source/manifest/archive stay.
  const expected=buildWorkspace(config,job.id);
- if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||
+ const payload=path.join(config.stateDirectory,'candidates',job.id,'payload');
+ const receiptPath=path.join(payload,'receipt.json');
+ const admissionRoot=path.join(config.stateDirectory,'admitted-releases',job.id);
+ const insideOutputs=target=>{const relative=path.relative(workspace.outputs,target);return relative===''||relative!=='..'&&!relative.startsWith('..'+path.sep)&&!path.isAbsolute(relative);};
+ if(workspace.root!==expected.root||workspace.outputs!==expected.outputs||workspace.manifest!==expected.manifest||
     path.dirname(workspace.outputs)!==workspace.root||!fs.existsSync(workspace.outputs))
   throw Error('Build output cleanup path mismatch');
- const rootStat=fs.lstatSync(workspace.root),outputStat=fs.lstatSync(workspace.outputs);
- const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
- if(!rootStat.isDirectory()||rootStat.isSymbolicLink()||!outputStat.isDirectory()||outputStat.isSymbolicLink()||
-    fs.realpathSync(workspace.outputs)!==workspace.outputs||manifest.jobId!==job.id||manifest.source!==job.sha||
-    manifest.state!=='admitted'||manifest.outputs!==workspace.outputs||
-    !fs.existsSync(path.join(config.stateDirectory,'candidates',job.id,'receipt.json')))
-  throw Error('Build output cleanup path is not a private directory');
- fs.rmSync(workspace.outputs,{recursive:true});
+ for(const directory of [workspace.root,workspace.outputs,payload]){
+  const stat=fs.lstatSync(directory);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory)
+   throw Error('Build output cleanup path is not a private directory');
+ }
+ const readBounded=(filename,limit)=>{
+  const stat=fs.lstatSync(filename);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size<1||stat.size>limit)
+   throw Error('Build cleanup binding is not a bounded receipt');
+  return fs.readFileSync(filename);
+ };
+ const manifest=JSON.parse(readBounded(workspace.manifest,8192));
+ const receiptBytes=readBounded(receiptPath,1024*1024),receipt=JSON.parse(receiptBytes);
+ if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.state!=='admitted'||
+    manifest.outputs!==workspace.outputs||manifest.retainedCandidate!==payload||
+    receipt.version!==2||receipt.sha!==job.sha||!binding||
+    crypto.createHash('sha256').update(receiptBytes).digest('hex')!==binding.receiptDigest||
+    binding.admission.source!==job.sha||binding.admission.parentReceiptDigest!==binding.receiptDigest||
+    !['mac','win'].includes(binding.admission.platform)||
+    binding.admission.archive!==path.join(admissionRoot,binding.admission.platform,'release.zip')||
+    receipt.payloads?.[binding.admission.platform]?.sha256!==binding.admission.sha256||
+    insideOutputs(receiptPath)||insideOutputs(binding.admission.archive))
+  throw Error('Build output cleanup artifact binding mismatch');
+ const diskFree=()=>{const disk=fs.statfsSync(workspace.root);return disk.bavail*disk.bsize;};
+ const record={version:1,jobId:job.id,source:job.sha,outputs:workspace.outputs,
+  receiptDigest:binding.receiptDigest,admittedArchive:binding.admission.archive,
+  action:'preserved',checkedAt:Date.now(),freeBytesBefore:diskFree(),freeBytesAfter:null,netFreeBytes:null};
+ const ledger=path.join(workspace.root,'build-output-retention.json');
+ const save=()=>{const temporary=ledger+'.'+process.pid+'.tmp';fs.writeFileSync(temporary,JSON.stringify(record)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temporary,ledger);};
+ save();
+ try{
+  // Inventory failures protect output but do not invalidate an admitted archive.
+  let references;
+  if(process.platform!=='darwin')record.reason='native-output-reference-guard-unavailable';
+  else{
+   const inventories=[['/bin/ps',['-axo','args=']],['/usr/sbin/lsof',['-nP','-Fpn']]].map(([exe,args])=>spawnSync(exe,args,{encoding:'utf8',timeout:10000,maxBuffer:16*1024*1024}));
+   if(inventories.some(result=>result.error||result.status!==0||result.stderr.trim()))record.reason='native-output-reference-inventory-incomplete';
+   else references=inventories.map(result=>result.stdout).join('\n');
+  }
+  if(references?.includes(workspace.outputs))record.reason='live-output-reference';
+  if(!record.reason){
+   // Recheck exact directory and immutable receipt after native observation.
+   if(!fs.readFileSync(receiptPath).equals(receiptBytes)||fs.lstatSync(workspace.outputs).isSymbolicLink()||fs.realpathSync(workspace.outputs)!==workspace.outputs)
+    throw Error('Candidate changed during output cleanup');
+   fs.rmSync(workspace.outputs,{recursive:true});record.action='removed';
+  }
+ }finally{record.freeBytesAfter=diskFree();record.netFreeBytes=record.freeBytesAfter-record.freeBytesBefore;save();}
+ console.log(JSON.stringify(record));
 }
+
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
@@ -429,13 +473,14 @@ async function execute(job){
     await authorize();
     // Native admission ran inside the frozen child with its exact build dependencies.
     // Its asynchronous archive read keeps this runner's lease heartbeats live.
-    await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
+    const receiptDigest=crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex');
+    const admission=await readAdmittedRelease({stateDirectory:config.stateDirectory,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:receiptDigest,allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
     // The admitted archive is retained outside disposable build scratch.
     // Keep failed/unfinished outputs for the guarded collector; only a fully
     // admitted build can release its exact owned unpacked output directory.
     const priorManifest=JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8'));
     fs.writeFileSync(c.workspace.manifest,JSON.stringify({version:1,jobId:job.id,source:job.sha,state:'admitted',outputs:c.workspace.outputs,retainedCandidate:c.payload,admittedAt:Date.now(),...(priorManifest.emergencyBuildCapacityOverride?{emergencyBuildCapacityOverride:priorManifest.emergencyBuildCapacityOverride}:{})})+'\n',{mode:0o600});
-    removeAdmittedBuildOutputs(c.workspace,job);
+    removeAdmittedBuildOutputs(c.workspace,job,{receiptDigest,admission});
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
     const packages=[...new Set(files.split('\n').filter(Boolean).map(file=>file.startsWith('packages/')?file.split('/')[1]:file))].filter(name=>{try{git(['rev-parse',job.sha+':packages/'+name]);return true;}catch{return false;}});
