@@ -10,6 +10,7 @@ import {
   InvalidRemoteRequestScope,
   RetiredWorkspaceVanity,
   resolveRemoteRouteInputs,
+  isRemoteRequest,
   type RemoteRouteInputs,
 } from "./request-scope";
 
@@ -102,6 +103,9 @@ export const createAuthorizedRemoteMiddleware =
   (dependencies: RemoteContextDependencies): MiddlewareHandler =>
   async (c, next) => {
     if (contexts.has(c.req.raw)) return next();
+    // User-global APIs authenticate through the parent public boundary. A stale
+    // employee cookie must not turn their requests into device-scope failures.
+    if (!isRemoteRequest(c.req.raw)) return next();
     let inputs: RemoteRouteInputs;
     try {
       inputs = resolveRemoteRouteInputs(c.req.raw);

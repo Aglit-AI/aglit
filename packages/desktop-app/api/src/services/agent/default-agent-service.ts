@@ -67,6 +67,8 @@ export class DefaultAgentService {
       merged.set(agent.id, agent);
     }
 
+    // A persisted/default export cannot replace the code-managed root base.
+    merged.set(rootAgent.id, rootAgent);
     return Array.from(merged.values());
   }
 

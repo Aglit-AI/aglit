@@ -88,7 +88,7 @@ async function deviceInventory(id,job){
  }
  if(device.connection.transport==='local'){
   if(id!=='6274c588cc041450'||device.platform!=='mac'||device.connection.guestDns!=='agle.tailnet.ts.net')throw Error('Local control is restricted to the registered Agle guest');
-  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
  }
  if(device.connection.transport==='hyper-v'){
   const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
@@ -126,7 +126,39 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
- if(result.deviceId!==id)throw Error('Device result mismatch');return result;
+ if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
+}
+async function verifyPublicAlias(deviceId,result){
+ const source=result?.health;if(!source||typeof source!=='object')return result;
+ const health={...source,publicAliasCheckedAt:null,publicAliasHealthy:null,publicAliasGenerationId:null};
+ const generation=health.activeGenerationId;
+ if(health.supervisorReachable&&generation&&health.generationId===generation&&health.mainHealthy===true&&health.remoteHealthy===true&&Number.isSafeInteger(health.healthCheckedAt)&&Date.now()-health.healthCheckedAt<=120000){
+  try{
+   const response=await fetch('https://'+deviceId+'-api.aglit.ai/remote-access/api/health',{headers:{Accept:'application/json',Connection:'close'},signal:AbortSignal.timeout(7000)});
+   health.publicAliasCheckedAt=Date.now();health.publicAliasHealthy=false;
+   const value=await response.json(),upstream=value?.upstreamHealth&&typeof value.upstreamHealth==='object'?value.upstreamHealth:value;
+   const generationHealth=value?.generationHealth&&typeof value.generationHealth==='object'?value.generationHealth:null;
+   const runtime=upstream?.runtime&&typeof upstream.runtime==='object'?upstream.runtime:value?.runtime;
+   const aliasGeneration=value?.activeGenerationId||upstream?.activeGenerationId||value?.generationId||upstream?.generationId||null;
+   const statusOk=value?.status==='ok'&&(!upstream||upstream.status===undefined||upstream.status==='ok');
+   const supervisorOk=value?.server==='deploy-supervisor'&&generationHealth?.remoteOk===true&&generationHealth?.mainGenerationId===generation&&generationHealth?.remoteGenerationId===generation&&aliasGeneration===generation;
+   const directOk=value?.server!=='deploy-supervisor'&&statusOk&&(value?.generationId===generation||upstream?.generationId===generation);
+   const deviceOk=!runtime?.deviceId||runtime.deviceId===deviceId;
+   health.publicAliasGenerationId=typeof aliasGeneration==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(aliasGeneration)?aliasGeneration:null;
+   health.publicAliasHealthy=response.ok&&deviceOk&&(supervisorOk||directOk);
+  }catch{
+   // A completed HTTP failure is unhealthy; a transport timeout remains unknown.
+  }
+ }
+ const internalFresh=Number.isSafeInteger(health.healthCheckedAt)&&health.healthCheckedAt<=Date.now()&&Date.now()-health.healthCheckedAt<=120000;
+ const publicFresh=Number.isSafeInteger(health.publicAliasCheckedAt)&&health.publicAliasCheckedAt<=Date.now()&&Date.now()-health.publicAliasCheckedAt<=120000;
+ if(health.mainHealthy===false){health.state='unhealthy';health.reason='main-unhealthy';}
+ else if(health.remoteHealthy===false){health.state='unhealthy';health.reason='remote-unhealthy';}
+ else if(publicFresh&&health.publicAliasHealthy===false){health.state='unhealthy';health.reason='public-alias-unhealthy';}
+ else if(publicFresh&&health.publicAliasHealthy===true&&health.publicAliasGenerationId!==generation){health.state='unhealthy';health.reason='public-alias-generation-mismatch';}
+ else if(health.supervisorReachable&&generation&&health.generationId===generation&&internalFresh&&health.mainHealthy===true&&health.remoteHealthy===true&&publicFresh&&health.publicAliasHealthy===true&&health.publicAliasGenerationId===generation){health.state='healthy';health.reason='none';}
+ else{health.state=generation?'unknown':'starting';health.reason=generation?(publicFresh?'health-stale':'public-alias-probe-failed'):'no-serving-generation';}
+ return {...result,health};
 }
 function observationReason(error){
  const message=String(error.message||'');

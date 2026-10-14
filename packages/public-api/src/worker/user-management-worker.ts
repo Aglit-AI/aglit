@@ -17,6 +17,7 @@ import { isManagedDeviceViewerAuthorizedWithTeamAccess } from './remote-access/m
 import {
   isFixedReviewLoginCode,
   isFixedReviewLoginEmail,
+  isInviteQaLoginEmail,
   NO_DEVICE_REVIEW_LOGIN_EMAIL,
 } from './review-login-accounts';
 
@@ -224,6 +225,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
   AGLIT_APP_REVIEW_LOGIN_EMAILS?: string;
   AGLIT_APP_REVIEW_LOGIN_CODE?: string;
+  AGLIT_INVITE_QA_LOGIN_ACCOUNTS?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
   SESSION_HMAC_SECRET?: string;
   AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY?: string;
@@ -4075,15 +4077,6 @@ app.post('/auth/email/request-code', async c => {
       });
     }
 
-    if (isFixedReviewLoginEmail(c.env, normalizedEmail)) {
-      return c.json({
-        success: true,
-        codeSent: true,
-        expiresInSeconds: 24 * 60 * 60,
-        delivery: 'app-review-fixed-code',
-      });
-    }
-
     const clientIp = resolveClientIp(c.req);
     const requestIpCount = await incrementRateLimit(
       c.env.USER_SESSIONS,
@@ -4115,6 +4108,15 @@ app.post('/auth/email/request-code', async c => {
         },
         429
       );
+    }
+
+    if (isFixedReviewLoginEmail(c.env, normalizedEmail)) {
+      return c.json({
+        success: true,
+        codeSent: true,
+        expiresInSeconds: 24 * 60 * 60,
+        delivery: 'app-review-fixed-code',
+      });
     }
 
     const code = generateEmailLoginCode();
@@ -4188,6 +4190,11 @@ app.post('/auth/email/demo-eligibility', async c => {
         },
         400
       );
+    }
+
+    // This preflight permits login only; team/device authorization still requires membership.
+    if (isInviteQaLoginEmail(c.env, normalizedEmail)) {
+      return c.json({ success: true, eligible: true, companyDomain: null });
     }
 
     const demoAccountCompany = await resolveModelDemoAccountCompany(c.env, normalizedEmail);

@@ -147,3 +147,17 @@ sequenceDiagram
         MCP->>Queue: Recover original chat with completed result
     end
 ```
+
+## Pipeline device truth
+
+Pipeline runtime rows come from the registered guest supervisor inventory, not
+the deployment job history. The inventory runner refreshes each registered
+device every 30 seconds; the UI must show the observation time and treat samples
+older than two minutes or failed probes as unknown. A saved generation list is
+historical evidence, not proof that its processes are still running.
+
+Pipeline may report a device healthy only when a fresh supervisor sample verifies
+the active generation and a fresh request through that device's public API alias
+reports the same generation. Loopback-only health cannot prove the employee page
+is reachable. A failed alias check is unhealthy; a missing or timed-out check is
+unknown. Never infer process count or current PID from an old inventory sample.

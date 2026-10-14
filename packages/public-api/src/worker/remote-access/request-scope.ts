@@ -86,6 +86,20 @@ const id = (value: string): string => {
   return normalized;
 };
 
+/** Classify the route before reading device claims or ambient remote cookies. */
+export const isRemoteRequest = (request: Request): boolean => {
+  const url = new URL(request.url);
+  if (url.hostname.toLowerCase() === "pipeline.aglit.ai") return false;
+  const safe = request.method === "GET" || request.method === "HEAD";
+  return url.pathname === "/" ||
+    /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||
+    (safe && [
+      "/api/workspace-branding/logo",
+      "/workspace-branding/logo",
+      "/remote-access/api/workspace-branding/logo",
+    ].includes(url.pathname));
+};
+
 /** Every route/scope input is parsed here. Handlers never choose a second target. */
 export const resolveRemoteRouteInputs = (
   request: Request,
@@ -229,11 +243,7 @@ export const resolveRemoteRouteInputs = (
       ((rawPathname === "/" || rawPathname === "/remote-access") &&
         !devices.size &&
         !workspaces.size));
-  const isRemote =
-    hostname !== "pipeline.aglit.ai" &&
-    (rawPathname === "/" ||
-      /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(rawPathname) ||
-      publicCapability === "branding");
+  const isRemote = isRemoteRequest(request);
   url.pathname = pathname;
   return Object.freeze({
     canonicalUrl: url.toString(),
