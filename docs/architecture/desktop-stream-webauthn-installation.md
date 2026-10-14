@@ -368,3 +368,13 @@ Read-only recovery also recognizes unchanged, revision-bound source/dependencies
 with an empty external output directory as an unstarted preparation. It retains
 those inputs in place. Any partial output, upload marker, noncanonical path,
 changed mobile source, active process or matching Apple build keeps quarantine.
+
+For native Pipeline archives, build the CocoaPods aggregate and app project target
+against the installed iPhoneOS SDK with explicitly shared, fresh product and
+intermediate directories. This avoids Xcode scheme destination discovery requiring
+an unavailable simulator platform. The app still uses Xcode archive/export,
+provisioning, signature verification and release scanning. No simulator is installed
+or launched. Recovery recognizes only an empty output directory or a sole validated
+reserved-output marker; a DerivedData directory, log, archive, IPA or upload marker
+still protects the preparation. CocoaPods-generated source/metadata is retained and
+never reused as the next job's release source.

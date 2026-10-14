@@ -28,14 +28,31 @@ function inspect(config,job){
    const stat=fs.lstatSync(root);
    if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root)!==root) return false;
    if(execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
-   execFileSync('git',['diff','--quiet','HEAD','--','packages/mobile-app','scripts/deploy/pipeline-resource-release.cjs'],{cwd:root,timeout:5000});
+   // CocoaPods/Expo rewrite these two metadata files during preparation. They
+   // are retained for inspection, never reused by a subsequent release job.
+   execFileSync('git',['diff','--quiet','HEAD','--','packages/mobile-app','scripts/deploy/pipeline-resource-release.cjs',':(exclude)packages/mobile-app/ios/AglitAI.xcodeproj/project.pbxproj',':(exclude)packages/mobile-app/ios/AglitAI/Info.plist'],{cwd:root,timeout:5000});
+   const native=fs.readFileSync(path.join(root,'packages/mobile-app/ios/AglitAI/Info.plist'),'utf8');
+   if(native.match(/<key>CFBundleVersion<\/key>\s*<string>(\d+)<\/string>/)?.[1]!==build||native.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1]!==version)return false;
    // Only the reviewed external-output adapter can leave reusable source-only
    // preparation. Preserve every partial output and every upload marker.
    const adapter=read('scripts/deploy/pipeline-resource-release.cjs');
    if(!adapter.includes("path.join(output,'ios')")||!adapter.includes("'upload-started.json'"))return false;
-   return !['ios/build','build','release'].some(p=>fs.existsSync(path.join(root,'packages/mobile-app',p)));
+   if(['build','release'].some(p=>fs.existsSync(path.join(root,'packages/mobile-app',p))))return false;
+   const generated=path.join(root,'packages/mobile-app/ios/build');
+   if(fs.existsSync(generated)){const s=fs.lstatSync(generated);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(generated)!==generated||fs.readdirSync(generated).some(name=>name!=='generated'))return false;}
+   return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
+  const unstartedOutputs=root=>{
+   if(emptyDirectory(root))return true;
+   const entries=fs.readdirSync(root);if(entries.length!==1||entries[0]!=='ios')return false;
+   const ios=path.join(root,'ios'),stat=fs.lstatSync(ios);
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios||fs.readdirSync(ios).join(',')!=='.aglit-release-output.json')return false;
+   const marker=path.join(ios,'.aglit-release-output.json'),m=fs.lstatSync(marker);
+   if(!m.isFile()||m.isSymbolicLink()||m.size>1024)return false;
+   const value=JSON.parse(fs.readFileSync(marker,'utf8'));
+   return Object.keys(value).sort().join(',')==='build,createdAt,status,version'&&value.status==='reserved'&&value.version===version&&String(value.build)===build&&Number.isFinite(Date.parse(value.createdAt));
+  };
   for(const root of new Set(roots)){
    if(!fs.existsSync(root)){try{fs.lstatSync(root);preparationState='unknown';}catch(error){if(error.code!=='ENOENT')throw error;}continue;}
    const stat=fs.lstatSync(root);
@@ -44,7 +61,7 @@ function inspect(config,job){
    const entries=fs.readdirSync(root);
    if(entries.length){
     const jobRoot=[workspace.root,legacy,config.artifactDirectory&&path.join(config.artifactDirectory,'jobs',job.targetJobId)].includes(root);
-    if(!jobRoot||entries.some(name=>name==='outputs'?!emptyDirectory(path.join(root,name)):name==='source'&&sourceRoots.has(path.join(root,name))?!sourceOnly(path.join(root,name)):true)){preparationState='present';break;}
+    if(!jobRoot||entries.some(name=>name==='outputs'?!unstartedOutputs(path.join(root,name)):name==='source'&&sourceRoots.has(path.join(root,name))?!sourceOnly(path.join(root,name)):true)){preparationState='present';break;}
    }
   }
   const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
