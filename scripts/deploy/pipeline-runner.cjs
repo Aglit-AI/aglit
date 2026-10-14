@@ -296,7 +296,8 @@ async function candidate(job){
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
  const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
  if(fs.existsSync(workspace.source)&&fs.existsSync(legacySource))throw Error('Ambiguous candidate source; preserve both for inspection');
- const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:legacySource;
+ const oldBuildSource=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',releaseId,'source');
+ const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:fs.existsSync(oldBuildSource)?oldBuildSource:legacySource;
  if(job.action==='build'){
   await run('git',['fetch','origin','master']);
   git(['merge-base','--is-ancestor',job.sha,'origin/master']);
