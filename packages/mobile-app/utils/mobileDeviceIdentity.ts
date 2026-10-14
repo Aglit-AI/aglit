@@ -4,6 +4,7 @@ import forge from 'node-forge';
 import * as SecureStore from 'expo-secure-store';
 import {
   normalizeDeviceFingerprint,
+  getManagedDeviceIdentityFingerprint,
   verifyDeviceIdentityProof,
   type DeviceIdentityProof,
   type ExpectedDeviceIdentity,
@@ -72,12 +73,17 @@ export function createMobileDeviceIdentityVerifier(
     const operation = pending
       .catch(() => {})
       .then(async () => {
+        if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
         const storageKey = mobileDeviceIdentityStorageKey(input.accountId, input.expected.deviceId);
         const existingPin = await storage.getItemAsync(storageKey);
+        if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
+        const managedFingerprint = getManagedDeviceIdentityFingerprint(input.expected.deviceId);
+        if (managedFingerprint && existingPin && existingPin !== managedFingerprint)
+          throw new Error('Managed computer identity changed. Connection refused.');
         const candidate =
-          input.identityVerifiedByUser === true
+          managedFingerprint ?? (input.identityVerifiedByUser === true
             ? normalizeDeviceFingerprint(input.verifiedIdentityFingerprint ?? '')
-            : (existingPin ?? '');
+            : (existingPin ?? ''));
         await verify(
           input.proof,
           {
@@ -88,7 +94,8 @@ export function createMobileDeviceIdentityVerifier(
           nativeIdentityCrypto
         );
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
-        // Replacement requires the trusted pairing UI to collect the full target-local fingerprint again.
+        // Managed anchors are independently bundled in native JS; personal replacement still
+        // requires the trusted pairing UI to collect the target-local fingerprint again.
         if (candidate !== existingPin) await storage.setItemAsync(storageKey, candidate);
         if (!input.isScopeCurrent()) throw new Error('native_crypto_scope_mismatch');
         return candidate;
