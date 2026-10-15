@@ -107,6 +107,9 @@ function iosArtifactMetadata(file){
   pnpm(['--filter','@aglit-ai/crypto','run','build']);
   pnpm(['--filter','@aglit-ai/public-api-client','run','build']);
   pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app']);
+  // Nx can correctly restore unchanged assets across source revisions. Stamp
+  // delivery provenance after restoration so the public revision cannot be stale.
+  fs.writeFileSync(path.join(webRoot,bundle,'release.json'),JSON.stringify({version:1,entry:resource==='website'?'website':'app',revision:sha})+'\n');
   run(process.execPath,['scripts/deploy/security-scan-web.js','--dirs',path.join(webRoot,bundle)]);
   await authorizePipelineRelease();
   // Frozen built files are the exact upload input; Wrangler does not rebuild Pages.
