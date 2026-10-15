@@ -585,16 +585,13 @@ async function execute(job){
     const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+commits[0].sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
     try{pairedSourceCapability=sourceFile('scripts/deploy/pipeline-resource-release.cjs').includes('authorization?.pairedMobileRelease')&&sourceFile('packages/mobile-app/scripts/deploy-ios.js').includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');pairedSourceSha=commits[0].sha;}catch{pairedSourceCapability=false;pairedSourceSha=undefined;}
    }
-   if(buildPlatform==='mac')commits[0].pairedMobileRelease=pairedSourceCapability;
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
-   try{await api({action:'source',source});}
-   catch(error){
-    // An explicit old-schema rejection has no side effects. Keep the runner
-    // available to deploy that schema update without advertising a capability
-    // the old backend cannot validate. Never retry an ambiguous RPC failure.
-    if(error.status!==400||!commits.some(c=>Object.hasOwn(c,'pairedMobileRelease')))throw error;
-    await api({action:'source',source:{...source,commits:commits.map(({pairedMobileRelease,...commit})=>commit)}});
+   // Publish the legacy shape first so an older API can still admit its own update.
+   const observed=await api({action:'source',source});
+   if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
+    commits[0].pairedMobileRelease=pairedSourceCapability;
+    await api({action:'source',source:{...source,checkedAt:Date.now(),commits}});
    }
   };
   let sourceTimer,retentionTimer;

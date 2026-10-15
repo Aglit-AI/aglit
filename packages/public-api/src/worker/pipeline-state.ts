@@ -437,7 +437,7 @@ export class PipelineState {
           if(!Array.isArray(source.runtimeBranches)||source.runtimeBranches.length>20||new Set(source.runtimeBranches.map(b=>b?.name)).size!==source.runtimeBranches.length)throw Error('Invalid runtime branch observation');
           for(const b of source.runtimeBranches){strictObject(b,['name','sha']);if(typeof b.name!=='string'||!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(b.name)||!/^([a-f0-9]{40})$/.test(b.sha))throw Error('Invalid runtime branch head');}
         }
-        if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true});
+        if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true,pairedMobileReleaseSupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
         strictObject(body,['action','results','observations']);const values=(body as {results:unknown[]}).results;
