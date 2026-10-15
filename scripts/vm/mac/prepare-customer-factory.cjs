@@ -227,7 +227,7 @@ async function main(argv) {
   const input = validate(JSON.parse(fs.readFileSync(hold(path.resolve(cli['--input']), { privateFile: true, maxBytes: 16384 }), 'utf8')));
   const plan = { kind: 'aglit-customer-mac-factory-preparation-v1', toolingSourceCommit: input.toolingSourceCommit,
     tartVersion: '2.32.1', distributionEligible: false, blockers: BLOCKERS,
-    operatorPrerequisite: 'Complete macOS Setup Assistant in this fresh factory VM, using a temporary local factory account and no Apple/model/company sign-in. This is a factory-build step, never customer onboarding.' };
+    operatorPrerequisite: 'Install the reviewed public offline bootstrap into this pristine factory before its first boot. Do not boot, complete macOS Setup Assistant, create an account or sign in before offline admission.' };
   if (!cli['--create']) return { ...plan, state: 'plan-only' };
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || !Number.isInteger(process.getuid()) ||
       process.getuid() === 0 || Number(os.release().split('.')[0]) < 23) fail();

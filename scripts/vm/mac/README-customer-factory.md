@@ -1,6 +1,6 @@
 # Clean customer Mac factory prerequisite
 
-This factory build is separate from the frozen `1814` customer app and every
+This factory build is separate from customer app installation and every
 employee VM. The preparer creates a new Apple-IPSW VM in a new private `TART_HOME`.
 It never imports an image, finds an employee VM, starts a guest, accepts a password,
 copies an account, exports an image, publishes, or issues image readiness.
@@ -100,37 +100,43 @@ commit. A changed source stops; do not relabel the original compilation receipt
 or silently accept a new compiler output. New compilation evidence requires
 another explicit source review. These gates create no native readiness claim.
 
-## One-time factory operator prerequisite
+## Install the offline bootstrap before first boot
 
-The operator must start **only this fresh factory VM**, complete macOS Setup
-Assistant and create a temporary local factory account through its native UI.
-Enter its credential only inside that VM; do not put it in a command, environment,
-input file, recording or distributable image. Do not sign into Apple, model,
-company, browser-sync or employee accounts. This is an image-build step, never a
-customer setup instruction.
+Keep the newly created VM stopped. The current `install-customer-factory-offline.py`
+v2 path requires a pristine Data volume with no local account, cryptographic user,
+SSH host keys, `.AppleSetupDone` or prior enrollment. Do not open the factory in
+Tart or complete Setup Assistant first. The historical preparation state
+`created-for-operator-setup` means preparation finished; it does not authorize
+manual OS setup. The preparer now prints this order explicitly.
 
-Install a separately reviewed, source/digest-pinned guest agent and first-boot
-worker using public artifact inputs only. Configure the guest agent for
-`--run-rpc` alone, without clipboard sharing, home mounts or a network RPC listener.
-The enrollment channel must be a boot-safe, root-owned LaunchDaemon that operates
-before GUI login. A user LaunchAgent alone cannot enroll a clone with no usable
-login account. Require a fixed executable wrapper that admits only the exact
-reviewed enrollment/status operations and rejects arbitrary root commands,
-unsafe execution contexts and terminal input. Require native root identity,
-fixed environment/working directory and bounded private nonterminal stdin.
-Admit its actual binary and
-configuration signatures, root ownership and hardened-runtime policy before use;
-the current vendor source capability is not proof of a distributed binary.
-Any initial native account or OS permission interaction belongs to this factory
-operator phase. Keep Screen Sharing off and SIP, authenticated-root and Gatekeeper
-enabled. Never import stock CI policy, passwordless-sudo rules or TCC databases.
+Prepare the closed offline input from the exact stopped VM configuration, disk,
+NVRAM and birth/preparation receipts. Supply the reviewed signed worker and
+public guest agent plus the original worker compiler receipt and unsigned binary.
+Run the existing privileged offline installer under the genuine machine queues;
+retain all source, signature, native owner and pristine-volume gates. The native
+first-boot worker creates the new per-clone account during later enrollment.
+Never create or copy a temporary factory account to work around a failed gate.
+
+Only after offline admission, use the reviewed fresh-clone qualification flow to
+boot a distinct customer clone and validate its first account, GUI login and
+volume ownership. No Apple, model, company, browser-sync or employee account
+belongs in the distributable factory. Keep Screen Sharing off and SIP,
+authenticated-root and Gatekeeper enabled. Never import stock CI policy,
+passwordless-sudo rules or TCC databases.
+
+If an operator has already booted the scratch factory, preserve that attempt and
+start a fresh factory from the pinned Apple restore image. Do not remove boot
+markers or stale sockets to present an already booted VM as pristine. A native
+boot or Setup Assistant screenshot proves neither offline admission nor customer
+installer acceptance.
 
 ## Distribution remains blocked
 
-The reviewed first-boot rotation worker and fresh-clone proof do not yet exist.
-There is no export/admission switch in this preparer and no boolean or caller
-attestation can turn its preparation receipt into customer readiness. Its receipt
-always says `distributionEligible: false`.
+The signed first-boot worker and offline installer are separate inputs. Their
+presence does not prove a fresh-clone run, interactive login, volume ownership or
+customer readiness. There is no export/admission switch in this preparer and no
+boolean or caller attestation can turn its preparation receipt into customer
+readiness. Its receipt always says `distributionEligible: false`.
 
 Before a future image can be admitted, independently verify:
 

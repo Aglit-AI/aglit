@@ -2,7 +2,7 @@
 
 Pipeline release builds use ordinary persistent Git clones, not per-job Git worktrees. The runner owns one build area per registered target and native platform/Node version. All adapters use the same source checkout, dependency preparation, package store and cache implementation in `scripts/deploy/pipeline-build-lane.cjs`.
 
-Default root: `aglit-ai-release-pipeline` beside the runner state directory. An operator can set `releasePipelineDirectory` to an absolute location. Existing configured artifact directories and legacy admitted releases continue to resolve in place.
+Default root: `~/Projects/aglit-ai-release-pipeline`. An operator can set `releasePipelineDirectory` to an absolute location. Existing configured artifact directories and legacy admitted releases continue to resolve in place.
 
 ```text
 aglit-ai-release-pipeline/
@@ -30,6 +30,6 @@ A completed installation is reused when its package manifests, lockfile, package
 
 Signed archives and receipts remain per-release and are never reused as mutable build outputs. Artifact-only activation can materialize a separate regular clone of the original release tooling when needed; it does not compile in that directory. Existing worktrees and old caches are preserved during migration. Remove them only after the new runner has completed real builds and their ownership/release dependencies are verified.
 
-The desktop native and Worker paths consume the runner's exact-source provenance directly, avoiding their old nested committed-source build checkout. Android skips Gradle clean so retained incremental outputs/build caches are useful. iOS currently compiles through its existing cloud adapter; local dependency/source caching does not prove remote Xcode cache reuse. Its cloud cache behavior and actual before/after build/publication timing still need live Pipeline measurement.
+The desktop native and Worker paths consume the runner's exact-source provenance directly, avoiding their old nested committed-source build checkout. Android skips Gradle clean so retained incremental outputs/build caches are useful. New iOS builds use the local compiler introduced on master; retained cloud artifacts keep their existing recovery path. Full native iOS builds, toolchain compatibility, and actual before/after build/publication timing still need live Pipeline measurement.
 
 Source checks and bounded local dependency diagnostics are not production deployment proof. Adopt this implementation through the existing authorized Pipeline runner/control release path, then measure cold, unchanged-source, changed-code and changed-lockfile jobs before reporting end-to-end speedups.

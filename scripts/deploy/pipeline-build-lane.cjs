@@ -1,11 +1,11 @@
 'use strict';
-const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { nativePackageManager } = require('./native-package-manager.cjs');
 const { buildCacheEnvironment } = require('./pipeline-build-cache.cjs');
 const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app' };
 function pipelineRoot(config) {
-  const root = config.releasePipelineDirectory || path.join(path.dirname(config.stateDirectory), 'aglit-ai-release-pipeline');
+  const root = config.releasePipelineDirectory || path.join(os.homedir(), 'Projects', 'aglit-ai-release-pipeline');
   if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(config.repo)) throw Error('Invalid Pipeline release root');
   return path.resolve(root);
 }

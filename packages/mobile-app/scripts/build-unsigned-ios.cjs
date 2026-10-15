@@ -4,10 +4,12 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {execFileSync}=require('node:child_process');
 const {startStage}=require('../../../scripts/deploy/build-stage.cjs');
 const appRoot=path.resolve(__dirname,'..'),root=path.resolve(appRoot,'../..');
-if(path.resolve(process.env.EAS_BUILD_WORKINGDIR||'')!==root)throw Error('Cloud repository root is not bound');
-const recipe=JSON.parse(fs.readFileSync(path.join(appRoot,'.eas/unsigned-release.json'),'utf8'));
+const local=process.argv[2]==='--local';
+if(process.argv.length!==(local?5:2))throw Error('Unknown unsigned compiler arguments');
+if(!local&&path.resolve(process.env.EAS_BUILD_WORKINGDIR||'')!==root)throw Error('Cloud repository root is not bound');
+const recipe=JSON.parse(fs.readFileSync(local?process.argv[3]:path.join(appRoot,'.eas/unsigned-release.json'),'utf8'));
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
-if(!/^[a-f0-9]{40}$/.test(recipe.source)||process.env.EAS_BUILD_GIT_COMMIT_HASH!==recipe.source||!/^[A-Z0-9]{10}$/.test(recipe.prefix))throw Error('Unsigned source binding failed');
+if(!/^[a-f0-9]{40}$/.test(recipe.source)||(local?process.env.AGLIT_DEPLOY_SOURCE_REVISION:process.env.EAS_BUILD_GIT_COMMIT_HASH)!==recipe.source||!/^[A-Z0-9]{10}$/.test(recipe.prefix)||local&&(recipe.compiler!=='local-xcode'||recipe.runId!==process.env.AGLIT_IOS_BUILD_RUN_ID))throw Error('Unsigned source binding failed');
 for(const [file,hash] of Object.entries(recipe.files)){
  if(file.startsWith('/')||file.split('/').includes('..')||!file.startsWith('packages/')&&!file.startsWith('scripts/')&&!file.startsWith('patches/')&&!['package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'].includes(file))throw Error('Invalid source path');
  if(digest(fs.readFileSync(path.join(root,file)))!==hash)throw Error('Unsigned source changed: '+file);
@@ -22,26 +24,42 @@ const env={...process.env,CCACHE_CONFIGPATH:reactNativeCacheConfig,LANG:'en_US.U
 for(const key of Object.keys(env))if(/^(APPLE_|ASC_|APP_STORE_CONNECT_|CSC_|ANDROID_KEY)/.test(key))throw Error('Signing material is forbidden in the unsigned compiler environment');
 const run=(cmd,args,cwd=appRoot,childEnv=env)=>{
  const finish=cmd==='xcodebuild'?startStage('mobile-ios','compile'):()=>{};
- try{const result=execFileSync(cmd,args,{cwd,env:childEnv,stdio:'inherit',timeout:3600000});finish('succeeded');return result;}catch(error){finish('failed');throw error;}
+ try{const result=local&&cmd==='xcodebuild'?execFileSync(process.execPath,[path.join(root,'scripts/dev/low-resource-run.js'),'--',cmd,...args],{cwd,env:{...childEnv,IDEBuildOperationMaxNumberOfConcurrentCompileTasks:'1',SWIFT_MAXIMUM_COMPILE_JOBS:'1'},stdio:'inherit',timeout:3600000}):execFileSync(cmd,args,{cwd,env:childEnv,stdio:'inherit',timeout:3600000});finish('succeeded');return result;}catch(error){finish('failed');throw error;}
 };
-const output=path.join(appRoot,'unsigned-output');fs.mkdirSync(output);
+const output=local?path.resolve(process.argv[4]):path.join(appRoot,'unsigned-output');
+if(local&&(!path.isAbsolute(process.argv[3])||!path.isAbsolute(process.argv[4])||path.dirname(process.argv[3])!==path.dirname(output)||path.basename(output)!=='unpacked'||output.startsWith(root+path.sep)))throw Error('Local unsigned output must be isolated from source');
+fs.mkdirSync(output);
 // CocoaPods hashes JSON.pretty_generate output. JSON 2.18 normalized empty arrays;
 // match the reviewed lockfile's serializer instead of accepting changed checksums.
-const gems=path.join(output,'tooling/gems');
-const gemPath=execFileSync('ruby',['-e','puts Gem.path.join(File::PATH_SEPARATOR)'],{env,encoding:'utf8'}).trim();
-const podEnv={...env,GEM_HOME:gems,GEM_PATH:gems+path.delimiter+gemPath};
-run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
-run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
+if(local){
+ // The installed CocoaPods wrapper selects its own supported Ruby runtime;
+ // /usr/bin/ruby is obsolete even when the Xcode/Pods tools are current.
+ if(execFileSync('pod',['--version'],{env,encoding:'utf8'}).trim()!=='1.16.2')throw Error('Pinned CocoaPods version unavailable');
+ run('pod',['install','--deployment'],path.join(appRoot,'ios'));
+}else{
+ const gems=path.join(output,'tooling/gems');
+ const gemPath=execFileSync('ruby',['-e','puts Gem.path.join(File::PATH_SEPARATOR)'],{env,encoding:'utf8'}).trim();
+ const podEnv={...env,GEM_HOME:gems,GEM_PATH:gems+path.delimiter+gemPath};
+ run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
+ run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
+}
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
 run('ccache',['--zero-stats']);
 run('ccache',['--show-stats','--verbose']);
 const archive=path.join(output,'AglitAI.xcarchive');
-run('xcodebuild',['archive','-showBuildTimingSummary','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-destination','generic/platform=iOS','-sdk','iphoneos','-archivePath',archive,'-derivedDataPath',path.join(output,'DerivedData'),'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
+// Keep scratch job-owned but at a stable relative path under CCACHE_BASEDIR.
+// External per-job receipt paths otherwise become different compiler inputs.
+const derived=local?path.join(appRoot,'ios/build/local-compiler'):path.join(output,'DerivedData');
+if(local)fs.mkdirSync(derived,{recursive:false});
+const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
+const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
+if(local)run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
+run('xcodebuild',['archive','-showBuildTimingSummary',...(local?['-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths]:['-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-destination','generic/platform=iOS','-derivedDataPath',derived]),'-configuration','Release','-sdk','iphoneos','-archivePath',archive,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
 run('ccache',['--show-stats','--verbose']);
 const application=path.join(archive,'Products/Applications/AglitAI.app');
 if(fs.existsSync(path.join(application,'_CodeSignature')))throw Error('Cloud compiler unexpectedly signed the app');
 const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
 if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version)throw Error('Unsigned app metadata mismatch');
-fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,cloudBuildId:process.env.EAS_BUILD_ID,binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
-run('tar',['-czf',path.join(output,'native-archive.tar.gz'),'AglitAI.xcarchive','provenance.json'],output);
+fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,...(!local?{cloudBuildId:process.env.EAS_BUILD_ID}:{}),binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
+if(!local)run('tar',['-czf',path.join(output,'native-archive.tar.gz'),'AglitAI.xcarchive','provenance.json'],output);
 console.log('Unsigned device archive retained; signing and Store upload remain local');

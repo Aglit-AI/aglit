@@ -10,4 +10,4 @@ Source inspection confirmed that Pipeline public-worker releases enter the deskt
 
 Keep the release repository private and managed workspace/account data separate from runtime artifacts throughout this work.
 
-Persistent build areas and centrally prepared dependency caching are implemented in `scripts/deploy/pipeline-build-lane.cjs`. Production adoption and matched before/after timing remain open; Worker dependency scoping and remote iOS compiler cache behavior are separate follow-ups.
+Persistent build areas and centrally prepared dependency caching are implemented in `scripts/deploy/pipeline-build-lane.cjs`. Production adoption and matched before/after timing remain open; Worker dependency scoping and native iOS compiler cache behavior are separate follow-ups.
