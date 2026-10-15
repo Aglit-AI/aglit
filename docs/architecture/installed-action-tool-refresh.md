@@ -40,7 +40,9 @@ Every replacement retains the original directory under
 writers. Both inputs are checked immediately before activation, and the renamed
 original is checked again before the incoming directory is activated. Unsupported
 symlinks and special files are rejected. Supply canonical filesystem paths (macOS
-`/var` and `/tmp` aliases contain symlink ancestors). Backups are not automatically
+`/var` and `/tmp` aliases contain symlink ancestors). Windows overlap admission
+accounts for case aliases and drive roots; POSIX paths retain case distinctions.
+Sibling names that merely share a prefix stay separate. Backups are not automatically
 pruned. Native Windows ACL/held-handle behavior is not qualified by the bounded
 macOS module checks; release acceptance must verify those native boundaries.
 Separate packages can complete before a later package fails; the remote updater
