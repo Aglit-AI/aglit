@@ -544,8 +544,12 @@ const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
 };
 
 const copySharedWithJs = (targetDir: string, sourceMode: boolean) => {
-  fs.copyFileSync(nativeAdapterSource, path.join(sharedRoot, 'native-controls.ts'));
+  if (!preserveSourceRuntimes) {
+    fs.copyFileSync(nativeAdapterSource, path.join(sharedRoot, 'native-controls.ts'));
+  }
   copyDir(sharedRoot, targetDir);
+  // Packaging consumes the canonical adapter without rewriting its source mirror.
+  fs.copyFileSync(nativeAdapterSource, path.join(targetDir, 'native-controls.ts'));
   if (sourceMode) {
     const nativeSpecifier = normalizePath(path.relative(targetDir, nativeAdapterSource)).replace(/\.ts$/, '');
     fs.writeFileSync(path.join(targetDir, 'native-controls.ts'), `export { adaptNativeControl } from '${nativeSpecifier}';\n`, 'utf-8');
