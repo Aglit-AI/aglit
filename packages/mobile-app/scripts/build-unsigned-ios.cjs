@@ -31,11 +31,18 @@ if(local&&(!path.isAbsolute(process.argv[3])||!path.isAbsolute(process.argv[4])|
 fs.mkdirSync(output);
 // CocoaPods hashes JSON.pretty_generate output. JSON 2.18 normalized empty arrays;
 // match the reviewed lockfile's serializer instead of accepting changed checksums.
-const gems=path.join(output,'tooling/gems');
-const gemPath=execFileSync('ruby',['-e','puts Gem.path.join(File::PATH_SEPARATOR)'],{env,encoding:'utf8'}).trim();
-const podEnv={...env,GEM_HOME:gems,GEM_PATH:gems+path.delimiter+gemPath};
-run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
-run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
+if(local){
+ // The installed CocoaPods wrapper selects its own supported Ruby runtime;
+ // /usr/bin/ruby is obsolete even when the Xcode/Pods tools are current.
+ if(execFileSync('pod',['--version'],{env,encoding:'utf8'}).trim()!=='1.16.2')throw Error('Pinned CocoaPods version unavailable');
+ run('pod',['install','--deployment'],path.join(appRoot,'ios'));
+}else{
+ const gems=path.join(output,'tooling/gems');
+ const gemPath=execFileSync('ruby',['-e','puts Gem.path.join(File::PATH_SEPARATOR)'],{env,encoding:'utf8'}).trim();
+ const podEnv={...env,GEM_HOME:gems,GEM_PATH:gems+path.delimiter+gemPath};
+ run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
+ run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
+}
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
 run('ccache',['--zero-stats']);
 run('ccache',['--show-stats','--verbose']);
