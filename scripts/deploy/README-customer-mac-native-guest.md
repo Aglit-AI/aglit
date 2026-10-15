@@ -83,3 +83,7 @@ source; the private archive receipt records both revisions. This permits a
 reviewed validator correction to inspect an unchanged signed App without relabeling
 its compilation or signature. Strict App and complete runtime/UI checks still run
 before and after ZIP creation.
+
+The account-data guard admits only the two exact packaged copies of the six public
+`tool-schemas/profile/*.yaml` files when each matches the signed App source commit.
+It rejects extra entries, changed bytes and every other profile/account path.
