@@ -16,7 +16,6 @@ export class PipelineRunnerSockets {
     if (!channel || [...url.searchParams.keys()].some(key => key !== 'channel') ||
         !(scope === 'build-runner' ? channel === 'builds' : channel === 'commands' || channel === 'inventory'))
       return Response.json({ error: 'Invalid runner channel' }, { status: 400 });
-    if (this.ctx.getWebSockets().length >= 16) return new Response('Runner connection limit', { status: 503 });
     const pair = new WebSocketPair();
     const client = pair[0], server = pair[1];
     this.ctx.acceptWebSocket(server as unknown as WorkerWebSocket, [scope, channel]);

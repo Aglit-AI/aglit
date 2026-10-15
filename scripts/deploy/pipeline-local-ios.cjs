@@ -28,7 +28,7 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  const compiledResources=require('./ios-compiled-resources.cjs').readCompiledResources(root,source);
  const recipe={...(compiledResources?{compiledResources}:{}),source,version:app.version,build:String(app.ios.buildNumber),prefix:'8DVJD3J343',compiler:'local-xcode',runId,files};
  const recipeFile=path.join(native,'source-recipe.json');fs.writeFileSync(recipeFile,JSON.stringify(recipe)+'\n',{flag:'wx',mode:0o600});
- const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>['HOME','PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','DEVELOPER_DIR'].includes(key))),...cache,USE_CCACHE:'1',CI:'1',EXPO_NO_DOTENV:'1',EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:'457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com',AGLIT_DEPLOY_SOURCE_REVISION:source,AGLIT_IOS_BUILD_RUN_ID:runId};
+ const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>['HOME','PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','DEVELOPER_DIR','AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT','GOMAXPROCS','RAYON_NUM_THREADS','UV_THREADPOOL_SIZE'].includes(key))),...cache,USE_CCACHE:'1',CI:'1',EXPO_NO_DOTENV:'1',EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:'457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com',AGLIT_DEPLOY_SOURCE_REVISION:source,AGLIT_IOS_BUILD_RUN_ID:runId};
  const startedAt=Date.now();await authorize();
  execFileSync(process.execPath,['packages/mobile-app/scripts/build-unsigned-ios.cjs','--local',recipeFile,path.join(native,'unpacked')],{cwd:root,env,stdio:'inherit',timeout:7200000});
  await authorize();
