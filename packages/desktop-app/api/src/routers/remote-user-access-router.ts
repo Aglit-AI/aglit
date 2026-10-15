@@ -110,23 +110,21 @@ export function createRemoteUserAccessRouter(
     return fallback;
   };
 
-  const requireCloudflareIdentity: RequestHandler = (
+  const requireWorkerIdentity: RequestHandler = (
     req: Request,
     res: Response,
     next: NextFunction
   ) => {
     const headerValue =
-      (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined) ??
-      (req.headers['cf-access-authenticated-user-email'] as string | undefined) ??
-      (req.headers['x-cloudflare-oauth-email'] as string | undefined);
+      req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined;
 
     const email = headerValue?.trim();
 
     if (!email) {
-      console.warn('🚫 [RemoteUserAccess] Missing Cloudflare authenticated user email header');
+      console.warn('🚫 [RemoteUserAccess] Missing signed worker user email header');
       res.status(401).json({
         success: false,
-        error: 'Unauthorized: missing Cloudflare authentication headers',
+        error: 'Unauthorized: missing signed worker user email header',
       });
       return;
     }
@@ -464,14 +462,14 @@ export function createRemoteUserAccessRouter(
   };
 
   // Register routes with rate limiting and authentication
-  router.get('/agents', rateLimitMiddleware, requireCloudflareIdentity, getRemoteAgentsHandler);
+  router.get('/agents', rateLimitMiddleware, requireWorkerIdentity, getRemoteAgentsHandler);
 
-  router.get('/chats', rateLimitMiddleware, requireCloudflareIdentity, getRemoteChatsHandler);
+  router.get('/chats', rateLimitMiddleware, requireWorkerIdentity, getRemoteChatsHandler);
 
   router.get(
     '/chats/:sessionId',
     rateLimitMiddleware,
-    requireCloudflareIdentity,
+    requireWorkerIdentity,
     getRemoteChatDetailsHandler
   );
 

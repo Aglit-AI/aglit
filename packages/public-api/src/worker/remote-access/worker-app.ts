@@ -3804,10 +3804,8 @@ const createProxiedRequest = async (
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
-  headers.delete('Authorization');
   headers.delete('x-aglit-authorization');
   headers.delete('cookie');
-  headers.delete('Cookie');
   headers.delete('cf-access-authenticated-user-email');
   headers.delete('x-cloudflare-oauth-email');
   headers.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
@@ -3816,7 +3814,6 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
-  headers.delete('X-Aglit-Remote-Session');
   // The desktop records these as session IP metadata. Do not let a viewer
   // supply them through the authenticated worker hop.
   headers.delete('x-aglit-remote-ip');
@@ -3832,9 +3829,7 @@ const createProxiedRequest = async (
   }
   if (isBootstrapAuthRequest) {
     headers.delete('if-none-match');
-    headers.delete('If-None-Match');
     headers.delete('if-modified-since');
-    headers.delete('If-Modified-Since');
     headers.set('cache-control', 'no-store, no-cache, must-revalidate');
     headers.set('pragma', 'no-cache');
   }
@@ -3933,11 +3928,8 @@ const createProxiedRequest = async (
   if (stripRemoteSessionHeader) {
     // Cross-device switch requests must not forward stale signing/encryption headers.
     headers.delete('x-aglit-request-nonce');
-    headers.delete('X-Aglit-Request-Nonce');
     headers.delete('x-aglit-request-signature');
-    headers.delete('X-Aglit-Request-Signature');
     headers.delete('x-aglit-encrypted');
-    headers.delete('X-Aglit-Encrypted');
   }
   if (wantsEventStream) {
     headers.set('accept', 'text/event-stream');
@@ -5441,9 +5433,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (requestedCode && requestedEmail) {
       const clientIp =
         c.req.header('cf-connecting-ip')?.trim() ||
-        c.req.header('true-client-ip')?.trim() ||
-        c.req.header('x-real-ip')?.trim() ||
-        c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
         '0.0.0.0';
 
       try {
@@ -5462,9 +5451,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (requestedEmail && requestedVerifyCode) {
       const clientIp =
         c.req.header('cf-connecting-ip')?.trim() ||
-        c.req.header('true-client-ip')?.trim() ||
-        c.req.header('x-real-ip')?.trim() ||
-        c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
         '0.0.0.0';
       try {
         await verifyEmailLoginChallengeCode(env, requestedEmail, requestedVerifyCode, clientIp);

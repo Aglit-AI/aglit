@@ -38,7 +38,6 @@ import {
 } from '../services/workspace/workspace-service';
 import {
   verifyRemoteWorkerEmailIdentity,
-  verifyRemoteWorkerIdentity,
 } from '../utils/remote-worker-identity';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware';
 import { loadChatResources } from '../routers/remote-access-assets-server';
@@ -164,14 +163,8 @@ const TOKEN_CACHE_TTL_MS = 60 * 1000; // 1 minute cache to limit Google tokeninf
 
 const timingMs = (startedAt: number): number => Date.now() - startedAt;
 
-const REMOTE_USER_EMAIL_HEADERS = [
-  'cf-access-authenticated-user-email',
-  'x-cloudflare-oauth-email',
-  'x-aglit-user-email',
-];
-
-const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
-const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
+const MCP_COMPAT_TOKEN_HEADERS = ['x-aglit-authorization', 'authorization'];
+const MCP_COMPAT_TOKEN_COOKIES = ['aglit_access_token'];
 const DEFAULT_REMOTE_AGENT_ID =
   (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
 const DEFAULT_REMOTE_WORKSPACE_ID = 'default';
@@ -326,22 +319,10 @@ const extractExplicitBodyAgentId = (req: RemoteAccessRequest): string | null => 
 };
 
 function extractRemoteUserEmail(req: SubdomainRequest): string | null {
-  for (const header of REMOTE_USER_EMAIL_HEADERS) {
-    const raw = normalizeHeaderValue(req.headers?.[header]);
-    if (raw) {
-      return raw.toLowerCase();
-    }
-  }
-
-  const queryEmailCandidates = [req.query?.email];
-  for (const candidate of queryEmailCandidates) {
-    const value = Array.isArray(candidate) ? candidate[0] : candidate;
-    if (typeof value === 'string' && value.trim().length > 0) {
-      return value.trim().toLowerCase();
-    }
-  }
-
-  return null;
+  return (
+    normalizeHeaderValue(req.headers?.[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER])?.toLowerCase() ??
+    null
+  );
 }
 
 function getSignatureInfo(req: SubdomainRequest): SignatureInfo {
@@ -395,24 +376,28 @@ function extractBearerToken(value: string | null): string | null {
   return null;
 }
 
-function extractRemoteUserToken(req: SubdomainRequest): string | null {
-  for (const header of REMOTE_USER_TOKEN_HEADERS) {
+function extractRemoteUserToken(
+  req: SubdomainRequest,
+  mode: RemoteAccessSecurityMode,
+  isWorkerApiScope: boolean
+): string | null {
+  const workerToken = normalizeHeaderValue(req.headers?.['x-aglit-user-token']);
+  if (workerToken || (mode === 'remote' && isWorkerApiScope)) return workerToken;
+
+  // Published MCP and the separate remote chat shell retain their bearer compatibility path.
+  for (const header of MCP_COMPAT_TOKEN_HEADERS) {
     const value = normalizeHeaderValue(req.headers?.[header]);
     if (!value) {
       continue;
     }
-    if (header === 'authorization' || header === 'x-aglit-authorization') {
-      const bearerToken = extractBearerToken(value);
-      if (bearerToken) {
-        return bearerToken;
-      }
-    } else if (value) {
-      return value;
+    const bearerToken = extractBearerToken(value);
+    if (bearerToken) {
+      return bearerToken;
     }
   }
   const cookies = (req as any).cookies as Record<string, string | undefined> | undefined;
   if (cookies) {
-    for (const name of REMOTE_USER_TOKEN_COOKIES) {
+    for (const name of MCP_COMPAT_TOKEN_COOKIES) {
       const cookieValue = typeof cookies[name] === 'string' ? cookies[name]?.trim() : null;
       if (cookieValue) {
         return cookieValue;
@@ -1468,7 +1453,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       } else if (requiredType === 'remote') {
         const remoteUserEmail = extractRemoteUserEmail(req);
-        const remoteUserToken = extractRemoteUserToken(req);
+        const remoteUserToken = extractRemoteUserToken(req, mode, isRemoteAccessApiScope);
         const hasRemoteAuthArtifacts = Boolean(
           remoteUserEmail ||
           remoteUserToken ||
@@ -1494,7 +1479,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       }
 
-      const remoteUserToken = extractRemoteUserToken(req);
+      const remoteUserToken = extractRemoteUserToken(req, mode, isRemoteAccessApiScope);
       const publicChatSessionAgentId =
         mode === 'remote'
           ? agentId ||
@@ -1915,8 +1900,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               typeof extractRemoteUserEmail(req) === 'string' &&
               extractRemoteUserEmail(req)!.length > 0,
             hasAuthorization:
-              typeof extractRemoteUserToken(req) === 'string' &&
-              extractRemoteUserToken(req)!.length > 0,
+              typeof extractRemoteUserToken(req, mode, isRemoteAccessApiScope) === 'string' &&
+              extractRemoteUserToken(req, mode, isRemoteAccessApiScope)!.length > 0,
             hasRemoteSessionToken:
               typeof remoteSessionToken === 'string' && remoteSessionToken.length > 0,
           }
@@ -1944,29 +1929,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         resolvedAgentId: string,
         providedApiKey: string
       ): Promise<boolean> => {
-        if (
-          mode === 'remote' &&
-          requestedWorkspaceId &&
-          (req.headers['x-aglit-auth-mode'] as string | undefined) === 'api_key'
-        ) {
-          const workerIdentityVerification = verifyRemoteWorkerIdentity(req, {
-            email: WORKER_API_KEY_IDENTITY_EMAIL,
-            userId: null,
-            authMode: 'api_key',
-          });
-          if (workerIdentityVerification.ok) {
-            console.log(
-              `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker API-key validation for workspace ${requestedWorkspaceId}`
-            );
-            return true;
-          }
-          if (workerIdentityVerification.code !== 'REMOTE_WORKER_IDENTITY_MISSING') {
-            console.warn(
-              `⚠️ [RemoteAccessSec] [${requestId}] Invalid API-key worker identity for workspace ${requestedWorkspaceId}; falling back to direct API-key validation: ${workerIdentityVerification.message}`
-            );
-          }
-        }
-
         const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
         if (mode !== 'remote') {
           return apiKeyService.validateApiKey(resolvedAgentId, providedApiKey);

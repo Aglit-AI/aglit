@@ -4173,7 +4173,7 @@ export class RuntimeAPI {
    * Build request headers for API calls.
    *
    * This is the single source of truth for building headers that include:
-   * - OAuth authorization (Authorization, X-Aglit-Authorization)
+   * - OAuth authorization (Authorization)
    * - 2FA session token (X-Aglit-Remote-Session)
    * - Request signing for mutations (x-aglit-request-nonce, x-aglit-request-signature)
    *

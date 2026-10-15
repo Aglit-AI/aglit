@@ -78,25 +78,23 @@ export function createPushNotificationRouter(
   const rateLimitMiddleware: RequestHandler = standardRateLimit;
 
   // Authentication middleware
-  const requireCloudflareIdentity: RequestHandler = (
+  const requireWorkerIdentity: RequestHandler = (
     req: Request,
     res: Response,
     next: NextFunction
   ) => {
     const headerValue =
-      (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined) ??
-      (req.headers['cf-access-authenticated-user-email'] as string | undefined) ??
-      (req.headers['x-cloudflare-oauth-email'] as string | undefined);
+      req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined;
 
     const email = headerValue?.trim();
 
     if (!email) {
       console.warn(
-        '🚫 [PushNotificationRouter] Missing Cloudflare authenticated user email header'
+        '🚫 [PushNotificationRouter] Missing signed worker user email header'
       );
       res.status(401).json({
         success: false,
-        error: 'Unauthorized: missing Cloudflare authentication headers',
+        error: 'Unauthorized: missing signed worker user email header',
       });
       return;
     }
@@ -390,18 +388,18 @@ export function createPushNotificationRouter(
   };
 
   // Register routes
-  router.post('/devices', rateLimitMiddleware, requireCloudflareIdentity, registerDeviceHandler);
+  router.post('/devices', rateLimitMiddleware, requireWorkerIdentity, registerDeviceHandler);
   router.delete(
     '/devices/:deviceId',
     rateLimitMiddleware,
-    requireCloudflareIdentity,
+    requireWorkerIdentity,
     unregisterDeviceHandler
   );
-  router.get('/devices', rateLimitMiddleware, requireCloudflareIdentity, listDevicesHandler);
+  router.get('/devices', rateLimitMiddleware, requireWorkerIdentity, listDevicesHandler);
   router.post(
     '/devices/:deviceId/revoke',
     rateLimitMiddleware,
-    requireCloudflareIdentity,
+    requireWorkerIdentity,
     revokeDeviceHandler
   );
   router.get('/health', rateLimitMiddleware, healthCheckHandler);

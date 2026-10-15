@@ -2062,7 +2062,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             ? {
                 headers: {
                   'x-aglit-public-chat-session': publicChatSessionId,
-                  'X-Aglit-Auth-Mode': 'session',
                 },
               }
             : {}),

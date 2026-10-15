@@ -390,9 +390,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
             ...(typeof req.headers.authorization === 'string'
               ? { Authorization: req.headers.authorization }
               : {}),
-            ...(typeof req.headers['x-aglit-authorization'] === 'string'
-              ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] }
-              : {}),
             ...(typeof req.headers['x-api-key'] === 'string'
               ? { 'x-api-key': req.headers['x-api-key'] }
               : {}),
@@ -427,9 +424,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
             ...(typeof req.headers.authorization === 'string'
               ? { Authorization: req.headers.authorization }
               : {}),
-            ...(typeof req.headers['x-aglit-authorization'] === 'string'
-              ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] }
-              : {}),
             ...(typeof req.headers['x-api-key'] === 'string'
               ? { 'x-api-key': req.headers['x-api-key'] }
               : {}),
@@ -463,9 +457,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
             'Content-Type': 'application/json',
             ...(typeof req.headers.authorization === 'string'
               ? { Authorization: req.headers.authorization }
-              : {}),
-            ...(typeof req.headers['x-aglit-authorization'] === 'string'
-              ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] }
               : {}),
             ...(typeof req.headers['x-api-key'] === 'string'
               ? { 'x-api-key': req.headers['x-api-key'] }
@@ -636,13 +627,6 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       if (req.headers.authorization) {
         headers.Authorization = req.headers.authorization;
       }
-      const cloudflareEmailHeader =
-        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-      if (cloudflareEmailHeader) {
-        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
-      }
-
       console.log(
         `🔀 [RemoteChat] Proxying /public request: ${req.method} ${req.originalUrl} -> ${targetUrl}`
       );
