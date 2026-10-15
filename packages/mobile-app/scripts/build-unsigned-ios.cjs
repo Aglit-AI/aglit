@@ -33,6 +33,7 @@ const podEnv={...env,GEM_HOME:gems,GEM_PATH:gems+path.delimiter+gemPath};
 run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
 run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
+run('ccache',['--zero-stats']);
 run('ccache',['--show-stats','--verbose']);
 const archive=path.join(output,'AglitAI.xcarchive');
 run('xcodebuild',['archive','-showBuildTimingSummary','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-configuration','Release','-destination','generic/platform=iOS','-sdk','iphoneos','-archivePath',archive,'-derivedDataPath',path.join(output,'DerivedData'),'CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY=','COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
