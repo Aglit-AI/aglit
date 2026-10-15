@@ -11,6 +11,7 @@ function absolute(file){need(typeof file==='string'&&file.length<=4096&&/^[A-Za-
 const script=String.raw`
 $ProgressPreference='SilentlyContinue'
 $ErrorActionPreference='Stop'
+$stage='request'
 try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne 'file,maximum,operation,pid,private'){throw 'Closed native request required'}
@@ -19,12 +20,14 @@ if($r.operation -ceq 'queues'){if($r.file -isnot [string] -or $r.private -cne $f
  if($r.file -isnot [string] -or $r.file.Length -gt 4096 -or $r.file -notmatch '^[A-Za-z]:\\' -or $r.file -match '[\x00-\x1f\x7f]' -or [IO.Path]::GetFullPath($r.file) -ine $r.file){throw 'Canonical native file required'}
  if($r.operation -ceq 'create-directory' -and ($r.private -cne $true -or $r.maximum -ne 1)){throw 'New private directory required'}
 }
+$stage='parent-identity'
 $self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID)
 if($self.ParentProcessId -ne $r.pid){throw 'Original compiler parent required'}
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($sid -notmatch '^S-1-5-21-(\d+-){3}\d+$'){throw 'Native current user required'}
 $parent=Get-CimInstance Win32_Process -Filter ('ProcessId='+$r.pid)
 if((Invoke-CimMethod -InputObject $parent -MethodName GetOwnerSid).Sid -cne $sid){throw 'Same native compiler user required'}
+$stage='native-compiler'
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -58,6 +61,7 @@ public static class AglitControllerBuildCustody {
  public static string[] Arguments(string command){int count;IntPtr pointer=CommandLineToArgvW(command,out count);if(pointer==IntPtr.Zero||count<1||count>512)throw new InvalidOperationException();try{string[] result=new string[count];for(int i=0;i<count;i++)result[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(pointer,i*IntPtr.Size));return result;}finally{LocalFree(pointer);}}
 }
 '@
+$stage='native-'+$r.operation
 if($r.operation -ceq 'file'){
  if($r.file -isnot [string] -or $r.private -isnot [bool] -or $r.maximum -lt 1 -or $r.maximum -gt 134217728){throw 'Bounded native file required'}
  [AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)|ConvertTo-Json -Compress
@@ -66,10 +70,12 @@ if($r.operation -ceq 'file'){
  [AglitControllerBuildCustody]::NewDirectory($r.file,$sid)|ConvertTo-Json -Compress
 }elseif($r.operation -ceq 'queues'){
  if($parent.ExecutablePath -ine $r.file -or $r.private -cne $false -or $r.maximum -ne 134217728){throw 'Original native interpreter required'}
+ $stage='queue-interpreter'
  $interpreter=[AglitControllerBuildCustody]::Read($r.file,$sid,$false,134217728)
  $rows=@();$current=[int]$r.pid;$seen=@{}
  for($i=0;$i -lt 32 -and $current -gt 1;$i++){
   if($seen.ContainsKey($current)){throw 'Native parent cycle'};$seen[$current]=$true
+  $stage='queue-ancestor'
   $process=Get-CimInstance Win32_Process -Filter ('ProcessId='+$current)
   if(!$process){throw 'Native parent unavailable'}
   if((Invoke-CimMethod -InputObject $process -MethodName GetOwnerSid).Sid -cne $sid){break}
@@ -77,21 +83,27 @@ if($r.operation -ceq 'file'){
    $parts=[AglitControllerBuildCustody]::Arguments($process.CommandLine)
    if($parts.Length -ge 2 -and [IO.Path]::IsPathRooted($parts[1])){
     $leaf=[IO.Path]::GetFileName($parts[1]);$kind=if($leaf -ceq 'with-heavy-deploy-lease.js'){'heavy'}elseif($leaf -ceq 'low-resource-run.js'){'finite'}else{$null}
-    if($kind -and !@($rows|Where-Object {$_.kind -ceq $kind}).Count){if($process.ExecutablePath -ine $r.file){throw 'Original wrapper interpreter required'};$proof=[AglitControllerBuildCustody]::Read($process.ExecutablePath,$sid,$false,134217728);if($proof.identity -cne $interpreter.identity -or $proof.sha256 -cne $interpreter.sha256 -or $proof.bytes -ne $interpreter.bytes){throw 'Wrapper interpreter changed'};$rows+=@([pscustomobject]@{kind=$kind;pid=[int]$process.ProcessId;parent=[int]$process.ParentProcessId;birth=[long]([DateTimeOffset]$process.CreationDate).ToUnixTimeMilliseconds();script=[string]$parts[1]})}
+    if($kind -and !@($rows|Where-Object {$_.kind -ceq $kind}).Count){if($process.ExecutablePath -ine $r.file){throw 'Original wrapper interpreter required'};$stage='queue-wrapper';$proof=[AglitControllerBuildCustody]::Read($process.ExecutablePath,$sid,$false,134217728);if($proof.identity -cne $interpreter.identity -or $proof.sha256 -cne $interpreter.sha256 -or $proof.bytes -ne $interpreter.bytes){throw 'Wrapper interpreter changed'};$rows+=@([pscustomobject]@{kind=$kind;pid=[int]$process.ProcessId;parent=[int]$process.ParentProcessId;birth=[long]([DateTimeOffset]$process.CreationDate).ToUnixTimeMilliseconds();script=[string]$parts[1]})}
    }
   }
   if($rows.Count -eq 2){break}
   $current=[int]$process.ParentProcessId
  }
+ $stage='queue-completeness'
  if($rows.Count -ne 2){throw 'Actual queue ancestors required'}
  [pscustomobject]@{kind='aglit-windows-build-queue-proof-v1';sid=$sid;processes=$rows;finiteRoot=(Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Temp');interpreter=$interpreter}|ConvertTo-Json -Depth 4 -Compress
 }else{throw 'Unknown native operation'}
-}catch{[Console]::Error.Write('Windows build custody denied');exit 1}
+}catch{[Console]::Error.Write(('Windows build custody denied: '+$stage));exit 1}
 `;
 function native(operation,file,maximum,privacy){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
  const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};
  for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);
- let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='queues'?120000:30000,maxBuffer:65536});}catch{throw Error('Native Windows build custody unavailable');}
+ let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='queues'?120000:30000,maxBuffer:65536});}catch(error){
+  const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
+  const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-create-directory|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  throw Error(`Native Windows build custody unavailable (${code}${stage?': '+stage:''})`);
+ }
  let result;try{result=JSON.parse(raw);}catch{throw Error('Closed native Windows custody proof required');}return result;
 }
 function fileProof(result,privacy){closed(result,schema.$defs.fileProof.required);need(result.kind===schema.$defs.fileProof.properties.kind.const&&typeof result.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(result.sid)&&typeof result.identity==='string'&&/^[a-f0-9]{8}:[a-f0-9]{16}$/.test(result.identity)&&Number.isSafeInteger(result.bytes)&&result.bytes>=0&&result.bytes<=134217728&&result.private===privacy&&(result.sha256===null||typeof result.sha256==='string'&&/^[a-f0-9]{64}$/.test(result.sha256)));return result;}
