@@ -13,7 +13,28 @@ function inspectPublicWorker(config,job){
   path.join(config.stateDirectory,'candidates',job.targetJobId),
   path.join(workspace.base,'candidates',job.targetJobId)];
  let preparationState='absent',runnerState='unknown';
- try{for(const root of new Set(roots)){try{fs.lstatSync(root);preparationState='present';}catch(error){if(error.code!=='ENOENT')throw error;}}}catch{preparationState='unknown';}
+ const legacy=roots[2];
+ const isSourceOnly=root=>{
+  const source=root===legacy?path.join(root,'source'):root;
+  const stat=fs.lstatSync(root);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root)!==root)return false;
+  if(root===legacy&&fs.readdirSync(root).join(',')!=='source')return false;
+  const ss=fs.lstatSync(source);if(!ss.isDirectory()||ss.isSymbolicLink()||fs.realpathSync(source)!==source)return false;
+  if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
+  execFileSync('git',['diff','--quiet','HEAD','--','packages/public-api','scripts/deploy','packages/types/schema/public-api.openapi.yaml'],{cwd:source,timeout:5000});
+  for(const name of ['payload','outputs','resource-receipt.json','packages/public-api/dist','packages/web-app/dist','packages/web-app/dist-app']){
+   try{fs.lstatSync(path.join(source,name));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
+  }
+  // The frozen publication path requires Worker compilation before any upload.
+  const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/public-api/package.json'),'utf8'));
+  return job.resourceId==='public-worker'&&pkg.scripts?.['deploy:production']?.includes('pnpm run build:raw')&&pkg.scripts?.['build:raw']?.includes('tsc');
+ };
+ try{for(const root of new Set(roots)){
+  try{fs.lstatSync(root);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+  if((root===legacy||root===workspace.source)&&isSourceOnly(root)){
+   if(preparationState==='absent')preparationState='source-only';
+  }else preparationState='present';
+ }}catch{preparationState='unknown';}
  try{
   const processes=execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});
   const cwd=execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000});

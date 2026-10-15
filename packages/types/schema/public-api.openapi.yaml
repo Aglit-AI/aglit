@@ -3847,7 +3847,7 @@ components:
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
             version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
             build: { type: string, pattern: '^\d+$' }
-            preparationState: { type: string, enum: [absent, unsigned, present, unknown] }
+            preparationState: { type: string, enum: [absent, source-only, unsigned, present, unknown] }
             archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
             cloudBuildId: { type: string, format: uuid }
             storeState: { type: string, enum: [absent, present, unknown] }
