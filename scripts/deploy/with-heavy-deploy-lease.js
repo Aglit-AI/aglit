@@ -72,7 +72,25 @@ function readOwner() {
 function writeOwner(owner) {
   const temporary = `${ownerPath}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, `${JSON.stringify(owner, null, 2)}\n`);
-  fs.renameSync(temporary, ownerPath);
+  const deadline = Date.now() + 2000;
+  let retries = 0;
+  for (;;) {
+    try {
+      fs.renameSync(temporary, ownerPath);
+      if (retries) console.warn('[HeavyDeployLease] Retried transient Windows heartbeat replacement.');
+      return;
+    } catch (error) {
+      // Windows scanners can briefly hold the existing file without delete sharing.
+      // Keep atomic replacement and fail closed if this exact lease is no longer ours.
+      if (process.platform !== 'win32' || !ownsLease ||
+          !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || Date.now() >= deadline) throw error;
+      const current = readOwner();
+      if (current?.pid !== process.pid || current.family !== family ||
+          current.startedAt !== owner.startedAt) throw error;
+      retries += 1;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
 }
 
 function release() {
