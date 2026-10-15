@@ -38,6 +38,47 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS retention_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
+    // Maintain the pending-cleanup projection with every writer, including
+    // overlapping older Worker generations. No catalogue hydration per poll.
+    ctx.storage.transactionSync(() => {
+      ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS pipeline_migrations (id TEXT PRIMARY KEY);
+        CREATE TRIGGER IF NOT EXISTS maintenance_waiters_insert AFTER INSERT ON jobs
+        WHEN NEW.state='succeeded' AND json_extract(NEW.data,'$.action')='maintenance'
+        BEGIN
+          INSERT OR IGNORE INTO maintenance_waiters
+          SELECT NEW.id WHERE EXISTS (
+            SELECT 1 FROM json_each(NEW.data,'$.deviceIds') AS device
+            WHERE json_extract(NEW.data,'$.maintenance') IS NOT NULL AND
+              COALESCE(json_extract(NEW.data,'$.maintenanceCompletion.' || device.value || '.state'),'pending')='pending'
+          );
+        END;
+        CREATE TRIGGER IF NOT EXISTS maintenance_waiters_update AFTER UPDATE ON jobs
+        WHEN json_extract(OLD.data,'$.action')='maintenance' OR json_extract(NEW.data,'$.action')='maintenance'
+        BEGIN
+          DELETE FROM maintenance_waiters WHERE job_id=NEW.id;
+          INSERT OR IGNORE INTO maintenance_waiters
+          SELECT NEW.id WHERE NEW.state='succeeded' AND json_extract(NEW.data,'$.action')='maintenance' AND EXISTS (
+            SELECT 1 FROM json_each(NEW.data,'$.deviceIds') AS device
+            WHERE json_extract(NEW.data,'$.maintenance') IS NOT NULL AND
+              COALESCE(json_extract(NEW.data,'$.maintenanceCompletion.' || device.value || '.state'),'pending')='pending'
+          );
+        END;
+        CREATE TRIGGER IF NOT EXISTS maintenance_waiters_delete AFTER DELETE ON jobs
+        WHEN json_extract(OLD.data,'$.action')='maintenance'
+        BEGIN DELETE FROM maintenance_waiters WHERE job_id=OLD.id; END;
+      `);
+      const migrated = [...ctx.storage.sql.exec<{id:string}>("SELECT id FROM pipeline_migrations WHERE id='maintenance-waiters-v1'")].length;
+      if (!migrated) {
+        ctx.storage.sql.exec(`INSERT OR IGNORE INTO maintenance_waiters
+          SELECT jobs.id FROM jobs WHERE state='succeeded' AND json_extract(data,'$.action')='maintenance'
+          AND json_extract(data,'$.maintenance') IS NOT NULL AND EXISTS (
+            SELECT 1 FROM json_each(jobs.data,'$.deviceIds') AS device
+            WHERE COALESCE(json_extract(jobs.data,'$.maintenanceCompletion.' || device.value || '.state'),'pending')='pending'
+          )`);
+        ctx.storage.sql.exec("INSERT INTO pipeline_migrations VALUES ('maintenance-waiters-v1')");
+      }
+    });
   }
   private read(id: string): PipelineJob | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs WHERE id = ?', id)][0];
@@ -408,9 +449,7 @@ export class PipelineState {
       if(operation==='runner'&&(body as {action?:string}).action==='maintenance-pending'){
         strictObject(body,['action']);
         return this.ctx.storage.transactionSync(()=>{
-        // Retain existing launch receipts; new waiters stay discoverable beyond history limits.
-        const legacy=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' AND json_extract(data, '$.action')='maintenance' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob);
-        for(const job of legacy)if(job.maintenance&&job.deviceIds.some(id=>!job.maintenanceCompletion?.[id]||job.maintenanceCompletion[id].state==='pending'))this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);
+        // SQL triggers retain launch receipts and reconcile all writers atomically.
         const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM maintenance_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:''};
         type Waiter={created_at:number;id:string;data:string};
         const selected=[...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at>? OR (jobs.created_at=? AND jobs.id>?) ORDER BY jobs.created_at,jobs.id LIMIT 20',cursor.created_at,cursor.created_at,cursor.job_id)];
