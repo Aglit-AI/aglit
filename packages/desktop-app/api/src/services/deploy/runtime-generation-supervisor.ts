@@ -6544,6 +6544,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       let preparedApp: PreparedGenerationApp | null = null;
       let persistentPublisherSuspended = false;
       let cleanupStarted = false;
+      // Keep diagnostics available even when spawnGeneration rejects before returning a
+      // generation or writing its log header. Only fixed stage/error codes reach stderr.
+      let promotionStage = 'prepare-app';
       const previousActiveRecoverySuppressionUntil = this.suppressActiveHealthRecoveryUntil;
       this.suppressActiveHealthRecoveryUntil = Math.max(
         this.suppressActiveHealthRecoveryUntil,
@@ -6553,7 +6556,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         let promotionOutcome: PromotionOutcome | null = null;
         if (activatePrepared && preparedGeneration) {
           generation = preparedGeneration;
+          promotionStage = 'candidate-readiness';
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
+          promotionStage = 'candidate-verification-and-routing';
           promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
           if (promotionOutcome.activeGenerationId !== generation.id) {
             throw new Error(`Prepared generation ${generation.id} was not activated`);
@@ -6563,9 +6568,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             generation.developmentEntryPath
           );
           if (publisherRelease && this.options.persistentPublisherLifecycle) {
+            promotionStage = 'publisher-reconcile';
             await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
           }
           cleanupStarted = true;
+          promotionStage = 'deployment-completion';
           await this.completeDeploymentRequest(generation, completion);
           jsonResponse(res, 200, {
             success: true,
@@ -6619,11 +6626,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           // /Applications/Aglit AI.app beneath retained generations invalidates that relationship and
           // causes random post-deploy stream/input failures. Bundle-id/team-id TCC grants remain valid
           // from the signed immutable generation copy, so validate and activate that path directly.
+          promotionStage = 'candidate-spawn';
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
             runtimeReleasePath,
           });
+          promotionStage = 'candidate-readiness';
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
           if (prepareOnly) {
             generation.preparedAt = now();
@@ -6638,29 +6647,39 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             });
             return;
           }
+          promotionStage = 'candidate-verification-and-routing';
           promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
           preparedApp = null;
         } else {
+          promotionStage = 'candidate-spawn';
           generation = await this.spawnGeneration({
             id: generationId,
             appPath: preparedGenerationApp.appPath,
             runtimeReleasePath,
           });
+          promotionStage = 'candidate-readiness';
           await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
         }
         if (shouldActivateCanonicalAfterCommit && !preserveCanonicalApp) {
+          promotionStage = 'canonical-candidate-routing';
           await this.verifyCandidateGenerationRouting(generation.id, CANDIDATE_VERIFY_TIMEOUT_MS);
+          promotionStage = 'canonical-candidate-canary';
           await this.verifyPublicCandidateCanary(generation.id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
+          promotionStage = 'app-commit';
           await preparedGenerationApp.commit();
           const canonicalGenerationId = `${generationId}-canonical`;
+          promotionStage = 'canonical-spawn';
           const canonicalGeneration = await this.spawnGeneration({
             id: canonicalGenerationId,
             appPath: this.appPath,
           });
+          promotionStage = 'canonical-readiness';
           await this.waitForGenerationReady(canonicalGeneration.id, PROMOTE_TIMEOUT_MS);
+          promotionStage = 'canonical-verification-and-routing';
           promotionOutcome = await this.promoteGenerationWithRollback(canonicalGeneration.id);
           preparedApp = null;
           const candidateChild = this.children.get(generation.id);
+          promotionStage = 'canonical-candidate-retirement';
           await terminateCloudflaredDescendants(candidateChild?.pid || generation.pid);
           await terminateProcessTree(candidateChild?.pid || generation.pid);
           this.children.delete(generation.id);
@@ -6670,7 +6689,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           this.persistState();
           generation = canonicalGeneration;
         } else if (!preserveCanonicalApp && !shouldActivateCanonicalAfterCommit) {
+          promotionStage = 'candidate-verification-and-routing';
           promotionOutcome = await this.promoteGenerationWithRollback(generation.id);
+          promotionStage = 'app-commit';
           await preparedGenerationApp.commit();
         }
         if (!promotionOutcome) {
@@ -6689,13 +6710,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           // The publisher is supervisor-owned and intentionally survives runtime generations.
           // reconcile() records the newest release for crash recovery without recycling a live
           // Cloudflare source or interrupting its input channels during ordinary deployment.
+          promotionStage = 'publisher-reconcile';
           await this.options.persistentPublisherLifecycle.reconcile(publisherRelease);
           persistentPublisherSuspended = false;
         } else if (persistentPublisherSuspended) {
+          promotionStage = 'publisher-resume';
           await this.options.persistentPublisherLifecycle?.resume?.();
           persistentPublisherSuspended = false;
         }
         cleanupStarted = true;
+        promotionStage = 'deployment-completion';
         await this.completeDeploymentRequest(generation, completion);
         jsonResponse(res, 200, {
           success: true,
@@ -6708,6 +6732,18 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           deployServing: generation.deployServing,
         });
       } catch (error) {
+        const errorCode = (error as { code?: unknown } | null)?.code;
+        const diagnosticCode = typeof errorCode === 'string' && [
+          'ENOENT', 'ENOSPC', 'EACCES', 'EPERM', 'EEXIST', 'EMFILE', 'ENFILE',
+          'EAGAIN', 'ENOMEM', 'ETIMEDOUT', 'ECONNREFUSED', 'ECONNRESET',
+          'runtime_generation_capacity',
+        ].includes(errorCode) ? errorCode : 'unclassified';
+        console.error('[DeploySupervisor] Promotion failed', JSON.stringify({
+          stage: promotionStage,
+          code: diagnosticCode,
+          generationRecorded: generation !== null,
+          cleanupStarted,
+        }));
         if (cleanupStarted) {
           // Promotion and its health checks succeeded. A drain/deletion failure is a failed
           // deployment, not a failed runtime: keep serving new work and preserve live old work.
