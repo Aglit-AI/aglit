@@ -32,6 +32,9 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  const recipeFile=path.join(native,'source-recipe.json');fs.writeFileSync(recipeFile,JSON.stringify(recipe)+'\n',{flag:'wx',mode:0o600});
  const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>['HOME','PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','DEVELOPER_DIR','AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT','GOMAXPROCS','RAYON_NUM_THREADS','UV_THREADPOOL_SIZE'].includes(key))),...cache,USE_CCACHE:'1',CI:'1',EXPO_NO_DOTENV:'1',EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:'457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com',AGLIT_DEPLOY_SOURCE_REVISION:source,AGLIT_IOS_BUILD_RUN_ID:runId};
  const startedAt=Date.now();await authorize();
+ const restore=benchmark?()=>{}:require('./pipeline-ios-generated-source.cjs').preserveGeneratedSource({root,source,runId,native,files});
+ let failure;
+ try{
  execFileSync(process.execPath,['packages/mobile-app/scripts/build-unsigned-ios.cjs','--local',recipeFile,path.join(native,'unpacked')],{cwd:root,env,stdio:'inherit',timeout:7200000});
  await authorize();
  const proof=JSON.parse(fs.readFileSync(path.join(native,'unpacked/provenance.json')));
@@ -40,4 +43,5 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  fs.writeFileSync(path.join(native,'compile-completed.json'),JSON.stringify({source,runId,version:recipe.version,build:recipe.build,compiler:'local-xcode',startedAt,completedAt,elapsedMs:completedAt-startedAt,proofSha256:hash(fs.readFileSync(path.join(native,'unpacked/provenance.json'))),purpose:benchmark?'unsigned-cache-measurement':'release'})+'\n',{flag:'wx',mode:0o600});
  if(benchmark){console.log('Local unsigned measurement complete; no signing or Store operation performed');return;}
  execFileSync(process.execPath,['packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',path.join(native,'unpacked/AglitAI.xcarchive'),'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1'},stdio:'inherit'});
+ }catch(error){failure=error;throw error;}finally{try{restore();}catch(error){if(!failure)throw error;console.error('Generated source cleanup could not verify custody; source and checkpoints preserved');}}
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
