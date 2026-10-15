@@ -160,7 +160,8 @@ export async function validateAideReviewEvidence(input: {
     ]);
     if (!production || !review || production.id !== producer.sessionId || review.id !== reviewer.sessionId ||
       production.agentId !== input.producer.agentId || review.agentId !== input.reviewer.agentId ||
-      production.taskId !== input.producer.task.id || review.taskId !== input.reviewer.task.id)
+      production.sessionContext?.taskId !== input.producer.task.id ||
+      review.sessionContext?.taskId !== input.reviewer.task.id)
       throw new Error('Conversation does not match original occurrence');
     const final = report(review, reviewer);
     const result = final.review;
