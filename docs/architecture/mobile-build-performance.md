@@ -86,3 +86,22 @@ The local adapter accepts the same measurement scope without contacting EAS and
 returns before signing or Store operations. Use a fresh output for each intentional
 cold or warm run; preserve the frozen source and identify any same-source comparison
 explicitly. Never replay an uncertain submission or relabel an accepted IPA.
+
+
+## EAS retirement
+
+New iOS Pipeline jobs use the local unsigned Xcode compiler and existing local
+signing/export/upload path. New Android builds use local Gradle; `--eas` is
+rejected before build/version/upload side effects. The historical iOS cloud
+adapter accepts only an authenticated, exact admitted archive recovery. It cannot
+submit a new EAS build or cloud benchmark. Existing archive provenance and
+read-only historical EAS status checks remain available for recovery.
+
+Persistent Pipeline build areas retain dependency installations, package stores,
+compiler caches and native intermediates. iOS intermediates are separated by
+Xcode/device-SDK/architecture; immutable job outputs and signing stay separate.
+The local asset compiler currently fails without an available simulator runtime,
+even for an iPhoneOS archive. Simulator installation is prohibited, so a full
+local archive and warm release timing have not yet passed. Native physical-device
+prompt acceptance from a retained archive is a separate result and does not prove
+local compilation.

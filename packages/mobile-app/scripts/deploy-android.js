@@ -4,7 +4,7 @@
  * Android deployment script
  * Builds Android app locally with Gradle and optionally submits to Google Play.
  * Defaults to local Gradle builds (unlimited, no EAS quota).
- * Pass --eas to use EAS cloud builds instead.
+ * New EAS builds are retired; release artifacts are compiled locally.
  */
 
 const { execSync } = require('child_process');
@@ -794,11 +794,6 @@ function buildAPK({ qaDebugSigning = false } = {}) {
   return apkPath;
 }
 
-function buildEAS() {
-  log('Building Android app with EAS cloud...');
-  run('npx eas-cli build --platform android --profile production --non-interactive');
-  success('Android build submitted to EAS');
-}
 
 async function submitToGooglePlay(artifactPath, track, options = {}) {
   const { consoleAutomation = true, sendForReview = false } = options;
@@ -1125,7 +1120,6 @@ Options:
   --build-only       - Build without submitting to Google Play
   --submit-only      - Submit latest build without rebuilding
   --apk              - Build APK instead of AAB (for direct install)
-  --eas              - Use EAS cloud build instead of local Gradle
   --no-bump          - Skip version bump (use current version)
   --no-version-bump  - Keep current app version but still increment Android versionCode
   --skip-clean       - Skip Gradle clean step
@@ -1142,7 +1136,6 @@ Examples:
   pnpm run deploy:android minor            # Minor version bump
   pnpm run deploy:android -- --build-only  # Build without store submission
   pnpm run deploy:android -- --apk         # Build APK for direct install
-  pnpm run deploy:android -- --eas         # Use EAS cloud build
   pnpm run deploy:android -- --send-for-review --track production
   pnpm run deploy:android -- --dry-run     # Test without changes
 
@@ -1164,7 +1157,7 @@ Requirements:
 
 function securityScanReleaseArtifact(artifactPath) {
   if (!artifactPath) {
-    // EAS cloud build: no local artifact to scan.
+    // Submit-only resolves and scans its selected AAB before upload.
     log('Skipping release security scan (no local artifact path available)');
     return;
   }
@@ -1192,12 +1185,14 @@ async function main() {
     return;
   }
 
+  if (args.some(arg => arg === '--eas' || arg.startsWith('--eas='))) {
+    throw new Error('EAS builds are retired. Use the local Gradle build.');
+  }
   const qaDebugSigning = validateQaBuildArgs(args);
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only');
   const submitOnly = args.includes('--submit-only');
   const buildAPKFlag = args.includes('--apk');
-  const useEAS = args.includes('--eas');
   const skipVersionBump = args.includes('--no-bump');
   const skipMarketingVersionBump = args.includes('--no-version-bump');
   const skipClean = args.includes('--skip-clean');
@@ -1256,7 +1251,6 @@ async function main() {
   if (buildOnly) log('Build only - skipping Google Play submission');
   if (submitOnly) log('Submit only - using latest build');
   if (buildAPKFlag) log('Building APK (instead of AAB)');
-  if (useEAS) log('Using EAS cloud build (instead of local Gradle)');
   if (skipVersionBump) log('Skipping version bump (using current version)');
   if (skipMarketingVersionBump) log('Keeping current app version and incrementing versionCode');
   if (skipClean) log('Skipping Gradle clean step');
@@ -1279,7 +1273,7 @@ async function main() {
   }
 
   // Check prerequisites for local builds
-  if (!useEAS && !submitOnly) {
+  if (!submitOnly) {
     const androidHome = resolveAndroidHome();
     if (!androidHome) {
       error('ANDROID_HOME not set and SDK not found at ~/Library/Android/sdk');
@@ -1336,9 +1330,7 @@ async function main() {
       }
       if (!submitOnly) {
         log(
-          useEAS
-            ? 'Would build with EAS cloud'
-            : `Would build ${buildAPKFlag ? 'APK' : 'AAB'} locally`
+          `Would build ${buildAPKFlag ? 'APK' : 'AAB'} locally`
         );
       }
       if (!buildOnly) {
@@ -1367,16 +1359,12 @@ async function main() {
     // 2. Build (unless submit-only)
     let artifactPath = artifactOverride;
     if (!submitOnly) {
-      if (useEAS) {
-        buildEAS();
-      } else {
-        // Ensure release keystore exists for local builds
-        if (!qaDebugSigning) ensureReleaseKeystore();
-        if (!skipClean) {
-          cleanBuild();
-        }
-        artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();
+      // Keep the existing local release signer and artifact security scan.
+      if (!qaDebugSigning) ensureReleaseKeystore();
+      if (!skipClean) {
+        cleanBuild();
       }
+      artifactPath = buildAPKFlag ? buildAPK({ qaDebugSigning }) : buildAAB();
     }
 
     // 2.5 Security scan the local artifact before submission.
@@ -1388,7 +1376,7 @@ async function main() {
     if (!buildOnly) {
       await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview });
     } else {
-      success(`Build complete! Artifact: ${artifactPath || '(EAS cloud)'}`);
+      success(`Build complete! Artifact: ${artifactPath}`);
       log(qaDebugSigning ? 'QA artifact: local device installation only; never submit this debug-signed APK to a store.' : 'To submit later, run with --submit-only');
     }
 
