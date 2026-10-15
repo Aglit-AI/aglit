@@ -22,13 +22,13 @@ const generatedWorkspacesPath = path.join(
 const enterpriseWorkspaceAssetsRoot = path.join(
   repoRoot,
   'packages',
-  'enterprise-workspace',
+  'pipeline', 'workspaces', 'enterprise',
   'dist',
   'defaults',
   'workspaces'
 );
 const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.join(repoRoot, 'packages', 'aglit-workspace', 'dist', 'defaults'),
+  'aglit-workspace': path.join(repoRoot, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults'),
 };
 
 if (!fs.existsSync(sourceRoot)) {

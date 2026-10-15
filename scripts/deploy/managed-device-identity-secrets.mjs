@@ -13,10 +13,17 @@ const DEFAULT_GCP_PROJECT_ID = 'peak-tide-473203-f4';
 const DEFAULT_SECRET_PREFIX = 'aglit-managed-device-identity';
 const repoRoot = path.resolve(new URL('../..', import.meta.url).pathname);
 
-export const resolveManagedDevicesSecretsRoot = () =>
-  process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT?.trim()
-    ? path.resolve(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT.trim())
-    : path.join(repoRoot, 'packages', 'managed-devices', 'secrets');
+export const resolveManagedDevicesSecretsRoot = () => {
+  const override = process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT?.trim();
+  if (override) return path.resolve(override);
+  const current = path.join(repoRoot, 'packages', 'pipeline', 'secrets');
+  // Existing operator credentials stay in place until explicitly migrated.
+  const legacy = path.join(repoRoot, 'packages', 'managed-devices', 'secrets');
+  if (fs.existsSync(current) && fs.existsSync(legacy)) {
+    throw new Error('Both Pipeline and legacy secret stores exist; select AGLIT_MANAGED_DEVICES_SECRETS_ROOT explicitly');
+  }
+  return fs.existsSync(legacy) ? legacy : current;
+};
 
 export const resolveIdentityRoot = () =>
   process.env.AGLIT_MANAGED_DEVICE_IDENTITY_ROOT?.trim()

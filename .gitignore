@@ -41,7 +41,7 @@ dist-dev-electron
 packages/desktop-app/shared/desktop-app-profiles.d.ts
 packages/desktop-app/shared/desktop-app-profiles.js
 packages/desktop-app/shared/desktop-app-profiles.js.map
-packages/default-workspace/src/tools/**/shared/generated/
+packages/pipeline/workspaces/defaults/src/tools/**/shared/generated/
 packages/desktop-app/public/remote-access/assets/company-assets/
 dist-test
 out
@@ -259,8 +259,8 @@ packages/desktop-app/public/remote-access/
 packages/desktop-app/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/
-packages/default-workspace/src/tools/shared-runtime/generated/
-packages/default-workspace/src/tools/**/shared/generated/
+packages/pipeline/workspaces/defaults/src/tools/shared-runtime/generated/
+packages/pipeline/workspaces/defaults/src/tools/**/shared/generated/
 
 # Playwright browser staging (bundled during build, not source code)
 packages/desktop-app/resources/playwright-browsers/
@@ -382,9 +382,14 @@ deploy-*/
 /scripts/.chrome-webstore-credentials
 
 # Canonical email presentation materialized by action-tool sync
-/packages/default-workspace/src/tools/custom_web_gmail/shared/email-presentation/
+/packages/pipeline/workspaces/defaults/src/tools/custom_web_gmail/shared/email-presentation/
 
 # Retired root output/scratch directories; source belongs in packages, scripts or docs.
 /.generated/
 /agents/
 /manual/
+
+# Private Pipeline operator credentials; legacy path remains ignored during migration.
+packages/pipeline/secrets/
+packages/pipeline/workspaces/*/dist/
+packages/pipeline/workspaces/*/dist-dev/

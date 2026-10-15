@@ -6,20 +6,78 @@
   "files": [
     "data",
     "runtime-device-data.cjs",
-    "presets"
+    "presets",
+    "workspaces.config.json",
+    "workspaces",
+    "scripts"
   ],
   "scripts": {
-    "build:managed-workspaces": "pnpm --filter @aglit-ai/aglit-workspace run build && pnpm --filter @aglit-ai/enterprise-workspace run build"
+    "build:managed-workspaces": "node scripts/workspaces.cjs build",
+    "build": "node scripts/workspaces.cjs build",
+    "workspaces:aglit:build": "node scripts/workspaces.cjs build aglit",
+    "workspaces:aglit:export": "node scripts/workspaces.cjs export aglit",
+    "workspaces:aglit:watch": "node scripts/workspaces.cjs watch aglit",
+    "workspaces:enterprise:build": "node scripts/workspaces.cjs build enterprise",
+    "workspaces:enterprise:export": "node scripts/workspaces.cjs export enterprise",
+    "workspaces:enterprise:watch": "node scripts/workspaces.cjs watch enterprise",
+    "workspaces:defaults:build": "node scripts/workspaces.cjs build defaults",
+    "workspaces:defaults:export": "node scripts/workspaces.cjs export defaults",
+    "workspaces:defaults:watch": "node scripts/workspaces.cjs watch defaults",
+    "recovery:ssh:setup": "python3 ../../scripts/deploy/setup-managed-recovery-ssh.py",
+    "identities:seed": "node ../../scripts/deploy/seed-managed-device-identities.mjs --upload-secrets",
+    "identities:rotate": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets",
+    "identities:restore": "node ../../scripts/deploy/seed-managed-device-identities.mjs --restore-secrets",
+    "identities:rotate:canary": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets --tags canary",
+    "identities:rotate:linux": "node ../../scripts/deploy/seed-managed-device-identities.mjs --rotate --upload-secrets --device-id 17c125cde5b5f413",
+    "accounts:download": "node ../../scripts/deploy/managed-device-account-secrets.mjs download",
+    "accounts:upload": "node ../../scripts/deploy/managed-device-account-secrets.mjs upload",
+    "accounts:check": "node ../../scripts/deploy/managed-device-account-secrets.mjs check",
+    "secrets:restore:canary": "pnpm run identities:restore -- --tags canary && pnpm run accounts:download -- --tags canary",
+    "secrets:check:canary": "pnpm run accounts:check -- --tags canary",
+    "registry:sync": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry",
+    "registry:sync:mac": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 6ff440cb793a8849",
+    "registry:sync:windows": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 7ff0961a4b103a28",
+    "registry:sync:linux": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 17c125cde5b5f413",
+    "registry:sync:demo": "pnpm run registry:sync:mac && pnpm run registry:sync:windows && pnpm run registry:sync:linux",
+    "deploy:canary": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary --watch-canary-health --force-unlock --skip-managed-email-group-check",
+    "deploy:linux": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os linux --watch-canary-health --force-unlock --skip-managed-email-group-check",
+    "deploy:demo": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags demo --force-unlock --skip-managed-email-group-check",
+    "doctor:secrets": "tmpdir=$(mktemp -d) && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-mac --registry data/managed-device-registry.json --device-id 6ff440cb793a8849 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-windows --registry data/managed-device-registry.json --device-id 7ff0961a4b103a28 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-linux --registry data/managed-device-registry.json --device-id 17c125cde5b5f413 >/dev/null && rm -rf $tmpdir",
+    "export:defaults": "node scripts/workspaces.cjs export",
+    "workspaces:defaults:build-dev": "node scripts/workspaces.cjs build-dev defaults",
+    "workspaces:defaults:deploy-dev": "node scripts/workspaces.cjs deploy-dev defaults",
+    "workspaces:defaults:deploy": "node scripts/workspaces.cjs deploy defaults",
+    "workspaces:aglit:validate:configs": "node --experimental-strip-types workspaces/aglit/scripts/validate-configs.ts",
+    "workspaces:aglit:import:user-data": "node --experimental-strip-types workspaces/aglit/scripts/import-user-data.ts",
+    "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
+    "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts"
   },
   "exports": {
     "./presets/demo": {
       "types": "./presets/demo/index.d.ts",
       "import": "./presets/demo/index.cjs",
       "require": "./presets/demo/index.cjs"
+    },
+    "./workspaces/aglit": {
+      "types": "./workspaces/aglit/dist/src/index.d.ts",
+      "import": "./workspaces/aglit/dist/src/index.js"
+    },
+    "./workspaces/enterprise": {
+      "types": "./workspaces/enterprise/dist/src/index.d.ts",
+      "import": "./workspaces/enterprise/dist/src/index.js"
     }
   },
   "dependencies": {
     "@aglit-ai/root-workspace": "workspace:*",
-    "@aglit-ai/types": "workspace:*"
+    "@aglit-ai/types": "workspace:*",
+    "@aglit-ai/sdk": "workspace:*",
+    "adm-zip": "^0.6.0",
+    "fast-xml-parser": "^5.11.2"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "@types/adm-zip": "^0.5.5",
+    "@types/node": "^20.0.0",
+    "chokidar": "^3.5.3"
   }
 }

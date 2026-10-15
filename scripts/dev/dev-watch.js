@@ -1078,13 +1078,13 @@ async function main() {
       );
       await runCommand(
         'pnpm',
-        ['--filter', '@aglit-ai/aglit-workspace', 'run', 'build'],
+        ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:aglit:build'],
         ROOT_DIR,
         'AGLIT-AGLIT-BUILD'
       );
       await runCommand(
         'pnpm',
-        ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'build'],
+        ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:enterprise:build'],
         ROOT_DIR,
         'ENTERPRISE-WORKSPACE-BUILD'
       );
@@ -1144,7 +1144,7 @@ async function main() {
       watchers.push(
         runCommandBackground(
           'pnpm',
-          ['--filter', '@aglit-ai/aglit-workspace', 'run', 'watch'],
+          ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:aglit:watch'],
           ROOT_DIR,
           'AGLIT-AGLIT-WATCH'
         )
@@ -1153,7 +1153,7 @@ async function main() {
       watchers.push(
         runCommandBackground(
           'pnpm',
-          ['--filter', '@aglit-ai/enterprise-workspace', 'run', 'watch'],
+          ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:enterprise:watch'],
           ROOT_DIR,
           'ENTERPRISE-WORKSPACE-WATCH'
         )

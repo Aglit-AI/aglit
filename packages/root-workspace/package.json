@@ -55,7 +55,7 @@
   },
   "scripts": {
     "build:tools": "node --experimental-strip-types ../../scripts/tools/generate-action-tool-types.ts && node --experimental-strip-types scripts/sync-generated-shared-runtime.ts && node --experimental-strip-types ../../scripts/sync/sync-action-tools.ts",
-    "build:defaults": "pnpm --dir ../default-workspace run build"
+    "build:defaults": "pnpm --filter @aglit-ai/pipeline run workspaces:defaults:build"
   },
   "devDependencies": {
     "typescript": "^5.9.3"

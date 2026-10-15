@@ -28,7 +28,7 @@ const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
 
 const defaultWorkspaceToolsRoot = path.join(packagesRoot, 'root-workspace', 'src', 'tools');
-const defaultWorkspaceDistToolsRoot = path.join(packagesRoot, 'default-workspace', 'dist', 'tools');
+const defaultWorkspaceDistToolsRoot = path.join(packagesRoot, 'pipeline', 'workspaces', 'defaults', 'dist', 'tools');
 
 // Shared utilities and generated types are stored in root-workspace/src/tools
 const sharedRoot = path.join(defaultWorkspaceToolsRoot, 'shared-runtime');

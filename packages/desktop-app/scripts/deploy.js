@@ -658,8 +658,7 @@ const MANAGED_WORKSPACE_BUILD_PROJECTS = [
   '@aglit-ai/crypto',
   '@aglit-ai/sdk',
   '@aglit-ai/public-api-client',
-  '@aglit-ai/aglit-workspace',
-  '@aglit-ai/enterprise-workspace',
+  '@aglit-ai/pipeline',
 ];
 const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   {
@@ -689,8 +688,8 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     outputMarker: 'packages/public-api-client/dist/index.js',
   },
   {
-    project: '@aglit-ai/aglit-workspace',
-    trackedPrefixes: ['packages/aglit-workspace/'],
+    project: '@aglit-ai/pipeline',
+    trackedPrefixes: ['packages/pipeline/workspaces/aglit/'],
     dependents: [],
     // Runtime deltas preserve the active generation's bundled workspace resources. Re-export
     // them only when their canonical source changes; a clean committed-source tree having no
@@ -698,8 +697,8 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     outputMarker: null,
   },
   {
-    project: '@aglit-ai/enterprise-workspace',
-    trackedPrefixes: ['packages/enterprise-workspace/'],
+    project: '@aglit-ai/pipeline',
+    trackedPrefixes: ['packages/pipeline/workspaces/enterprise/'],
     dependents: [],
     outputMarker: null,
   },
@@ -738,7 +737,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/electron/',
     'packages/desktop-app/tsconfig.electron.json',
     'packages/desktop-app/api/tsconfig.json',
-    'packages/enterprise-workspace/',
+    'packages/pipeline/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -748,7 +747,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/shared/',
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/enterprise-workspace/',
+    'packages/pipeline/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -761,7 +760,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/build-electron-main.js',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/enterprise-workspace/',
+    'packages/pipeline/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -784,7 +783,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'sync-interfaces': ['scripts/sync/', 'packages/desktop-app/api/src/'],
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
-  'packages/default-workspace/',
+  'packages/pipeline/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
@@ -813,13 +812,13 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
-  'packages/aglit-workspace/',
-  'packages/enterprise-workspace/',
+  'packages/pipeline/workspaces/aglit/',
+  'packages/pipeline/workspaces/enterprise/',
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/sync/',
-  'packages/default-workspace/',
+  'packages/pipeline/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
@@ -849,8 +848,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
   'packages/sdk/',
-  'packages/aglit-workspace/',
-  'packages/enterprise-workspace/',
+  'packages/pipeline/workspaces/aglit/',
+  'packages/pipeline/workspaces/enterprise/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -2861,17 +2860,9 @@ function buildNxRunCommand({ project, target }) {
 }
 
 function runManagedWorkspacePackageBuilds({ projects, env = process.env }) {
-  const filters = projects.map(project => `--filter ${quote(`${project}...`)}`).join(' ');
+  const filters = [...new Set(projects)].map(project => `--filter ${quote(`${project}...`)}`).join(' ');
   run(`pnpm ${filters} --workspace-concurrency=1 run build`, { env, cwd: REPO_ROOT });
-  if (projects.includes('@aglit-ai/aglit-workspace')) {
-    // The package build emits JavaScript, while the packaged runtime consumes the exported
-    // defaults tree. UI builds normally perform this export, but runtime-only managed deploys
-    // deliberately skip the UI pipeline and must materialize the same canonical resources here.
-    run(`pnpm --filter ${quote('@aglit-ai/aglit-workspace')} run export:defaults`, {
-      env,
-      cwd: REPO_ROOT,
-    });
-  }
+
 }
 
 function runManagedWorkspaceBuilds({ files = null, env = process.env }) {
@@ -3987,12 +3978,12 @@ function buildManagedMacBundleArtifacts({
     // pruning cannot leave enterprise-workspace without dist/src/index.js.
     const missingWorkspaceProjects = [
       {
-        project: '@aglit-ai/aglit-workspace',
-        marker: path.join(REPO_ROOT, 'packages/aglit-workspace/dist/src/index.js'),
+        project: '@aglit-ai/pipeline',
+        marker: path.join(REPO_ROOT, 'packages/pipeline/workspaces/aglit/dist/src/index.js'),
       },
       {
-        project: '@aglit-ai/enterprise-workspace',
-        marker: path.join(REPO_ROOT, 'packages/enterprise-workspace/dist/src/index.js'),
+        project: '@aglit-ai/pipeline',
+        marker: path.join(REPO_ROOT, 'packages/pipeline/workspaces/enterprise/dist/src/index.js'),
       },
     ]
       .filter(entry => !fs.existsSync(entry.marker))
@@ -4747,7 +4738,7 @@ function buildManagedFastPathArtifacts({
     // clean:dist removes any stale local copies, so both workspace packages must
     // be materialized even when the requested delta only touched UI or tool schema.
     runManagedWorkspacePackageBuilds({
-      projects: ['@aglit-ai/aglit-workspace', '@aglit-ai/enterprise-workspace'],
+      projects: ['@aglit-ai/pipeline'],
       env,
     });
     runManagedUiBuild({
@@ -4784,7 +4775,7 @@ function buildManagedFastPathArtifacts({
         'packages/desktop-app/shared/',
         'packages/desktop-app/tsconfig.electron.json',
         'packages/desktop-app/scripts/build-electron-main.js',
-        'packages/enterprise-workspace/',
+        'packages/pipeline/workspaces/enterprise/',
         'packages/public-api-client/',
         'packages/crypto/',
         'packages/types/',
@@ -5034,8 +5025,8 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),
-    path.join(REPO_ROOT, 'packages', 'aglit-workspace', 'dist', 'defaults', 'metadata.json'),
-    path.join(REPO_ROOT, 'packages', 'enterprise-workspace', 'dist', 'defaults', 'workspaces'),
+    path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults', 'metadata.json'),
+    path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'enterprise', 'dist', 'defaults', 'workspaces'),
   ];
   if (requiredWorkspaceOutputs.some(outputPath => !fs.existsSync(outputPath))) {
     log('Materializing workspace exports required by the Public API build...');
@@ -5044,8 +5035,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
         '@aglit-ai/crypto',
         '@aglit-ai/sdk',
         '@aglit-ai/public-api-client',
-        '@aglit-ai/aglit-workspace',
-        '@aglit-ai/enterprise-workspace',
+        '@aglit-ai/pipeline',
       ],
       env,
     });
@@ -5265,22 +5255,22 @@ function syncManagedWorkspaceResources(
   const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
   const workspaceSources = [
     {
-      source: path.join(REPO_ROOT, 'packages', 'aglit-workspace', 'dist', 'defaults'),
+      source: path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults'),
       target: path.join(workspaceResourcesDir, 'aglit-workspace'),
-      sourcePrefix: 'packages/aglit-workspace/',
+      sourcePrefix: 'packages/pipeline/workspaces/aglit/',
       primary: true,
     },
     {
       source: path.join(
         REPO_ROOT,
         'packages',
-        'enterprise-workspace',
+        'pipeline', 'workspaces', 'enterprise',
         'dist',
         'defaults',
         'workspaces'
       ),
       target: workspaceResourcesDir,
-      sourcePrefix: 'packages/enterprise-workspace/',
+      sourcePrefix: 'packages/pipeline/workspaces/enterprise/',
       primary: false,
     },
   ];
@@ -5421,7 +5411,7 @@ function syncManagedActionToolsResources(resourcesDir) {
   }
   syncManagedActionToolsDist();
 
-  const toolsDist = path.join(REPO_ROOT, 'packages', 'default-workspace', 'dist', 'tools');
+  const toolsDist = path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'defaults', 'dist', 'tools');
   const actionToolSources = [
     { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
     {
@@ -10389,8 +10379,8 @@ const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
   'packages/crypto/dist',
   'packages/sdk/dist',
   'packages/public-api-client/dist',
-  'packages/aglit-workspace/dist',
-  'packages/enterprise-workspace/dist',
+  'packages/pipeline/workspaces/aglit/dist',
+  'packages/pipeline/workspaces/enterprise/dist',
   'packages/desktop-app/dist',
   'packages/desktop-app/api/dist',
   'packages/desktop-app/dist-electron',
@@ -11121,7 +11111,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     // The default exporters and demo specialization need their own workspace links;
     // a root node_modules tree alone does not prove that this build closure is installed.
     if (reusedDependencyTree) {
-      const defaultExporterPackages = ['aglit-workspace', 'enterprise-workspace'];
+      const defaultExporterPackages = ['pipeline'];
       reusedDependencyTree = defaultExporterPackages.every(packageDirectory => {
         const packageRoot = path.join(sourceRoot, 'packages', packageDirectory);
         const definition = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
@@ -11162,9 +11152,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             // These default exporters are build prerequisites rather than desktop runtime
             // dependencies, so include their workspace dependency closures explicitly.
             '--filter',
-            '@aglit-ai/aglit-workspace...',
-            '--filter',
-            '@aglit-ai/enterprise-workspace...',
+            '@aglit-ai/pipeline...',
             ...installPlatformArgs,
             '--store-dir',
             disposableStoreRoot,

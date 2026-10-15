@@ -3,7 +3,7 @@
 When updating custom web tools, keep action contracts generated and action handlers isolated by tool:
 
 1. Run `pnpm run generate:web-action-contracts`.
-2. Keep each tool action implementation under `packages/default-workspace/src/tools/custom_web_*/actions/generated/`.
+2. Keep each tool action implementation under `packages/pipeline/workspaces/defaults/src/tools/custom_web_*/actions/generated/`.
 3. Keep per-action schema proposals in `action-schemas.generated.json` for each tool.
 4. Use the generated per-tool action map (`actions/generated/index.ts`) as the dispatch source.
 5. For tool entrypoints, route actions through generated handlers; do not inline large action logic in `main.ts`.

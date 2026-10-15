@@ -16,7 +16,7 @@ const employeeKeyRegistry = JSON.parse(
 const ENTERPRISE_WORKSPACES_ROOT = path.join(
   REPO_ROOT,
   'packages',
-  'enterprise-workspace',
+  'pipeline', 'workspaces', 'enterprise',
   'dist',
   'defaults',
   'workspaces'
@@ -43,7 +43,7 @@ const WORKSPACE_OVERRIDES = {
 
 const STANDALONE_WORKSPACES = [
   {
-    packageDirName: 'aglit-workspace',
+    packageDirName: 'pipeline/workspaces/aglit',
     fallbackSlug: 'aglit-workspace',
     aliasHints: ['aglit'],
     workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',

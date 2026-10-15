@@ -10,7 +10,7 @@ const { execFileSync } = require('node:child_process');
 const INPUTS = [
   'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc',
   'tsconfig.json', 'tsconfig.base.json',
-  'packages/default-workspace', 'packages/root-workspace', 'packages/sdk',
+  'packages/pipeline', 'packages/root-workspace', 'packages/sdk',
   'packages/types', 'packages/crypto', 'packages/public-api-client',
   'scripts/build', 'scripts/sync', 'scripts/tools', 'scripts/workspaces',
   'scripts/deploy/action-tools-artifact-cache.cjs',

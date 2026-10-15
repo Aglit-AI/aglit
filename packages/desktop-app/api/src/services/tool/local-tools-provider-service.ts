@@ -2015,7 +2015,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           return (
             pkg.name === 'aglit-ai-monorepo' ||
             (process.env.NODE_ENV === 'development' &&
-              fs.existsSync(path.join(resolved, 'packages/default-workspace/package.json')) &&
+              fs.existsSync(path.join(resolved, 'packages/pipeline/workspaces/defaults/package.json')) &&
               fs.existsSync(path.join(resolved, 'packages/desktop-app/api/dev-server.ts')))
           );
         } catch {
@@ -2067,9 +2067,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const distPaths = [
       ...(process.env.NODE_ENV === 'development' && projectRoot
         ? [
-            path.join(projectRoot, 'packages/default-workspace/dist/tools'),
-            path.join(projectRoot, 'packages/default-workspace/dist/app-tools/tools'),
-            path.join(projectRoot, 'packages/default-workspace/dist/device-tools/tools'),
+            path.join(projectRoot, 'packages/pipeline/workspaces/defaults/dist/tools'),
+            path.join(projectRoot, 'packages/pipeline/workspaces/defaults/dist/app-tools/tools'),
+            path.join(projectRoot, 'packages/pipeline/workspaces/defaults/dist/device-tools/tools'),
           ]
         : []),
       // Packaged app: action tools are bundled into Resources/action-tools/**.

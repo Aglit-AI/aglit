@@ -22,7 +22,7 @@ const GENERATED_WORKSPACES_PATH = path.join(
 const ENTERPRISE_WORKSPACES_DIR = path.join(
   REPO_ROOT,
   'packages',
-  'enterprise-workspace',
+  'pipeline', 'workspaces', 'enterprise',
   'src',
   'workspaces'
 );

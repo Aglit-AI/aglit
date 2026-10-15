@@ -44,11 +44,11 @@ const generatedWorkspacesPath = path.resolve(
 );
 const enterpriseWorkspaceAssetsRoot = path.resolve(
   __dirname,
-  '../../enterprise-workspace/dist/defaults/workspaces'
+  '../../pipeline/workspaces/enterprise/dist/defaults/workspaces'
 );
 const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
 const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.resolve(__dirname, '../../aglit-workspace/dist/defaults'),
+  'aglit-workspace': path.resolve(__dirname, '../../pipeline/workspaces/aglit/dist/defaults'),
 };
 
 const removeDirectoryWithRetry = targetPath => {
@@ -646,7 +646,7 @@ for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
   if (workspaceSlug && !copiedFromKey) {
     copyWorkspaceCompanyAssets(
       workspaceEntry,
-      path.resolve(__dirname, '../../enterprise-workspace/dist/defaults/assets', workspaceSlug)
+      path.resolve(__dirname, '../../pipeline/workspaces/enterprise/dist/defaults/assets', workspaceSlug)
     );
   }
 }

@@ -156,7 +156,7 @@ if ($frozenRequested) {
   try {
     Invoke-Checked pnpm install --prefer-offline --frozen-lockfile --prod=false `
       --filter @aglit-ai/desktop-app... --filter @aglit-ai/public-api... `
-      --filter @aglit-ai/aglit-workspace... --filter @aglit-ai/enterprise-workspace... `
+      --filter @aglit-ai/pipeline... --filter @aglit-ai/pipeline... `
       --os win32 --cpu $installArch --store-dir $installStore --network-concurrency 4
   } finally {
     if (Test-Path -LiteralPath $installStore) { Remove-Item -LiteralPath $installStore -Recurse -Force }
@@ -193,9 +193,9 @@ Invoke-Checked node --experimental-strip-types scripts\sync\sync-action-tools.ts
 Invoke-Checked pnpm --filter @aglit-ai/crypto run build
 Invoke-Checked pnpm --filter @aglit-ai/public-api-client run build
 Invoke-Checked pnpm --filter @aglit-ai/template-workspace run build
-Invoke-Checked pnpm --filter @aglit-ai/default-workspace run build
-Invoke-Checked pnpm --filter @aglit-ai/aglit-workspace run build
-Invoke-Checked pnpm --filter @aglit-ai/enterprise-workspace run build
+Invoke-Checked pnpm --filter @aglit-ai/pipeline run workspaces:defaults:build
+Invoke-Checked pnpm --filter @aglit-ai/pipeline run workspaces:aglit:build
+Invoke-Checked pnpm --filter @aglit-ai/pipeline run workspaces:enterprise:build
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:api')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:electron')
 Invoke-CheckedCmd ($buildEnv + 'pnpm --filter @aglit-ai/desktop-app run build:ui')

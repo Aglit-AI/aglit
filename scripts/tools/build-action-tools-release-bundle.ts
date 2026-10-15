@@ -26,14 +26,14 @@ const JavaScriptObfuscator = safeRequire('javascript-obfuscator');
 const TOOL_PACKAGES = [
   {
     id: 'tools',
-    sourceRoot: path.join(repoRoot, 'packages', 'default-workspace', 'dist', 'src', 'tools'),
+    sourceRoot: path.join(repoRoot, 'packages', 'pipeline', 'workspaces', 'defaults', 'dist', 'src', 'tools'),
   },
   {
     id: 'app-tools',
     sourceRoot: path.join(
       repoRoot,
       'packages',
-      'default-workspace',
+      'pipeline', 'workspaces', 'defaults',
       'dist',
       'src',
       'tools',
@@ -45,7 +45,7 @@ const TOOL_PACKAGES = [
     sourceRoot: path.join(
       repoRoot,
       'packages',
-      'default-workspace',
+      'pipeline', 'workspaces', 'defaults',
       'dist',
       'src',
       'tools',

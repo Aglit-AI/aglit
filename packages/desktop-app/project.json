@@ -3,8 +3,7 @@
   "name": "@aglit-ai/desktop-app",
   "implicitDependencies": [
     "@aglit-ai/public-api-client",
-    "@aglit-ai/aglit-workspace",
-    "@aglit-ai/enterprise-workspace"
+    "@aglit-ai/pipeline"
   ],
   "namedInputs": {
     "uiInputs": [
@@ -23,8 +22,8 @@
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/public-api/company-assets/**/*",
-      "{workspaceRoot}/packages/aglit-workspace/src/**/*",
-      "{workspaceRoot}/packages/enterprise-workspace/src/**/*",
+      "{workspaceRoot}/packages/pipeline/workspaces/aglit/src/**/*",
+      "{workspaceRoot}/packages/pipeline/workspaces/enterprise/src/**/*",
       "{projectRoot}/scripts/ui-build-environment-fingerprint.cjs",
       {
         "runtime": "node packages/desktop-app/scripts/ui-build-environment-fingerprint.cjs"
@@ -42,8 +41,8 @@
       "{workspaceRoot}/packages/types/**/*",
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
-      "{workspaceRoot}/packages/default-workspace/**/*",
-      "{workspaceRoot}/packages/enterprise-workspace/**/*",
+      "{workspaceRoot}/packages/pipeline/workspaces/defaults/**/*",
+      "{workspaceRoot}/packages/pipeline/workspaces/enterprise/**/*",
       "{projectRoot}/scripts/build-api.js",
       "{projectRoot}/scripts/write-build-info.js",
       "!{workspaceRoot}/packages/**/dist/**",
@@ -71,7 +70,7 @@
       "{projectRoot}/scripts/sync-runtime-scripts.js",
       "{projectRoot}/resources/**/*",
       "{projectRoot}/package.json",
-      "{workspaceRoot}/packages/default-workspace/**/*",
+      "{workspaceRoot}/packages/pipeline/workspaces/defaults/**/*",
       "!{workspaceRoot}/packages/**/dist/**",
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
@@ -79,7 +78,7 @@
     ],
     "interfaceInputs": [
       "{workspaceRoot}/scripts/sync/**/*",
-      "{workspaceRoot}/packages/default-workspace/src/tools/**/*",
+      "{workspaceRoot}/packages/pipeline/workspaces/defaults/src/tools/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
       "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*"

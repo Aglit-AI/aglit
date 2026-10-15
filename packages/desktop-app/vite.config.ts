@@ -403,7 +403,7 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
           '**/.deploy-locks/**',
           '**/.deploy-logs/**',
           '**/release/**',
-          '**/packages/default-workspace/dist/**',
+          '**/packages/pipeline/workspaces/defaults/dist/**',
           '**/packages/public-api/remote-access-dist/**',
           '**/.wrangler/**',
           '**/*.app/**',
