@@ -47,8 +47,11 @@ if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
 run('ccache',['--zero-stats']);
 run('ccache',['--show-stats','--verbose']);
 const archive=path.join(output,'AglitAI.xcarchive');
-const derived=path.join(output,'DerivedData');
-const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO'];
+// Keep scratch job-owned but at a stable relative path under CCACHE_BASEDIR.
+// External per-job receipt paths otherwise become different compiler inputs.
+const derived=local?path.join(appRoot,'ios/build/local-compiler'):path.join(output,'DerivedData');
+if(local)fs.mkdirSync(derived,{recursive:false});
+const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 if(local)run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
 run('xcodebuild',['archive','-showBuildTimingSummary',...(local?['-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths]:['-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-destination','generic/platform=iOS','-derivedDataPath',derived]),'-configuration','Release','-sdk','iphoneos','-archivePath',archive,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
