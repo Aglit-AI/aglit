@@ -87,3 +87,29 @@ before and after ZIP creation.
 The account-data guard admits only the two exact packaged copies of the six public
 `tool-schemas/profile/*.yaml` files when each matches the signed App source commit.
 It rejects extra entries, changed bytes and every other profile/account path.
+
+## Current private candidate and publication hold
+
+The original Agle builder produced a strictly signed native guest ZIP from App
+source `dcbe0e8a07b86ded80411dbba4f3d7a17f1c85d7`, using reviewed packaging source
+`f82f2e5dafbcccd985c7d74bb81b28d2d5c5b958`. Its actual archive is 843,143,886 bytes,
+SHA-256 `6e96c1f35cf31c477e69893f3b5397c981703b37f3c43b5c06762da25f643dbd`.
+The packaged Node 22.18.0 performed a successful in-memory SQLite write/read.
+This proves archive/native admission, not host notarization, installation, VM
+startup, account import, model execution or browser control.
+
+On October 15 the release owner made `desktop-app-release` private and explicitly
+withheld all future public publication pending new approval. Authenticated private
+pulls may be used for development validation. Never embed operator GitHub credentials
+in an installer, image, URL, recording or release artifact. Keep public download and
+anonymous-update acceptance unproven while the repository is private.
+
+The existing compiled runtime candidate includes the managed-device registry and
+bundled team-access catalogs containing internal workspace/email metadata. Minification
+is not data removal. The desktop API build explicitly copies registry resources and
+bundles worker JSON closures; this is a known customer/public packaging boundary gap.
+The current guest archive must also remain private and must not be treated as public
+release eligible until its payload is audited and that boundary is corrected. Do not
+print the metadata values in diagnostics. Public release requires both a corrected
+payload and the owner's renewed explicit approval; changing repository visibility or
+removing a visible file does not itself clear that gate.
