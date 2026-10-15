@@ -74,6 +74,37 @@ function collectArtifacts(config) {
     const latest = jobs.filter(j => j.manifest.state === 'admitted' && Number.isSafeInteger(j.manifest.admittedAt))
       .sort((a, b) => b.manifest.admittedAt - a.manifest.admittedAt)[0];
     const pins = new Set();
+    // A compiled release cannot replace the installer needed to enroll another
+    // guest. Keep the newest admitted native payload for each platform even
+    // when baselineRoot contains only an exported compatibility descriptor.
+    const nativePlatforms = new Set();
+    const admitted = jobs.filter(j => j.manifest.state === 'admitted' && Number.isSafeInteger(j.manifest.admittedAt))
+      .sort((a, b) => b.manifest.admittedAt - a.manifest.admittedAt);
+    for (const job of admitted) {
+      const payload = path.join(root, 'candidates', job.manifest.jobId, 'payload');
+      const receipt = path.join(payload, 'receipt.json');
+      if (!fs.existsSync(receipt)) continue;
+      try {
+        privateDirectory(root, payload);
+        const fd = fs.openSync(receipt, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        let value;
+        try {
+          const stat = fs.fstatSync(fd);
+          if (!stat.isFile() || stat.size > 1048576) throw Error('Unbounded candidate receipt');
+          value = JSON.parse(fs.readFileSync(fd, 'utf8'));
+        } finally { fs.closeSync(fd); }
+        if (![1, 2, 3].includes(value.version) || value.sha !== job.manifest.source ||
+            !value.payloads || typeof value.payloads !== 'object' || Array.isArray(value.payloads) ||
+            !Object.keys(value.payloads).length || Object.keys(value.payloads).some(p => !['mac', 'win', 'linux'].includes(p))) throw Error('Unknown candidate receipt');
+        if (value.version === 3) continue;
+        const platforms = Object.keys(value.payloads);
+        if (platforms.some(p => !nativePlatforms.has(p))) pins.add(job.manifest.jobId);
+        for (const platform of platforms) nativePlatforms.add(platform);
+      } catch {
+        pins.add(job.manifest.jobId);
+        rows.push({ jobId: job.manifest.jobId, action: 'preserved', reason: 'unknown-candidate-receipt' });
+      }
+    }
     // A newer code-only candidate must not collect its native compatibility
     // baseline. Operator configuration, not candidate input, owns this pin.
     const baseline = config.runtimeRelease?.baselineRoot;
