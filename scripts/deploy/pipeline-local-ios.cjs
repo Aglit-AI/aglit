@@ -5,12 +5,11 @@ const {execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..'),appRoot=path.join(root,'packages/mobile-app');
 const output=process.argv[2],benchmark=process.argv[3]==='--compile-only';
 if(process.argv.length!==(benchmark?4:3)||!path.isAbsolute(output||''))throw Error('Invalid local compiler arguments');
-const authorize=()=>process.env.AGLIT_IOS_CLI_LOCAL_SCOPE?require('./ios-cli-local-scope.cjs').authorizeCliLocalCompile(output):benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(output):require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
+const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(output):require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
 (async()=>{
  const authorization=await authorize(),source=process.env.AGLIT_DEPLOY_SOURCE_REVISION;
- if(benchmark&&process.env.AGLIT_IOS_CLI_LOCAL_SCOPE)throw Error('Release and measurement scopes are separate');
  if(authorization.resume)throw Error('Retained cloud releases must use their original admitted recovery path');
- const runId=authorization.scope?.runId||process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
+ const runId=benchmark?authorization.scope.runId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  if(process.platform!=='darwin'||!/^[a-f0-9-]{36}$/.test(runId||'')||!/^[a-f0-9]{40}$/.test(source||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==source)throw Error('Local compiler source is not bound');
  const native=path.join(output,'native');fs.mkdirSync(native,{mode:0o700});
  const cacheRoot=process.env.AGLIT_DEPLOY_WORK_DIR;
@@ -39,5 +38,4 @@ const authorize=()=>process.env.AGLIT_IOS_CLI_LOCAL_SCOPE?require('./ios-cli-loc
  fs.writeFileSync(path.join(native,'compile-completed.json'),JSON.stringify({source,runId,version:recipe.version,build:recipe.build,compiler:'local-xcode',startedAt,completedAt,elapsedMs:completedAt-startedAt,proofSha256:hash(fs.readFileSync(path.join(native,'unpacked/provenance.json'))),purpose:benchmark?'unsigned-cache-measurement':'release'})+'\n',{flag:'wx',mode:0o600});
  if(benchmark){console.log('Local unsigned measurement complete; no signing or Store operation performed');return;}
  execFileSync(process.execPath,['packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',path.join(native,'unpacked/AglitAI.xcarchive'),'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1'},stdio:'inherit'});
- if(process.env.AGLIT_IOS_CLI_LOCAL_SCOPE)require('./ios-cli-local-scope.cjs').sealLocalExport(output);
 })().catch(error=>{console.error(error.message);process.exitCode=1;});
