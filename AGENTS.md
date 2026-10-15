@@ -16,27 +16,27 @@ Use the relevant repo skill below when its topic arises. Apply these rules on ev
 - Keep continuous iPhone syslog collection off by default. Start it only for a specific active debugging need, bound its duration, and stop the exact owned collector before finishing; never leave detached `idevicesyslog` processes running.
 - NEVER move, clone, restore, or run an employee device on another named physical device to work around an outage. Physical employee devices are legally scoped and are not interchangeable. Preserve the original physical host assignment, device identity, data, accounts, and profiles. Never substitute another host in the registry, alias, tunnel, rollout target, or recovery path. Verify the named physical host before any operation; recover it in place and report a blocker if it cannot be recovered. Milly belongs on physical `milly.tailnet.ts.net`; Miki belongs on physical `miki.tailnet.ts.net`. Returning Milly to its original host is explicitly authorized in the October 8 incident; this is not permission for any other reassignment.
 
-Guides: [architecture, auth, API](docs/agent-guidance/product-and-tool-architecture.md) · [workspace and Git](docs/agent-guidance/workspace-and-task-conventions.md) · [deploy and devices](docs/agent-guidance/managed-deploy-and-device-identity.md) · [custom tools](docs/agent-guidance/custom-tool-invariants.md) · [development and validation](docs/agent-guidance/development-and-validation.md) · [remote web/mobile](docs/agent-guidance/remote-web-and-mobile.md) · [operations](docs/agent-guidance/operational-reference.md). Read only the needed `codex-skills/` runbook linked there.
+Guides: [architecture, auth, API](docs/agent-guidance/product-and-tool-architecture.md) · [workspace and Git](docs/agent-guidance/workspace-and-task-conventions.md) · [deploy and devices](docs/agent-guidance/managed-deploy-and-device-identity.md) · [custom tools](docs/agent-guidance/custom-tool-invariants.md) · [development and validation](docs/agent-guidance/development-and-validation.md) · [remote web/mobile](docs/agent-guidance/remote-web-and-mobile.md) · [operations](docs/agent-guidance/operational-reference.md). Read only the needed `skills/` runbook linked there.
 
 ## Skill improvement
 
-Agents and standups should improve relevant skills from observed failures and measured outcomes. Keep tested prompt versions, make the smallest focused correction in an isolated owned worktree, and verify adoption and next-cycle results. Use [aglit-standup-progress](codex-skills/aglit-standup-progress/SKILL.md) for versioned standup experiments; evaluation reports never count as product delivery. Preserve the existing task, authorization and authoritative dispatch path.
+Agents and standups should improve relevant skills from observed failures and measured outcomes. Keep tested prompt versions, make the smallest focused correction in an isolated owned worktree, and verify adoption and next-cycle results. Use [aglit-standup-progress](skills/aglit-standup-progress/SKILL.md) for versioned standup experiments; evaluation reports never count as product delivery. Preserve the existing task, authorization and authoritative dispatch path.
 
 ## Discoverable skills
 
-- [aglit-computer-cleanup](codex-skills/aglit-computer-cleanup/SKILL.md): Guarded daily device maintenance, allocation attribution, inactive owned resource cleanup and idle-only routine OS updates.
-- [aglit-storage-design](codex-skills/aglit-storage-design/SKILL.md): Design SQL access paths, bounded lists, committed subscriptions, and cache invalidation.
+- [aglit-computer-cleanup](skills/aglit-computer-cleanup/SKILL.md): Guarded daily device maintenance, allocation attribution, inactive owned resource cleanup and idle-only routine OS updates.
+- [aglit-storage-design](skills/aglit-storage-design/SKILL.md): Design SQL access paths, bounded lists, committed subscriptions, and cache invalidation.
 
-Canonical skills live in codex-skills/. The tracked .agents/skills/ links expose them to Codex, including Aglit Codex sessions working in this repository. Run node scripts/codex/sync-repo-skills.mjs after adding a skill; pass --target <skills-directory> to link the same catalog into a personal skills directory. Preserve existing unrelated skills.
+Canonical skills live in skills/. The tracked .agents/skills/ links expose them to Codex, including Aglit Codex sessions working in this repository. Run node scripts/codex/sync-repo-skills.mjs after adding a skill; pass --target <skills-directory> to link the same catalog into a personal skills directory. Preserve existing unrelated skills.
 
-- [aglit-custom-tools](codex-skills/aglit-custom-tools/SKILL.md): Implement or debug Aglit custom tools, including API execution, browser proof, recovery, and tool-specific invariants.
-- [aglit-development-validation](codex-skills/aglit-development-validation/SKILL.md): Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
-- [aglit-remote-development](codex-skills/aglit-remote-development/SKILL.md): Debug or change Aglit remote web and mobile routing, auth restoration, chat dispatch, and stream integration.
-- [aglit-deploy-device-identity](codex-skills/aglit-deploy-device-identity/SKILL.md): Deploy authorized Aglit releases or repair managed-device identity, aliases, tunnels, and platform rollout boundaries.
-- [aglit-product-architecture](codex-skills/aglit-product-architecture/SKILL.md): Change Aglit product architecture, authorization, API contracts, tool presentation metadata, or custom-tool execution and proof.
-- [aglit-runtime-operations](codex-skills/aglit-runtime-operations/SKILL.md): Locate Aglit runtime state, adjust voice STT defaults, inspect learning proposals, or select a managed operations runbook.
-- [aglit-tool-preview-design](codex-skills/aglit-tool-preview-design/SKILL.md): consistent file, diff, terminal, and custom-tool preview design.
+- [aglit-custom-tools](skills/aglit-custom-tools/SKILL.md): Implement or debug Aglit custom tools, including API execution, browser proof, recovery, and tool-specific invariants.
+- [aglit-development-validation](skills/aglit-development-validation/SKILL.md): Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
+- [aglit-remote-development](skills/aglit-remote-development/SKILL.md): Debug or change Aglit remote web and mobile routing, auth restoration, chat dispatch, and stream integration.
+- [aglit-deploy-device-identity](skills/aglit-deploy-device-identity/SKILL.md): Deploy authorized Aglit releases or repair managed-device identity, aliases, tunnels, and platform rollout boundaries.
+- [aglit-product-architecture](skills/aglit-product-architecture/SKILL.md): Change Aglit product architecture, authorization, API contracts, tool presentation metadata, or custom-tool execution and proof.
+- [aglit-runtime-operations](skills/aglit-runtime-operations/SKILL.md): Locate Aglit runtime state, adjust voice STT defaults, inspect learning proposals, or select a managed operations runbook.
+- [aglit-tool-preview-design](skills/aglit-tool-preview-design/SKILL.md): consistent file, diff, terminal, and custom-tool preview design.
 
-- [aglit-corporate-email-login](codex-skills/aglit-corporate-email-login/SKILL.md): Complete corporate email-code login for whitelisted accounts, including generated local-development codes and physical mobile identity checks.
+- [aglit-corporate-email-login](skills/aglit-corporate-email-login/SKILL.md): Complete corporate email-code login for whitelisted accounts, including generated local-development codes and physical mobile identity checks.
 
-- [aglit-standup-progress](codex-skills/aglit-standup-progress/SKILL.md): Advance backlog, compare versioned standup prompts and evolve instructions from measured execution and accepted outcomes.
+- [aglit-standup-progress](skills/aglit-standup-progress/SKILL.md): Advance backlog, compare versioned standup prompts and evolve instructions from measured execution and accepted outcomes.

@@ -1,0 +1,318 @@
+---
+name: aglit-computer-cleanup
+description: Perform guarded daily desktop maintenance, reclaim verified obsolete worktrees and generations, close unused owned resources, and check routine OS updates.
+---
+
+# Computer cleanup
+
+Use the existing device-bound maintenance task and original run. Pipeline workflows
+continue their original Pipeline Device Cleanup task and chat; they do not create or
+resume a deleted daily task. For daily maintenance, retain the existing daily system
+task. Do not create an OS cron or another task. The task scheduler owns cadence, missed wakes and durable admission.
+Keep each operation on the owning device, in the background, with native approvals.
+
+Measure free filesystem bytes, CPU, swap and the relevant failing operation before and
+after. Inspect fresh canonical task/run/provider state and user/pending interaction.
+Exclude only this maintenance run from the idle decision. Unknown or stale state is
+busy. Keep a bounded item ledger; recheck its exact owner immediately before mutation.
+
+- Worktrees: require a completed canonical owner, merged commit, clean Git state and
+  no staged/untracked/protected ignored content or live process/deploy references.
+  If the authenticated user explicitly authorizes disposal of committed old checkouts,
+  an unmerged commit may be preserved through verified durable local and remote recovery
+  refs matching the exact HEAD. Require the same completed/inactive owner and clean,
+  protected-content, live-process and release-pin checks; preserve all recovery refs.
+  An unmerged branch alone is not a deletion blocker under that specific authority.
+  Never merge unrelated source changes merely to make the checkout disposable.
+  Remove one exact checkout with non-force Git. Prune only unused merged local branches
+  with verified recovery refs; preserve remote branches and every active/paused owner.
+- Generations: use the existing supported retention collector. Preserve current,
+  required rollback, session/provider/peer pins and deployment/build leases. An unknown
+  pin is protection. Do not independently delete generation, cache or session directories.
+- Tabs and PTYs: use native browser/terminal close with the exact owning task target.
+  A quiet shell or old tab is not ownership proof. Preserve user and unknown tabs,
+  profiles, credentials, unsaved work, active commands and pending input. Stop exact
+  owned idle captures/dev tools through their supported lifecycle; never broad pkill.
+- Dialogs: inspect the scoped desktop window. Dismiss only obsolete task-owned
+  informational dialogs through an observed safe dismissal control. Preserve security,
+  credential, permission, unsaved-work, reboot and pending approval dialogs. Do not
+  foreground an app to perform cleanup or blindly approve a system dialog.
+- Updates: check OS availability through the supported managed update path. Install
+  only explicitly authorized routine/security updates with a fresh complete idle check,
+  sufficient free space and native approvals. Recheck idle immediately before install.
+  Defer major OS upgrades, restart-required updates while work is active and unsafe
+  forced reboot. An Aglit app updater is not an OS updater. Report missing supported
+  capability without claiming installation; never use an install-all shortcut.
+
+For the explicitly user-requested deploy-time merged-worktree cleanup, the desktop
+launcher may use `scripts/deploy/prune-merged-worktrees.py --apply --fetch` under its
+deploy lock without inferring canonical task completion. This is the user's specific
+merge-based disposal policy, separate from daily maintenance ownership admission.
+Require ancestry in freshly fetched `origin/master`, the 48-hour cutoff, clean Git
+state, native process/cwd/open-file checks and fresh registration/HEAD revalidation.
+Preserve primary/launching/locked checkouts, protected ignored content and desktop
+compiler generations. Keep branch recovery refs and every skipped ledger row; use
+non-force removal with bounded batches. Failed fetch/native inventory defers deletion.
+Lock paused reusable checkouts explicitly. See
+[deploy startup cleanup](../../scripts/deploy/deploy-startup-cleanup.md).
+
+Managed cleanup workflows must ship the canonical code-owned runbook and required
+native collectors from the same reviewed release, with source revision and file hashes.
+Do not require a repo checkout or a missing local skill catalog on artifact-only devices.
+Read the workflow-supplied canonical skill file directly and retain the existing task/run.
+Its compiler collector and Windows native adapter are adjacent to the shipped skill.
+Pass the exact verified compiler root with `--root` and each verified runtime
+user-data location with `--state-root`; the artifact directory is not a generation
+root. Start with `--summary`, then use bounded serial `--apply --max-candidates 4`
+batches only after native guards pass. Preserve current/rollback selections and
+record the item ledger and actual free-byte change. Explicit Pipeline operator
+scope and capacity targets take precedence over older daily defaults. Managed
+system prompts and tool definitions remain the installed code-owned workspace
+versions; do not create alternate copies or infer tool authority from this skill.
+A missing shipped collector is a concrete packaging blocker, never permission to bypass
+native ownership, mapping, release-pin or approval checks.
+
+## Build accumulation prevention
+
+Pipeline builds use one real artifact root, resolved by
+`scripts/deploy/pipeline-build-workspace.cjs`: `artifactDirectory`, the legacy explicit
+`buildDirectory`, or `<stateDirectory>/artifacts`. It contains `jobs/<job>/outputs`,
+`candidates`, `admitted-releases`, `cache` and `logs`. Keep credentials, device/runtime
+state and deployment current/rollback selections outside that disposable root.
+Update the actual builder configuration and every output producer; a symlink does not
+establish adoption and another restoration script can replace it with a real directory.
+Never relocate a live source checkout or installed runtime to achieve this layout.
+
+The build runner calls `pipeline-artifact-retention.cjs` at startup, before build
+admission and in its finalizer after success, failure or cancellation. Keep the newest
+admitted build set and any actively leased build/deploy payloads; remove older private
+output, candidate and admission directories. Failed attempts do not replace the last
+admitted build. Keep their small manifests and bounded diagnostic logs, not their full
+installer payloads. Unknown manifests/owners remain protected and reported. Process
+owner/child markers and the collector lock support interrupted-run recovery; do not
+clear an unknown or live lock manually. Source and Git history are separate from
+reproducible payload and are never deleted by this collector.
+
+Keep one reusable completed dependency install in the configured committed-source
+cache. Remove older exact root/package `node_modules` and disposable install stores
+under the same cache-stage lock even when retained release artifacts protect the source
+stage. Preserve locked or unknown installs. The committed-source installer uses a
+job-local pnpm download store and removes it in `finally`; do not copy writable
+`node_modules` between task worktrees or create permanent per-job download stores.
+A count bound does not guarantee a byte bound: compare actual allocation and filesystem
+free bytes and block build admission when retention cannot meet its configured floor
+(`minimumBuildFreeBytes`, default 50 decimal GB; the Agle listener installer selects
+300 GB). An operator's requested free-space
+target, such as Agle's 300 GB cleanup target, remains a separate completion condition.
+
+Runner and child-command diagnostics use `pipeline-bounded-log.cjs`: one 8 MiB active
+segment plus two predecessors per service under `artifacts/logs`, including stdout and
+stderr. Do not forward the same bulk stream into unbounded LaunchAgent logs. Durable
+chat/provider transcripts, SQLite databases/WAL, credentials and browser profiles are
+not disposable runner logs. Never truncate those records to meet a quota; fix repeated
+full-context emission in the owning writer or use verified lossless storage compaction.
+Bound optional captures at their producer and retire them through their canonical owner.
+
+Existing artifact roots need an explicit provenance ledger and migration/cleanup pass.
+The collector deliberately does not adopt legacy unknown directories or remove arbitrary
+home caches. Verify the installed runner revision, artifact configuration and fresh
+`retention.json` before claiming prevention is active. For an authorized update, ship
+workspace, collector and bounded-log helpers with the runner. Use the existing cleanup
+workflow, not another cron/task. Retain before/after free bytes separately from APFS
+reported allocation; growth during compression or a purge can indicate concurrent writers.
+
+Keep new worktrees sparse and dependency-free until a focused install is required.
+Store generated output and proof in the owning session or external artifact storage.
+Never traverse all user data or caches to make a cleanup total.
+
+Existing dependency installs need their own owner-aware disposition: sparse new trees
+do not reclaim retained `node_modules` in old checkouts. Census exact registered roots
+first, distinguish symlinks/junctions from real directories, and measure only selected
+provenance-known dependency roots with a time limit. Resolve links without double
+counting their targets. Distinct file inodes and link count one do not prove exclusive
+APFS extents; never multiply a representative installation by the directory count.
+Record measured versus unknown allocation and actual netfree separately. Preserve
+paused, active, dirty, unknown and release-owned installs even when large; verify the
+canonical owner and all live/protected references before removing an eligible obsolete
+install or checkout. On Windows account for junctions and mapped/open native modules;
+on macOS account for symlink targets, open files and APFS sharing. A dependency-free
+creation default is prevention, not evidence that legacy installs have been cleaned.
+
+Before worktree cleanup, enumerate the entire owning repository's registered worktree
+list, not just recent names or media hotspots. Use
+`python3 scripts/dev/registered-worktree-census.py --repo <owning-repository>` and retain
+its JSON outside Git. Every registered path must have a disposition, including missing,
+locked, inaccessible and budget-exhausted entries. The helper is read-only and marks
+ownership and allocation unknown; it never grants cleanup authority. It reads actual
+checkout-local rule files and checks materialized proof roots. An inherited
+`core.sparseCheckout=true` flag alone is not sparse-rule verification. Do not sum
+mirrored/shared allocations or reuse a stale census as a final mutation check.
+
+In bounded known checkout parents, an independent repository needs its own worktree
+registry and ledger. Resolve its Git common directory read-only and census that exact
+repository; deduplicate linked checkouts sharing a registry. Absence from the primary
+repository's registrations does not prove an orphan. Preserve unknown-owner code,
+including independent clones, until canonical ownership and all protection checks are
+verified. Do not recursively search the home directory to discover repositories.
+
+If this helper is unavailable, the mandatory fallback is `git worktree list --porcelain`
+from that exact repository, followed by a ledger row for EVERY registration: exact path,
+HEAD/branch, existence/lock, actual sparse-rule path/readback, physical media-root presence,
+canonical owner/task/run/status, merge/dirty/protected/live/release-pin checks, measured
+allocation or unknown, and keep/remove reason. Do not prune registrations or infer an
+owner from branch names. Reuse existing timestamped allocation evidence before another
+expensive measurement. A bounded inspection may defer fields, never omit registrations.
+Keep every unknown or paused row. Remove only verified inactive clean merged candidates,
+or explicitly authorized committed checkouts with exact durable recovery refs as above,
+after fresh owning-device canonical and native checks, then retain before/after netfree
+and disposition counts for that device. Employee cleanup must use each authenticated
+owning-device task; unavailable devices remain explicit blockers, not successful cleanup.
+
+Persist a nonsecret timestamped allocation/free-byte ledger outside Git and compare
+with the previous pass. Measure only provenance-known roots with time limits: registered
+worktrees and their scoped dependencies/build payloads, managed generations with current
+rollback/pin evidence, shared Git object statistics, and known runtime diagnostic logs or
+recording artifacts. Check OS update staging, swap and APFS snapshot metadata through
+supported read-only paths. Report unavailable categories as unknown. An update listed as
+available does not prove its payload has been downloaded.
+
+Include the configured external build workspace separately from runtime deployment
+metadata, compiler generations and managed bundles. Read the owning version of
+`packages/desktop-app/scripts/deploy.js` and its actual launch configuration:
+`AGLIT_DEPLOY_WORK_DIR` is absolute or relative to that owning `REPO_ROOT`; the default
+is `path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai')`. On macOS this commonly
+resolves to `~/.aglit-ai/deploy/aglit-ai`. On Windows resolve the owning process's
+actual home/configuration with native path semantics; do not substitute `%APPDATA%`
+or invent a fallback. The resolver can fall back to the repository or desktop package
+directory when its default is unwritable. Establish the selected path from existing
+configuration/log evidence; an unset override alone does not prove default selection.
+Never execute/import the deploy resolver as an inventory probe: it creates write-probe
+directories and may initiate deployment side effects. If selection is unknown, retain
+that uncertainty. Measure only exact provenance-known artifact children such as
+`release`, `ios`, `.deploy-state` and `.deploy-locks`, with bounded read-only probes and
+overlap annotations. Inventory does not authorize purging build state or locks. Preserve
+all release pins/leases and the current canonical release owner's exclusive cleanup
+scope. Re-read that owner's actual status and preserve genuine user pauses; maintenance
+must not resume release tasks, manually purge artifacts or deploy.
+
+Source-indexed runtime capture/diagnostic roots and the actual configured pnpm store
+may be measured as explicit bounded scopes; never expand to all user data or caches.
+Record canonical path aliases and parent/child overlap before comparing totals:
+on macOS `/var` and `/private/var` are the same scope and count once; on Windows resolve
+junctions and drive/path aliases through native checks. Do not add partial samples to
+later complete measurements or sum overlapping categories. Even disjoint APFS scopes
+can share extents, so allocated-byte totals are nonexclusive. Directory birth-time
+cohorts identify recently created candidates, not an exact daily physical growth rate.
+Retain actual free-byte interval measurements and writer evidence as separate proof.
+
+When the repo helper is available, use `scripts/dev/device-allocation-ledger.py` with
+an absolute `--ledger` in the owning runtime/session maintenance directory, an existing
+filesystem `--probe`, owning `--device-scope` when available, and up to eight explicit
+`--scope label=absolute-path` values. Resolved root/home aliases are rejected before
+measurement. A changed host/volume/device scope makes comparison unknown. If the
+runtime/session path has a Git ancestor, select an explicitly owned outside-Git
+maintenance location and publish its exact path; do not disable the storage guard.
+It bounds each allocation probe to three seconds, retains 32 samples, and marks missing
+or timed-out scopes unknown. It never deletes measured content. Keep the same ledger
+and labels between daily passes; do not move the baseline into Git or a new task.
+
+If space continues to fall after worktree cleanup, identify the largest newly growing
+category and trace its exact writer using bounded process/file-open or recent-log
+evidence. Repair a demonstrated writer/retention lifecycle rather than repeating the
+same cleanup. Inspect the installed retention collector's latest marker, run time and
+output; an old failure is not evidence a repaired collector still fails. Coordinate the
+active release owner. Git deletions do not remove media from historical objects: preserve
+history and avoid force rewriting or speculative garbage collection.
+
+Include the exact owning project's
+`packages/desktop-app/dist-dev-electron/generations` compiler output even when its
+source checkout is dirty or protected: count direct generation directories and measure
+only that provenance-known payload with a bounded ledger. Treat it separately from
+managed deployment bundles. Protection of source does not explain or reclaim compiler
+output. In the observed Windows incident, 469 compiler generations contained
+52,732,222,884 logical bytes in just 938 measured executable/entry files; this was a
+lower bound, not an exclusive allocated-byte reclaim or a daily growth rate.
+
+Use `node packages/desktop-app/scripts/prune-dev-generations.js --summary` first on
+the owning platform. A failed process, mapping/open-file, controller or durable-pin
+inventory means preserve; never bypass it with manual deletion. Windows inspection
+must retain file mappings, an exact shell cwd and unexpected junctions as well as
+command-line references. Use bounded native read-only diagnosis before actual collection; do not run removed test tooling. Use small
+serial bounded batches; keep a disposition for every deferred generation, preserve
+current/rollback/runtime data, and measure actual free-byte delta after each accepted
+batch. Inspect original errors and repair the supported collector under its existing
+source owner. Keep paused release-generation cleanup with its original release owner.
+
+On macOS, the compiler collector inventories `/bin/ps` plus `/usr/sbin/lsof`, reads
+durable selections in `~/Library/Application Support/Aglit AI{, (Dev)}/deploy/runtime-generations.json`,
+and checks the existing launcher owner under `os.tmpdir()/aglit-ai-dev-electron-launch.lock`.
+On Windows it inventories `Win32_Process`, expands executable/argument path aliases,
+reads `%APPDATA%/Aglit AI{, (Dev)}/deploy/runtime-generations.json`, and checks every
+candidate file/directory through the native adapter before removing any surrounding
+content. Resolve actual owning user-data, temporary and project paths; custom or unknown
+locations must be accounted for before collection. Include the configured
+`AGLIT_USER_DATA_PATH` and repeat
+`--state-root <absolute-owning-user-data>` for additional verified supervisor roots.
+The collector preserves both the platform temporary launcher lease and the existing
+legacy `TMPDIR || /tmp` lease; never move a live lock as cleanup.
+The authoritative supervisor selection is the `deploy/runtime-generations` key in
+`storage-v2.sqlite` (`storage_entries`), with `deploy.json` and
+`deploy/runtime-generations.json` retained as conservative legacy inputs. The collector
+reads only that key through read-only native Node SQLite, and refreshes it after native
+inspection immediately before removal. Missing SQLite support or an unreadable/invalid
+existing database means defer, never treat the removed legacy file as empty pins.
+Never transfer a Mac pin inventory
+to Windows or use process command lines as its only safety proof. Do not recreate or run removed automated tests, runners or formatters. Use bounded
+native summaries, syntax checks and actual device outcome checks. On macOS verify the real
+read-only summary and fresh process/open-file/controller/durable selections; on Windows
+retain native fixture errors and correct the collector before any accepted batch.
+
+When the user requests a fleet free-space target, retain a fresh owning-device sample
+for every authorized employee in the canonical roster. The current requested target is
+strictly greater than 75,000,000,000 bytes (75 decimal GB) per employee desktop. Release
+staging floors are separate gates. An unavailable device, an old sample or a queued
+cleanup is not a pass. Notify completion only when every required device is verified;
+otherwise report each below-target/unknown device, netfree and protected cause.
+
+Report a growth rate only across an actual sampled interval. Distinguish apparent size,
+allocated bytes and shared/cloned APFS extents from the real free-byte delta. Keep
+protected/skipped allocations and residual unexplained loss explicit. Repeated reported
+100GB loss remains unresolved until fresh measurements identify and verify its cause.
+
+The code-owned daily default is one retained maintenance task and chat per registered
+device, titled `<Canonical Agent Name> Device Cleanup`, scheduled at 03:00 in that
+device's timezone with next-availability recovery. Resolve its actual owner from the
+unique enrolled laptop assignment and scoped canonical agent profile, never the requester.
+Use its stable `daily-device-maintenance:<deviceId>` key. The scheduler requires the
+original task-bound canonical chat for every occurrence, including an interrupted first
+turn. A missing/shared/foreign chat or changed owner defers admission instead of creating
+a replacement. Keep distinct daily run IDs and timestamped evidence in that conversation.
+Do not create a task or chat per day, add cron, or assign the hourly standup-only report
+policy to a daily task. Preserve customized schedules, existing chats and user pauses.
+Verify the actual installed task, persisted chat and occurrence before claiming adoption;
+a merged default definition does not establish that a deployed device has seeded it.
+
+For a legacy Windows launcher lease without `controllerPath`, use the supported
+read-only exact-PID probe and collector compatibility path. The observed launcher uses
+three positional argv tokens, not `--controller`. Bind the lease to live Node executable,
+creation time (lease written within one second after creation), exact existing launcher
+script and absolute existing generation controller. Unknown fields, PID reuse, missing
+paths and malformed/ambiguous arguments remain protected. Never rewrite the lease,
+restart its owner, bypass native mapping/cwd guards or delete generations manually.
+
+For explicitly authorized obsolete tracked-media cleanup, protect source checkout
+ownership separately from unchanged generated payload. A protected source tree can
+retain its source and still exclude exact clean obsolete captures whose paths are absent
+from the reviewed merged tree. Require original file provenance, unchanged tracked
+content, native open-reference checks and exact Git recovery refs; preserve modified,
+staged, untracked, authored or unknown files. Retain original checkout-local sparse
+patterns/config for rollback, persist exact exclusions, and verify HEAD/staged diffs,
+removed paths and actual free-byte delta. Never use blanket source-tree protection as
+evidence that disposable generated files require retention, or blanket media deletion
+as a substitute for these file-level checks.
+
+Report every category with completed counts or observed skipped reasons. Record before
+and after free bytes and signed net delta separately from logical/allocated object sizes;
+concurrent writes and APFS sharing prevent equating those values. Attach original
+evidence, verify closed PTYs/processes exited, and repeat a bounded command and disposable
+write/read. Keep unresolved CPU growth and unverified updates open in the original task.

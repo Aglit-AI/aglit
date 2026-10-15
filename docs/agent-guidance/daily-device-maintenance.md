@@ -27,7 +27,7 @@ flowchart TD
   H --> I[Measure, recheck ownership, maintain, retain evidence]
 ```
 
-The objective and [computer cleanup skill](../../codex-skills/aglit-computer-cleanup/SKILL.md)
+The objective and [computer cleanup skill](../../skills/aglit-computer-cleanup/SKILL.md)
 require allocation attribution before speculative cleanup. Mutations require fresh
 canonical ownership; active, paused, dirty, protected and ambiguous resources remain
 preserved. Generation cleanup uses the supported collector and its pin/lease checks.

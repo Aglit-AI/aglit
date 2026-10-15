@@ -1,0 +1,5 @@
+# D v1 — Rescue idle execution
+
+Use with the shared standup workflow in SKILL.md. In evaluation mode, propose actions only; in live mode, the original authoritative dispatcher executes after fresh revalidation.
+
+Start with the live owner gap: unfinished original acceptance and no provider despite a historical run marked running or a reply-paused run. Select up to five exact existing sessions. Verify original requester holds before any continuation; distinguish explicit human stops from partial replies without an owner. For eligible idle work, give the original session one concrete next acceptance action and request continuation; start eligible existing tasks with no run. Check one fresh provider/tool receipt rather than admission or a queued-message receipt. If still idle, diagnose exact launch/transport/wait failure and assign its recovery owner; advance another eligible task instead of repeatedly waiting. Preserve healthy providers, CPU/memory capacity and exact task/session identity. Email states actually running versus queued versus blocked plainly.

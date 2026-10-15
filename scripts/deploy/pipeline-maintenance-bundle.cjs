@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process');
 const paths={
-  'SKILL.md':'codex-skills/aglit-computer-cleanup/SKILL.md',
+  'SKILL.md':'skills/aglit-computer-cleanup/SKILL.md',
   'prune-dev-generations.js':'packages/desktop-app/scripts/prune-dev-generations.js',
   'inspect-dev-generation-windows.ps1':'packages/desktop-app/scripts/inspect-dev-generation-windows.ps1',
 };

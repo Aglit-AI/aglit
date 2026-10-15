@@ -1,0 +1,60 @@
+---
+name: aglit-webrtc-debug
+description: Use when debugging Aglit desktop WebRTC streams, frozen frames, black video, high latency, missing click/input control, concurrent viewers, ICE failures, or frame-fallback regressions.
+---
+
+# Aglit WebRTC Debug
+
+Use this skill when desktop streams are frozen, black, delayed, not interactive, or falling back to stale frames.
+
+## Invariants
+
+- WebRTC live streams are the default for browser/app/desktop surfaces.
+- Frame fallback is for dead sessions or explicit audit/history viewing, not the primary live path.
+- Multiple viewers should be able to watch concurrently.
+- Do not treat a single warm browser/simulator pass as E2E success.
+- Use the stable device alias route; raw tunnel URLs are debug evidence only.
+
+## Verification Ladder
+
+1. Viewer creates an offer.
+2. Desktop host receives the request.
+3. Desktop host submits an answer.
+4. ICE reaches connected/completed, not only checking/connecting.
+5. A `video` element has `srcObject`.
+6. `videoWidth`/`videoHeight` are non-zero.
+7. `currentTime` advances over time.
+8. Browser screenshot shows changing live content, not a stale frame.
+9. Remote input path is active and clicks affect the desktop.
+
+## Host Checks
+
+- Inspect desktop logs for `RemoteDesktopWebRtcHost`, WebRTC, ICE, capture, and renderer crashes.
+- On Mac, native capture should be ScreenCaptureKit-backed for live WebRTC; frame-backed capture indicates fallback and must be treated as suspect for live validation.
+- If host answer is missing, desktop renderer may be crashed or hidden/throttled.
+- If ICE fails after answer, inspect candidate type, network/firewall/TURN requirements, and Cloudflare transport health.
+- If only one viewer works, inspect host-side session/keying and shared capture ownership.
+
+## Performance Checks
+
+- Check CPU, GPU, and memory before changing app logic.
+- Restart saturated local dev or guest runtime before diagnosing application behavior.
+- Prefer high-quality text-legible streams with responsive input over aggressive CPU/GPU reduction.
+- Track initial connection latency separately from steady-state latency.
+
+## Playwright Assertions
+
+Use page evaluation to collect:
+
+```js
+Array.from(document.querySelectorAll('video')).map(video => ({
+  readyState: video.readyState,
+  paused: video.paused,
+  currentTime: video.currentTime,
+  videoWidth: video.videoWidth,
+  videoHeight: video.videoHeight,
+  hasSrcObject: Boolean(video.srcObject),
+}));
+```
+
+Capture the same data before and after a wait. Passing requires non-zero dimensions and advancing time.

@@ -3,7 +3,7 @@
   "playwright": false,
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.js", "eslint.config.js", "commitlint.config.js"],
+      "entry": ["scripts/*.js", "commitlint.config.js"],
       "project": ["scripts/**/*.js"],
       "ignore": ["playwright*.config.ts"]
     },

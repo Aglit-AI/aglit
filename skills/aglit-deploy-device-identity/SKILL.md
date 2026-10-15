@@ -1,0 +1,26 @@
+---
+name: aglit-deploy-device-identity
+description: Deploy authorized Aglit releases or repair managed-device identity, aliases, tunnels, and platform rollout boundaries.
+---
+
+Use this skill for work in the aglit-ai repository. Read [the task guidance](references/guidance.md) when this topic applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
+
+On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
+
+For SSH transport failures, rejected guest credentials, blocked generation admission, or post-deploy cleanup, read [SSH deployment and generation cleanup](references/ssh-deployment-and-cleanup.md). Continue through existing authorized access paths before asking the user to repair access.
+
+## Release handoff
+
+Use [the pipeline UI](https://pipeline.aglit.ai/pipeline) for new manual builds, deployments, promotions, workflow runs and rollbacks. An authorized human operator must sign in; never borrow their session or share runner credentials. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
+
+During app updates, resolve matching SecurityAgent keychain prompts using
+[the configured VM password](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates).
+Record the scoped retry result in the update task.
+
+An accepted PR is not release authorization. Preserve user holds and denied guards; never reroute a denied operation. Use [PR delivery](../aglit-pr-delivery/SKILL.md) for exact-SHA checks, independent review, normal merge and remote readback.
+
+For an explicitly authorized release, name the target and focused validation first. Agle owns squad release unless the user explicitly appoints another owner. Serialize heavy builds/releases and physical-phone use; check capacity once and continue independent lightweight work when blocked.
+
+Freeze the reviewed revision. Record each public/device target separately: expected commit, observed commit, live version/active generation, health and pending/failed targets. Verify the authenticated model gateway, a real streamed response and an in-flight chat/tool surviving promotion with unchanged identity and persisted history. Retain the prior runtime until active work drains; defer promotion if continuity or a required guard fails.
+
+Use [visual proof](../aglit-visual-proof/SKILL.md) for actual product acceptance. Keep one existing delivery checkpoint with merge, deployment and acceptance evidence distinguished, owner and precise remaining gate. No email, account, permission or purchase authority is implied by a release task.

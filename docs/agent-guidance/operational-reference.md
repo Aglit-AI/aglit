@@ -1,6 +1,6 @@
 # Aglit guidance
 
-This guide now lives in the [aglit-runtime-operations skill](../../codex-skills/aglit-runtime-operations/SKILL.md). Its [maintained reference](../../codex-skills/aglit-runtime-operations/references/guidance.md) preserves the detailed guidance.
+This guide now lives in the [aglit-runtime-operations skill](../../skills/aglit-runtime-operations/SKILL.md). Its [maintained reference](../../skills/aglit-runtime-operations/references/guidance.md) preserves the detailed guidance.
 
 
 ### Invalid maintenance ownership

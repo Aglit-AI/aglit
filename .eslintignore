@@ -1,3 +1,0 @@
-# Generated/minified Datadog SDK bundle files are intentionally obfuscated and not
-# practical to lint with source-quality style rules.
-packages/web-tools/src/tools/custom_web_datadog/shared/sdk/*.js
