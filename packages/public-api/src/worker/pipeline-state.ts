@@ -69,9 +69,16 @@ export class PipelineState {
     const history=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.workflowForDeploy') = ? ORDER BY created_at DESC LIMIT 100",job.id)].map(r=>JSON.parse(r.data) as PipelineJob);
     const latest=new Map<string,PipelineJob>();for(const step of history){const key=step.action+':'+step.deviceIds.join(',');if(!latest.has(key))latest.set(key,step);}return [...latest.values()];
   }
+  private isRuntimeUpdate(job:PipelineJob):boolean {
+    if(!['canary','promote'].includes(job.action)||!job.releaseId)return false;
+    const release=this.read(job.releaseId),modes=Object.values(release?.build?.modes??{});
+    return release?.action==='build'&&release.state==='succeeded'&&Boolean(release.build?.receiptDigest)&&modes.length>0&&modes.every(mode=>mode==='runtime');
+  }
   private workflowBlocking(job:PipelineJob):string|null {
     if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
-    if(!['canary','promote'].includes(job.action))return null;
+    // Signed runtime activation verifies identity, compatibility and readiness in the guest.
+    // It does not require an AI cleanup task or a second pre-deploy sanity job.
+    if(!['canary','promote'].includes(job.action)||this.isRuntimeUpdate(job))return null;
     const required=this.workflows(job);
     if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
     for(const step of required){
@@ -93,7 +100,7 @@ export class PipelineState {
     return null;
   }
   private prepareWorkflows(job:PipelineJob){
-    if(!['canary','promote'].includes(job.action)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
+    if(!['canary','promote'].includes(job.action)||this.isRuntimeUpdate(job)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
     // Leave this parent queued without preventing other claimable work from freeing capacity.
     if(this.active().length+job.deviceIds.length*2>20)return;
     const channel=job.action==='canary'?'canary':'production';

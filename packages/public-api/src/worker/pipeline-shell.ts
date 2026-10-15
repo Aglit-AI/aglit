@@ -224,7 +224,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const addRow=(title:string,detail:string,action:HTMLButtonElement)=>{const line=element('div',undefined,'workflow-row');const panel=element('details',undefined,'workflow-panel') as HTMLDetailsElement;panel.dataset.panel=flow.id+'-'+channel+'-'+title;panel.open=expanded.has(panel.dataset.panel);append(panel,element('summary',title));const description=element('div');append(description,element('p',detail,'muted'));append(panel,description);append(line,panel,action);append(workflows,line);return description;};
         const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
         const children=workflowSteps(deployment?.state==='cancelled'?undefined:deployment);
-        if(flow.id==='desktop')append(workflowHeading,element('small',deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
+        const candidate=data.jobs.find(j=>j.id===deployment?.releaseId),modes=Object.values(candidate?.build?.modes??{});
+        const runtimeUpdate=modes.length>0&&modes.every(mode=>mode==='runtime');
+        if(flow.id==='desktop')append(workflowHeading,element('small',runtimeUpdate?'GitHub code update · Pull, verify and restart; maintenance is optional':deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
         const showGate=(description:HTMLElement,action:string)=>{
           const group=children.filter(j=>j.action===action);const bypassed=(j:Job)=>deployment?.workflowBypasses?.some(b=>b.workflowId===j.id);
           const failed=group.some(j=>!bypassed(j)&&workflowFailed(j));
