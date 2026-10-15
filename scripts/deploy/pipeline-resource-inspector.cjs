@@ -21,7 +21,7 @@ function inspect(job){
   child.stdout.on('data',chunk=>{size+=chunk.length;if(size>16000)child.kill('SIGTERM');else output+=chunk;});
   // SDK/key paths and child errors never enter pipeline logs.
   child.stderr.resume();child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify(job));
-  const timer=setTimeout(()=>child?.kill('SIGTERM'),70000);
+  const timer=setTimeout(()=>child?.kill('SIGTERM'),120000);
   child.on('error',()=>{clearTimeout(timer);child=null;reject(Error('Read-only inspector could not start'));});
   child.on('exit',code=>{clearTimeout(timer);child=null;if(code!==0||size>16000)return reject(Error('Read-only inspection failed; original release remains protected'));try{resolve(JSON.parse(output));}catch{reject(Error('Invalid inspection response'));}});
  });
