@@ -1,4 +1,5 @@
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
+import { pipelineWakeChannels } from './pipeline-runner-wake';
 import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery';
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
@@ -267,13 +268,16 @@ export class PipelineState {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       return this.runnerSockets.connect(request);
-    const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string}} | null;
+    const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
     const result = await this.handleRequest(request);
     if(result.ok && ['claim','claim-build','heartbeat','authorize'].includes(payload?.body?.action ?? '')) await this.scheduleRunnerWake();
     if (result.ok && payload && (['command','control'].includes(payload.operation ?? '') ||
         ['complete','maintenance-observe'].includes(payload.body?.action ?? '') ||
         payload.body?.action === 'observe' && this.active().some(job => job.state === 'queued'))) {
-      await this.runnerSockets.notify();
+      const observedIds = payload.body?.action === 'observe'
+        ? new Set([...(payload.body.results ?? []), ...(payload.body.observations ?? [])].map(value => value.deviceId))
+        : undefined;
+      await this.notifyQueuedRunners(observedIds);
       await this.scheduleRunnerWake();
     }
     return result;
@@ -300,7 +304,10 @@ export class PipelineState {
   private expireRunnerLeases(): void {
     for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) <= Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
   }
-  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.runnerSockets.notify(); await this.scheduleRunnerWake(); }
+  private async notifyQueuedRunners(observedDeviceIds?: Set<string>): Promise<void> {
+    await this.runnerSockets.notify(pipelineWakeChannels(this.active(), Boolean(this.env.PIPELINE_GITHUB_TOKEN), observedDeviceIds));
+  }
+  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
   private async handleRequest(request: Request): Promise<Response> {
     try {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };

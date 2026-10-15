@@ -1,0 +1,26 @@
+import type { PipelineJob } from './pipeline-contract';
+
+export type PipelineWakeChannel = 'builds' | 'commands';
+
+/** Wake only consumers of queued work, never idle inventory subscribers. */
+export function pipelineWakeChannels(
+  jobs: PipelineJob[],
+  githubBuilds: boolean,
+  observedDeviceIds?: Set<string>
+): Set<PipelineWakeChannel> {
+  const channels = new Set<PipelineWakeChannel>();
+  for (const job of jobs) {
+    if (job.state !== 'queued') continue;
+    if (observedDeviceIds && !job.deviceIds.some(id => observedDeviceIds.has(id))) continue;
+    if (job.action === 'build') {
+      // GitHub-owned builds are claimed by their exact workflow job ID.
+      if (!githubBuilds) channels.add('builds');
+    } else if (job.action === 'resource-release' ||
+      job.action === 'reconcile' && job.reconciliationTargetAction === 'resource-release') {
+      channels.add('builds');
+    } else {
+      channels.add('commands');
+    }
+  }
+  return channels;
+}

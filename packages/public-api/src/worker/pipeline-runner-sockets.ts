@@ -2,6 +2,7 @@ import type { DurableObjectState, WebSocket as WorkerWebSocket } from '@cloudfla
 import { pipelineRunnerScope, runnerCredentialDigest, type PipelineRunnerScope } from './pipeline-runner-auth';
 import type { PipelineEnv } from './pipeline-state';
 import { strictObject } from './pipeline-contract';
+import type { PipelineWakeChannel } from './pipeline-runner-wake';
 type Attachment = { scope: PipelineRunnerScope; credential: string; ingress: string; channel: string };
 /** Metadata-free wakeups and existing strict runner operations over hibernating sockets. */
 export class PipelineRunnerSockets {
@@ -40,9 +41,11 @@ export class PipelineRunnerSockets {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;
     return false;
   }
-  async notify(): Promise<void> {
+  async notify(channels: Set<PipelineWakeChannel>): Promise<void> {
+    if (!channels.size) return;
     for (const socket of this.ctx.getWebSockets()) {
-      if (!await this.current(socket)) continue;
+      const attachment = await this.current(socket);
+      if (!attachment || !channels.has(attachment.channel as PipelineWakeChannel)) continue;
       try { socket.send(JSON.stringify({ type: 'wake' })); } catch { socket.close(1011, 'Reconnect runner'); }
     }
   }
