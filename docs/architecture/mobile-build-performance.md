@@ -40,3 +40,14 @@ This is recorded as an operator CLI execution, never as a Pipeline job or lease.
 export rechecks the original unsigned archive digest; App Store submission, beta review,
 cleanup of earlier releases and other groups remain outside that scope. An existing
 submission marker prevents duplicate cloud requests after an uncertain outcome.
+
+The Xcode compiler launcher must inherit React Native's shipped `ccache.conf`;
+its normal shell wrapper supplies module/dependency settings that a bare launcher
+would omit. Retain verbose cache diagnostics before and after compilation. A
+successful build with every call uncacheable is a cache failure, not proof of
+population or reuse. This cache covers Clang compilation, not Swift or asset catalogs.
+
+No age-based expiry is added by this feature. The 5 GiB ccache limit can evict
+entries by capacity; EAS retains its own provider eviction policy. Gradle also
+has its own unused-entry cleanup defaults. None of these imply indefinite storage.
+The operator scope's two-hour expiry is authorization expiry, not cache retention.
