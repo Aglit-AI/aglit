@@ -8,6 +8,7 @@ const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
 const sha = process.env.AGLIT_DEPLOY_SOURCE_REVISION;
 if (!process.env.AGLIT_PIPELINE_BUILD_LANE || process.env.AGLIT_PIPELINE_DEPENDENCIES_READY !== '1' ||
     !/^[a-f0-9]{40}$/.test(sha || '') || execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() !== sha) throw Error('Prepared exact-source Pipeline build required');
+require('../../pipeline/scripts/workspaces.cjs').ensureSelfReference();
 const pm = nativePackageManager('pnpm');
 const env = { ...process.env, NX_DAEMON: 'false', NX_SKIP_NX_CACHE: 'false', NODE_ENV: 'production' };
 function run(args, stage) {
