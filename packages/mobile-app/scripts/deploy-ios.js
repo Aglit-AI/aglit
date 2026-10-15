@@ -771,6 +771,10 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
   const identities = spawnSync('security', ['find-identity','-v','-p','codesigning',resolveDefaultKeychainPath()], {encoding:'utf8'});
   if (identities.status !== 0) throw new Error('Signing identity readback failed');
   const localCertificates = new Set([...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+"/g)].map(m=>m[1].toLowerCase()));
+  const pinnedCertificate = (process.env.AGLIT_IOS_DISTRIBUTION_CERTIFICATE_SHA1 || '').trim().toLowerCase();
+  if (pinnedCertificate && (!/^[a-f0-9]{40}$/.test(pinnedCertificate) || !localCertificates.has(pinnedCertificate))) {
+    throw new Error('Requested distribution certificate is not an installed signing identity');
+  }
 
   for (const dir of findProvisioningProfileDirectories()) {
     for (const fileName of fs.readdirSync(dir)) {
@@ -785,6 +789,9 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       const certificatesXml = profileXml.match(/<key>DeveloperCertificates<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] || '';
       const profileCertificates = [...certificatesXml.matchAll(/<data>([\s\S]*?)<\/data>/g)].map(m=>crypto.createHash('sha1').update(Buffer.from(m[1].replace(/\s/g,''),'base64')).digest('hex'));
       if (!profileCertificates.some(c=>localCertificates.has(c))) continue;
+      // Keep all targets on the explicitly selected existing signer when older
+      // profiles for another installed distribution identity remain available.
+      if (pinnedCertificate && !profileCertificates.includes(pinnedCertificate)) continue;
       const name = readProvisioningProfileValue(profileXml, 'Name');
       const expirationRaw = readProvisioningProfileValue(profileXml, 'ExpirationDate');
       const applicationIdentifier = readProvisioningProfileValue(
