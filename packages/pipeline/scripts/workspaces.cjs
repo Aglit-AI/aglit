@@ -38,12 +38,28 @@ function plan(action = 'build', selection) {
     return steps.map(step => ({ ...step, name, env: action.endsWith('-dev') ? { AGLIT_ENV: 'development' } : {} }));
   });
 }
+function ensureSelfReference(root = pipelineRoot) {
+  // Internal ESM scope markers prevent Node/TS package self-resolution. Supply
+  // the same owned workspace link pnpm gives external consumers, without
+  // turning each internal workspace back into an independent package.
+  const scope = path.join(root, 'node_modules', '@aglit-ai');
+  const link = path.join(scope, 'pipeline');
+  fs.mkdirSync(scope, { recursive: true });
+  try {
+    if (fs.realpathSync(link) !== fs.realpathSync(root)) throw Error('Existing Pipeline self-reference has a different owner');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    fs.symlinkSync(process.platform === 'win32' ? root : path.relative(scope, root), link, process.platform === 'win32' ? 'junction' : 'dir');
+  }
+}
 function main(args) {
   if (args.length > 2) throw Error('Unexpected workspace arguments');
-  for (const step of plan(args[0], args[1])) {
+  const steps = plan(args[0], args[1]);
+  ensureSelfReference();
+  for (const step of steps) {
     const result = spawnSync(step.executable, step.args, { cwd: step.cwd, env: { ...process.env, ...step.env }, stdio: 'inherit' });
     if (result.error || result.status !== 0) throw Error('Pipeline workspace ' + step.name + ' failed');
   }
 }
-module.exports = { plan };
+module.exports = { plan, ensureSelfReference };
 if (require.main === module) main(process.argv.slice(2));
