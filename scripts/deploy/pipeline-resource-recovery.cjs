@@ -65,7 +65,19 @@ function inspect(config,job){
    const entries=fs.readdirSync(root);
    if(entries.length===1&&entries[0]==='cloud'){
     try{
-     const admitted=require('./pipeline-unsigned-archive.cjs').inspectUnsignedArchive(config,{targetJobId:job.targetJobId,source:job.sha,version,build});
+     const resume=job.resourceResume;
+     const helper=require('./pipeline-unsigned-archive.cjs');
+     const admitted=helper.inspectUnsignedArchive(config,resume?{...resume,targetJobId:resume.archiveOwnerJobId||resume.targetJobId}:{targetJobId:job.targetJobId,source:job.sha,version,build});
+     if(resume){
+      const cloud=path.join(root,'cloud');
+      if(fs.readdirSync(cloud).sort().join(',')!=='build.json,download.json,native-archive.tar.gz,resume-started.json,unpacked')return false;
+      const record=name=>{const file=path.join(cloud,name),st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||fs.realpathSync(file)!==file||st.size>2000000)throw Error('Unsafe resume receipt');return JSON.parse(fs.readFileSync(file,'utf8'));};
+      const started=record('resume-started.json'),download=record('download.json'),buildRecord=record('build.json');
+      if(started.jobId!==job.targetJobId||!Number.isSafeInteger(started.startedAt)||Object.entries(resume).some(([key,value])=>started[key]!==value)||download.source!==resume.source||download.id!==resume.cloudBuildId||download.sha256!==resume.archiveSha256||download.size!==admitted.size||buildRecord.source!==resume.source||buildRecord.id!==resume.cloudBuildId||buildRecord.version!==version||String(buildRecord.build)!==build||helper.fileHash(path.join(cloud,'native-archive.tar.gz'))!==admitted.archiveSha256||JSON.stringify(record('unpacked/provenance.json'))!==JSON.stringify(admitted.proof))return false;
+      const application=path.join(cloud,'unpacked/AglitAI.xcarchive/Products/Applications/AglitAI.app');
+      const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8',timeout:10000}));
+      if(fs.existsSync(path.join(application,'_CodeSignature'))||typeof info.CFBundleExecutable!=='string'||path.basename(info.CFBundleExecutable)!==info.CFBundleExecutable||info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==build||info.CFBundleShortVersionString!==version||helper.fileHash(path.join(application,info.CFBundleExecutable))!==admitted.proof.binarySha256)return false;
+     }
      if(root!==path.join(config.artifactDirectory,'jobs',job.targetJobId,'outputs'))return false;
      unsignedReceipt={archiveSha256:admitted.archiveSha256,cloudBuildId:admitted.cloudBuildId};return true;
     }catch{return failedUnsignedCloud(path.join(root,'cloud'));}

@@ -16,11 +16,12 @@ const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
 async function authorizePipelineRelease() {
+  if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) return require('../../../scripts/deploy/retained-ios-release.cjs').authorizeRetainedIosRelease();
   if (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
   if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
     throw new Error('Pipeline release authorization is required before store changes');
   }
-  await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+  return require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
 }
 
 const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
@@ -3035,9 +3036,10 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const importIndex = args.indexOf('--import-unsigned-archive');
   const importedArchive = importIndex < 0 ? null : args[importIndex + 1];
-  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || !process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID)) {
-    throw new Error('Unsigned archive import requires an authorized frozen Pipeline build-only export');
+  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT))) {
+    throw new Error('Unsigned archive import requires an authorized frozen build-only export');
   }
+  if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) await authorizePipelineRelease();
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');

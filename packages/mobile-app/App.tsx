@@ -94,6 +94,7 @@ import { useMobileWebSessionRecovery } from './hooks/useMobileWebSessionRecovery
 import { buildMobileWebViewBridgeScript } from './hooks/useMobileWebViewBridgeScript';
 import { usePushNotifications } from './hooks/usePushNotifications';
 import type { RegisteredMobileNotificationRecipient } from './notifications/mobilePushRegistration';
+import { logPushDiagnostic } from './notifications/mobilePushRegistration';
 import { NotificationRecipientUpdateError, updateMobileNotificationRecipient } from './notifications/mobileNotificationRecipientEnrollment';
 import { clearMobileNotificationTrust, readMobileNotificationEnvelope, setVerifiedMobileNotificationTrust, verifyMobileNotificationSource } from './notifications/mobileNotificationTrust';
 import { sha256 } from '@noble/hashes/sha256';
@@ -1767,11 +1768,28 @@ function AppContent(): React.JSX.Element {
   );
 
   useEffect(() => {
+    const receipt = (data: Record<string, string | number | boolean>) => {
+      console.info('[NotificationEnrollment]', data);
+      void logPushDiagnostic({ apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
+        `enrollment_${data.stage}`, data);
+    };
     if (!hasSession || notificationEnrollmentPausedRef.current || !registeredRecipient ||
-        registeredRecipient.userEmail !== userEmail?.trim().toLowerCase()) return;
+        registeredRecipient.userEmail !== userEmail?.trim().toLowerCase()) {
+      receipt({ stage: 'eligibility', outcome: 'skipped',
+        hasSession, paused: notificationEnrollmentPausedRef.current,
+        hasRegisteredRecipient: Boolean(registeredRecipient),
+        accountMatches: Boolean(registeredRecipient &&
+          registeredRecipient.userEmail === userEmail?.trim().toLowerCase()),
+      });
+      return;
+    }
     const signing = signingKeysRef.current;
     const encryption = encryptionKeysRef.current;
-    if (!signing || !encryption) return;
+    if (!signing || !encryption) {
+      receipt({ stage: 'key_readiness', outcome: 'skipped',
+        hasSigning: Boolean(signing), hasEncryption: Boolean(encryption) });
+      return;
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
     let disposed = false;
@@ -1782,8 +1800,12 @@ function AppContent(): React.JSX.Element {
     if (notificationEnrollmentRetryRef.current.key !== retryKey) {
       notificationEnrollmentRetryRef.current = { key: retryKey, attempts: 0 };
     }
-    const updates = Object.entries(remoteSessionByDevice)
-      .filter(([, session]) => session.verifiedAccountId === registeredRecipient.userEmail)
+    const eligibleSessions = Object.entries(remoteSessionByDevice)
+      .filter(([, session]) => session.verifiedAccountId === registeredRecipient.userEmail);
+    receipt({ stage: 'session_selection',
+      knownSessions: Object.keys(remoteSessionByDevice).length,
+      eligibleSessions: eligibleSessions.length });
+    const updates = eligibleSessions
       .map(async ([deviceId, session]) => {
         const binding = JSON.stringify([registeredRecipient, accessTokenVersion,
           session.sessionId, session.sessionToken, session.serverPublicKey,
@@ -1795,9 +1817,15 @@ function AppContent(): React.JSX.Element {
           nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail;
         if (!session.verifiedIdentityPublicKey) {
           if (deviceId === nativeSessionScopeRef.current.deviceId) {
-            await repairMobileWebRemoteSessionAuthNative('notification_enrollment');
-            throw new Error('Notification identity refreshed; enrollment must retry');
+            const repaired = await repairMobileWebRemoteSessionAuthNative('notification_enrollment');
+            receipt({ stage: 'identity_repair',
+              outcome: repaired ? 'refreshed' : 'unavailable' });
+            throw new NotificationRecipientUpdateError(
+              'Notification identity refresh required before enrollment', null, repaired
+            );
           }
+          receipt({ stage: 'identity_readiness',
+            outcome: 'off_scope_identity_unavailable' });
           return;
         }
         if (!session.verifiedIdentityFingerprint || !await setVerifiedMobileNotificationTrust({
@@ -1815,6 +1843,7 @@ function AppContent(): React.JSX.Element {
             headers: buildAuthHeaders(),
             isCurrent,
             signal: controller.signal,
+            diagnosticContext: { apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
           });
           if (isCurrent()) notificationEnrollmentOutcomesRef.current.set(deviceId,
             { binding, status: 'complete' });
@@ -1827,6 +1856,13 @@ function AppContent(): React.JSX.Element {
       });
     void Promise.allSettled(updates).then(results => {
       clearTimeout(timeout);
+      receipt({ stage: 'batch_finished', disposed,
+        endpoints: results.length,
+        fulfilled: results.filter(result => result.status === 'fulfilled').length,
+        preRequestFailures: results.filter(result => result.status === 'rejected' &&
+          !(result.reason instanceof NotificationRecipientUpdateError)).length,
+        failures: results.filter(result => result.status === 'rejected').length,
+      });
       if (!disposed && !notificationEnrollmentPausedRef.current &&
           nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail &&
           results.some(result => result.status === 'rejected' &&

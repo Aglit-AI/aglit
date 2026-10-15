@@ -36,9 +36,15 @@ interface UseSessionProfilesParams {
 export function useSessionProfiles({
   currentSession,
   agentSecurityConfig,
-  availableToolsById: _availableToolsById,
+  availableToolsById,
   isPublicLayout,
 }: UseSessionProfilesParams) {
+  // Capability metadata avoids unsupported reads; the backend still authorizes every call.
+  const canFetchProfiles =
+    availableToolsById.has('p1_profile') ||
+    Array.from(availableToolsById.values()).some(
+      tool => tool.id === 'p1_profile' || tool.name === 'p1_profile'
+    );
   const sessionSecuritySnapshot = currentSession?.sessionContext?.securitySnapshot;
   const sessionSecuritySnapshotFingerprint = JSON.stringify(sessionSecuritySnapshot ?? null);
   const stableSessionSecuritySnapshotRef = useRef<
@@ -100,10 +106,11 @@ export function useSessionProfiles({
         : undefined,
     };
 
-    if (stableSessionSecuritySnapshot) {
-      // Show snapshot data immediately, then upgrade with fetched profile details if needed.
-      setFetchedProfiles(snapshotSeedProfiles);
-    }
+    // These details came from the authorized chat read. Keep them when the native
+    // agent does not expose the legacy profile tool, rather than probing a denied tool.
+    // Reset before fetching so a new session cannot display the previous profile.
+    setFetchedProfiles(snapshotSeedProfiles);
+    if (!canFetchProfiles) return;
 
     if (
       !sessionProfileIds.browserProfileId &&
@@ -115,6 +122,7 @@ export function useSessionProfiles({
       return;
     }
 
+    let cancelled = false;
     const fetchProfiles = async () => {
       const newProfiles: FetchedProfiles = { ...snapshotSeedProfiles };
 
@@ -143,6 +151,7 @@ export function useSessionProfiles({
         }
       }
 
+      if (cancelled) return;
       if (sessionProfileIds.desktopAppProfileId) {
         try {
           const result = await p1_profileTools.profile(
@@ -168,12 +177,17 @@ export function useSessionProfiles({
         }
       }
 
-      setFetchedProfiles(newProfiles);
+      if (!cancelled) setFetchedProfiles(newProfiles);
     };
 
-    fetchProfiles();
+    void fetchProfiles();
+    return () => {
+      cancelled = true;
+    };
   }, [
     isPublicLayout,
+    canFetchProfiles,
+    currentSession?.id,
     sessionProfileIds.browserProfileId,
     sessionProfileIds.desktopAppProfileId,
     sessionSecuritySnapshotFingerprint,

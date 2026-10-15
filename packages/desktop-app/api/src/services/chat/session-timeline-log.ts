@@ -448,10 +448,15 @@ export const readRecentSessionTimelineEntries = (
   }
 
   const collected: SessionTimelineLogEntry[] = [];
-  const predicate = options.predicate;
   const requestedRoles = options.roles?.filter(
     (role, index, roles) => roles.indexOf(role) === index
   );
+  // Filter entries as well as skipping role-free chunks. Apply this inside the
+  // reverse reader so limit/offset count matching roles, not adjacent tool turns.
+  const predicate = (entry: SessionTimelineLogEntry): boolean =>
+    (!requestedRoles?.length ||
+      requestedRoles.includes(entry.role as keyof TimelineRoleCounts)) &&
+    (!options.predicate || options.predicate(entry));
   let skipped = 0;
 
   for (let chunkIndex = manifest.chunks.length - 1; chunkIndex >= 0; chunkIndex -= 1) {
@@ -827,10 +832,15 @@ export const readRecentSessionTimelineEntriesAsync = async (
   }
 
   const collected: SessionTimelineLogEntry[] = [];
-  const predicate = options.predicate;
   const requestedRoles = options.roles?.filter(
     (role, index, roles) => roles.indexOf(role) === index
   );
+  // Filter entries as well as skipping role-free chunks. Apply this inside the
+  // reverse reader so limit/offset count matching roles, not adjacent tool turns.
+  const predicate = (entry: SessionTimelineLogEntry): boolean =>
+    (!requestedRoles?.length ||
+      requestedRoles.includes(entry.role as keyof TimelineRoleCounts)) &&
+    (!options.predicate || options.predicate(entry));
   let skipped = 0;
 
   for (let chunkIndex = manifest.chunks.length - 1; chunkIndex >= 0; chunkIndex -= 1) {

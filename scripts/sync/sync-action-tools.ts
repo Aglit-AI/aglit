@@ -967,6 +967,35 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   // Action-specific OpenAPI branches are executable contracts, not prose hints.
   // Preserve discovery-generated actions and add locally authored action bodies.
   const contractPath = path.join(distToolDir, 'action-schemas.generated.json');
+  // The compiled package must carry the same contract as its metadata. Source
+  // discovery snapshots can predate locally added inputs (for example Gmail's
+  // email_template); they are deliberately excluded from support-file copying.
+  const compiledContract: Record<string, any> = {
+    toolId,
+    inputSchema: resolvedInputSchema,
+    outputSchema: resolvedOutputSchema,
+    inputSchemasByAction: {},
+    outputSchemasByAction: {},
+    actions: {},
+  };
+  for (const action of actionEnum) {
+    const exact = {
+      ...resolvedInputSchema,
+      additionalProperties: false,
+      properties: {
+        ...(resolvedInputSchema.properties ?? {}),
+        action: { type: 'string', const: action },
+      },
+    };
+    compiledContract.inputSchemasByAction[action] = exact;
+    compiledContract.outputSchemasByAction[action] = resolvedOutputSchema;
+    compiledContract.actions[action] = {
+      inputSchema: exact,
+      input: exact,
+      outputSchema: resolvedOutputSchema,
+    };
+  }
+  fs.writeFileSync(contractPath, `${JSON.stringify(compiledContract, null, 2)}\n`);
   const explicitBranches = Array.isArray(resolvedInputSchema.oneOf)
     ? resolvedInputSchema.oneOf
     : [];
