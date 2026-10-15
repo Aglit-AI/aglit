@@ -395,9 +395,9 @@ importers:
 
   packages/aglit-workspace:
     dependencies:
-      '@aglit-ai/demo-workspace':
+      '@aglit-ai/pipeline':
         specifier: workspace:*
-        version: link:../demo-workspace
+        version: link:../pipeline
       '@aglit-ai/root-workspace':
         specifier: workspace:*
         version: link:../root-workspace
@@ -436,15 +436,6 @@ importers:
       typescript:
         specifier: ^5.3.3
         version: 5.9.3
-
-  packages/demo-workspace:
-    dependencies:
-      '@aglit-ai/root-workspace':
-        specifier: workspace:*
-        version: link:../root-workspace
-      '@aglit-ai/types':
-        specifier: workspace:*
-        version: link:../types
 
   packages/desktop-app:
     dependencies:
@@ -895,7 +886,14 @@ importers:
         specifier: 0.35.3
         version: 0.35.3
 
-  packages/pipeline: {}
+  packages/pipeline:
+    dependencies:
+      '@aglit-ai/root-workspace':
+        specifier: workspace:*
+        version: link:../root-workspace
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
 
   packages/enterprise-workspace:
     dependencies:
