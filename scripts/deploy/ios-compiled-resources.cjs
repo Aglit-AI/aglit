@@ -25,7 +25,7 @@ function readCompiledResources(root,source,manifest=process.env.AGLIT_IOS_COMPIL
   if(!['Assets.car','AppIcon60x60@2x.png','AppIcon76x76@2x~ipad.png'].includes(name)&&!/^SplashScreen\.storyboardc\/[-\w.]+$/.test(name))throw Error('Unexpected compiled resource');
   if(hash(regular(path.join(directory,name)))!==digest)throw Error('Compiled resource cache changed');
  }
- if(!cache.files['Assets.car']||!Object.keys(cache.files).some(n=>n.startsWith('SplashScreen.storyboardc/')))throw Error('Compiled resource cache incomplete');
+ if(!['Assets.car','AppIcon60x60@2x.png','AppIcon76x76@2x~ipad.png'].every(n=>cache.files[n])||!Object.keys(cache.files).some(n=>n.startsWith('SplashScreen.storyboardc/')))throw Error('Compiled resource cache incomplete');
  return {manifest,manifestSha256:hash(bytes),producerSource:cache.producerSource,archiveSha256:cache.archiveSha256};
 }
 function applyCompiledResources(root,source,receipt,env){
@@ -39,6 +39,13 @@ function applyCompiledResources(root,source,receipt,env){
  if(!path.isAbsolute(interpreter)||!fs.existsSync(interpreter))throw Error('Supported CocoaPods Ruby runtime required');
  execFileSync(interpreter,['-e',ruby,path.join(root,'packages/mobile-app/ios/AglitAI.xcodeproj'),directory],{env:{...env,...(wrapper?{GEM_HOME:wrapper[1]}:{})},stdio:'inherit'});
  execFileSync('python3',['-c',"import plistlib,json,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); d.update(json.load(open(sys.argv[2]))['icons']); plistlib.dump(d,open(p,'wb'))",path.join(root,'packages/mobile-app/ios/AglitAI/Info.plist'),receipt.manifest],{env,stdio:'inherit'});
+ // Direct device-target builds also visit debug-only bundle dependencies.
+ // CocoaPods explicitly omits these bundles from its Release resource copier.
+ const script=fs.readFileSync(path.join(root,'packages/mobile-app/ios/Pods/Target Support Files/Pods-AglitAI/Pods-AglitAI-resources.sh'),'utf8');
+ const release=script.split('if [[ "$CONFIGURATION" == "Release" ]]; then')[1]?.split('fi')[0];
+ if(!release||/EXDevLauncher\.bundle|EXDevMenu\.bundle/.test(release))throw Error('Development resource bundles are not Release-only exclusions');
+ const podsRuby=`require 'xcodeproj'; p=Xcodeproj::Project.open(ARGV[0]); names=['expo-dev-launcher-EXDevLauncher','expo-dev-menu-EXDevMenu']; ts=p.targets.select{|t|names.include?(t.name)}; raise 'Unexpected debug bundle closure' unless ts.size==2; ts.each{|t|t.resources_build_phase.files.to_a.each{|f|t.resources_build_phase.remove_build_file(f)}}; p.save`;
+ execFileSync(interpreter,['-e',podsRuby,path.join(root,'packages/mobile-app/ios/Pods/Pods.xcodeproj')],{env:{...env,...(wrapper?{GEM_HOME:wrapper[1]}:{})},stdio:'inherit'});
  console.log('Reusing admitted compiled image/launch resources; native application code is rebuilt');
  return cache;
 }
