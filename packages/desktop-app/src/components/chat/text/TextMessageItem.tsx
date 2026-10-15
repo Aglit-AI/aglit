@@ -558,9 +558,11 @@ export const formatWorkedDuration = (durationMs: number): string => {
 const AttachmentList = ({
   session,
   attachments,
+  collapseMedia = false,
 }: {
   session: SessionConversation;
   attachments: SessionMessageAttachment[];
+  collapseMedia?: boolean;
 }) => {
   if (!attachments.length) return null;
 
@@ -646,7 +648,7 @@ const AttachmentList = ({
             return (
               <details
                 key={key}
-                open={renderKind === 'image' || renderKind === 'video'}
+                open={!collapseMedia && (renderKind === 'image' || renderKind === 'video')}
                 data-prevent-assistant-dialog
                 className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 text-xs"
               >
@@ -1378,7 +1380,11 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
             </div>
           ) : null}
 
-          <AttachmentList session={session} attachments={visibleAttachments} />
+          <AttachmentList
+            session={session}
+            attachments={visibleAttachments}
+            collapseMedia={isRespondToUserReply}
+          />
 
           {(() => {
             if (isResponseOnlyCard && !formattedPreviewTool) {
