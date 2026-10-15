@@ -19,14 +19,17 @@ function preserveAndroidSigner(configRoot){
  const target=path.join(root,'packages/mobile-app/android/app/release.keystore');
  if(!['ANDROID_KEYSTORE_PASSWORD','ANDROID_KEY_ALIAS','ANDROID_KEY_PASSWORD'].every(key=>typeof process.env[key]==='string'&&process.env[key].trim()))throw Error('Existing Android signing credentials are required');
  const stat=fs.lstatSync(source);
- if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(source)!==source||stat.size===0||stat.size>1024*1024||fs.existsSync(target))throw Error('Existing private Android signer is unavailable or job signer already exists');
+ if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(source)!==source||stat.size===0||stat.size>1024*1024)throw Error('Existing private Android signer is unavailable or job signer already exists');
  const fd=fs.openSync(source,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const opened=fs.fstatSync(fd);
   if(opened.ino!==stat.ino||opened.dev!==stat.dev)throw Error('Android signer changed before admission');
   const bytes=fs.readFileSync(fd),after=fs.fstatSync(fd);
   if(after.ino!==stat.ino||after.dev!==stat.dev||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw Error('Android signer changed during admission');
-  fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
+  if(fs.existsSync(target)){
+   const existing=fs.lstatSync(target);
+   if(!existing.isFile()||existing.isSymbolicLink()||fs.realpathSync(target)!==target||process.platform!=='win32'&&(existing.mode&0o077))throw Error('Cached Android signer is not private');
+  }else fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
   const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
   if(digest(fs.readFileSync(target))!==digest(bytes))throw Error('Job Android signer differs from admitted operator signer');
  }finally{fs.closeSync(fd);}
@@ -97,7 +100,7 @@ function iosArtifactMetadata(file){
   const bundle=resource==='website'?'dist':'dist-app';
   const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
   const pnpm=(args,cwd=root)=>run(pm.executable,[...pm.args,...args],cwd);
-  pnpm(['install','--frozen-lockfile','--prefer-offline','--os',process.platform,'--cpu',process.arch,'--filter','@aglit-ai/web-app...']);
+  if(process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Pipeline dependency preparation is required');
   pnpm(['--filter','@aglit-ai/types','run','generate:interfaces']);
   pnpm(['--filter','@aglit-ai/types','exec','tsc']);
   pnpm(['--filter','@aglit-ai/crypto','run','build']);
@@ -116,14 +119,16 @@ function iosArtifactMetadata(file){
    run('xcodebuild',['-version']);run('pod',['--version']);
    requireUnusedIosBuild();testFlightGroups=internalIosTestFlightGroups();
   }else preserveAndroidSigner(configRoot);
-  run('pnpm',['install','--frozen-lockfile','--filter','@aglit-ai/mobile-app...']);
+  if(process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Pipeline dependency preparation is required');
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
   verifySharedGeneratedImports();
   await authorizePipelineRelease();
   if(resource==='testflight'){
    const iosOutput=path.join(output,'ios');
    if(fs.existsSync(iosOutput))throw Error('iOS release output must be a fresh per-job directory');
-   run(process.execPath,['scripts/deploy/pipeline-cloud-ios.cjs',output]);
+   // Existing retained cloud artifacts keep their exact recovery/admission path.
+   // Every new compile runs on the managed release Mac with persistent caches.
+   run(process.execPath,[authorization?.resume?'scripts/deploy/pipeline-cloud-ios.cjs':'scripts/deploy/pipeline-local-ios.cjs',output]);
    if(fs.readdirSync(iosOutput).filter(name=>name.endsWith('.ipa')).join(',')!=='AglitAI.ipa')throw Error('Exactly one new exported IPA is required');
    const artifact=path.join(iosOutput,'AglitAI.ipa'),metadata=iosArtifactMetadata(artifact);
    await authorizePipelineRelease();
@@ -133,7 +138,7 @@ function iosArtifactMetadata(file){
    if(artifactMetadata(artifact).sha256!==metadata.sha256)throw Error('Uploaded IPA changed after admission');
    artifacts=[metadata];evidence='Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
   }else{
-   run(process.execPath,[script,'--build-only','--no-bump','--skip-git']);
+   run(process.execPath,[script,'--build-only','--no-bump','--skip-git','--skip-clean']);
    const artifact=path.join(root,'packages/mobile-app/android/app/build/outputs/bundle/release/app-release.aab');
    const retained=path.join(output,'app-release.aab');fs.copyFileSync(artifact,retained,fs.constants.COPYFILE_EXCL);artifacts=[artifactMetadata(retained)];
    await authorizePipelineRelease();

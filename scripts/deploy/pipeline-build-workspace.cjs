@@ -1,5 +1,6 @@
 'use strict';
 const path = require('node:path');
+const { pipelineRoot } = require('./pipeline-build-lane.cjs');
 
 function artifactRoot(config) {
   const root = config.artifactDirectory || config.buildDirectory || path.join(config.stateDirectory, 'artifacts');
@@ -19,7 +20,8 @@ function buildWorkspace(config, releaseId) {
   return {
     base, root,
     // Git registrations and authored source are never children of a purgeable job.
-    source: path.join(path.dirname(config.stateDirectory), 'pipeline-sources', releaseId),
+    source: path.join(pipelineRoot(config), 'release-tooling', releaseId, 'source'),
+    legacySource: path.join(path.dirname(config.stateDirectory), 'pipeline-sources', releaseId),
     outputs: path.join(root, 'outputs'),
     manifest: path.join(root, 'build.json'),
     cache: path.join(base, 'cache'),

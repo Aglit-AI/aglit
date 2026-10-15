@@ -23,7 +23,8 @@ const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'in
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
-let activeBuild,pipelineCache;
+let activeBuild,pipelineCache,pipelineLane;
+const { acquireLane, pipelineRoot, checkout: checkoutReleaseTooling } = require('./pipeline-build-lane.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -61,7 +62,7 @@ async function api(body){
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
-  const env={...process.env,...options.env,...pipelineCache?.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
+  const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
   const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
@@ -301,29 +302,38 @@ function consumeEmergencyBuildCapacityGrant(job,workspace){
  logger.log('PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE '+JSON.stringify(safeAudit));
  return {audit,ledgerPath};
 }
+function sourceEnvironment(job, workspace, source) {
+ const file=path.join(workspace.root,'source-provenance.json');
+ const value={version:1,jobId:job.id,sourceRoot:source,sourceCommit:job.sha,sourceTree:git(['rev-parse',job.sha+'^{tree}'])};
+ fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+ fs.writeFileSync(file,JSON.stringify(value)+'\n',{mode:0o600});
+ return {AGLIT_DEPLOY_COMMITTED_SOURCE:'1',AGLIT_DEPLOY_SOURCE_COMMIT:job.sha,AGLIT_DEPLOY_SOURCE_GIT_ROOT:config.repo,AGLIT_DEPLOY_SOURCE_MANIFEST:file,AGLIT_DEPLOY_SOURCE_BRANCH:job.sourceBranch||'master',AGLIT_DEPLOY_ALLOW_PREPARED_REUSE:'1'};
+}
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
  const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
  if(fs.existsSync(workspace.source)&&fs.existsSync(legacySource))throw Error('Ambiguous candidate source; preserve both for inspection');
  const oldBuildSource=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',releaseId,'source');
- const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:fs.existsSync(oldBuildSource)?oldBuildSource:legacySource;
+ let source=fs.existsSync(workspace.legacySource)?workspace.legacySource:fs.existsSync(oldBuildSource)?oldBuildSource:fs.existsSync(legacySource)?legacySource:workspace.source;
  if(job.action==='build'){
   if(!job.sourceBranch){
    await run('git',['fetch','origin','master']);
    git(['merge-base','--is-ancestor',job.sha,'origin/master']);
   }
-  const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
   fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
   activeBuild=workspace;
-  fs.mkdirSync(path.dirname(source),{recursive:true,mode:0o700});
-  await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
+  pipelineLane=await acquireLane({config,job,run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
+  source=pipelineLane.source;
  }
+ if(job.action!=='build'&&!fs.existsSync(source))await checkoutReleaseTooling(config,source,job.sha,run);
+ if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()!==job.sha)throw Error('Candidate tooling revision mismatch');
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
  const receipt=path.join(payload,'receipt.json');
  if(job.action!=='build'&&(!fs.existsSync(receipt)||crypto.createHash('sha256').update(fs.readFileSync(receipt)).digest('hex')!==job.receiptDigest))throw Error('Candidate receipt mismatch');
- return {source,payload,receipt,workspace};
+ const provenance=sourceEnvironment(job,workspace,source);
+ return {source,payload,receipt,workspace,provenance,lane:pipelineLane};
 }
 function admittedArchive(job,platform){
  return readAdmittedRelease({stateDirectory:releaseState(job.releaseId),releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
@@ -363,7 +373,7 @@ async function execute(job){
   if(['build','resource-release'].includes(job.action)){
    await authorize();
    try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value));}
-   catch{logger.error('Durable Nx cache unavailable; compiling without cache for this job');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'true',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
+   catch{logger.error('Durable Nx cache unavailable; compiling without cache for this job');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'false',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
   }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
    if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
@@ -378,14 +388,14 @@ async function execute(job){
    await authorize();
    await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
    const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
-   fs.mkdirSync(path.dirname(workspace.source),{recursive:true,mode:0o700});
-   await run('python3',[path.join(config.repo,'scripts/dev/create-task-worktree.py'),workspace.source,'--branch','codex/pipeline-resource-'+job.id,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
+   pipelineLane=await acquireLane({config,job,run,authorize,outputs:workspace.outputs});
+   const source=pipelineLane.source;
    const authorization=path.join(workspace.root,'release-authorization.json');
    fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
-   fs.mkdirSync(workspace.outputs,{mode:0o700});
-   const env={NX_DAEMON:'false',AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:workspace.cache,NX_CACHE_DIRECTORY:path.join(workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
+   fs.mkdirSync(workspace.outputs,{recursive:true,mode:0o700});
+   const env={...sourceEnvironment(job,workspace,source),NX_DAEMON:'false',AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:pipelineLane.cache,NX_CACHE_DIRECTORY:path.join(workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
    try{
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:workspace.source,env});
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),job.resourceId,process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:source,env});
     await authorize();
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
     if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
@@ -482,18 +492,19 @@ async function execute(job){
     // Retention may have reclaimed the completed build's dependency links. Restore
     // the frozen deploy-tool closure without compiling or signing the installer again.
     const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
-    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts','--os',process.platform,'--cpu',process.arch,'--network-concurrency','4','--filter','@aglit-ai/desktop-app...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts','--os',process.platform,'--cpu',process.arch,'--network-concurrency','4','--store-dir',path.join(pipelineRoot(config),'shared','package-store'),'--filter','@aglit-ai/desktop-app...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
    }
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
+   const env={...c.provenance,AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
    if(job.action==='build'){
+    env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
     const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
     const nativePlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
     if(platforms.length!==1||platforms[0]!==nativePlatform)throw Error('Standard archive Build requires a native builder for every selected platform');
     if(!fs.existsSync(path.join(c.source,'scripts/deploy/pipeline-archive-candidate.cjs')))throw Error('Selected source predates standard archive Build support');
     env.AGLIT_RELEASE_DIR=c.workspace.outputs;
-    env.AGLIT_DEPLOY_WORK_DIR=c.workspace.cache;
-    // The committed-source launcher installs the exact filtered dependency tree once.
+    env.AGLIT_DEPLOY_WORK_DIR=pipelineLane.cache;
+    // The common executor prepares dependencies under the existing heavy build lease.
     const runtimeSettings = runtimeConfig(config);
     if (runtimeSettings) {
       // One ordinary native bootstrap enrolls the runtime key. Later compatible
@@ -504,6 +515,7 @@ async function execute(job){
       // Enrollment changes compile-time controller trust and minification even
       // when the source SHA is unchanged. Do not reuse a pre-enrollment bundle.
       args.push('--force-rebuild-managed');
+      env.AGLIT_DEPLOY_ALLOW_PREPARED_REUSE='0';
     }
     const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
     if(capacityGrant){
@@ -515,7 +527,7 @@ async function execute(job){
     }
     const unsignedWindows=nativePlatform==='win'&&config.allowUnsignedWindows===true;
     if(nativePlatform==='win'&&!unsignedWindows)env.AGLIT_FORCE_WIN_SIGN='1';
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,...args,'--build-only','--os',nativePlatform,unsignedWindows?'--no-sign':'--sign'],{cwd:c.source,env});
+    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),'desktop',process.execPath,...args,'--build-only','--os',nativePlatform,unsignedWindows?'--no-sign':'--sign'],{cwd:c.source,env});
     if(!fs.existsSync(c.receipt))throw Error('Build did not seal a standard archive candidate');
     await authorize();
     // Native admission ran inside the frozen child with its exact build dependencies.
@@ -551,6 +563,7 @@ async function execute(job){
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
   if(pipelineCache){const cache=pipelineCache;pipelineCache=undefined;await cache.close().catch(()=>logger.error('Job-local cache finalization deferred; durable artifacts preserved'));}
+  if(pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();}
   logger.log(JSON.stringify({pipelineJobTiming:{jobId:job.id,source:job.sha,action:job.action,phase:'execution-total',elapsedMs:Date.now()-jobStartedAt}}));
   try{
   if(useMarker)fs.unlinkSync(useMarker);

@@ -1,8 +1,8 @@
 'use strict';
 const fs = require('node:fs'), path = require('node:path');
 
-// Compiler/task caches are shared; source trees, node_modules, signed artifacts,
-// credentials and release receipts always remain owned by one release job.
+// Pipeline build lanes retain compiler caches, sources and installed dependencies.
+// Signed artifacts and release receipts stay in separate immutable job outputs.
 function buildCacheEnvironment(cacheRoot, sourceRoot, outputs) {
   if (![cacheRoot, sourceRoot, outputs].every(p => typeof p === 'string' && path.isAbsolute(p)) ||
       [sourceRoot, outputs].some(p => p === cacheRoot || p.startsWith(cacheRoot + path.sep) || cacheRoot.startsWith(p + path.sep))) {

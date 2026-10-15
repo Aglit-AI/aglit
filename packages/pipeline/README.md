@@ -14,3 +14,5 @@ Compiled resources live under `workspaces/<name>/dist`. Existing workspace IDs, 
 New operator secret stores default to ignored `packages/pipeline/secrets`. Existing ignored `packages/managed-devices/secrets` stores continue to resolve in place; this source migration does not read, copy, move or rotate credentials. `AGLIT_MANAGED_DEVICES_SECRETS_ROOT` explicitly selects a store; if both locations exist, selection is required. Never commit secret stores or publish this private configuration to the desktop release repository.
 
 Pipeline build performance improvements are tracked separately in `docs/architecture/pipeline-build-performance-todo.md`.
+
+Release builds share the persistent area/cache convention documented in `docs/architecture/pipeline-persistent-build-areas.md`; packages do not implement their own worktree cache copying.
