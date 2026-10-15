@@ -32,3 +32,11 @@ toolchain, native dependencies, target and worker settings plus observed cache d
 Store processing, queue waits, deployment and device acceptance are not compilation time.
 The existing heavy-build lease remains mandatory; do not change worker throttles or restart
 an active release to introduce caching.
+
+When Pipeline is unavailable and a human explicitly approves a CLI release, the cloud
+compiler can use a private, expiring `ios-cli-cloud-v1` operator scope. It binds one reviewed
+source, native version/build, fresh output directory and existing internal TestFlight groups.
+This is recorded as an operator CLI execution, never as a Pipeline job or lease. Signed
+export rechecks the original unsigned archive digest; App Store submission, beta review,
+cleanup of earlier releases and other groups remain outside that scope. An existing
+submission marker prevents duplicate cloud requests after an uncertain outcome.
