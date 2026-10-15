@@ -141,3 +141,21 @@ Git packaging; bounded custody-stage diagnostics are now required to identify th
 next failure. Windows packaging remains unverified. Native guest compilation
 source stays `8818669172e4bdce4f4ec0fdc073ae675e514b5f`; build-tool corrections
 must not relabel that compiled source.
+
+
+The subsequent Windows failure was localized to `native-create-directory`.
+Read-only inspection of the exact ancestor chain found strict ownership/write
+access below `C:\`; the volume root had the standard TrustedInstaller owner and
+Authenticated Users `AppendData` (create-folder) ACE. The directory guard now
+admits only that exact standard volume-root case while holding the complete
+non-reparse ancestor chain. Non-root ancestors and private output ACLs retain
+the existing rules; no Windows permissions are changed. The corrected native C#
+compiled successfully on the original builder from reviewed implementation
+`9e5fbe8e1fe9634211a32adf9b487b2d77b632b4`. Actual output creation and Git HTTPS
+qualification remain pending until their source-bound retry succeeds.
+
+The native-admission driver now streams its bounded diagnostics and allows up to
+900 seconds for the existing sequential checks. On timeout it terminates only
+its exact owned command tree. This replaces an outer 180-second limit that could
+expire before all individually bounded custody checks completed; it does not
+relax an individual check or classify a timeout as acceptance.
