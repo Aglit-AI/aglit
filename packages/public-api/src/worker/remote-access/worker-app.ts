@@ -2997,7 +2997,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const decisions = new Map<string, boolean>();
       let catalogPolicy: Set<string> | undefined;
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        const managedIds = ids.filter(id => MANAGED_DEVICE_REGISTRY_BY_ID.has(id.toLowerCase()));
+        // Reuse only this request's fresh decisions, including denials. Do not
+        // authorize the selected device again when hydrating its picker.
+        const managedIds = ids.filter(id => MANAGED_DEVICE_REGISTRY_BY_ID.has(id.toLowerCase()) && !decisions.has(id));
         if (managedIds.length) catalogPolicy = await authorizedManagedDeviceIds(env, managedIds, viewer.email ?? '');
       };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {

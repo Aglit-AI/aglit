@@ -1593,6 +1593,9 @@ const repairRemoteSessionAuth = async (
 
   const inflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
     if (getRepairBindingKey() !== repairBindingKey) return false;
+    // A verified bootstrap may finish while this request waits for the lock.
+    // Startup only needs a current binding; a server-rejected session still repairs.
+    if (reason === 'startup_fresh_binding' && hasCurrentRemoteSessionBinding()) return true;
     const currentCredentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
     if (currentCredentialSnapshot !== credentialSnapshot && hasCurrentRemoteSessionBinding()) {
       clearDerivedKeyCache();
@@ -1785,6 +1788,9 @@ const ensureFreshRemoteSessionBindingForRequest = async (
     return;
   }
 
+  // Bootstrap publishes credentials and binding together after verification.
+  // Do not race that publication with a second startup authentication request.
+  await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
   const bindingKey = getRemoteSessionFreshBindingKey();
   if (!bindingKey || hasCurrentRemoteSessionBinding()) {
     return;
