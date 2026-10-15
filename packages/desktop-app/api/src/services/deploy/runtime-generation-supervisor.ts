@@ -3625,13 +3625,13 @@ export class RuntimeGenerationSupervisor {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    } finally { runtimeCustody?.close(); }
     const stdoutLog = fs.createWriteStream(generationLogs.stdoutPath, {
       flags: 'a',
     });
     const stderrLog = fs.createWriteStream(generationLogs.stderrPath, {
       flags: 'a',
-      });
-    } finally { runtimeCustody?.close(); }
+    });
     const logHeader = `[${new Date().toISOString()}] generation=${id} pid=${child.pid ?? 'unknown'} appPath=${appPath} mainPort=${ports.mainPort} remotePort=${ports.remotePort}\n`;
     stdoutLog.write(logHeader);
     stderrLog.write(logHeader);
