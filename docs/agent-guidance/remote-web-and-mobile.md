@@ -260,7 +260,7 @@ flowchart LR
   Pending -->|Login, 2FA or access failure| Gate[Replace shell with auth or error gate]
 ```
 
-This guide now lives in the [aglit-remote-development skill](../../codex-skills/aglit-remote-development/SKILL.md). Its [maintained reference](../../codex-skills/aglit-remote-development/references/guidance.md) preserves the detailed guidance.
+This guide now lives in the [aglit-remote-development skill](../../skills/aglit-remote-development/SKILL.md). Its [maintained reference](../../skills/aglit-remote-development/references/guidance.md) preserves the detailed guidance.
 
 ## Disabling automatic task triggers
 

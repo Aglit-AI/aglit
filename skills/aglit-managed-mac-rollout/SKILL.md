@@ -1,0 +1,161 @@
+---
+name: aglit-managed-mac-rollout
+description: Use when deploying, starting, inspecting, debugging, or validating Aglit managed macOS demo/canary devices, Tart guests, Mac Anywhere Access, or Mac production desktop runtime.
+---
+
+# Aglit Managed Mac Rollout
+
+Use the shared release archive path for internal Mac desktop deploys. The physical host is transport/orchestration only; the Aglit app must run inside the Tart guest VM.
+
+For a SecurityAgent keychain dialog during app updates, follow
+[the VM-password procedure](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates)
+and verify the failed operation succeeds before reporting recovery.
+
+## Commands
+
+- Install the reviewed Mac release ZIP on an explicitly authorized device:
+  `node packages/desktop-app/scripts/deploy.js --managed-rollout --no-pull --managed-release-archive <absolute.zip> --managed-release-sha256 <sha256> --managed-release-source <commit> --os mac --managed-device <deviceId>`
+- Validate that same ZIP without changing a device: append `--build-only` to the archive command.
+- Source builds with `--managed-rollout --build-only` prepare artifacts only. The legacy source/delta installation route, including `--reuse-managed-fast-payload`, is retired for Mac/Windows activation. A successful Developer ID seal does not establish notarization or acceptance by the shared archive installer.
+- The archive verifier requires clean source provenance, native helper hashes, strict signatures and Gatekeeper acceptance. Produce a notarized archive through the release packaging path; preserve these gates when preparing a canary release.
+- Fast access grant (no desktop restart): `pnpm --filter @aglit-ai/desktop-app run deploy:managed:access:add-email -- --managed-device <deviceId> --email <allen@aglit.ai>`
+- Include all workspaces on that device too: `pnpm --filter @aglit-ai/desktop-app run deploy:managed:access:add-email -- --managed-device <deviceId> --email <allen@aglit.ai> --include-workspaces`
+
+`--skip-checks` is acceptable for rapid internal iteration only. Run the smallest relevant modular type check before landing correctness changes.
+
+Before starting heavy release work, inspect the shared build lease and its actual owner process. Queue behind a live owner; an idle CPU reading or external notarization wait does not make that owner stale. Keep the exact queued process handle and revalidate it before retrying. After the owned local build/signing work finishes, use the existing release-signal convention to release its CPU lease before external polling. Never release another job's lease or start duplicate release jobs because a progress observation timed out.
+
+## VM Image Bootstrap
+
+- Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/vms/vm-images.json` are not the provisioning source.
+- Use the base image only to provision a new guest. For an existing managed device, preserve its VM and guest data, stable `deviceId` and seeded identity keypair; routine app updates must use the reviewed shared release ZIP path above and preserve supervisor-managed active and rollback generations. Never replace an existing device VM with a fresh base image as part of an app rollout.
+- Complete the existing managed Mac bootstrap on the assigned guest before treating a new device as ready. Keep the guest on its originally assigned physical host and verify its original identity after bootstrap.
+- Do not create one-off image-transfer scripts. If the public-base provisioning flow needs code changes, update the existing bootstrap/deploy tooling while keeping ordinary application releases separate from VM provisioning.
+
+## Host And Guest Rules
+
+- Preferred VM path: Tart.
+- Managed macOS devices run from a VM image under `~/Projects/aglit-mac`.
+- New managed Mac guests start from the public Tahoe base image. Do not capture or retain per-device derivatives. Bootstrap the guest in place with its assigned device identity and required managed setup; never replace an existing assigned guest during an app rollout.
+- Do not validate managed prod remote access against a host-installed `~/Applications/Aglit AI.app`.
+- Bootstrap/compatibility guest app path: `/Applications/Aglit AI.app`. Serving runtimes use immutable bundles under `/Applications/.aglit-deploys/generations/<generationId>/Aglit AI.app`.
+- Resolve the live supervisor's active generation for version checks. Recovery retains the last promoted immutable generation even after process rows are retired; it must not silently fall back to an older compatibility bundle.
+- Candidate staging and retained rollback generations are managed deploy state. Do not create independent installations in `~/Applications` or launch a staged candidate by hand.
+- Current verified guest image: `tahoe-base`, guest `admin/admin`.
+- Current managed Mac host convention: non-`allens-*` Tailscale devices use SSH user `aglit`.
+- Do not assume the host password unlocks the guest or vice versa.
+- Physical Mac hosts get a user-space CPython at `~/.local/bin/python3` during bootstrap/deploy. Do not require Xcode Command Line Tools on the host; `/usr/bin/python3` is a GUI installer stub when CLT is missing.
+
+## Identity And Registration
+
+- `deviceId` is the stable remote desktop identity.
+- Managed VM `deviceId` must be backed by the seeded managed-device keypair.
+- Runtime private key path on macOS: `~/Library/Application Support/Aglit AI/app-rsa-key.pem`.
+- Registry public key/fingerprint, local managed private key, and runtime private key must match.
+- Use `scripts/deploy/seed-managed-device-identities.mjs` and redeploy if they diverge.
+- Refresh device registration when the alias points at a stale tunnel.
+- Never expose raw tunnel URLs as user-facing success criteria.
+
+## Deploy Shape
+
+1. Package the unpacked Mac app bundle locally.
+2. Upload the bundle to the physical host once.
+3. Host deploy adapter installs into all rollout-enabled guest VMs under that host.
+4. Guest deploy stages, verifies the existing Developer ID signing identity for the app/capture/renderer helpers, smoke-launches with real capture readiness, promotes, verifies the active immutable generation, and rolls back on failure. Do not ad-hoc sign managed production apps.
+
+## Debugging
+
+- If native permission bootstrap fails before staging, run the same helper on the assigned guest and retain its stderr. Browser bootstrap pins must match a reviewed, signed installed Codex plugin. Prefer `Codex.app` when an older `ChatGPT.app` also exists; preserve exact version/hash and OpenAI signing checks. Missing native apps are a guest setup prerequisite, not a transport failure.
+- Verify host reachability over Tailscale SSH before guest debugging.
+- Verify `tart --version`, `tart list --format json`, and `tart exec <vm> whoami`.
+- Guest payload HTTP uses the Tart/vmnet gateway discovered on that host (and the guest default route), not a hardcoded `192.168.64.1`. Miki's `bridge100` is `192.168.2.1`. `tart exec -i` is required for stdin tar fallback.
+- If Tart is running but no VM window is visible, try `open -a Tart` before restarting the VM.
+- If app is alive but Anywhere Access reports `tunnel_unreachable`, check guest app logs and stale alias registration before changing public routing.
+- If local/prod mismatch appears, consolidate shared code paths; do not branch behavior.
+- If dev/runtime feels slow, check CPU, memory, process growth, and logs before changing app logic.
+
+## Validation
+
+For authorized deployment, select targeted checks for the changed surface; full-app E2E is not a default gate. Runtime promotion must still pass signing/identity, main/remote health, capture/extension readiness and preservation of active chat/tool work. When the change requires these journeys, use `aglit-remote-qa` against the stable scoped URL and verify chat, follow-up response, task launch, approval, desktop WebRTC, remote input, and terminal.
+
+## Recovery and release evidence
+
+- Freeze one reviewed source commit per authorized release and assign one release owner per target. Record public UI/worker and each employee runtime separately: requested commit, artifact fingerprint, start/end time, result, live version/active generation, observed commit and health. A push, public release or staged bundle does not prove fleet delivery. Explicitly report failed/pending targets.
+- Read authenticated live supervisor status at /\_\_aglit/deploy/status through the SDK transport. Resolve its active generation and read that generation's build-info commit. Checkout HEAD and generation disk caches are not evidence of the running revision. Record expected and active commits per device plus main/remote health.
+- For shared UI-only fixes, force a fresh production UI build with `AGLIT_FORCE_DESKTOP_CHAT_BUILD=1 pnpm --filter @aglit-ai/public-api run deploy:production`. Avoid restarting employee runtimes unnecessarily. Runtime, tool, or bundled prompt changes still require managed runtime rollout and active-generation verification.
+- Public deployment snapshots entry asset hashes before upload and checks production bytes before reporting completion. A mismatch, missing asset, login HTML, or pending response fails the deploy verification; do not claim rollback occurred. Diagnose the published state before retrying. This check is delivery evidence, not authenticated UI acceptance.
+- After another public release, revalidate a fresh authenticated page's entry and relevant feature modules before claiming the earlier UI is still delivered. An old open tab can retain removed assets, and a newer build can omit unmerged feature code. Preserve current reviewed master in any authorized restoration; keep guest activation separate.
+- After terminal/file recovery, run an actual disposable file write/read and a short command through the canonical tools on the assigned device, then close the exact owned shell and remove the probe. Listing tools or passing a build does not establish execution capability. Distinguish provider sandbox policy from the managed tool transport; record the actual failing operation before declaring the whole device read-only.
+- Check the live advertised tool schemas: first-party IDs are canonical, actions belong in arguments, and unknown scope fields must fail before side effects. History-only compatibility never justifies restoring legacy executable aliases. Keep compact business results while preserving audit/proof references.
+- Verify employee task controls using their authenticated task/receipt scope, including a denied mis-scoped request. File delivery uses the shared signed team relationship plus exact existing destination session ownership; an unticketed manager inbox must not require a synthetic parent task or historical outbound receipt. Check a real employee-to-manager transfer and a same-manager teammate transfer through production, compare receipt byte count/SHA-256 to the destination file, and confirm a wrong-session request is denied. Never fabricate task receipts or loosen task-control authorization to fix file delivery.
+- Verify saved session device/workspace/agent identity and the UI's resolved device together. Moving a session must use the supported authenticated migration path and preserve proof scope; copying an ID or selecting another device is not migration.
+- For stalled work, record a timestamped baseline of pending/completed/cancelled todos and the latest meaningful artifact or acceptance result. After recovery, compare the same task at the employee's next reasonable check interval. More calls or a running badge are not delivered progress. Keep failed verification open, give one concrete correction, and preserve pauses/cancellations.
+- Root prompt resource cleanup and the manager assign/wait/audit/feedback loop are code-owned in `packages/default-workspace/src/agents/root-agent.ts` and `packages/desktop-app/api/src/services/agent/manager-role-prompt.ts`. Maintain those sources, not runtime prompt patches. Keep the explicit resource-cleanup todo last and verify owned resources actually closed.
+
+- When auditing missing todo notifications, compare persisted completion timestamps with delivery logs. Ordinary chats and migrated manager sessions may have no task ticket: ticket metadata enriches a notification but must not suppress it. Preserve authenticated recipient scope during migration; do not infer a recipient from a workspace/device ID or replace it with a guessed email. Verify actual mobile targets separately from web-push acceptance.
+- When copying an existing session between devices, reconcile its saved authenticated notification principal with the preserved destination metadata before replacing configuration. Missing source principal must not erase the authenticated destination owner. Restore ownership only from matching agent/workspace/device provenance; conflicting owners require investigation. Copy no auth tokens or credential stores. Mike's September migration lost this principal and fell back to the demo runtime account.
+- Android encrypted notifications carry one top-level ciphertext envelope. Do not duplicate it inside the legacy Expo body: the native decryptor reconstructs that body after decryption. Check serialized wire size and provider acceptance; a web-push success does not establish Android delivery.
+- Completion-proof lookup must page beyond the chat detail default of 40 tools. A valid audited screenshot must not lose provenance just because the agent performed more work. Keep exact agent/session, completed producer, freshness, and visual relevance checks; test a valid snapshot on an older page.
+- A current runtime does not prove a current coding checkout. For a stalled employee, separately inspect the repository branch, HEAD, ahead/behind count and dirty paths. Preserve divergent commits and dirty/untracked work in an explicitly unverified local recovery branch before switching to a clean current-master branch. Never push or merge a recovery snapshot wholesale. Release any temporary checkout hold in the original task and verify the employee actually acts on the handoff.
+- A follow-up visible in chat is not proof the model received it. If recovery repeats obsolete blocker replies without tool calls, inspect that exact session's durable pending-message mailbox. The registered provider launch owner must include queued messages in its next prompt without relying on a future tool result, retain authenticated sender attribution, and restore the batch after unsuccessful invocation. Validate receipt by subsequent relevant work, not a queued receipt or restarting notification.
+
+- File transfers accept existing absolute local file paths for managers and individual contributors equally. Test a source under both agent-scoped and canonical session storage, plus an ordinary work artifact; compare destination bytes/SHA-256. Copy returned file paths verbatim. Session-relative asset provenance is optional and must not reject a readable source in another local directory. Keep signed team and exact destination ownership checks unchanged.
+
+- For active-chat attachment canaries, send one uniquely identified image-bearing follow-up while a provider is running, then retry that same client message ID. Verify exactly one persisted user turn, one saved attachment, a visibly rendered image after reload, and one provider delivery. A successful Files preview does not prove the sent chat retained its attachment. Test both fresh and active sessions. New browser-tab creation without a windowId must select an existing connected window; it must not treat generated browser/session IDs as Chrome window IDs.
+
+- Every completed todo requires evidence that resolves to an image for mobile. An inspected image/file or successful source toolExecutionId is sufficient input: preserve original image bytes, and render the actual audited result preview when no image exists. Reject completion before persistence if image generation fails. A final reply need not be blocked solely by the existence of todos; retain unfinished todo state honestly. Keep genuine rendered proof for visible acceptance criteria.
+
+- Todo notification file evidence uses proof.filePath with the exact absolute path of the inspected artifact. Verify a saved copy with matching bytes and a generated notification preview. Absolute-path attachments must not crawl chat history or launch another reviewer agent; retain regular-file and stable-read checks, and reject source changes during the copy. Nonvisual tool results can supply proof.toolExecutionId and must produce a notification image; visible UI acceptance still needs actual rendered evidence. Confirm mobile provider delivery separately from inspecting the generated preview.
+
+## Chrome deployment path (September 24)
+
+Managed Mac deployments use the existing-profile unpacked extension at the stable prepared directory. Google Admin enrollment, private CRX packaging, and loopback force-install updates are retired for deployments. Preserve the managed key/ID, load the directory once if absent, then use authenticated reload. Fast deploys must still verify candidate HTTP health and the live expected extension ID/version. Verify real JavaScript and screenshots in owned tabs and close them last. Do not request Google Admin sign-in for this workflow.
+
+## Detached terminal and browser identity checks
+
+- An Electron `write EIO` dialog can come from a dev supervisor forwarding generation logs to a revoked launching terminal, even while the managed production API is healthy. Inspect the stack and `lsof -p <exact-pid> -a -d 1,2`. Both desktop entry points install the shared console-output guard before logging; it handles closed-output writes without hiding disk-full, permission, or read failures. Recover only the identified stale dev launcher/controller and use file-backed output when launching a persistent dev process. Preserve managed production generations and active providers.
+- Managed browser discovery requires the prepared extension ID. A legacy Store worker may share the native-host secret and answer on a lower port while the correct unpacked worker is healthy on the next port. A version-only response is not a match. Keep the exact-ID deployment gate; verify the selected bridge and a real browser operation before accepting recovery.
+
+## Screen permission continuity
+
+Managed deployments must preserve the app, screen-capture helper, and renderer helper designated requirements and signing team. `managed-macos-tcc.py --verify-only` checks continuity without changing TCC grants, reloading tccd, dismissing permission dialogs, or rewriting launch identity. Normal deployment uses this read-only mode; permission setup is separate. Desktop capture readiness is enabled by default and a failure blocks promotion. HTTP health or a valid signature alone does not prove screen access. Record the exact failing runtime and operation, compare production versus development identities, and capture/inspect a fresh image through the canonical tool before claiming recovery. A separately signed development app may need its own OS-approved grant; never reset production grants to repair it.
+
+- A legacy active generation may have no saved desktop-capture readiness after an earlier gate-skipped deploy. Preflight must probe that exact generation’s helper and validate its generation ID before proceeding; a stale false flag must not permanently block recovery. Keep the candidate capture gate enabled. Do not manually set readiness to bypass a failed probe.
+
+- Employee coding uses isolated task branches/worktrees; master is the reviewed integration/release checkout. Preserve unique commits and dirty/staged work before an owner migrates. Integrate only reviewed changes; never reset or stash another employee's work.
+- When sealing a runtime delta, overlay every supplied resource subtree before signing, including workspaces and chrome-extension, not just app.asar.unpacked. Verify the promoted workspace agent version and tool list as well as build-info commit; a fresh runtime commit alone does not prove fresh permissions or prompts.
+
+- Managed extension bundles use `<manifest major.minor.patch>.<extension commit count>` from the committed source revision. Mac and Windows must use `managed-chrome-extension-version.cjs`; do not upload the raw source manifest in a managed rollout. The outer build resolves the count from complete Git history and passes it into archived builds. Identical extension commits produce identical versions; extension changes automatically advance the fourth component. Bump the canonical base version before the fourth component exhausts Chrome’s 65535 limit. Never reuse a version for different shipped bytes or bypass the identity/version gate.
+- A promotion failure reports a credential-safe extension reason (for example `extension-version-reused`). Compare the actual active generation’s extension bundle with the candidate, not `/Applications/Aglit AI.app`, which may already contain the new controller. Verify live ID/version plus a browser JavaScript action and screenshot before claiming upgrade success.
+
+Managed delta uploads must copy chrome-extension from the sealed source app, never the raw checkout. Otherwise the upload silently discards the generated managed version and signed resource bytes.
+
+Managed rollout freezes the requested source revision (default: checkout HEAD) and uses that revision's deploy tooling, adapters, and helpers together. Dirty checkout files are excluded. Launcher HEAD is recorded separately and must not override the release's tooling. Launch older installations from a current release checkout to obtain this corrected behavior. An adapter-only retry also needs the exact built SDK from the prepared source. Forced runtime packaging must carry unchanged signed capture helpers, bind their hashes after nested signing, and re-seal the outer bundle without changing those helper bytes. Public release guards verify archived commits through the launcher's source Git checkout, never an ancestor repository of the archive.
+
+Archive finalizers must pin the final signed build-info fingerprint, which can differ from the prepared fingerprint after native helper signing. Before correcting a mismatch, verify the strict signature, recompute the aggregate identity and check every recorded artifact hash; preserve the exact notarization submission and acceptance gate. Do not change the sealed bundle to match a pre-signing receipt.
+
+A completed public-only source cache does not prove its seeded API/Electron outputs match that commit. Runtime baseline selection requires an explicit completed runtime-build marker; legacy caches are conservatively excluded. For an existing ambiguous cache, set `AGLIT_DEPLOY_BASE_REVISION` to the verified full runtime source so the modular graph rebuilds the actual changes. Inspect a changed compiled module before trusting build-info's commit.
+
+If an unpacked runtime delta fails the signed-resource gate, compare the exact sealed source and host cache before retrying. Native helper hash success does not prove the outer resource closure is intact: bundled `Resources/python-standalone` files can be absent from the cache. A valid signature also does not prove ASAR-unpacked dependencies are present. Sealing must preserve baseline dependencies absent from the delta and replace supplied packages individually, including scoped siblings; the SDK requires `undici`. Use the supported full-bundle transfer only with a complete immutable artifact, retaining signing and healthy-generation promotion gates. If Electron waits in an early error dialog with empty generation logs, bootstrap tracing can reveal the failing module before application error handlers load. A chat follow-up cannot override an obsolete higher-priority runtime worktree prohibition; deploy the corrected runtime to the authorized owner before resuming its existing task.
+
+After an extension protocol change, exercise the native-message entry point in tests and verify browser attach, page read, and screenshot against the deployed extension. A matching live version proves delivery, not command compatibility. Close the owned test tab last.
+
+Candidate cloning, runtime patching and prewarming retain low CPU priority with normal I/O. Background I/O staging on a saturated guest exhausted a twenty-minute SSH operation; an exact owned extractor exited after restoring normal scheduling. Keep signing, promotion and active-work guards unchanged. For an adapter retry, use the matching compiled SDK/type outputs from the verified signed release artifact; a new production SDK build can differ due to obfuscation, and generated schema whitespace participates in the fingerprint. Record the serving revision and physical phone acceptance separately.
+
+## Screen/audio consent after deployment or recovery
+
+Managed capture consent can appear in `UserNotificationCenter`, separately from
+`universalAccessAuthWarn`. After verified capture grants, the TCC helper resolves
+only the exact Aglit screen/audio request using its named Allow button, including
+pre-existing dialogs and unchanged grants. Never kill UserNotificationCenter or
+click unrelated consent windows.
+
+When an authorized recovery promotes a runtime without the normal permission
+setup step, run `scripts/deploy/managed-macos-tcc.py
+--resolve-capture-prompts-only` inside the original guest as its runtime user.
+This verifies existing capture grants and signing identity before consent; it
+does not write grants, alter supervisor configuration or restart active work.
+Record its receipt and repeat to confirm zero matching dialogs remain. An
+accessibility automation denial is a blocker, not permission to dismiss blindly.
+
+Managed bootstrap installs a missing Codex app from the official macOS distributor and verifies its OpenAI signature before atomic activation. Aglit continues to execute its bundled Codex CLI; native desktop/browser helpers and the mandatory Store extension are separate required control resources. Keep installed app/profile state, exact browser-bootstrap version/hash guards and actual control acceptance.

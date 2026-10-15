@@ -1,0 +1,220 @@
+---
+name: aglit-managed-device-setup
+description: Use when bootstrapping, hardening, or repairing Aglit managed devices or managed hosts, including Tailscale/SSH reachability, keep-awake power policy, host/guest separation, managed-device identity material, and first-run setup before rollout.
+---
+
+# Aglit Managed Device Setup
+
+Use this skill for device setup and development access. Use the platform rollout skill for deployment.
+
+## Squad development access
+
+Mike, Agle, Eglit and Miki use `allen@aglit.ai` for development.
+Preserve existing `allen@aglit.ai` sessions. Employee aliases are not login
+accounts. Keep Squad credentials off Demo devices and Demo credentials off Squad devices.
+
+1. Resolve the registered employee, guest and workspace. Check the existing
+   repair task before starting another rollout or provisioning action.
+2. Use `p1_passwords` with website `google` and username
+   `allen@aglit.ai` on that device. Never print the password.
+   Recover the matching Google login/consent flow while preserving other sessions.
+3. For missing credentials or Secret Manager failures, use the existing scoped
+   account-secret helper and [machine authentication](references/machine-authentication.md).
+   Verify the runtime installed the selected account and can actually log in.
+4. Install only selected [development settings](../aglit-development-validation/references/development-configuration.md).
+   Verify a short command, disposable file write/read and the required
+   authenticated development operation; record exact failures per device.
+
+For synchronization complaints, compare the supervisor active generation and
+build-info commit, installed workspace agent version/prompt and development
+checkout separately. A public deploy or successful target does not prove
+fleet completion. Keep failed targets open.
+
+## Setup Contract
+
+- Treat `deviceId` as the stable managed desktop identity.
+- Follow the registered `runtimeTarget`. Native Windows devices use the logged-in host account; guest-backed devices keep runtime work inside their registered guest.
+- Validate managed remote access on the registered runtime, including a native host when `runtimeTarget` is `host`.
+- Demo-only hosts/VMs receive built artifacts and minimum runtime configuration. Engineering devices receive authorized source and scoped development credentials; production signing/deployment credentials remain with Agle.
+- The public device alias endpoint is the user-facing route. Raw Cloudflare or quick-tunnel hostnames are replaceable transport metadata and are debug evidence only.
+
+## Tailscale And SSH
+
+- Verify the host is online with `tailscale status` before debugging app or guest runtime behavior.
+- For managed macOS hosts, non-`allens-*` Tailscale devices usually use SSH user `aglit`; `allens-*` devices use the normal personal/admin account for that host.
+- Enable and verify Remote Login or Tailscale SSH before depending on remote setup:
+  - `ssh <user>@<host>.tailnet.ts.net 'hostname; whoami'`
+  - `tailscale ssh <user>@<host> 'hostname; whoami'`
+- If SSH is refused while Tailscale shows the host online, the host is reachable but not accepting SSH. Use an existing interactive/recovery path to enable Remote Login or Tailscale SSH before continuing.
+- After changing network, firewall, virtualization, or power settings, verify both `tailscale status` and a real SSH command.
+- Restrict inbound SSH on managed Macs to trusted controller devices where possible. Prefer Tailscale SSH ACLs; otherwise use host-side `sshd` allowlists or firewall rules only after confirming a recovery path exists.
+
+## Host Wi-Fi Automatic Reconnect
+
+Every physical managed host that uses Wi-Fi must be configured to automatically reconnect to the managed network before rollout. Do this on the physical host, not only inside the VM/guest. Re-check it after any Wi-Fi repair because manual reconnects can leave a profile in manual mode.
+
+### Windows
+
+Use this for Windows hosts such as `iris`:
+
+```powershell
+netsh wlan show profiles
+netsh wlan set profileparameter name="Aglit Labs Device Farm" connectionmode=auto
+netsh wlan show profile name="Aglit Labs Device Farm"
+```
+
+The verification output must include:
+
+```text
+Connection mode    : Connect automatically
+```
+
+If `netsh wlan show interfaces` returns `Access is denied` because Windows location privacy is disabled, profile inspection and `connectionmode=auto` still work. Do not accept `Connect manually` on a managed host.
+
+### Linux
+
+Use this on NetworkManager-based Linux hosts:
+
+```bash
+nmcli connection show
+sudo nmcli connection modify "Aglit Labs Device Farm" connection.autoconnect yes connection.autoconnect-retries -1
+sudo nmcli radio wifi on
+nmcli -f NAME,TYPE,AUTOCONNECT,AUTOCONNECT-RETRIES,DEVICE connection show "Aglit Labs Device Farm"
+```
+
+The verification output must show `AUTOCONNECT` as `yes`. If the host uses a different connection name than the SSID, modify the saved connection name from `nmcli connection show`, not the raw SSID.
+
+### macOS
+
+Use this on physical macOS hosts. First identify the Wi-Fi service/device and confirm the managed SSID is preferred:
+
+```bash
+networksetup -listallhardwareports
+networksetup -listpreferredwirelessnetworks en0
+networksetup -getairportnetwork en0
+```
+
+If the managed SSID is missing from the preferred list, join it or install the managed Wi-Fi profile before rollout. For fleet setup, prefer an MDM or configuration profile with the Wi-Fi payload `AutoJoin` set to `true`; this is the durable way to enforce reconnect behavior across macOS releases. For hands-on setup, open System Settings > Wi-Fi > Details for the managed network and enable `Auto-Join`.
+
+After configuring, verify the host is still reachable:
+
+```bash
+tailscale status
+ssh <user>@<host>.tailnet.ts.net 'hostname; networksetup -getairportnetwork en0'
+```
+
+## macOS Keep-Awake
+
+Use this on physical macOS hosts that must stay reachable for remote work.
+
+1. Verify current state:
+
+```bash
+pmset -g custom
+pmset -g assertions
+```
+
+2. Configure persistent power settings when the user/account has permission:
+
+```bash
+sudo pmset -a sleep 0 disksleep 0 powernap 0
+sudo pmset -a displaysleep 0
+sudo pmset -a womp 1
+```
+
+3. Prefer a login-user LaunchAgent so the keep-awake assertion survives the initiating SSH session and restarts on login:
+
+```bash
+mkdir -p ~/Library/LaunchAgents
+cat > ~/Library/LaunchAgents/com.aglit.keep-awake.plist <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.aglit.keep-awake</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-dimsu</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/aglit-caffeinate.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/aglit-caffeinate.err</string>
+</dict>
+</plist>
+PLIST
+launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/com.aglit.keep-awake.plist 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/com.aglit.keep-awake.plist
+launchctl kickstart -k "gui/$(id -u)/com.aglit.keep-awake"
+```
+
+If no GUI domain is available, use a background process as a temporary fallback:
+
+```bash
+nohup caffeinate -dimsu >/tmp/aglit-caffeinate.log 2>&1 &
+pgrep -fl caffeinate
+```
+
+4. Re-check `pmset -g assertions`. If the machine still sleeps with the lid closed, inspect `pmset -g log`, charger negotiation, and clamshell/external-power state before changing broader settings.
+
+## Windows Keep-Awake
+
+Use this on physical Windows hosts that must stay reachable for remote work.
+
+- Set sleep timeout to never on AC and battery.
+- Set display timeout to never on AC and battery when user-visible validation needs the desktop.
+- Disable hibernation.
+- Set Wi-Fi power saving to maximum performance.
+- Set the managed Wi-Fi profile to connect automatically with `netsh wlan set profileparameter name="<ssid>" connectionmode=auto`.
+- Ensure `Tailscale` and `sshd` services start at boot and restart on failure.
+- Create or verify a keep-awake scheduled task that runs under the host user and asserts continuous execution-state flags.
+- After reboot/login, verify the scheduled task, `powercfg /a`, `tailscale status`, and a real `ssh aglit@<host>.tail...` connection.
+
+## Guest Runtime Setup
+
+For native Windows setup, run `pnpm run bootstrap:managed-windows -- --device-id <device-id> --wifi-profile <saved-profile-name>`. This configures the existing Windows installation directly and requires a seeded identity and working SSH. Install the complete packaged app separately; bootstrap does not claim app readiness.
+
+- macOS managed guests run under the host's `~/Projects/aglit-mac` Tart image tree.
+- Use the existing bootstrap for an installed OS guest, followed by a full managed app deploy and first-run account/permission setup. Captured images are optional recovery artifacts.
+- Windows managed guests run under the host's `~/Projects/aglit-win` VM image tree.
+- Before guest debugging, verify the VM exists on the SSH host, start it if needed, then inspect the app inside the guest.
+- macOS runtime private key path: `~/Library/Application Support/Aglit AI/app-rsa-key.pem`.
+- Windows runtime private key path: `%APPDATA%\\Aglit AI\\app-rsa-key.pem`.
+- Registry public key/fingerprint, local managed private key, and runtime app private key must match. Regenerate with `scripts/deploy/seed-managed-device-identities.mjs` and redeploy if they diverge.
+
+## Verification
+
+- Bootstrap completion requires current authenticated Console proof on the assigned device: correct team/identity, advancing live video, a harmless remote click that visibly changes the desktop, typing into a disposable field, and working video/clicks/typing after disconnecting and reconnecting the viewer. Verify a real model response and read-only tool as well. Record results in the canonical task/chat. Service health, moving cursor, transport acknowledgements, and historical screenshots do not satisfy this gate. Keep bootstrap incomplete when any check fails or cannot be performed.
+- On Windows, launch the desktop app with a Limited interactive user token. Elevated Electron can fail Windows Graphics Capture with E_ACCESSDENIED. Do not elevate the capture process to repair input, disable UAC/firewall protections, or silently replay unacknowledged clicks/keystrokes. Report security prompts and missing input channels separately; recheck both video and input after a repair.
+- Host reachable in `tailscale status`.
+- SSH command works from the intended controller.
+- Physical host Wi-Fi profile is configured for automatic reconnect and verified with the platform-specific command above.
+- Keep-awake policy survives logout/reboot where applicable.
+- VM/guest exists and accepts the platform-specific management path.
+- Runtime private key is present at the expected guest path.
+- Stable alias route reaches the device after app start; if stale transport errors occur, wait 60 seconds for auto-recovery and retry once before debugging registration/watchdog behavior.
+
+## Fast Access Updates
+
+- Grant a user/email pattern on a managed device without restarting desktop:
+  `pnpm --filter @aglit-ai/desktop-app run deploy:managed:access:add-email -- --managed-device <deviceId> --email <allen@aglit.ai>`
+- Also grant on all managed workspaces attached to that device:
+  `pnpm --filter @aglit-ai/desktop-app run deploy:managed:access:add-email -- --managed-device <deviceId> --email <allen@aglit.ai> --include-workspaces`
+
+After setup, use `aglit-managed-mac-rollout`, `aglit-managed-windows-rollout`, or `aglit-remote-qa` for deployment and user-facing validation.
+
+## Native Codex control readiness
+
+Managed Mac bootstrap and both fast/full deploy paths must grant the verified OpenAI app/helper identities after installation, then install the shared permission helper using `--install-native-consent-helper-source` with that release's base64-encoded `managed-macos-tcc.py`. Its fixed runtime path is `/Library/Application Support/Aglit AI/managed/native-capture-consent.py`; the directories and file must be root-owned, non-symlinks, and not writable by group/other. Downloadable VM setup must use the same helper before starting native controls.
+
+TCC readback alone is insufficient: an already-running native helper can retain stale permission state, and macOS can show a separate screen/audio consent on first capture. Bootstrap refreshes only verified pre-grant helpers. The managed native adapter runs the bounded `--watch-native-capture-prompts --max-wait-seconds 35` handler during an already-approved tool request, then cancels and awaits it. The handler verifies signed identities and existing capture grants, resolves only the exact native consent, and never changes TCC grants or restarts apps during a tool call. Do not leave a permission watcher running or reset grants to manufacture acceptance.
+
+Verify desktop control and extension browser control separately with original visible proof. Mike's native desktop worked through the Aglit model proxy while the extension returned `Codex auth token is unavailable` from the bundled OpenAI runtime. Model inference credentials do not automatically authenticate plugin service requests. Browser acceptance requires a supported native authentication path or the authenticated device relay plus an actual successful extension operation; enabled-extension metadata is not acceptance.
+
+An isolated outer `CODEX_HOME` does not establish a credential-free browser run. Inspect the preinstalled plugin's allowlisted MCP environment paths too: Agle's successful October 11 benchmark plugin explicitly set `CODEX_HOME=/Users/admin/.codex`, where a ChatGPT credential file predated the experiment. Check credential presence and auth method without printing tokens. Prove managed device-relay acceptance on a guest without a native credential file, using a fresh browser runtime and original screenshot evidence. Never seed dummy identities or synthetic site-policy responses to make that check pass.

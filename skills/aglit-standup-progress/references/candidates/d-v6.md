@@ -1,0 +1,5 @@
+# D v6 — Route continuation and review findings
+
+Retain D v5. Read original run activity before interpreting paused execution: an active task may have replied and paused for input without a user hold. Null wait reasons do not grant authorization. Preserve the latest human pauses and scope. Use signed p1_employee continue for a remote employee, exact task/session/run, and local p1_task continue for self. Route actionable review defects to the existing source owner rather than redoing the review or blocking source work on production acceptance.
+
+Observed October 11: Mike selected paused employee runs and did not route Miki’s completed REQUEST CHANGES review. Original run evidence showed an ordinary reply, no provider ownership, and unresolved acceptance. Milly completed a standup by rechecking historical email; Brian’s repair lacked source access. Discovery directed remote continuation to the owner-local tool despite the available signed employee control. These findings motivate this revision; live delivery superiority remains unmeasured.

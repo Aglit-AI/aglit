@@ -54,7 +54,7 @@ const getPathDisplayName = (filePath: string): string => {
   if (repoMarkerIndex >= 0) {
     return normalized.slice(repoMarkerIndex + repoMarker.length);
   }
-  if (/^(?:packages|apps|scripts|codex-skills|docs|config|src)\//.test(normalized)) {
+  if (/^(?:packages|apps|scripts|skills|docs|config|src)\//.test(normalized)) {
     return normalized;
   }
   return getPathFileName(filePath);

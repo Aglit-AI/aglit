@@ -1,0 +1,96 @@
+# SSH deployment and generation cleanup
+
+## Resolve transport before credentials
+
+Read the requested device's current registry entry: `runtimeTarget`, `rolloutHostDns`,
+`dns`, `vmName`, and enrolled device identity. Physical host SSH and guest login are
+separate boundaries. A PowerShell Direct credential rejection does not mean host SSH
+failed or that every recovery path is unavailable. Preserve a working registered host
+SSH key; do not replace its account with a generic provisioning username.
+
+For Eglit, the registered transport at the October 2026 incident was
+`allen@aglit.ai`, targeting Hyper-V `Aglit-Windows-VM`.
+Re-resolve the registry before use. Discover its current guest address with
+`Get-VMNetworkAdapter -VMName <registered-vm>`; never persist a dynamic guest IP.
+The app belongs inside that guest, not on the physical host.
+
+Use `ssh -o BatchMode=yes -o ConnectTimeout=8 <registered-user@host>` for the
+existing key-based host transport. On Mac hosts, if Tart exec/vsock fails, resolve
+`<installed-tart> ip <registered-vm>` and use host SSH followed by guest SSH with
+its existing enrolled key. Tart's installed path varies by host; do not assume
+`/opt/homebrew/bin/tart` exists everywhere.
+
+For Windows, use host SSH to execute the committed PowerShell installer/probe.
+When PowerShell Direct fails, check the existing enrolled guest SSH or scoped recovery
+configuration before requesting user intervention. A reachable port is insufficient:
+verify the authenticated account and device. A recovery SSH service may require a
+specific enrolled key, runtime user and forced command; it is not a general shell.
+Read its existing grant/configuration and preserve its action restrictions. The verified
+Eglit recovery route is on Mike’s guest in
+`~/.ssh/aglit-managed-recovery/aglit-recovery-ecc0ab8810cb1ebf/config`; invoke
+`ssh -F <that-config> aglit-recovery-ecc0ab8810cb1ebf health` from that guest.
+It authenticates the Windows runtime account `User`, not provisioning user `aglit`.
+Do not infer missing enrollment from a lookup that omits the `aglit-recovery-` prefix.
+For its existing `allowRepair` grant, the handler accepts
+`exec ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", "<base64 UTF-16LE script>"]`.
+Each call is bounded to 30 seconds and the handler kills its owned command tree on
+timeout; do not run a long installer synchronously through that handler. Its sanitized
+environment omits `APPDATA`: resolve `USERPROFILE\AppData\Roaming` explicitly.
+Never copy another employee's private key or broaden SSH authorization to bypass rejection.
+
+Try only the assigned credential and explicitly confirmed configured credential through
+the supported probe. Do not enumerate passwords, reset accounts, or repeatedly ask for
+the same credential. Continue authorized independent deployment/cleanup while one
+boundary is unavailable. Report the exact failing boundary and verified alternatives;
+never describe a default password as a saved account credential.
+
+## Frozen release inputs
+
+Run the normal managed deploy orchestrator from the reviewed committed revision, under
+its shared heavy-build lease. Resolve a specific device or authorized cohort. Use the
+registered host adapter rather than installing the app on the transport host.
+
+When archiving committed source, keep secret selection outside the archive. Explicitly
+point `AGLIT_MANAGED_DEVICE_ACCOUNT_ROOT` and
+`AGLIT_MANAGED_DEVICE_IDENTITY_ROOT` at the existing canonical scoped stores. Setting
+only the identity root does not configure the account root; missing archived account
+files can silently select bootstrap defaults. Never print account envelopes or keys.
+
+Before `--reuse-managed-fast-payload`, verify both `prepared-runtime-payload.json`
+`sourceCommit` and the sealed app's `build-info.json` `gitCommit` against the intended
+revision. Another owner can replace shared artifacts. A mismatch requires preparing
+that release under the lease, not relabeling or deploying the stale payload.
+
+## Retire obsolete processes
+
+Read authenticated controller `/__aglit/deploy/status` immediately before cleanup.
+Resolve the active generation, exact obsolete generation root PID, executable path,
+creation time, health, and live task/provider/session pins. Request supported cleanup
+with `POST /__aglit/deploy/reap` before intervening manually. A success HTTP response
+does not prove the old process exited: re-read status and verify the exact PIDs.
+
+Normal cleanup preserves the serving generation and genuine live work in a draining
+predecessor. A generation with an old timestamp alone is not disposable. Keep rollback
+and durable session/provider pins; use the supported retention collector for files.
+Do not delete generation directories, SQLite/WAL files, or runtime/session data manually.
+
+When the user explicitly authorizes stopping a verified obsolete stuck generation,
+inventory only that root's descendant tree. Recheck each PID's executable and creation
+time immediately before signaling, to reject PID reuse. Stop the exact owned descendants
+and root with TERM, wait a bounded interval, and escalate only surviving unchanged
+process identities if necessary. Never broad `pkill`, kill by app name, or kill the
+serving controller/provider as collateral cleanup. Record affected PIDs and confirm
+that original process identities exited, the obsolete supervisor record was reaped,
+and active-generation health stayed good. Keep the genuine feature task in a different
+older generation running until its work drains unless the user explicitly requests
+stopping that task too.
+
+## Prove rollout separately from cleanup
+
+Require verified installer success, then independently read the active generation's
+immutable app `build-info.json`, controller selection, main/remote health and capture
+readiness. A healthy old alias or host PowerShell exit zero is not release success.
+Record target, expected/observed revision, generation, and unresolved gates separately.
+Verify a real response/tool and original in-flight history when claiming employee
+recovery; service readiness alone does not prove feature completion or low stream latency.
+Do not resume explicitly paused tasks as a probe.

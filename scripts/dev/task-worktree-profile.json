@@ -3,7 +3,6 @@
   "workspaceManifests": ["packages/*/package.json", "packages/sdk/typescript/package.json"],
   "rootFiles": [
     "AGENTS.md",
-    "agents/README.md",
     ".gitignore",
     ".easignore",
     ".watchmanconfig",
@@ -15,7 +14,7 @@
     ".nvmrc",
     "nx.json"
   ],
-  "include": ["scripts/dev", "docs/agent-guidance", "codex-skills/aglit-development-validation"],
+  "include": ["scripts/dev", "docs/agent-guidance", "skills/aglit-development-validation"],
   "mediaExcludes": ["docs/remote-access", "docs/web-mock-reference", "proof", ".agents/proofs"],
   "alwaysExcludes": [
     "agents/tmp/**",

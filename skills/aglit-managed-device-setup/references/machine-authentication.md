@@ -1,0 +1,60 @@
+# Managed account and identity secrets
+
+Squad development account: `allen@aglit.ai`. Preserve Allen's
+existing sessions. Google login credentials, device identity keys and deployment
+credentials serve different purposes and must remain separate.
+
+Use `scripts/deploy/managed-device-account-secrets.mjs` for the exact assigned
+device's account payload and `managed-device-identity-secrets.mjs` for identity
+recovery. Never output payloads, keys or passwords. Review local account selection
+and upload the corrected scoped payload before deployment can restore an obsolete
+cloud version. Preserve unrelated accounts and browser/CLI sessions.
+
+These helpers use `managed-device-gcloud-auth.mjs` and the configured machine
+identity. Metadata lives in `~/.aglit-ai/managed-device-gcp/config.json`; key
+material lives in the `ai.aglit.managed-device.gcp` Keychain service. The helper
+uses a private pipe, owner-only temporary files and an isolated gcloud
+configuration, then removes them. Missing or failed machine authentication must
+not fall back to a personal account.
+
+## SecurityAgent during app updates
+
+When macOS SecurityAgent asks to unlock the `login` keychain during an authorized
+app update, inspect the exact dialog and confirm its requesting helper and
+keychain item match the update. Enter the configured password for that VM's
+runtime user in the password field, then choose **Allow** for that operation.
+Use the VM password, not the physical host password or Google account password;
+never put it in a shell command, task evidence or chat reply.
+
+Use the supported scoped desktop controls and preserve the user's foreground
+application. If the control cannot target the dialog safely, request the user to
+complete that exact dialog. Do not reset the keychain, alter access controls or
+grant unrelated requests. Afterward rerun the failed scoped operation and verify
+its result; dismissing a prompt does not prove recovery. Record the observed
+dialog and operation result in the app-update task so compliance is inspectable.
+
+The machine credential reader allows five minutes for the native unlock. A
+two-minute reader expired while deferred desktop controls were still completing
+on a saturated guest. Keep that deadline bounded and inspect late tool results
+before repeating typing or clicks. System dialogs can require the desktop input
+surface: inspect the exact dialog, use its observed screen coordinates, and
+verify the masked field and **Allow** outcome. Rerun the scoped secret check;
+closing an expired prompt does not establish successful authentication.
+
+The configured IAM scope is authoritative. Google login does not confer secret
+access. Missing containers or devices outside the machine scope require authorized
+administrator provisioning; do not broaden IAM or borrow another device identity.
+Use `setup-managed-device-gcp-auth.mjs` only for explicitly authorized machine
+setup/recovery. Never copy personal refresh tokens to employees.
+
+Verify the exact scoped secret operation, the runtime development-account lookup
+and a real authenticated development operation. Record results and blockers in
+the task rather than embedding temporary status in this skill.
+
+Managed signing preparation unlocks the existing signing and login keychains in
+the runtime user's GUI session before invoking codesign. The credential travels
+through stdin and an owner-only FIFO to the bounded macOS security prompt; it
+must not appear in process arguments, logs or saved files. A successful SSH
+unlock alone does not establish GUI-session unlock. Preserve existing key-item
+ACLs and partition lists, and verify the subsequent signing operation before
+reporting recovery. The temporary GUI unlock job must be removed afterward.

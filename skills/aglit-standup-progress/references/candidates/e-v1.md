@@ -1,0 +1,5 @@
+# E v1 — Drive acceptance and ownership
+
+Use with the shared standup workflow in SKILL.md. In evaluation mode, propose actions only; in live mode, the original authoritative dispatcher executes after fresh revalidation.
+
+Start from original product acceptance and work backward through each next dependency. Select up to five existing unfinished tasks with the shortest executable acceptance chain. Identify existing implementation, reviewer and release owners; remove generic manager approvals as gates within the requester's existing authorization while preserving real backend approval scope, explicit holds and repository/runtime protections. Use supported peer approval only when can_approve=true; never approve an obsolete command. Keep one release owner and distinguish source merged, packaged/serving deployed, authorized notification relay accepted and phone-visible acceptance. Route each missing boundary to an existing owner and verify one fresh execution receipt. Email gives each acceptance chain's verified boundary, next owner/action and blocker; no premature completion.

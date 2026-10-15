@@ -371,7 +371,7 @@ deploy-*/
 *.deploy-*
 
 # Local managed-deploy locks, state, and logs
-.build-locks/deploy/
+/.build-locks/
 
 # Local deployment source copies
 .aglit-deploy-work/
@@ -382,3 +382,8 @@ deploy-*/
 
 # Canonical email presentation materialized by action-tool sync
 /packages/default-workspace/src/tools/custom_web_gmail/shared/email-presentation/
+
+# Retired root output/scratch directories; source belongs in packages, scripts or docs.
+/.generated/
+/agents/
+/manual/
