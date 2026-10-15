@@ -70,11 +70,13 @@ const getOrCreatePushInstallationId = async (): Promise<string> => {
   return installationId;
 };
 
-const logPushDiagnostic = async (
+export const logPushDiagnostic = async (
   context: PushContext,
   stage: string,
   data?: Record<string, unknown>
 ): Promise<void> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 3000);
   try {
     const publicApiClient = createMobilePublicApiClient(context.apiBaseUrl);
     await publicApiClient.invoke(
@@ -89,10 +91,13 @@ const logPushDiagnostic = async (
       },
       {
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
       }
     );
   } catch {
     // Intentionally noop; diagnostics should never block the flow.
+  } finally {
+    clearTimeout(timeout);
   }
 };
 
