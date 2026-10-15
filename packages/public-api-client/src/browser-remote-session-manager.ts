@@ -92,6 +92,11 @@ export type PublicApiSecurityBindings = {
     bootstrap: PublicApiSecurityBootstrapResult,
     clientEncryptionPublicKey: string
   ) => void | Promise<void>;
+  /** Runs synchronously after verified credentials have both been published. */
+  onAuthenticatedBootstrapPublished?: (
+    bootstrap: PublicApiSecurityBootstrapResult,
+    clientInstanceId: string | null
+  ) => void;
   setRemoteSessionToken: (value: string) => void;
   setRemoteSessionId: (value: string) => void;
   setRemoteUserEmail: (value: string) => void;
@@ -231,6 +236,7 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
       runtimeContext?.getEncryptionStorageKey() ?? null,
       runtimeContext?.getAuthenticationScopeKey?.() ?? null,
       normalizeEmail(runtimeContext?.getAuthenticatedEmail?.()),
+      readTrimmedString(runtimeContext?.getRemoteSessionClientId?.()),
     ]);
   const captureAuthenticationScope = (): (() => void) => {
     const scopeKey = getAuthenticationScopeKey();
@@ -314,6 +320,10 @@ export function createPublicApiSecurityManager(bindings: PublicApiSecurityBindin
   const publishBootstrap = (bootstrap: PublicApiSecurityBootstrapResult): void => {
     if (bootstrap.sessionToken) bindings.setRemoteSessionToken(bootstrap.sessionToken);
     if (bootstrap.sessionId) bindings.setRemoteSessionId(bootstrap.sessionId);
+    bindings.onAuthenticatedBootstrapPublished?.(
+      bootstrap,
+      readTrimmedString(runtimeContext?.getRemoteSessionClientId?.())
+    );
   };
 
   const applyBootstrapPayload = async (
