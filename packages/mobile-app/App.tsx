@@ -1808,12 +1808,25 @@ function AppContent(): React.JSX.Element {
             outcome: 'waiting_for_verified_session_identity' });
           return;
         }
-        if (!session.verifiedIdentityFingerprint || !await setVerifiedMobileNotificationTrust({
-              accountId: registeredRecipient.userEmail, deviceId,
-              fingerprint: session.verifiedIdentityFingerprint,
-              publicKeyBase64: session.verifiedIdentityPublicKey,
-              store: SharedKeychainModule, isCurrent,
-            })) throw new Error('Verified native notification trust is unavailable');
+        if (!session.verifiedIdentityFingerprint) return;
+        try {
+          const trusted = await setVerifiedMobileNotificationTrust({
+            accountId: registeredRecipient.userEmail, deviceId,
+            fingerprint: session.verifiedIdentityFingerprint,
+            publicKeyBase64: session.verifiedIdentityPublicKey,
+            store: SharedKeychainModule, isCurrent,
+          });
+          if (!isCurrent()) return;
+          if (!trusted) throw new Error('Native notification trust was not stored');
+        } catch {
+          if (!isCurrent()) return;
+          receipt({ stage: 'native_trust', outcome: 'unavailable' });
+          // Use the existing bounded enrollment backoff. Never repair the desktop
+          // session or send a recipient key before native trust is confirmed.
+          throw new NotificationRecipientUpdateError(
+            'Verified native notification trust is unavailable', null, true
+          );
+        }
         try {
           await updateMobileNotificationRecipient({
             action: 'enroll', recipient: registeredRecipient, deviceId, session,
