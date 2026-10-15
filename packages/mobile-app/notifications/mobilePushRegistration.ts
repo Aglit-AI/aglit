@@ -82,8 +82,8 @@ export const logPushDiagnostic = async (
     await publicApiClient.invoke(
       '/users/me/push/diagnostic',
       {
-        stage,
         ...data,
+        stage,
         platform: Platform.OS,
         osVersion: Platform.Version?.toString() ?? 'unknown',
         appVersion: context.appVersion,
