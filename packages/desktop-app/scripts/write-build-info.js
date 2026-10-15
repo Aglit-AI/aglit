@@ -12,6 +12,13 @@ const distDesktopDir = path.join(resolveElectronDistDir({ packageDir }), 'deskto
 const distUiDir = process.env.AGLIT_VITE_BUILD_OUT_DIR
   ? path.resolve(process.env.AGLIT_VITE_BUILD_OUT_DIR) : path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
+const runtimeReleaseFeed = (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL || '').trim();
+if (runtimeReleaseFeed) {
+  if (!(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim()) {
+    throw new Error('Runtime release feed requires an enrolled verification key');
+  }
+  require('../api/src/services/deploy/runtime-release-git.cjs').gitFeed(runtimeReleaseFeed);
+}
 
 // These are process identities, so derive them from the exact packaged bytes that execute.
 // Hand-maintained source allowlists are unsafe here: a transitive input dependency can change
@@ -279,6 +286,7 @@ const info = {
     runtimeReleaseKeyId: sha256(require('node:crypto').createPublicKey(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY)
       .export({ type: 'spki', format: 'der' })),
   } : {}),
+  ...(runtimeReleaseFeed ? { runtimeReleaseFeedUrl: runtimeReleaseFeed } : {}),
   ...(process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1' ? { runtimeMinified: true } : {}),
   files: buildFiles,
   uiBuild,
