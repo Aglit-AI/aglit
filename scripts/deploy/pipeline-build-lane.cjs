@@ -57,6 +57,12 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const paths = lanePaths(config, job); directory(paths.root);
   const rootStat = fs.lstatSync(paths.root);
   if (process.getuid && (rootStat.uid !== process.getuid() || (rootStat.mode & 0o077))) throw Error('Pipeline build root must be owner-private');
+  // This task-owned boundary also excludes caches from enclosing home-directory
+  // repositories without rewriting their ignore files or Git configuration.
+  const ignore = path.join(paths.root, '.gitignore');
+  if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# Private Pipeline build areas and caches\n*\n', { flag: 'wx', mode: 0o600 });
+  else if (!fs.lstatSync(ignore).isFile() || fs.lstatSync(ignore).isSymbolicLink()) throw Error('Unsafe Pipeline ignore boundary');
+  require('../../packages/desktop-app/scripts/utils/generated-output-git-guard.cjs').assertGeneratedOutputsExcludedFromGit([paths.lane, paths.store]);
   directory(paths.lane); directory(paths.store); directory(outputs);
   const lock = path.join(paths.lane, '.build-lock');
   const start = Date.now();

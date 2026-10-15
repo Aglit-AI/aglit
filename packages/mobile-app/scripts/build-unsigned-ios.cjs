@@ -50,7 +50,7 @@ const archive=path.join(output,'AglitAI.xcarchive');
 // Keep scratch job-owned but at a stable relative path under CCACHE_BASEDIR.
 // External per-job receipt paths otherwise become different compiler inputs.
 const derived=local?path.join(appRoot,'ios/build/local-compiler'):path.join(output,'DerivedData');
-if(local)fs.mkdirSync(derived,{recursive:false});
+if(local)fs.mkdirSync(derived,{recursive:true});
 const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 if(local)run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
