@@ -11316,6 +11316,7 @@ async function deploySharedInstallerArchive(args) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (await require('../../../scripts/deploy/pipeline-native-cache-adoption.cjs').runCachedNative(args)) return;
 
   // The shared release route is artifact-only. Dispatch before all legacy source
   // build, version bump, signer, public API and registry publication operations.

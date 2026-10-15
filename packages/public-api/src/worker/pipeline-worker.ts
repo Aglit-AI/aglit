@@ -41,8 +41,7 @@ pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
 pipelineApp.get('/api/pipeline/commits', async c => {
   if(!c.env.PIPELINE_GITHUB_TOKEN)return state(c,'source');
   try { const commits=await (await github(c.env,'/commits?sha=master&per_page=20')).json() as {sha:string;html_url:string;commit:{message:string;committer:{date:string}}}[];
-    const refs=await (await github(c.env,'/git/matching-refs/heads/codex/runtime-')).json() as {ref:string;object:{sha:string;type:string}}[];
-    const runtimeBranches=refs.filter(r=>/^refs\/heads\/codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(r.ref)&&r.object.type==='commit'&&/^[a-f0-9]{40}$/.test(r.object.sha)).slice(0,20).map(r=>({name:r.ref.slice('refs/heads/'.length),sha:r.object.sha}));
+    const runtimeBranches: {name:string;sha:string}[]=[];
     return c.json({branch:'master',headSha:commits[0]?.sha ?? null,checkedAt:Date.now(),runtimeBranches,commits:commits.map(commit=>({sha:commit.sha,message:commit.commit.message.split('\n')[0],committedAt:commit.commit.committer.date,url:commit.html_url}))});
   } catch {return c.json({error:'GitHub commits unavailable; check backend credential'},503);}
 });
