@@ -159,3 +159,31 @@ The native-admission driver now streams its bounded diagnostics and allows up to
 its exact owned command tree. This replaces an outer 180-second limit that could
 expire before all individually bounded custody checks completed; it does not
 relax an individual check or classify a timeout as acceptance.
+
+
+## Host setup ownership and private-repository validation
+
+The host installer owns the setup UI, original-host VM creation, account-import
+consent, VM viewing and the initial runtime bootstrap handoff. Runtime source,
+compiled release publication and subsequent guest updates stay with the runtime
+release owner. Keep validation private until the user explicitly authorizes a
+public release. A private-repository test must not embed or copy GitHub credentials
+into the host package, VM image, artifact URL or recording.
+
+On October 15 an actual SSH-authenticated shallow Git fetch of the private release
+repository succeeded using the operator's existing key, with agent forwarding off.
+It retrieved candidate commit `61685adae260b22610aceae3c7de3f1fba0f7083`, envelope
+SHA-256 `c6d23efdc937e500261275e7b7e58ef8c9db9724f74b2c1ae31d794de4c421a8`,
+containing 1,858 application files totaling 73,527,535 bytes. This proves private
+transport, not runtime execution or the installer journey. That candidate does
+not match this branch's embedded customer enrollment key or its signed guest
+native baseline. No `runtime-production` branch was returned by the fresh ref
+query. Obtain a matching signed release/native-bootstrap contract before wiring
+activation; do not bypass signature or native compatibility checks to make the
+private pull appear accepted. Master was freshly fetched at
+`9926cacb2ed6a7f215031510cf6cced660c963e8` for integration review.
+
+The latest original Windows builder retry successfully created the protected
+native output directories with the volume-root correction. Its subsequent Git
+producer exited unsuccessfully; there is no qualified Windows artifact. Keep
+that separate from the host setup work and do not claim packaging completion.
