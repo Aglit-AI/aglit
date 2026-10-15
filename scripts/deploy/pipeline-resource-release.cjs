@@ -43,6 +43,15 @@ function requireUnusedIosBuild(){
  const data=JSON.parse(observed.stdout.slice(observed.stdout.indexOf('{'))).builds,url=new URL(data.links.self);
  if(url.origin!=='https://api.appstoreconnect.apple.com'||url.pathname!=='/v1/builds'||url.searchParams.get('filter[app]')!=='6754395814'||url.searchParams.get('filter[version]')!==build||!Array.isArray(data.data)||data.data.length||data.meta?.paging?.total!==0)throw Error('This build is already uploaded or its availability is unverified; preserve it');
 }
+function internalIosTestFlightGroups(){
+ const observed=spawnSync(process.execPath,['packages/mobile-app/scripts/asc-status.js','--beta-groups','--json'],{cwd:root,env:process.env,encoding:'utf8',timeout:45000,maxBuffer:256000});
+ if(observed.status!==0)throw Error('Existing internal TestFlight groups could not be verified');
+ const groups=JSON.parse(observed.stdout.slice(observed.stdout.indexOf('{'))).betaGroups,url=new URL(groups.links.self);
+ if(url.origin!=='https://api.appstoreconnect.apple.com'||url.pathname!=='/v1/apps/6754395814/betaGroups'||!Array.isArray(groups.data)||groups.links.next)throw Error('Unbound internal TestFlight group observation');
+ const ids=groups.data.filter(g=>g.attributes?.isInternalGroup===true).map(g=>g.id);
+ if(!ids.length||ids.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)))throw Error('An existing internal TestFlight group is required');
+ return ids.join(',');
+}
 function artifactMetadata(file){
  const stat=fs.lstatSync(file),canonical=fs.realpathSync(file),canonicalOutput=fs.realpathSync(output);
  if(!stat.isFile()||stat.isSymbolicLink()||canonical!==file||canonicalOutput!==output||!canonical.startsWith(output+path.sep))throw Error('Release artifact or its ancestors are not private regular paths');
@@ -70,7 +79,7 @@ function iosArtifactMetadata(file){
  // receive copied key files or reinterpret relative paths inside release source.
  for(const key of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','APP_STORE_CONNECT_API_KEY_PATH','ASC_KEY_PATH','GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH'])if(process.env[key]&&!path.isAbsolute(process.env[key]))process.env[key]=path.resolve(configRoot,'packages/mobile-app',process.env[key]);
  const authorization=await authorizePipelineRelease();
- let evidence,artifacts=[];
+ let evidence,artifacts=[],testFlightGroups;
  if(resource==='public-worker'){
   run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks']);
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
@@ -79,7 +88,7 @@ function iosArtifactMetadata(file){
   if(!fs.readFileSync(path.join(root,script),'utf8').includes('authorizePipelineRelease'))throw Error('Source predates guarded Pipeline store upload support');
   if(resource==='testflight'){
    run('xcodebuild',['-version']);run('pod',['--version']);
-   requireUnusedIosBuild();
+   requireUnusedIosBuild();testFlightGroups=internalIosTestFlightGroups();
   }else preserveAndroidSigner(configRoot);
   run('pnpm',['install','--frozen-lockfile','--filter','@aglit-ai/mobile-app...']);
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
@@ -94,7 +103,7 @@ function iosArtifactMetadata(file){
    await authorizePipelineRelease();
    requireUnusedIosBuild();
    fs.writeFileSync(path.join(iosOutput,'upload-started.json'),JSON.stringify({jobId,source:sha,...metadata,startedAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
-   run(process.execPath,[script,'--upload-only','--skip-git','--no-submit-for-review','--testflight','--output-dir',iosOutput]);
+   run(process.execPath,[script,'--upload-only','--skip-git','--no-submit-for-review','--testflight','--testflight-groups',testFlightGroups,'--no-submit-beta-review','--output-dir',iosOutput]);
    if(artifactMetadata(artifact).sha256!==metadata.sha256)throw Error('Uploaded IPA changed after admission');
    artifacts=[metadata];evidence='Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
   }else{
