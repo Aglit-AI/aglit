@@ -13,10 +13,11 @@ run on every reuse. A changed input requires a fresh compilation. Publication
 still verifies the GitHub commit, tree and all bytes; a hit grants no deployment
 authority and does not bypass cleanup, health, continuity or rollback gates.
 
-New signed archives remain reusable for 24 hours instead of two hours. Existing
-two-hour receipts keep their original expiry; reuse never extends expiry. The
-cache remains limited to three archives and 192 MiB. Unknown owners or content
-are preserved for inspection. Fresh installs prefer the package manager's cached
+Signed archives have no time-based expiration. Old two-hour and 24-hour receipts
+remain readable; their former expiry fields no longer discard otherwise valid
+bytes. Reuse never changes the original compilation provenance. The cache remains
+limited to three archives and 192 MiB; only capacity pressure evicts the oldest
+verified entries. Unknown owners or content are preserved for inspection. Fresh installs prefer the package manager's cached
 packages, retain the frozen lockfile and fetch only for the current OS/CPU with
 network concurrency four. Mutable build outputs stay in the candidate worktree.
 
@@ -31,7 +32,7 @@ Read admission timestamps for the admitted-build interval. A publication wait is
 part of publish/verify, not compiler time. Timings never include command arguments,
 environment values, tokens, signing material or raw error content.
 
-## Measurements available before this cache extension
+## Measurements available before these cache changes
 
 These are actual Pipeline receipt intervals on Agle, not equivalent release
 benchmarks or claims about the new revision:

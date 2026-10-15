@@ -3,8 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {inspectArchive,assertBaseline,regularFile,privateDirectory,sha,MAX_BYTES}=require('../../packages/desktop-app/api/src/services/deploy/runtime-release.cjs');
 const {gitFeed}=require('../../packages/desktop-app/api/src/services/deploy/runtime-release-git.cjs');
-// Keep retries useful across a workday without increasing the disk budget.
-const TTL_MS=24*60*60*1000,LEGACY_TTL_MS=2*60*60*1000,MAX_COUNT=3,MAX_TOTAL_BYTES=192*1024*1024;
+// Exact signed inputs determine validity; capacity, not age, controls eviction.
+const MAX_COUNT=3,MAX_TOTAL_BYTES=192*1024*1024;
 const HEX=/^[a-f0-9]{64}$/;
 function exact(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(value,k)))throw Error('Unknown pending archive metadata');}
 function validateIdentity(value){
@@ -22,11 +22,13 @@ function recordAt(root,name){
   const directory=path.join(root,name);privateDirectory(directory,true);
   if(fs.readdirSync(directory).sort().join(',')!=='archive.gz,metadata.json')throw Error('Unknown pending archive content; preserve it');
   const record=JSON.parse(file(path.join(directory,'metadata.json'),16384));
-  exact(record,['version','identity','archiveSha256','archiveBytes','manifestSha256','compiledByJobId','createdAt','expiresAt']);
+  exact(record,['version','identity','archiveSha256','archiveBytes','manifestSha256','compiledByJobId','createdAt',...(record.version===1?['expiresAt']:[])]);
   record.identity=validateIdentity(record.identity);
-  if(record.version!==1||!HEX.test(record.archiveSha256)||!HEX.test(record.manifestSha256)||!Number.isSafeInteger(record.archiveBytes)||record.archiveBytes<1||record.archiveBytes>MAX_BYTES||
+  const validLegacyExpiry=record.version!==1||(Number.isSafeInteger(record.expiresAt)&&
+    [2,24].some(hours=>record.expiresAt-record.createdAt===hours*60*60*1000));
+  if(![1,2].includes(record.version)||!HEX.test(record.archiveSha256)||!HEX.test(record.manifestSha256)||!Number.isSafeInteger(record.archiveBytes)||record.archiveBytes<1||record.archiveBytes>MAX_BYTES||
       typeof record.compiledByJobId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(record.compiledByJobId)||
-      !Number.isSafeInteger(record.createdAt)||record.createdAt<0||![TTL_MS,LEGACY_TTL_MS].includes(record.expiresAt-record.createdAt)||record.createdAt>Date.now()+5000||recordId(record)!==name)throw Error('Invalid pending archive provenance');
+      !Number.isSafeInteger(record.createdAt)||record.createdAt<0||!validLegacyExpiry||record.createdAt>Date.now()+5000||recordId(record)!==name)throw Error('Invalid pending archive provenance');
   const bytes=file(path.join(directory,'archive.gz'),MAX_BYTES);
   if(bytes.length!==record.archiveBytes||sha(bytes)!==record.archiveSha256)throw Error('Pending signed archive changed; preserve for inspection');
   return {directory,record,bytes};
@@ -44,9 +46,9 @@ async function locked(stateDirectory,fn){
     let total=0;
     for(const name of names){const stat=fs.lstatSync(path.join(root,name,'archive.gz'));total+=stat.size;if(total>MAX_TOTAL_BYTES)throw Error('Pending custody exceeds its byte budget; preserve for inspection');}
     const entries=names.map(name=>recordAt(root,name));
-    const current=[];
-    for(const entry of entries){if(entry.record.expiresAt<=Date.now())fs.rmSync(entry.directory,{recursive:true});else current.push(entry);}
-    return await fn(root,current);
+    // Version-one expiry fields are validated for compatibility but no longer
+    // invalidate otherwise verified bytes. Neither reads nor retries refresh age.
+    return await fn(root,entries);
   }finally{fs.rmdirSync(lock);}
 }
 function options(input,retain){
@@ -78,12 +80,11 @@ async function resumePending(input){
 }
 async function retainPending(input){
   const identity=options(input,true),inspected=await verify(input.archive,input,identity),bytes=file(input.archive,MAX_BYTES);
-  const record={version:1,identity,archiveSha256:sha(bytes),archiveBytes:bytes.length,manifestSha256:sha(inspected.envelopeBytes),compiledByJobId:input.compiledByJobId,createdAt:Date.now()};
-  record.expiresAt=record.createdAt+TTL_MS;
+  const record={version:2,identity,archiveSha256:sha(bytes),archiveBytes:bytes.length,manifestSha256:sha(inspected.envelopeBytes),compiledByJobId:input.compiledByJobId,createdAt:Date.now()};
   if(typeof input.compiledByJobId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(input.compiledByJobId)||bytes.length>MAX_TOTAL_BYTES)throw Error('Invalid bounded compilation provenance');
   return locked(input.stateDirectory,async(root,entries)=>{
     const name=recordId(record),existing=entries.find(e=>path.basename(e.directory)===name);
-    if(existing)return existing.record; // Never refresh TTL or replace immutable bytes/provenance.
+    if(existing)return existing.record; // Never replace immutable bytes/provenance on a hit.
     entries.sort((a,b)=>a.record.createdAt-b.record.createdAt);
     let total=entries.reduce((n,e)=>n+e.record.archiveBytes,0);
     while(entries.length>=MAX_COUNT||total+bytes.length>MAX_TOTAL_BYTES){const old=entries.shift();if(!old)throw Error('Pending archive exceeds budget');fs.rmSync(old.directory,{recursive:true});total-=old.record.archiveBytes;}
@@ -97,4 +98,4 @@ async function retainPending(input){
     return verified.record;
   });
 }
-module.exports={resumePending,retainPending,TTL_MS,MAX_COUNT,MAX_TOTAL_BYTES};
+module.exports={resumePending,retainPending,MAX_COUNT,MAX_TOTAL_BYTES};
