@@ -319,6 +319,21 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
       commitNativeRemoteBootstrap(bootstrap, clientEncryptionPublicKey, {
         deviceId: getRemoteDeviceId(), accountId: getRemoteUserEmail()?.trim().toLowerCase() ?? null,
       }),
+    onAuthenticatedBootstrapPublished: (bootstrap, clientInstanceId) => {
+      const deviceId = getRemoteDeviceId();
+      // All verified bootstrap paths (including auth-gate checks) must advance
+      // binding metadata with the credentials, not trigger another startup repair.
+      if (
+        deviceId && clientInstanceId && bootstrap.sessionId && bootstrap.sessionToken &&
+        getRemoteSessionId() === bootstrap.sessionId &&
+        getRemoteSessionToken() === bootstrap.sessionToken
+      ) {
+        setRemoteSessionBinding({
+          version: 1, deviceId, clientInstanceId,
+          sessionId: bootstrap.sessionId, sessionToken: bootstrap.sessionToken,
+        });
+      }
+    },
     setRemoteSessionToken,
     setRemoteSessionId,
     setRemoteUserEmail,
