@@ -34,6 +34,7 @@
       "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "apiInputs": [
+      "{workspaceRoot}/packages/root-workspace/**/*",
       "{projectRoot}/api/src/**/*",
       "{projectRoot}/package.json",
       "{projectRoot}/tsconfig.electron.json",
@@ -70,6 +71,7 @@
       "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "runtimeInputs": [
+      "{workspaceRoot}/packages/root-workspace/**/*",
       "{projectRoot}/scripts/bundle-node.js",
       "{projectRoot}/scripts/build-mcp-stdio-server.js",
       "{projectRoot}/scripts/sync-runtime-scripts.js",
@@ -86,13 +88,17 @@
       "{projectRoot}/scripts/utils/**/*"
     ],
     "interfaceInputs": [
+      "{workspaceRoot}/packages/root-workspace/**/*",
       "{workspaceRoot}/scripts/sync/**/*",
       "{workspaceRoot}/packages/pipeline/workspaces/defaults/src/tools/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
       "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*",
       "{workspaceRoot}/packages/root-workspace/src/**/*",
-      "{workspaceRoot}/packages/types/schema/**/*"
+      "{workspaceRoot}/packages/types/schema/**/*",
+      "!{workspaceRoot}/packages/root-workspace/node_modules/**",
+      "!{workspaceRoot}/packages/root-workspace/dist/**",
+      "!{workspaceRoot}/packages/root-workspace/.cache/**"
     ],
     "controlPlaneInputs": [
       "sharedGlobals",
