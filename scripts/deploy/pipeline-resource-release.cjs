@@ -116,7 +116,7 @@ function iosArtifactMetadata(file){
    run('xcodebuild',['-version']);run('pod',['--version']);
    requireUnusedIosBuild();testFlightGroups=internalIosTestFlightGroups();
   }else preserveAndroidSigner(configRoot);
-  run('pnpm',['install','--frozen-lockfile','--filter','@aglit-ai/mobile-app...']);
+  run('pnpm',['install','--frozen-lockfile','--prefer-offline','--os',process.platform,'--cpu',process.arch,'--filter','@aglit-ai/mobile-app...']);
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
   verifySharedGeneratedImports();
   await authorizePipelineRelease();
