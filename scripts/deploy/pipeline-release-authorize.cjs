@@ -14,6 +14,6 @@ async function authorizePipelineRelease(){
  const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({action:'authorize',jobId:value.jobId,lease:value.lease}),signal:AbortSignal.timeout(20000)});
  if(!response.ok)throw Error('Pipeline release authorization denied; no upload started');
  const result=await response.json();if(result.authorized!==true)throw Error('Pipeline release authorization unconfirmed');
- return {...result,artifactDirectory:config.artifactDirectory,repo:config.repo,stateDirectory:config.stateDirectory,buildDirectory:config.buildDirectory,releasePipelineDirectory:config.releasePipelineDirectory};
+ return {...result,artifactDirectory:config.artifactDirectory,repo:config.repo,stateDirectory:config.stateDirectory,buildDirectory:config.buildDirectory,releasePipelineDirectory:config.releasePipelineDirectory,githubExecutable:config.githubExecutable};
 }
 module.exports={authorizePipelineRelease};
