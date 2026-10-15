@@ -11,6 +11,15 @@ import {
 /** Mounted behind the consolidated signed, encrypted viewer channel boundary. */
 export function notificationRecipientHandler(storage: () => FileStorageManager) {
   return async (req: RemoteAccessRequest, res: Response) => {
+    const startedAt = Date.now();
+    let stage = 'viewer_validation';
+    console.info('[NotificationEnrollment]', { stage, outcome: 'handler_received' });
+    res.once('finish', () => {
+      console.info('[NotificationEnrollment]', {
+        stage, status: res.statusCode, elapsedMs: Date.now() - startedAt,
+        outcome: res.statusCode === 200 ? 'persisted' : 'rejected',
+      });
+    });
     const session = req.remoteSession;
     const userEmail = req.remoteUser?.email?.trim().toLowerCase();
     if (getAuthenticatedRemoteChannel(req)?.kind !== 'viewer' || !session || !userEmail) {
@@ -19,6 +28,7 @@ export function notificationRecipientHandler(storage: () => FileStorageManager) 
     if (session.status !== 'active' || session.userEmail.trim().toLowerCase() !== userEmail) {
       return res.status(403).json({ error: 'Account-bound viewer session required' });
     }
+    stage = 'input_validation';
     const body = req.body;
     const allowed = new Set([
       'action', 'pushDeviceId', 'pushToken', 'encryptionPublicKey', 'platform', 'service',
@@ -50,6 +60,7 @@ export function notificationRecipientHandler(storage: () => FileStorageManager) 
       return res.status(400).json({ error: 'Revocation accepts only action and pushDeviceId' });
     }
     try {
+      stage = 'persistence';
       if (body.action === 'revoke') {
         await revokeTrustedNotificationRecipient(storage(), userEmail, body.pushDeviceId);
       } else {
