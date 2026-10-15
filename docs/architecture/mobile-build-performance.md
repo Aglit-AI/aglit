@@ -51,3 +51,11 @@ No age-based expiry is added by this feature. The 5 GiB ccache limit can evict
 entries by capacity; EAS retains its own provider eviction policy. Gradle also
 has its own unused-entry cleanup defaults. None of these imply indefinite storage.
 The operator scope's two-hour expiry is authorization expiry, not cache retention.
+
+A failed Pipeline TestFlight attempt may be reconciled after an explicitly approved
+retained release completes externally. The read-only inspector requires the original
+unsigned admission, completed operator scope, unchanged signed IPA, equivalent native
+source and fresh Apple internal availability. It ends only that stopped attempt as
+failed and records external completion separately; it preserves every artifact and
+never resubmits a build or infers publication from an upload marker alone. An active
+runner or incomplete/mismatched evidence retains quarantine.

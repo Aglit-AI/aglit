@@ -3851,6 +3851,18 @@ components:
             archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
             cloudBuildId: { type: string, format: uuid }
             storeState: { type: string, enum: [absent, present, unknown] }
+            externalCompletion:
+              type: object
+              additionalProperties: false
+              required: [nativeSourceSha, archiveSha256, ipaSha256, appleBuildId, uploadedAt, verifiedAt]
+              description: A completed operator-authorized release verified against retained native and signed artifact receipts and fresh Apple internal availability. It does not make the failed Pipeline attempt successful.
+              properties:
+                nativeSourceSha: { type: string, pattern: '^[a-f0-9]{40}$' }
+                archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+                ipaSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+                appleBuildId: { type: string, format: uuid }
+                uploadedAt: { type: integer }
+                verifiedAt: { type: integer }
             publicationState: { type: string, const: unknown, description: Public Worker recovery never infers prior publication success. }
         devices:
           type: array

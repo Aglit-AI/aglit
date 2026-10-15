@@ -184,7 +184,16 @@ function inspect(config,job){
   storeState=data.data.length||data.meta.paging.total?'present':'absent';
  }catch{}
  try{if(runnerState==='idle'&&processes())runnerState='active';}catch{runnerState='unknown';}
- return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{})}};
+ let externalCompletion;
+ if(runnerState==='idle'&&storeState==='present'){
+  try{
+   const observed=spawnSync(process.execPath,[path.join(__dirname,'pipeline-external-ios-receipt.cjs')],{input:JSON.stringify({job,version,build}),env:process.env,encoding:'utf8',timeout:55000,maxBuffer:16000});
+   if(observed.status===0){const value=JSON.parse(observed.stdout);if(value){externalCompletion=value;preparationState='present';unsignedReceipt=undefined;}}
+  }catch{}
+ }
+ // Check again after provider observations; an active owner always retains quarantine.
+ try{if(runnerState==='idle'&&processes()){runnerState='active';externalCompletion=undefined;}}catch{runnerState='unknown';externalCompletion=undefined;}
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{}),...(externalCompletion?{externalCompletion}:{})}};
 }
 module.exports={inspect};
 if(require.main===module){
