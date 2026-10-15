@@ -11,7 +11,7 @@ Usage: bootstrap-remote-windows-host.sh (--host-id <host> | --device-id <id>) [-
 
 Bootstrap an existing native Windows installation over authenticated SSH.
 Configure host power/recovery, Chrome and the registered runtime identity.
-Complete Windows first login and enable OpenSSH Server before running this command.
+Complete Windows first login, enable OpenSSH Server, and connect Tailscale before running this command.
 Install the complete packaged Aglit app separately after bootstrap.
 This prepares the host only; it does not register/publish its gateway identity or
 prove Console availability. The managed app installer must pass remote readiness.
