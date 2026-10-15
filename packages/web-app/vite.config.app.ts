@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react-swc';
+import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { defineConfig } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -201,7 +202,7 @@ function appHtmlPlugin(): Plugin {
 // https://vitejs.dev/config/
 export default defineConfig(({ mode, command }) => ({
   ...worktreeViteConfig,
-  plugins: [appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
+  plugins: [buildProvenancePlugin('app', __dirname), appHtmlPlugin(), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: localAppBindHost,
