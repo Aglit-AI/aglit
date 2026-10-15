@@ -43,6 +43,7 @@ if(local){
  run('gem',['install','json','--version','2.18.0','--no-document','--install-dir',gems],appRoot,podEnv);
  run('ruby',['-e','gem "json", "2.18.0"; gem "cocoapods", "1.16.2"; load Gem.bin_path("cocoapods", "pod", "1.16.2")','--','install','--deployment'],path.join(appRoot,'ios'),podEnv);
 }
+const compiledResources=local&&recipe.compiledResources?require('../../../scripts/deploy/ios-compiled-resources.cjs').applyCompiledResources(root,recipe.source,recipe.compiledResources,env):null;
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
 run('ccache',['--zero-stats']);
 run('ccache',['--show-stats','--verbose']);
@@ -64,11 +65,14 @@ if(local){
 }
 const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
-if(local)run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
-run('xcodebuild',['archive','-showBuildTimingSummary',...(local?['-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths]:['-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-destination','generic/platform=iOS','-derivedDataPath',derived]),'-configuration','Release','-sdk','iphoneos','-archivePath',archive,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
+run('xcodebuild',['archive','-showBuildTimingSummary','-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-destination','generic/platform=iOS','-derivedDataPath',derived,...(local?['-jobs','1',...buildPaths]:[]),'-configuration','Release','-sdk','iphoneos','-archivePath',archive,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
 run('ccache',['--show-stats','--verbose']);
 const application=path.join(archive,'Products/Applications/AglitAI.app');
 if(fs.existsSync(path.join(application,'_CodeSignature')))throw Error('Cloud compiler unexpectedly signed the app');
+if(compiledResources){
+ require('../../../scripts/deploy/ios-compiled-resources.cjs').readCompiledResources(root,recipe.source,recipe.compiledResources.manifest);
+ for(const [name,hash] of Object.entries(compiledResources.files))if(digest(fs.readFileSync(path.join(application,name)))!==hash)throw Error('Archived compiled resource changed: '+name);
+}
 const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
 if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version)throw Error('Unsigned app metadata mismatch');
 fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,...(!local?{cloudBuildId:process.env.EAS_BUILD_ID}:{}),binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
