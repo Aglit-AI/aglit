@@ -1,12 +1,15 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
+const compileOnly=process.argv[3]==='--compile-only';
+if(process.argv.length!==(compileOnly?4:3))throw Error('Unknown unsigned compiler arguments');
 const pipelineAuthorize=require('./pipeline-release-authorize.cjs').authorizePipelineRelease;
-const authorizePipelineRelease=()=>process.env.AGLIT_IOS_CLI_CLOUD_SCOPE
+const authorizePipelineRelease=()=>compileOnly
+ ?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(process.argv[2]):process.env.AGLIT_IOS_CLI_CLOUD_SCOPE
  ?require('./ios-cli-cloud-scope.cjs').authorizeCliCloud(process.argv[2]):pipelineAuthorize();
 const root=path.resolve(__dirname,'../..'),appRoot=path.join(root,'packages/mobile-app'),output=process.argv[2];
 const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION;
-const cliScope=process.env.AGLIT_IOS_CLI_CLOUD_SCOPE?require('./ios-cli-cloud-scope.cjs').authorizeCliCloud(output).scope:null;
+const cliScope=compileOnly?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(output).scope:process.env.AGLIT_IOS_CLI_CLOUD_SCOPE?require('./ios-cli-cloud-scope.cjs').authorizeCliCloud(output).scope:null;
 const jobId=cliScope?cliScope.runId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
 function fileHash(file){const hash=crypto.createHash('sha256'),fd=fs.openSync(file,'r'),buffer=Buffer.alloc(65536);try{let n;while((n=fs.readSync(fd,buffer,0,buffer.length,null))>0)hash.update(buffer.subarray(0,n));return hash.digest('hex');}finally{fs.closeSync(fd);}}
@@ -64,7 +67,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   try{return JSON.parse(r.stdout);}catch{throw Error('Cloud response could not be bound');}
  };
  await authorizePipelineRelease();
- save(path.join(cloud,'submission-started.json'),{source:sha,...(cliScope?{executionKind:'operator-cli',runId:jobId}:{jobId}),startedAt:Date.now()});
+ save(path.join(cloud,'submission-started.json'),{source:sha,...(cliScope?{executionKind:compileOnly?'operator-cli-benchmark':'operator-cli',runId:jobId}:{jobId}),startedAt:Date.now()});
  const result=cli(['build','--platform','ios','--profile','fido-unsigned','--non-interactive','--json','--no-wait']);
  let build=Array.isArray(result)?result[0]:result;
  const validate=b=>{
@@ -102,6 +105,12 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
  if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version||fs.existsSync(path.join(application,'_CodeSignature'))||digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))!==proof.binarySha256)throw Error('Unsigned application admission failed');
  await authorizePipelineRelease();
+ if(compileOnly){
+  if(fileHash(archiveFile)!==tarSha)throw Error('Unsigned measurement artifact changed');
+  save(path.join(cloud,'benchmark-completed.json'),{source:recipe.source,version:recipe.version,build:recipe.build,cloudBuildId:buildId,nativeArchiveSha256:tarSha,completedAt:Date.now(),purpose:'unsigned-cache-measurement'});
+  console.log('Unsigned cache measurement complete; no local signing or Store operation performed');
+  return;
+ }
  const resultExport=spawnSync(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-ios-export-'+jobId,'--wait-ms','7200000','--',process.execPath,'packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',archive,'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1',...(cliScope?{AGLIT_IOS_CLI_CLOUD_SCOPE:process.env.AGLIT_IOS_CLI_CLOUD_SCOPE}:{})},stdio:'inherit'});
  if(resultExport.status!==0)throw Error('Local signed export failed; retain the admitted unsigned archive');
  if(fileHash(archiveFile)!==tarSha)throw Error('Unsigned archive changed after admission');
