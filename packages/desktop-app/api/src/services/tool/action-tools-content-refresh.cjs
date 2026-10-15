@@ -60,6 +60,14 @@ function assertRealAncestors(target) {
  */
 function refreshActionToolsContent(options) {
   if (options.dryRun) return refreshContent(options);
+  // POSIX mode fingerprints and cpSync do not establish Windows DACL or
+  // held-handle custody. Preserve the installed package until native admission
+  // and rollback are qualified; inspection must remain available.
+  if (process.platform === 'win32') {
+    throw Object.assign(new Error('Windows action-tool refresh requires qualified native ACL and held-handle custody; installed content was preserved'), {
+      code: 'action_tools_windows_custody_unqualified',
+    });
+  }
   assertRealAncestors(path.dirname(options.targetRoot));
   fs.mkdirSync(path.dirname(options.targetRoot), { recursive: true });
   const lock = path.join(path.dirname(options.targetRoot), `.${path.basename(options.targetRoot)}.aglit-refresh.lock`);

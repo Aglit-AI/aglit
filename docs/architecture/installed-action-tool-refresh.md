@@ -43,8 +43,12 @@ symlinks and special files are rejected. Supply canonical filesystem paths (macO
 `/var` and `/tmp` aliases contain symlink ancestors). Windows overlap admission
 accounts for case aliases and drive roots; POSIX paths retain case distinctions.
 Sibling names that merely share a prefix stay separate. Backups are not automatically
-pruned. Native Windows ACL/held-handle behavior is not qualified by the bounded
-macOS module checks; release acceptance must verify those native boundaries.
+pruned. Windows refresh currently permits read-only inspection and rejects every
+mutation before creating a lock, directory, backup or report, with
+`action_tools_windows_custody_unqualified`. POSIX fingerprints and `fs.cpSync`
+cannot establish DACL inheritance or held-handle custody. Windows activation
+requires a native implementation and qualification of ACL, ownership, reparse
+point, held-handle and rename/rollback boundaries; macOS checks do not qualify it.
 Separate packages can complete before a later package fails; the remote updater
 must not record the overall manifest as applied on that failure. Each completed
 replacement has its retained backup and individual report.
