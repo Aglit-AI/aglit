@@ -614,8 +614,8 @@ app.all('*', async c => {
   const url = new URL(c.req.url);
   const { requestHostWithPort, hostname } = resolveRequestHost(c.req.raw, c.env);
 
-  // Exclude console.aglit.ai - let Cloudflare Pages handle it
-  if (hostname === 'console.aglit.ai') {
+  // Existing Pages custom domains must bypass device-subdomain resolution.
+  if (hostname === 'console.aglit.ai' || hostname === 'app.aglit.ai') {
     return fetch(c.req.raw);
   }
 
