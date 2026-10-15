@@ -32,7 +32,13 @@ function authorizeCliIos(args=process.argv.slice(2)){
  const cloud=path.join(r.output,'cloud');
  const receipt=JSON.parse(fs.readFileSync(path.join(cloud,'build.json'),'utf8'));
  const download=JSON.parse(fs.readFileSync(path.join(cloud,'download.json'),'utf8'));
- if(receipt.source!==r.source||receipt.version!==r.version||String(receipt.build)!==r.build||download.source!==r.source||download.id!==receipt.id||require('./pipeline-unsigned-archive.cjs').fileHash(path.join(cloud,'native-archive.tar.gz'))!==download.sha256)throw Error('Operator CLI unsigned archive changed');
- return {authorized:true,executionKind:'operator-cli',scope:r};
+ if(!/^[a-f0-9]{40}$/.test(receipt.source)||receipt.version!==r.version||String(receipt.build)!==r.build||download.source!==receipt.source||download.id!==receipt.id||require('./pipeline-unsigned-archive.cjs').fileHash(path.join(cloud,'native-archive.tar.gz'))!==download.sha256)throw Error('Operator CLI unsigned archive changed');
+ // Reuse verified native bytes only when a later reviewed revision changes
+ // release tooling; any application/native input change requires a new build.
+ if(receipt.source!==r.source){
+  execFileSync('git',['merge-base','--is-ancestor',receipt.source,r.source],{cwd:root});
+  execFileSync('git',['diff','--quiet',receipt.source,r.source,'--','packages/mobile-app',':(exclude)packages/mobile-app/scripts/deploy-ios.js'],{cwd:root});
+ }
+ return {authorized:true,executionKind:'operator-cli',scope:r,...(receipt.source!==r.source?{resume:{source:receipt.source}}:{})};
 }
 module.exports={authorizeCliCloud,authorizeCliIos};

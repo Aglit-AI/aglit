@@ -1817,9 +1817,13 @@ async function ensureImportedArchiveDistributionProfiles() {
   const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning', resolveDefaultKeychainPath()], {encoding:'utf8'});
   if (identities.status !== 0) throw new Error('Local distribution identity is unavailable');
   const fingerprints = [...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+ \(8DVJD3J343\)"/g)].map(m=>m[1].toLowerCase());
+  const pinnedCertificate = (process.env.AGLIT_IOS_DISTRIBUTION_CERTIFICATE_SHA1 || '').trim().toLowerCase();
+  if (pinnedCertificate && (!/^[a-f0-9]{40}$/.test(pinnedCertificate) || !fingerprints.includes(pinnedCertificate))) {
+    throw new Error('Requested distribution certificate is not an installed signing identity');
+  }
   const certificates = await ascRequest(token, '/certificates?limit=200');
   if (certificates.links?.next) throw new Error('Incomplete distribution certificate readback');
-  const matches = (certificates.data || []).filter(c=>['DISTRIBUTION','IOS_DISTRIBUTION'].includes(c.attributes?.certificateType) && Date.parse(c.attributes.expirationDate)>Date.now() && fingerprints.includes(crypto.createHash('sha1').update(Buffer.from(c.attributes.certificateContent,'base64')).digest('hex')));
+  const matches = (certificates.data || []).filter(c=>['DISTRIBUTION','IOS_DISTRIBUTION'].includes(c.attributes?.certificateType) && Date.parse(c.attributes.expirationDate)>Date.now() && fingerprints.includes(crypto.createHash('sha1').update(Buffer.from(c.attributes.certificateContent,'base64')).digest('hex')) && (!pinnedCertificate || crypto.createHash('sha1').update(Buffer.from(c.attributes.certificateContent,'base64')).digest('hex') === pinnedCertificate));
   if (matches.length !== 1) throw new Error('One existing local distribution certificate is required');
   const certificate = matches[0];
   const bundles = await ascRequest(token, '/bundleIds?filter[identifier]=ai.aglit.mobile&limit=200');
