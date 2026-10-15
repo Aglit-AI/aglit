@@ -17,6 +17,7 @@ import {
   type RemoteSurfaceAuthPayload,
 } from '../utils/remoteSurfaceAuthApi';
 import { type PublicApiSecurityBootstrapResult } from '@aglit-ai/public-api-client';
+import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
 
 type RemoteSurfaceAuthStatus = 'idle' | 'checking' | 'ready' | 'two-factor' | 'error';
 type RemoteSurfaceSessionSetupOutcome = {
@@ -276,6 +277,21 @@ export function useRemoteSurfaceAuthGate(
               status,
               payload,
             });
+          }
+
+          if (ok && shouldEnrollMissingRemoteIdentityProof(payload)) {
+            const fresh = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+              clientInstanceId,
+              logPrefix: '[useRemoteSurfaceAuthGate identity enrollment]',
+              request: async authBody => {
+                const result = await withRemoteSurfaceAuthTimeout(authenticateRemoteSurface({
+                  deviceId, includeRemoteSessionToken: false, body: { ...authBody },
+                }), 'Remote identity enrollment');
+                return result.ok && result.payload?.authenticated === true ? result.payload : null;
+              },
+            });
+            if (!fresh) throw new Error('Remote identity enrollment did not complete');
+            payload = fresh.payload as RemoteSurfaceAuthPayload;
           }
 
           if (ok && payload?.authenticated === true) {
