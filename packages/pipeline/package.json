@@ -8,6 +8,6 @@
     "runtime-device-data.cjs"
   ],
   "scripts": {
-    "build:managed-workspaces": "pnpm --filter @aglit-ai/enterprise-workspace run build"
+    "build:managed-workspaces": "pnpm --filter @aglit-ai/aglit-workspace run build && pnpm --filter @aglit-ai/enterprise-workspace run build"
   }
 }

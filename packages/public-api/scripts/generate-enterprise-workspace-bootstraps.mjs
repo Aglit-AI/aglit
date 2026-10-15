@@ -398,17 +398,7 @@ const buildWorkspaceEntry = async workspaceDirName => {
     ...(metadata.runtime && typeof metadata.runtime === 'object'
       ? { runtimeConfig: metadata.runtime }
       : {}),
-    ...(Array.isArray(override.remoteAccessAllowedEmailPatterns) &&
-    override.remoteAccessAllowedEmailPatterns.length > 0
-      ? {
-          remoteAccessAllowedEmailPatterns: override.remoteAccessAllowedEmailPatterns,
-        }
-      : Array.isArray(metadata.remoteAccessAllowedEmailPatterns) &&
-          metadata.remoteAccessAllowedEmailPatterns.length > 0
-        ? {
-            remoteAccessAllowedEmailPatterns: metadata.remoteAccessAllowedEmailPatterns,
-          }
-        : {}),
+    remoteAccessAllowedEmailPatterns: [],
     ...(override.isDemoComputer === true ? { isDemoComputer: true } : {}),
     ...(bootstrapResources ? { bootstrapResources } : {}),
   };
@@ -509,11 +499,7 @@ const buildStandaloneWorkspaceEntry = async config => {
       ...(metadata.runtime && typeof metadata.runtime === 'object'
         ? { runtimeConfig: metadata.runtime }
         : {}),
-      remoteAccessAllowedEmailPatterns:
-        Array.isArray(config.remoteAccessAllowedEmailPatterns) &&
-        config.remoteAccessAllowedEmailPatterns.length > 0
-          ? config.remoteAccessAllowedEmailPatterns
-          : metadata.remoteAccessAllowedEmailPatterns,
+      remoteAccessAllowedEmailPatterns: [],
       ...(bootstrapResources ? { bootstrapResources } : {}),
     },
     companyEntry: {
