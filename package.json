@@ -23,7 +23,7 @@
     "deploy:desktop:managed:fast:win": "pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os win",
     "bootstrap:managed-mac": "bash scripts/deploy/bootstrap-remote-mac-vm.sh",
     "bootstrap:managed-windows": "bash scripts/deploy/bootstrap-remote-windows-host.sh",
-    "restore:managed-mac": "pnpm --filter @aglit-ai/vms run restore:mac -- --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2",
+    "restore:managed-mac": "pnpm --filter @aglit-ai/host-app run vm:restore:mac -- --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2",
     "dev:setup-aglit-dev": "node scripts/dev/setup-local-aglit-dev.js",
     "dev:web": "node scripts/dev/dev.js --preset=web",
     "dev:full": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=1 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js"

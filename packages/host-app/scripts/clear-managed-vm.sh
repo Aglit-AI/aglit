@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage:
-  scripts/deploy/clear-managed-vm.sh --os <mac|linux> (--device-id <id> | --host-id <host>) --yes [options]
+  packages/host-app/scripts/clear-managed-vm.sh --os <mac|linux> (--device-id <id> | --host-id <host>) --yes [options]
 
 Clear managed VM state so bootstrap and deploy scripts can be tested repeatedly.
 The default mode clears Aglit app/runtime state and stops managed app processes.
@@ -26,7 +26,7 @@ Options:
 EOF
 }
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
 
 OS_NAME=""

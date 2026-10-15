@@ -34,7 +34,7 @@ Before starting heavy release work, inspect the shared build lease and its actua
 
 ## VM Image Bootstrap
 
-- Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/vms/vm-images.json` are not the provisioning source.
+- Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/pipeline/data/managed-vm-images.json` are not the provisioning source.
 - Use the base image only to provision a new guest. For an existing managed device, preserve its VM and guest data, stable `deviceId` and seeded identity keypair; routine app updates must use the reviewed shared release ZIP path above and preserve supervisor-managed active and rollback generations. Never replace an existing device VM with a fresh base image as part of an app rollout.
 - Complete the existing managed Mac bootstrap on the assigned guest before treating a new device as ready. Keep the guest on its originally assigned physical host and verify its original identity after bootstrap.
 - Do not create one-off image-transfer scripts. If the public-base provisioning flow needs code changes, update the existing bootstrap/deploy tooling while keeping ordinary application releases separate from VM provisioning.

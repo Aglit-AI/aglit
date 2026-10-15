@@ -10,7 +10,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const packageRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(packageRoot, '../..');
-const manifestPath = path.join(packageRoot, 'vm-images.json');
+// Fleet-specific image metadata is operator data, never host app resources.
+const manifestPath = path.join(repoRoot, 'packages/pipeline/data/managed-vm-images.json');
 const managedDeviceRegistryPath = path.join(
   repoRoot,
   'packages/pipeline/data/managed-device-registry.json'
@@ -64,7 +65,7 @@ const parseArgs = () => {
 };
 
 const printUsage = () => {
-  console.log(`Usage: pnpm --filter @aglit-ai/vms run <command> -- [options]
+  console.log(`Usage: pnpm --filter @aglit-ai/host-app run vm:<command> -- [options]
 
 Commands:
   list
@@ -99,7 +100,7 @@ Bootstrap an existing Mac guest from repo root (no image restore):
   pnpm run bootstrap:managed-mac -- --host-id <host>
 
 Managed Mac restore command:
-  pnpm --filter @aglit-ai/vms run restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2`);
+  pnpm --filter @aglit-ai/host-app run vm:restore:mac -- --target-host <host> --target-path Projects/aglit-mac/tahoe-base --replace --bootstrap --via-r2`);
 };
 
 const resolveLocalPath = image =>
