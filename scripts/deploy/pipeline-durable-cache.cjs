@@ -8,7 +8,7 @@ const GiB=1024**3,capacity=50*GiB,reserve=50*GiB,maxEntry=2*GiB;
 const hashPattern=/^[0-9]{1,20}$/;
 function directory(dir){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);
- if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||(process.getuid&&s.uid!==process.getuid()))throw Error('Private cache directory unavailable');
+ if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||(process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)!==0)))throw Error('Private cache directory unavailable');
 }
 function regular(file,max=Infinity){
  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0));
@@ -72,10 +72,10 @@ async function startPipelineCache(config,job,log=()=>{}){
  const ownerRecord=JSON.stringify({pid:process.pid,jobId:job.id})+'\n';
  const releaseLock=()=>{if(fs.readFileSync(lock,'utf8')===ownerRecord)fs.unlinkSync(lock);};
  try{fs.writeFileSync(lockFd,ownerRecord);}finally{fs.closeSync(lockFd);}
- if(orphanJob)for(const [base,prefix]of [[root,'.incoming-'+orphanJob+'-'],[localBase,orphanJob+'-']]){
+ if(orphanJob)for(const [base,prefix]of [[root,'.incoming-'+orphanJob+'-'],[localBase,orphanJob+'-']])try{
   const names=fs.readdirSync(base);if(names.length>10000)continue;
   for(const name of names.filter(n=>n.startsWith(prefix))){const dir=path.join(base,name),stat=fs.lstatSync(dir);if(stat.isDirectory()&&!stat.isSymbolicLink()&&fs.realpathSync(dir)===dir)fs.rmSync(dir,{recursive:true});}
- }
+ }catch{} // Preserve unreadable remnants; cache failure must not block a release.
  let local;try{local=fs.mkdtempSync(path.join(localBase,job.id+'-'));}catch(error){releaseLock();throw error;}
  const token=crypto.randomBytes(32).toString('hex');
  const counters={hits:0,misses:0,stores:0,evictions:0},active=new Set();
@@ -142,7 +142,7 @@ async function startPipelineCache(config,job,log=()=>{}){
   finally{if(fd!==undefined)fs.closeSync(fd);if(temp)fs.rmSync(temp,{recursive:true,force:true});if(ownsHash)active.delete(hash);reserved-=reservation;}
  };
  const server=http.createServer((req,res)=>{const operation=handle(req,res);inflight.add(operation);void operation.finally(()=>inflight.delete(operation)).catch(()=>res.destroy());});
- server.requestTimeout=120000;server.headersTimeout=10000;server.maxHeadersCount=20;
+ server.requestTimeout=120000;server.headersTimeout=10000;server.maxHeadersCount=20;server.maxConnections=32;
  try{await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});}
  catch(error){fs.rmSync(local,{recursive:true,force:true});releaseLock();throw error;}
  emit({phase:'ready',retention:'capacity-only',capacityBytes:capacity,reserveBytes:reserve});
