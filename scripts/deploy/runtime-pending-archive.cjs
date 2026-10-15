@@ -3,7 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {inspectArchive,assertBaseline,regularFile,privateDirectory,sha,MAX_BYTES}=require('../../packages/desktop-app/api/src/services/deploy/runtime-release.cjs');
 const {gitFeed}=require('../../packages/desktop-app/api/src/services/deploy/runtime-release-git.cjs');
-const TTL_MS=2*60*60*1000,MAX_COUNT=3,MAX_TOTAL_BYTES=192*1024*1024;
+// Keep retries useful across a workday without increasing the disk budget.
+const TTL_MS=24*60*60*1000,LEGACY_TTL_MS=2*60*60*1000,MAX_COUNT=3,MAX_TOTAL_BYTES=192*1024*1024;
 const HEX=/^[a-f0-9]{64}$/;
 function exact(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(k=>!keys.includes(k))||keys.some(k=>!Object.hasOwn(value,k)))throw Error('Unknown pending archive metadata');}
 function validateIdentity(value){
@@ -25,7 +26,7 @@ function recordAt(root,name){
   record.identity=validateIdentity(record.identity);
   if(record.version!==1||!HEX.test(record.archiveSha256)||!HEX.test(record.manifestSha256)||!Number.isSafeInteger(record.archiveBytes)||record.archiveBytes<1||record.archiveBytes>MAX_BYTES||
       typeof record.compiledByJobId!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(record.compiledByJobId)||
-      !Number.isSafeInteger(record.createdAt)||record.createdAt<0||record.expiresAt!==record.createdAt+TTL_MS||record.createdAt>Date.now()+5000||recordId(record)!==name)throw Error('Invalid pending archive provenance');
+      !Number.isSafeInteger(record.createdAt)||record.createdAt<0||![TTL_MS,LEGACY_TTL_MS].includes(record.expiresAt-record.createdAt)||record.createdAt>Date.now()+5000||recordId(record)!==name)throw Error('Invalid pending archive provenance');
   const bytes=file(path.join(directory,'archive.gz'),MAX_BYTES);
   if(bytes.length!==record.archiveBytes||sha(bytes)!==record.archiveSha256)throw Error('Pending signed archive changed; preserve for inspection');
   return {directory,record,bytes};

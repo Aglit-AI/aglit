@@ -55,8 +55,10 @@ function eligibleSource(repo, source, settings) {
     return sourceChangesSupportRuntimeRelease(changed);
   } catch { return false; }
 }
-async function executeRuntimeJob({ config, job, platform, devicePlatforms, candidate, run, authorize, deviceInventory }) {
+async function executeRuntimeJob({ config, job, platform, devicePlatforms, candidate, run, authorize, deviceInventory, log = console.log }) {
   if (!['build', 'canary', 'promote'].includes(job.action)) return null;
+  const startedAt=Date.now();
+  const timing=(phase,phaseStartedAt,extra={})=>log(JSON.stringify({runtimeJobTiming:{jobId:job.id,source:job.sha,phase,elapsedMs:Date.now()-phaseStartedAt,...extra}}));
   const settings = runtimeConfig(config);
   if (job.action === 'build') {
     if (process.platform === 'win32' || !settings || !eligibleSource(config.repo, job.sha, settings)) {
@@ -74,35 +76,44 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     const sourceDigest=execFileSync('git',['rev-parse',job.sha+':packages/desktop-app'],{cwd:config.repo,encoding:'utf8'}).trim();
     const pending={stateDirectory:config.stateDirectory,publicKey:settings.publicKey,baseline,archive,
       identity:{source:job.sha,platform:process.platform,arch:process.arch,keyId:settings.keyId,feedUrl:settings.feedUrl,baselineFingerprint:baseline.fingerprint,sourceDigest}};
+    const lookupStartedAt=Date.now();
     let provenance=await resumePending(pending);
+    timing('archive-lookup',lookupStartedAt,{cacheHit:Boolean(provenance)});
     if(!provenance){
       // build:deps also compiles these workspaces; they are not desktop package dependencies.
       const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
-      await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--frozen-lockfile','--ignore-scripts',
+      const installStartedAt=Date.now();
+      await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts',
+        '--os',process.platform,'--cpu',process.arch,'--network-concurrency','4',
         '--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/aglit-workspace...',
-        '--filter','@aglit-ai/enterprise-workspace...'],{cwd:c.source,timeout:240000});
+        '--filter','@aglit-ai/enterprise-workspace...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+      timing('dependencies',installStartedAt);
       // Finite JS compilation uses the CPU queue, independent of an installer
       // holding its heavyweight signing/notarization lease. All outputs are local
       // to this candidate; device activation still uses the authorized job lease.
+      const compilationStartedAt=Date.now();
       await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', process.execPath, 'packages/desktop-app/scripts/build-runtime-release.cjs',
         '--baseline-root', settings.baselineRoot, '--signing-key', settings.signingKeyPath,
         '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime')], {
         cwd: c.source, env: { AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: settings.publicKey,
           AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
       });
+      timing('compile-and-sign',compilationStartedAt);
       await authorize();
       provenance=await retainPending({...pending,compiledByJobId:job.id});
     }
-    console.log(JSON.stringify({runtimeCompilation:{source:job.sha,compiledByJobId:provenance.compiledByJobId,archiveSha256:provenance.archiveSha256,reused:provenance.compiledByJobId!==job.id}}));
+    log(JSON.stringify({runtimeCompilation:{source:job.sha,compiledByJobId:provenance.compiledByJobId,archiveSha256:provenance.archiveSha256,reused:provenance.compiledByJobId!==job.id}}));
     await authorize();
     const publicationStartedAt = Date.now();
     const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher, externalOperator, authorize });
-    console.log(JSON.stringify({runtimeCandidateStaged:{source:job.sha,commit:pointer.commit,elapsedMs:Date.now()-publicationStartedAt}}));
+    log(JSON.stringify({runtimeCandidateStaged:{source:job.sha,commit:pointer.commit,elapsedMs:Date.now()-publicationStartedAt}}));
+    timing('publish-and-verify',publicationStartedAt);
     if (pointer.source !== job.sha) throw Error('Runtime build source mismatch');
     const receipt = { version: 3, sha: job.sha, payloads: { [platform]: { mode: 'runtime', archive: platform + '/release.runtime.gz', pointer } } };
     fs.writeFileSync(c.receipt, JSON.stringify(receipt), { flag: 'wx', mode: 0o444 });
     const name = 'desktop-app';
     const digest = execFileSync('git', ['rev-parse', job.sha + ':packages/' + name], { cwd: config.repo, encoding: 'utf8' }).trim();
+    timing('build-total',startedAt,{cacheHit:provenance.compiledByJobId!==job.id});
     return { build: { receiptDigest: sha(fs.readFileSync(c.receipt)), packages: [{ name, sourceDigest: digest }], modes: { [platform]: 'runtime' } }, results: [] };
   }
   const c = await candidate(job), receipt = JSON.parse(fs.readFileSync(c.receipt, 'utf8'));
@@ -117,8 +128,9 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     if (!release || release.pointer.url !== settings.repository) throw Error('Runtime candidate target or origin mismatch');
     const startedAt = Date.now();
     results.push(await deviceInventory(id, { action: 'runtime-update', runtimeRelease: release.pointer, generationId: 'runtime-' + job.id }));
-    console.log(JSON.stringify({runtimeActivation:{deviceId:id,source:release.pointer.source,commit:release.pointer.commit,elapsedMs:Date.now()-startedAt}}));
+    log(JSON.stringify({runtimeActivation:{deviceId:id,source:release.pointer.source,commit:release.pointer.commit,elapsedMs:Date.now()-startedAt}}));
   }
+  timing('activation-total',startedAt);
   return { results };
 }
 module.exports = { runtimeConfig, eligibleSource, executeRuntimeJob, publisherOptions };
