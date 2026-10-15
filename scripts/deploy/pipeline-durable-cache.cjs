@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const {pipeline}=require('node:stream/promises');
 const {Transform}=require('node:stream');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
-const GiB=1024**3,capacity=50*GiB,reserve=50*GiB,maxEntry=2*GiB;
+const GiB=1024**3,capacity=50*GiB,reserve=16*GiB,maxEntry=2*GiB;
 const hashPattern=/^[0-9]{1,20}$/;
 function directory(dir){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);
@@ -97,6 +97,10 @@ async function startPipelineCache(config,job,log=()=>{}){
   for(const hash of names.filter(name=>hashPattern.test(name)))try{entries.push({hash,...entry(hash)});}catch{} // Unknown files are preserved.
   let size=entries.reduce((n,e)=>n+e.receipt.bytes,0);
   const free=()=>{const s=fs.statfsSync(root);return Number(s.bavail)*Number(s.bsize);};
+  // Preserve useful entries if unrelated disk use makes this upload impossible.
+  // Evicting the entire cache cannot recover space it never occupied.
+  const reclaimable=entries.filter(e=>!active.has(e.hash)).reduce((n,e)=>n+e.receipt.bytes,0);
+  if(free()+reclaimable-reserved-bytes<reserve)return false;
   for(const e of entries.sort((a,b)=>a.accessedAt-b.accessedAt)){
    if(size+reserved+bytes<=capacity&&free()-reserved-bytes>=reserve)break;
    if(active.has(e.hash))continue;

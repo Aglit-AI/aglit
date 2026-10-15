@@ -1104,9 +1104,6 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 // Packaging must leave frozen development source mirrors unchanged.
 const preserveSourceRuntimes = process.argv.includes('--preserve-source-runtimes');
 const selectedTool = process.argv.find(arg => arg.startsWith('--tool='))?.slice('--tool='.length);
-// Packaging consumes canonical shared modules directly into dist. It must not
-// rewrite checked-in development mirrors after the release source is frozen.
-const preserveSourceRuntimes = process.argv.includes('--preserve-source-runtimes');
 if (selectedTool && !/^[a-zA-Z0-9_-]+$/.test(selectedTool)) throw new Error('Invalid --tool name');
 
 const run = () => {

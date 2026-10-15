@@ -11,8 +11,10 @@ function run(executable, args, options = {}) {
   if (stopping) return Promise.reject(Error('Pipeline build stopped'));
   return new Promise((resolve, reject) => {
     child = spawn(executable, args, { cwd: options.cwd || lane.source, env: { ...process.env, ...options.env }, stdio: 'inherit' });
-    child.once('error', reject);
-    child.once('exit', code => { child = undefined; code === 0 ? resolve() : reject(Error('Pipeline build command failed')); });
+    let timedOut=false;
+    const timer=options.timeout?setTimeout(()=>{timedOut=true;child?.kill('SIGTERM');},options.timeout):undefined;
+    child.once('error', error=>{clearTimeout(timer);reject(error);});
+    child.once('close', code => { clearTimeout(timer);child = undefined; code === 0&&!timedOut ? resolve() : reject(Error(timedOut?'Pipeline build command timed out':'Pipeline build command failed')); });
   });
 }
 (async () => {
@@ -20,7 +22,9 @@ function run(executable, args, options = {}) {
   if (fs.realpathSync(lane.source) !== fs.realpathSync(process.cwd()) || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== job.sha) throw Error('Pipeline build source mismatch');
   const owner = JSON.parse(fs.readFileSync(path.join(lane.lane, '.build-lock', 'owner.json'), 'utf8'));
   if (owner.jobId !== job.id || owner.source !== job.sha) throw Error('Pipeline build lock mismatch');
-  await installDependencies({ lane, job, run });
+  // Worker publication compiles web code; desktop native lifecycle hooks are
+  // unrelated and can strand dependency installation before compilation.
+  await installDependencies({ lane, job, run, runtime:resourceId==='public-worker' });
   process.env.AGLIT_PIPELINE_DEPENDENCIES_READY = '1';
   await run(command[0], command.slice(1));
 })().catch(() => { console.error('Pipeline build stopped; source and cached outputs preserved'); process.exitCode = 1; });
