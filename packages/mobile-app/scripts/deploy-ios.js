@@ -1231,6 +1231,61 @@ async function validateImportedUnsignedArchive(input, exportPath, version, build
   return archive;
 }
 
+function signImportedArchive(archivePath, exportPath, signingConfig) {
+  if (!signingConfig.hasDistributionProfiles || !signingConfig.distributionCertificate) throw new Error('Imported archive requires exact local signing profiles');
+  const app = path.join(archivePath,'Products/Applications/AglitAI.app');
+  const targets = [
+    {bundle:'ai.aglit.mobile.NotificationService',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
+    {bundle:'ai.aglit.mobile.VoiceLiveActivity',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
+    {bundle:'ai.aglit.mobile',app,source:path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements')},
+  ];
+  const prefix = resolveUnsignedArchiveIdentifierPrefix(signingConfig);
+  const prepare = `import sys,json,plistlib,subprocess,pathlib,fnmatch,shutil
+r=json.loads(sys.argv[1]); p=pathlib.Path(r['app']); info=p/'Info.plist'
+i=plistlib.loads(info.read_bytes())
+if i.get('CFBundleIdentifier')!=r['bundle']: raise ValueError('Unexpected imported signing target')
+profile=plistlib.loads(subprocess.check_output(['security','cms','-D','-i',r['profile']],stderr=subprocess.DEVNULL)); allowed=profile['Entitlements']
+e=plistlib.loads(pathlib.Path(r['source']).read_text().replace('$(AppIdentifierPrefix)',r['prefix']).encode())
+e.update({'application-identifier':r['prefix']+r['bundle'],'com.apple.developer.team-identifier':r['team'],'get-task-allow':False,'beta-reports-active':True})
+def admits(value,rule):
+ if isinstance(value,list): return isinstance(rule,list) and all(any(admits(v,a) for a in rule) for v in value)
+ if isinstance(value,str) and isinstance(rule,str): return fnmatch.fnmatchcase(value,rule)
+ return value==rule
+if any(k not in allowed or not admits(v,allowed[k]) for k,v in e.items()): raise ValueError('Source entitlement not allowed by exact profile')
+i['AppIdentifierPrefix']=r['prefix']; info.write_bytes(plistlib.dumps(i))
+shutil.copyfile(r['profile'],p/'embedded.mobileprovision')
+pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
+`;
+  for (const target of targets) {
+    target.entitlements = path.join(exportPath,`${target.bundle}.signing.plist`);
+    execFileSync('python3',['-c',prepare,JSON.stringify({...target,entitlements:target.entitlements,profile:signingConfig.distributionProfiles[target.bundle].path,prefix,team:signingConfig.teamId})],{stdio:['ignore','pipe','pipe']});
+  }
+  const certificate = signingConfig.distributionCertificate;
+  const keychain = resolveDefaultKeychainPath();
+  const sign = (target,entitlements) => {
+    const args = ['--force','--sign',certificate,'--keychain',keychain,'--generate-entitlement-der'];
+    if (entitlements) args.push('--entitlements',entitlements);
+    args.push(target);
+    execFileSync('codesign',args,{stdio:['ignore','pipe','pipe']});
+  };
+  // Sign nested code first; never apply app entitlements to embedded libraries.
+  const frameworks = path.join(app,'Frameworks');
+  const nested=[];
+  function visit(dir) {
+    for (const entry of fs.readdirSync(dir,{withFileTypes:true})) {
+      const file=path.join(dir,entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) { visit(file); if(entry.name.endsWith('.framework'))nested.push(file); }
+      else if(entry.name.endsWith('.dylib'))nested.push(file);
+    }
+  }
+  if(fs.existsSync(frameworks))visit(frameworks);
+  for(const file of nested)sign(file);
+  for(const target of targets)sign(target.app,target.entitlements);
+  execFileSync('codesign',['--verify','--deep','--strict',app],{stdio:['ignore','pipe','pipe']});
+  log('Imported archive signed locally with source entitlements and exact provisioning profiles.');
+}
+
 function exportArchive(archivePath, exportPath, signingConfig) {
   log('Exporting IPA for App Store...');
   const manualProfileEntries = signingConfig.hasDistributionProfiles
@@ -3323,6 +3378,7 @@ async function main() {
         archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
         await authorizePipelineRelease();
       } else archivePath = buildArchive(exportPath, signingConfig);
+      if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else if (uploadOnly) {
       // Use only the explicitly selected IPA
