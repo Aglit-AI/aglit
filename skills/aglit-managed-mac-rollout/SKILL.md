@@ -39,6 +39,8 @@ Before starting heavy release work, inspect the shared build lease and its actua
 - Complete the existing managed Mac bootstrap on the assigned guest before treating a new device as ready. Keep the guest on its originally assigned physical host and verify its original identity after bootstrap.
 - Do not create one-off image-transfer scripts. If the public-base provisioning flow needs code changes, update the existing bootstrap/deploy tooling while keeping ordinary application releases separate from VM provisioning.
 
+Customer factory preparation must stay unbooted until the reviewed v2 offline bootstrap is installed. The legacy `created-for-operator-setup` receipt state does not mean completing Setup Assistant or creating a temporary factory account. Current source/closed pristine-volume gates are authoritative; preserve an accidentally booted attempt and create a new factory instead of deleting boot markers or sockets to force admission. Native boot, offline admission, fresh-clone qualification and actual installer UI acceptance are separate outcomes.
+
 ## Host And Guest Rules
 
 - Preferred VM path: Tart.
