@@ -280,3 +280,9 @@ Request deadlines preserve those safety windows; they do not establish a faster
 startup. If measured generation startup dominates after transfer/packaging is
 removed, the next change must reduce the guest startup graph or separate a lighter
 production API process from Electron. This draft does not implement that split.
+
+### Pipeline runtime branch builds
+
+The desktop source picker includes up to twenty freshly observed `codex/runtime-<name>` branch heads alongside master revisions. A runtime branch build freezes its branch and SHA, requires the connected authenticated native build runner, and verifies the exact fetched branch head before compatibility classification. A moved branch or missing/incompatible enrolled baseline fails the build; it never falls back to native packaging. Other pipeline resources continue to use master revisions.
+
+This source control does not grant GitHub publication access. The configured publisher, signed artifact verification, native enrollment, device admission and rollback gates remain separate requirements.

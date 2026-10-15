@@ -357,9 +357,14 @@ export class PipelineState {
             const commit = await (await github(this.env, '/commits/' + command.sha)).json() as { sha: string };
             if (commit.sha !== command.sha) throw new Conflict('GitHub revision mismatch');
           }else{
-            const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string}[]}>('github-source');
-            if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha))throw new Conflict('Select a fresh observed GitHub master revision');
+            const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string}[];runtimeBranches?:{name:string;sha:string}[]}>('github-source');
+            if(!source||Date.now()-source.checkedAt>180000||!(source.commits.some(c=>c.sha===command.sha)||command.action==='build'&&command.sourceBranch&&source.runtimeBranches?.some(b=>b.name===command.sourceBranch&&b.sha===command.sha)))throw new Conflict('Select a fresh observed GitHub master revision');
           }
+        }
+        if(command.action==='build'&&command.sourceBranch){
+          const source=await this.ctx.storage.get<{checkedAt:number;runtimeBranches?:{name:string;sha:string}[]}>('github-source');
+          if(!source||Date.now()-source.checkedAt>180000||!source.runtimeBranches?.some(b=>b.name===command.sourceBranch&&b.sha===command.sha))throw new Conflict('Select a fresh observed runtime branch head');
+          if(!await this.runnerSockets.hasBuildRunner())throw new Conflict('Runtime branch builds require the connected native build runner');
         }
         if(command.action==='resource-release'){const source=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');if(!source||Date.now()-source.checkedAt>180000||!source.resourceAdapters?.includes(command.resourceId))throw new Conflict('A fresh managed resource adapter observation is required');}
         const { job, created } = this.command(command,actor!);
@@ -368,10 +373,14 @@ export class PipelineState {
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters']);const source=value as {branch:string;headSha:string;checkedAt:number;resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string}[]};
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches']);const source=value as {branch:string;headSha:string;checkedAt:number;runtimeBranches?:{name:string;sha:string}[];resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string}[]};
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
         for(const c of source.commits){strictObject(c,['sha','message','committedAt','url']);if(!/^[a-f0-9]{40}$/.test(c.sha)||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
         if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>3||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play'].includes(id))))throw Error('Invalid resource adapter observation');
+        if(source.runtimeBranches!==undefined){
+          if(!Array.isArray(source.runtimeBranches)||source.runtimeBranches.length>20||new Set(source.runtimeBranches.map(b=>b?.name)).size!==source.runtimeBranches.length)throw Error('Invalid runtime branch observation');
+          for(const b of source.runtimeBranches){strictObject(b,['name','sha']);if(typeof b.name!=='string'||!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(b.name)||!/^([a-f0-9]{40})$/.test(b.sha))throw Error('Invalid runtime branch head');}
+        }
         if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
