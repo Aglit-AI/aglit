@@ -1,6 +1,7 @@
 'use strict';
 // Read-only recovery for releases which failed before creating a candidate.
-// A retained candidate or an Apple build always preserves quarantine.
+// A retained candidate preserves quarantine. Empty verified source preparation
+// can fail independently of a previously existing Apple build.
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv}=require('node:util');
@@ -88,7 +89,7 @@ function inspect(config,job){
   if(!path.isAbsolute(config.artifactDirectory))throw Error('Invalid artifact root');
   roots.push(path.join(config.artifactDirectory,'jobs',job.targetJobId),path.join(config.artifactDirectory,'candidates',job.targetJobId));
  }
- let preparationState='absent',unsignedReceipt;
+ let preparationState='absent',unsignedReceipt,persistentSourceOnly=false;
  try{
   const sourceRoots=new Set([workspace.source,path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId),path.join(legacy,'source')]);
   const sourceOnly=root=>{
@@ -108,6 +109,24 @@ function inspect(config,job){
    const generated=path.join(root,'packages/mobile-app/ios/build');
    if(fs.existsSync(generated)){const s=fs.lstatSync(generated);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(generated)!==generated||fs.readdirSync(generated).some(name=>name!=='generated'))return false;}
    return true;
+  };
+  const persistentPreparation=root=>{
+   if(root!==workspace.root)return false;
+   const privateEntry=(file,directory=false)=>{const st=fs.lstatSync(file);return !st.isSymbolicLink()&&fs.realpathSync(file)===file&&st.uid===process.getuid()&&!(st.mode&0o077)&&(directory?st.isDirectory():st.isFile()&&st.size<=32768);};
+   if(!privateEntry(root,true)||fs.readdirSync(root).sort().join(',')!=='outputs,source-provenance.json'||!privateEntry(workspace.outputs,true)||fs.readdirSync(workspace.outputs).length)return false;
+   const marker=path.join(root,'source-provenance.json');if(!privateEntry(marker))return false;
+   const provenance=JSON.parse(fs.readFileSync(marker,'utf8')),source=provenance.sourceRoot;
+   if(Object.keys(provenance).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||provenance.version!==1||provenance.jobId!==job.targetJobId||provenance.sourceCommit!==job.sha||typeof source!=='string'||!path.isAbsolute(source))return false;
+   const relative=path.relative(path.join(pipelineRoot(config),'mobile/ios'),source).split(path.sep);
+   if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0])||!sourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
+   // Stronger source-only proof excludes changed tracked metadata and native output.
+   execFileSync('git',['diff','--quiet','HEAD'],{cwd:source,timeout:5000});
+   if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==provenance.sourceTree)return false;
+   const ownerPath=path.join(path.dirname(source),'source-owner.json');if(!privateEntry(ownerPath))return false;
+   const owner=JSON.parse(fs.readFileSync(ownerPath,'utf8'));
+   const common=fs.realpathSync(execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:config.repo,encoding:'utf8',timeout:5000}).trim());
+   if(owner.version!==1||(owner.commonDirectory?owner.commonDirectory!==common:owner.repository!==fs.realpathSync(config.repo))||fs.existsSync(path.join(path.dirname(source),'.build-lock')))return false;
+   sourceRoots.add(source);roots.push(source);persistentSourceOnly=true;return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
   const failedUnsignedCloud=cloud=>{
@@ -176,6 +195,7 @@ function inspect(config,job){
    const entries=fs.readdirSync(root);
    if(entries.length){
     const jobRoot=[workspace.root,legacy,config.artifactDirectory&&path.join(config.artifactDirectory,'jobs',job.targetJobId)].includes(root);
+    if(persistentPreparation(root))continue;
     if(!jobRoot||entries.some(name=>name==='outputs'?!unstartedOutputs(path.join(root,name)):name==='source'&&sourceRoots.has(path.join(root,name))?!sourceOnly(path.join(root,name)):true)){preparationState='present';break;}
    }
   }
@@ -183,10 +203,11 @@ function inspect(config,job){
   for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
  }catch{preparationState='unknown';}
  if(preparationState==='absent'&&unsignedReceipt)preparationState='unsigned';
+ else if(preparationState==='absent'&&persistentSourceOnly)preparationState='source-only';
  let runnerState='unknown';
  const processes=()=>execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000}).split('\n').some(line=>{
   const m=line.match(/^\s*(\d+)\s+(.*)$/);return m&&Number(m[1])!==process.pid&&m[2].includes(job.targetJobId);
- });
+ })||execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000}).split('\n').some(line=>line.startsWith('n')&&roots.some(root=>line.slice(1)===root||line.slice(1).startsWith(root+path.sep)));
  try{runnerState=processes()?'active':'idle';}catch{}
  let storeState='unknown';
  try{

@@ -16,7 +16,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
       if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid public Worker reconciliation');
     }else{
     strictObject(r,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId','externalCompletion']);
-    if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','unsigned','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
+    if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','source-only','unsigned','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
     if(r.externalCompletion!==undefined){
       const c=r.externalCompletion;strictObject(c,['nativeSourceSha','archiveSha256','ipaSha256','appleBuildId','uploadedAt','verifiedAt']);
       const nativeSource=target.resourceResume?.source||target.sha;
@@ -54,6 +54,8 @@ export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliati
     // End only the stopped Pipeline attempt; preserve its failed outcome and all
     // artifacts while separately recording the verified external completion.
     if(receipt.runnerState==='idle'&&receipt.resource?.externalCompletion)return 'failed';
+    // End this empty preparation, preserving any older Apple build independently.
+    if(receipt.runnerState==='idle'&&receipt.resource?.preparationState==='source-only')return 'failed';
     return receipt.runnerState==='idle'&&['absent','unsigned'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.storeState==='absent'?'failed':'unknown';
   }
   if(target.action==='build')return receipt.runnerState==='idle'?'failed':receipt.runnerState==='active'?'active':'unknown';
