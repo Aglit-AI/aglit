@@ -1649,6 +1649,17 @@ export function RemoteDesktopWebRtcHostProvider({
     }
     try {
       connection.peer.close();
+      // Removal above makes the normal state handler ignore this peer. Report
+      // confirmed closure explicitly, without releasing a replacement's pin.
+      if (connection.peer.connectionState === 'closed' && !activeHostsRef.current.has(webrtcSessionId)) {
+        const invoke = getElectronInvoke();
+        if (invoke) {
+          void invoke('remote-desktop:webrtc-peer-state', {
+            webrtcSessionId,
+            connectionState: 'closed',
+          }).catch(() => {});
+        }
+      }
     } catch {
       // ignore cleanup races
     }

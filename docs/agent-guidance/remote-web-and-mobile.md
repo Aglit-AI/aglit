@@ -395,3 +395,5 @@ Do not hold the homepage wording correction behind an unfinished installer, and
 do not treat publishing the homepage as proof of installer acceptance.
 
 A viewer that is disconnected when returning from background must enter the bounded foreground reconnect path, including a real blur/focus return without a document visibility transition. Keep connected peers intact and preserve the remote capture stream and session; an ordinary already-visible focus event must not be treated as a background return. Verify advancing video and visible input after reconnect, separately from runtime/capture readiness.
+
+Desktop WebRTC cleanup must report a confirmed closed peer to its generation supervisor even after removing it from the renderer's current-host map. Do not release a retained pin when close fails, state is nonterminal, or a replacement owns the same session. Signaling-session absence alone does not establish renderer closure or authorize retiring an old generation.
