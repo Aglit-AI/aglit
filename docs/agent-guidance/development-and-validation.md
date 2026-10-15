@@ -58,9 +58,12 @@ Web cards become connected only after the native runner advertises their adapter
 production deployment policy remains a separate operator-controlled switch.
 An uncertain Public API/Pages attempt exposes **Reconcile stopped web release**.
 That read-only job checks the exact source, job, legacy and candidate paths plus
-runner process/cwd ownership. Only an idle runner with no retained preparation can
-release the old attempt as failed. Missing/unknown observations or retained files
-keep it quarantined. Its prior publication remains explicitly unverified; recovery
+runner process/cwd ownership. An idle runner with no retained preparation can
+release the old attempt as failed. Public API also admits a retained source-only
+checkout: exact frozen Git revision, clean deploy inputs, no built Worker or Pages
+output, no receipt/candidate, and a frozen deploy script that requires compilation
+before publication. The checkout remains intact for audit. Missing/unknown
+observations or other retained files keep it quarantined. Its prior publication remains explicitly unverified; recovery
 never fabricates a success receipt or modifies traffic. A subsequent release is a
 new operator request through Pipeline.
 

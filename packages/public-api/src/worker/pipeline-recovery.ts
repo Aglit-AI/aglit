@@ -13,7 +13,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
     const r=value.resource;
     if(['public-worker','website','web-app'].includes(target.resourceId??'')){
       strictObject(r,['resourceId','sha','preparationState','publicationState']);
-      if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid public Worker reconciliation');
+      if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid public Worker reconciliation');
     }else{
     strictObject(r,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId']);
     if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','unsigned','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
@@ -39,7 +39,7 @@ export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliati
     if(['public-worker','website','web-app'].includes(target.resourceId??'')){
       // Release only the stopped attempt's ownership. Never infer what was published.
       if(receipt.runnerState==='active')return 'active';
-      return receipt.runnerState==='idle'&&receipt.resource?.preparationState==='absent'&&receipt.resource?.publicationState==='unknown'?'failed':'unknown';
+      return receipt.runnerState==='idle'&&['absent','source-only'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.publicationState==='unknown'?'failed':'unknown';
     }
     // Never infer store publication or manufacture a successful release. Only a
     // stopped preparation with no candidate, or an admitted unsigned archive, and no Apple build can
