@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { stageRuntimeCandidate, readRuntimeCandidate } = require('./runtime-release-storage.cjs');
+const { resumePending, retainPending } = require('./runtime-pending-archive.cjs');
 const { sourceChangesSupportRuntimeRelease } = require('../../packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs');
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -69,20 +70,30 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     const c = await candidate(job);
     fs.mkdirSync(path.join(c.payload, platform), { recursive: true, mode: 0o700 });
     const archive = path.join(c.payload, platform, 'release.runtime.gz');
-    // build:deps also compiles these workspaces; they are not desktop package dependencies.
-    const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
-    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--frozen-lockfile','--ignore-scripts',
-      '--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/aglit-workspace...',
-      '--filter','@aglit-ai/enterprise-workspace...'],{cwd:c.source,timeout:240000});
-    // Finite JS compilation uses the CPU queue, independent of an installer
-    // holding its heavyweight signing/notarization lease. All outputs are local
-    // to this candidate; device activation still uses the authorized job lease.
-    await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', process.execPath, 'packages/desktop-app/scripts/build-runtime-release.cjs',
-      '--baseline-root', settings.baselineRoot, '--signing-key', settings.signingKeyPath,
-      '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime')], {
-      cwd: c.source, env: { AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: settings.publicKey,
-        AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
-    });
+    const baseline=JSON.parse(fs.readFileSync(path.join(settings.baselineRoot,'dist-electron/desktop-app/build-info.json')));
+    const sourceDigest=execFileSync('git',['rev-parse',job.sha+':packages/desktop-app'],{cwd:config.repo,encoding:'utf8'}).trim();
+    const pending={stateDirectory:config.stateDirectory,publicKey:settings.publicKey,baseline,archive,
+      identity:{source:job.sha,platform:process.platform,arch:process.arch,keyId:settings.keyId,feedUrl:settings.feedUrl,baselineFingerprint:baseline.fingerprint,sourceDigest}};
+    let provenance=await resumePending(pending);
+    if(!provenance){
+      // build:deps also compiles these workspaces; they are not desktop package dependencies.
+      const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
+      await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--frozen-lockfile','--ignore-scripts',
+        '--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/aglit-workspace...',
+        '--filter','@aglit-ai/enterprise-workspace...'],{cwd:c.source,timeout:240000});
+      // Finite JS compilation uses the CPU queue, independent of an installer
+      // holding its heavyweight signing/notarization lease. All outputs are local
+      // to this candidate; device activation still uses the authorized job lease.
+      await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', process.execPath, 'packages/desktop-app/scripts/build-runtime-release.cjs',
+        '--baseline-root', settings.baselineRoot, '--signing-key', settings.signingKeyPath,
+        '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime')], {
+        cwd: c.source, env: { AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: settings.publicKey,
+          AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
+      });
+      await authorize();
+      provenance=await retainPending({...pending,compiledByJobId:job.id});
+    }
+    console.log(JSON.stringify({runtimeCompilation:{source:job.sha,compiledByJobId:provenance.compiledByJobId,archiveSha256:provenance.archiveSha256,reused:provenance.compiledByJobId!==job.id}}));
     await authorize();
     const publicationStartedAt = Date.now();
     const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher, externalOperator, authorize });
