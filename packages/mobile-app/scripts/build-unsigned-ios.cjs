@@ -66,7 +66,16 @@ if(local){
 const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 if(local)run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
-run('xcodebuild',['archive','-showBuildTimingSummary',...(local?['-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths]:['-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-destination','generic/platform=iOS','-derivedDataPath',derived]),'-configuration','Release','-sdk','iphoneos','-archivePath',archive,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
+run('xcodebuild',[local?'build':'archive','-showBuildTimingSummary',...(local?['-jobs','1','-project','AglitAI.xcodeproj','-target','AglitAI',...buildPaths]:['-workspace','AglitAI.xcworkspace','-scheme','AglitAI','-destination','generic/platform=iOS','-derivedDataPath',derived,'-archivePath',archive]),'-configuration','Release','-sdk','iphoneos',...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO','APS_ENVIRONMENT=production','AppIdentifierPrefix='+recipe.prefix+'.','DEVELOPMENT_TEAM=8DVJD3J343','ENTRY_FILE='+path.join(appRoot,'index.js')],path.join(appRoot,'ios'));
+if(local){
+ const products=path.join(derived,'Build/Products/Release-iphoneos');
+ const applications=path.join(archive,'Products/Applications');fs.mkdirSync(applications,{recursive:true,mode:0o700});
+ fs.cpSync(path.join(products,'AglitAI.app'),path.join(applications,'AglitAI.app'),{recursive:true,dereference:false,errorOnExist:true,force:false});
+ const symbols=path.join(archive,'dSYMs');fs.mkdirSync(symbols,{mode:0o700});
+ for(const name of fs.readdirSync(products).filter(n=>n.endsWith('.dSYM')))fs.cpSync(path.join(products,name),path.join(symbols,name),{recursive:true,dereference:false,errorOnExist:true,force:false});
+ execFileSync('python3',['-c',"import plistlib,sys,datetime; plistlib.dump({'ArchiveVersion':2,'CreationDate':datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None),'Name':'AglitAI','SchemeName':'AglitAI','ApplicationProperties':{'ApplicationPath':'Applications/AglitAI.app','Architectures':['arm64'],'CFBundleIdentifier':'ai.aglit.mobile','CFBundleShortVersionString':sys.argv[2],'CFBundleVersion':sys.argv[3]}},open(sys.argv[1],'wb'))",path.join(archive,'Info.plist'),recipe.version,recipe.build],{env,stdio:'inherit'});
+ console.log('Assembled unsigned device-product archive from fresh Xcode build outputs');
+}
 run('ccache',['--show-stats','--verbose']);
 const application=path.join(archive,'Products/Applications/AglitAI.app');
 if(fs.existsSync(path.join(application,'_CodeSignature')))throw Error('Cloud compiler unexpectedly signed the app');
@@ -76,6 +85,6 @@ if(compiledResources){
 }
 const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
 if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version)throw Error('Unsigned app metadata mismatch');
-fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,...(!local?{cloudBuildId:process.env.EAS_BUILD_ID}:{}),binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
+fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,...(local?{archiveMethod:'device-product-assembly'}:{}),...(!local?{cloudBuildId:process.env.EAS_BUILD_ID}:{}),binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
 if(!local)run('tar',['-czf',path.join(output,'native-archive.tar.gz'),'AglitAI.xcarchive','provenance.json'],output);
 console.log('Unsigned device archive retained; signing and Store upload remain local');
