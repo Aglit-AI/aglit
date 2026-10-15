@@ -41,7 +41,7 @@ function prepareReleaseCheckout({ component, sourceRoot, source, cacheRoot, incl
   const root = releaseRoot(component);
   if (!/^[a-f0-9]{40}$/.test(source || '') || ![sourceRoot, cacheRoot].every(p => path.isAbsolute(p || '')) ||
       !Array.isArray(includes) || !includes.length || !Array.isArray(generatedPaths)) throw Error('Invalid release source binding');
-  const safePath = p => typeof p === 'string' && /^(?:packages|scripts|patches)(?:\/[-\w.]+)+$/.test(p) && !p.split('/').includes('..');
+  const safePath = p => typeof p === 'string' && (p === 'patches' || /^(?:packages|scripts|patches)(?:\/[-\w.]+)+$/.test(p)) && !p.split('/').includes('..');
   if (![...includes, ...generatedPaths].every(safePath)) throw Error('Invalid reviewed release input closure');
   const sourceGit = args => execFileSync('git', args, { cwd: sourceRoot, encoding: 'utf8', maxBuffer: 8000000 }).trim();
   if (sourceGit(['rev-parse', 'HEAD']) !== source) throw Error('Control checkout differs from selected source');
