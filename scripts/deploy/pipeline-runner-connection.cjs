@@ -7,18 +7,19 @@ class PipelineRunnerConnection {
   const dependencyRequire=createRequire(path.join(dependencyRoot,'package.json'));
   if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Pipeline requires the reviewed ws dependency');
   this.WebSocket=dependencyRequire('ws');
+  this.httpEndpoint=endpoint;
   this.endpoint=endpoint.replace(/^https:/,'wss:')+'/connection?channel='+encodeURIComponent(channel);
   this.headers={Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress};
-  this.pending=new Map();this.wakePending=true;this.waiters=new Set();this.stopped=false;this.retry=1000;
+  this.pending=new Map();this.httpControllers=new Set();this.wakePending=true;this.waiters=new Set();this.stopped=false;this.retry=1000;
   this.connect();
  }
- get ready(){return this.socket?.readyState===this.WebSocket.OPEN;}
+ get ready(){return !this.stopped&&(this.httpFallback||this.socket?.readyState===this.WebSocket.OPEN);}
  wake(){this.wakePending=true;for(const resolve of this.waiters)resolve();this.waiters.clear();}
  async waitForWake(){if(!this.wakePending&&!this.stopped)await new Promise(resolve=>this.waiters.add(resolve));if(this.failure)throw this.failure;this.wakePending=false;}
  connect(){
   if(this.stopped)return;
   const socket=this.socket=new this.WebSocket(this.endpoint,{headers:this.headers,handshakeTimeout:20000,maxPayload:1000000});
-  socket.on('open',()=>{this.retry=1000;this.wake();this.alive=true;this.ping=setInterval(()=>{if(!this.alive)return socket.terminate();this.alive=false;socket.ping();},60000);});
+  socket.on('open',()=>{this.httpFallback=false;clearInterval(this.httpWake);this.httpWake=undefined;this.retry=1000;this.wake();this.alive=true;this.ping=setInterval(()=>{if(!this.alive)return socket.terminate();this.alive=false;socket.ping();},60000);});
   socket.on('pong',()=>{this.alive=true;});
   socket.on('message',data=>{
    let frame;try{frame=JSON.parse(data.toString());}catch{return socket.close(1008,'Invalid runner response');}
@@ -33,7 +34,15 @@ class PipelineRunnerConnection {
   socket.on('error',()=>{});
   socket.on('unexpected-response',(_request,response)=>{
    if([401,403,404].includes(response.statusCode)){this.failure=Error('Pipeline authorization or connection route requires attention');this.stopped=true;this.wake();}
-   response.resume();socket.terminate();
+   let text='';response.on('data',bytes=>{if(text.length<256)text+=bytes.toString().slice(0,256-text.length);});
+   response.on('end',()=>{
+    // No RPC was sent on this rejected handshake. Use the original authenticated
+    // HTTP API only for this explicit capacity response, never replay socket RPCs.
+    if(!this.stopped&&response.statusCode===503&&text==='Runner connection limit'){
+     this.httpFallback=true;if(!this.httpWake)this.httpWake=setInterval(()=>this.wake(),15000);this.wake();
+    }
+    socket.terminate();
+   });response.resume();
   });
   socket.on('close',code=>{
    if(code===1008){this.failure=Error('Pipeline authorization or protocol requires attention');this.stopped=true;this.wake();}
@@ -47,12 +56,25 @@ class PipelineRunnerConnection {
   if(this.pending.size>=32)return Promise.reject(Error('Pipeline connection is busy'));
   const id=crypto.randomUUID(),frame=JSON.stringify({type:'request',id,body});
   if(Buffer.byteLength(frame)>128000)return Promise.reject(Error('Runner request is too large'));
+  if(this.httpFallback)return this.requestHttp(body);
   return new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>{this.pending.delete(id);reject(Error('Pipeline request timed out; operation outcome unconfirmed'));},20000);
    this.pending.set(id,{resolve,reject,timer});
    this.socket.send(frame,error=>{if(error){clearTimeout(timer);this.pending.delete(id);reject(Error('Pipeline send failed; operation outcome unconfirmed'));}});
   });
  }
- close(){this.stopped=true;clearTimeout(this.reconnect);clearInterval(this.ping);this.wake();this.socket?.terminate();}
+ async requestHttp(body){
+  if(this.httpControllers.size>=32)throw Error('Pipeline connection is busy');
+  const controller=new AbortController();this.httpControllers.add(controller);
+  const timer=setTimeout(()=>controller.abort(),20000);
+  try{
+   const response=await fetch(this.httpEndpoint,{method:'POST',headers:{...this.headers,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:controller.signal});
+   if([401,403].includes(response.status)){this.failure=Error('Pipeline authorization requires attention');this.stopped=true;this.wake();}
+   if(!response.ok){const error=Error('Pipeline request failed');error.status=response.status;throw error;}
+   return await response.json();
+  }catch(error){if(error.status)throw error;throw Error('Pipeline HTTP operation outcome unconfirmed');}
+  finally{clearTimeout(timer);this.httpControllers.delete(controller);}
+ }
+ close(){this.stopped=true;clearTimeout(this.reconnect);clearInterval(this.ping);clearInterval(this.httpWake);for(const controller of this.httpControllers)controller.abort();this.wake();this.socket?.terminate();}
 }
 module.exports={PipelineRunnerConnection};
