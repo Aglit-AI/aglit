@@ -1239,12 +1239,20 @@ function buildArchive(exportPath, signingConfig) {
 
 async function validateImportedUnsignedArchive(input, exportPath, version, build) {
   const archive = path.resolve(input), stat = fs.lstatSync(archive);
-  const expected = path.join(path.dirname(exportPath),'cloud/unpacked/AglitAI.xcarchive');
   const proof = JSON.parse(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'),'utf8'));
+  const local = proof.compiler === 'local-xcode';
+  const expected = path.join(path.dirname(exportPath),local?'native/unpacked/AglitAI.xcarchive':'cloud/unpacked/AglitAI.xcarchive');
   const authorization = await authorizePipelineRelease();
   const nativeSource = authorization?.resume?.source || process.env.AGLIT_DEPLOY_SOURCE_REVISION;
   if (archive !== expected || proof.source !== nativeSource || proof.version !== version || String(proof.build) !== String(build) || !stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(archive) !== archive || fs.existsSync(path.join(archive,'Products/Applications/AglitAI.app/_CodeSignature'))) {
     throw new Error('A canonical source-bound unsigned device archive is required');
+  }
+  if (local) {
+    const receipt = JSON.parse(fs.readFileSync(path.join(path.dirname(exportPath),'native/compile-completed.json'),'utf8'));
+    const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+    const app = path.join(archive,'Products/Applications/AglitAI.app');
+    const info = JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(app,'Info.plist')],{encoding:'utf8'}));
+    if (receipt.purpose !== 'release' || receipt.compiler !== 'local-xcode' || receipt.runId !== process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || proof.runId !== receipt.runId || receipt.source !== nativeSource || receipt.version !== version || String(receipt.build) !== String(build) || receipt.proofSha256 !== hash(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'))) || typeof info.CFBundleExecutable !== 'string' || path.basename(info.CFBundleExecutable) !== info.CFBundleExecutable || hash(fs.readFileSync(path.join(app,info.CFBundleExecutable))) !== proof.binarySha256) throw Error('Local unsigned archive admission failed');
   }
   return archive;
 }
