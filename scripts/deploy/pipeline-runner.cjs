@@ -18,7 +18,7 @@ if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=
 if(config.runnerDependencyRoot!==undefined&&!path.isAbsolute(config.runnerDependencyRoot))throw Error('Invalid runner dependency root');
 if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
 const artifacts=artifactRoot(config);
-const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds'].includes(process.argv[2])?'build':'commands';
+const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds','execute-build'].includes(process.argv[2])?'build':'commands';
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
@@ -31,7 +31,8 @@ function recordChild(pid,add){
  saveManifest(activeBuild,manifest);
 }
 function releaseState(releaseId){return fs.existsSync(path.join(artifacts,'candidates',releaseId))?artifacts:config.stateDirectory;}
-const buildMode=['build','listen-builds'].includes(process.argv[2]);
+const executingBuild=process.argv[2]==='execute-build';
+const buildMode=['build','listen-builds','execute-build'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 const watching=process.argv[2]==='watch';
@@ -457,7 +458,7 @@ async function execute(job){
    // Heavy lease + deploy lock protect active source caches, generations and owners.
    {
     await authorize();
-    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
+    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
    }
    if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--admission']);
    if(job.action!=='build'&&releaseState(job.releaseId)===artifacts&&!useMarker){
@@ -544,6 +545,15 @@ async function execute(job){
 }
 (async()=>{
  if(inspecting){logger.log(JSON.stringify(await deviceInventory(process.argv[3])));return;}
+ // Each claimed build gets its own process, lease heartbeats and mutable build
+ // state. Lane locks serialize only jobs sharing the same source/output lane.
+ if(executingBuild){
+  const input=fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Build assignment exceeds limit');
+  const job=JSON.parse(input);
+  if(!['build','resource-release'].includes(job.action)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
+  await api({action:'authorize',jobId:job.id,lease:job.lease});
+  await execute(job);return;
+ }
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
@@ -569,19 +579,24 @@ async function execute(job){
    await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]}});
   };
   let sourceTimer,retentionTimer;
-  let runnerBusy=false;
-  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}
+  let runnerBusy=false;const buildWorkers=new Set();
+  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}
   try{
   while(!stopping){
    if(runnerConnection)await runnerConnection.waitForWake();
    if(stopping)break;
    try{
     let claimed;do{
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}else if(listeningBuilds)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);
+    if(job&&listeningBuilds&&['build','resource-release'].includes(job.action)){
+     const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job)}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>buildWorkers.delete(worker));
+     buildWorkers.add(worker);
+    }else if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}
+    else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){logger.error(String(error.message).slice(0,500));}
    if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();}
+  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
  }finally{runnerConnection?.close();fs.closeSync(fd);fs.unlinkSync(lock);}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});

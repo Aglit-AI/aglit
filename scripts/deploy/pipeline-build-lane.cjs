@@ -53,12 +53,28 @@ async function checkout(config, source, sha, run) {
     if (!path.isAbsolute(config.githubExecutable)) throw Error('Pipeline GitHub CLI must be absolute');
     const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
     const shellPath = value => process.platform === 'win32' ? value.replace(/\\/g, '/') : value;
-    const helper = '!' + quote(shellPath(process.execPath)) + ' ' + quote(shellPath(path.join(__dirname,'pipeline-source-credential.cjs')));
+    const credentialCode=fs.readFileSync(path.join(__dirname,'pipeline-source-credential.cjs'));
+    const credentialPath=path.join(path.dirname(source),'.source-credential-'+crypto.createHash('sha256').update(credentialCode).digest('hex').slice(0,20)+'.cjs');
+    try{fs.writeFileSync(credentialPath,credentialCode,{flag:'wx',mode:0o600});}catch(error){
+      if(error.code!=='EEXIST')throw error;
+      const s=fs.lstatSync(credentialPath);
+      if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||!fs.readFileSync(credentialPath).equals(credentialCode))throw Error('Unsafe Pipeline credential helper');
+    }
+    const helper = '!AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE='+quote(shellPath(config.githubExecutable))+' '+quote(shellPath(process.execPath))+' '+quote(shellPath(credentialPath));
+    // The operator checkout is a partial clone. Preserve promisor semantics in
+    // its independent build clone, or thin packs can reference absent blobs.
+    // Only helper code/paths are persisted; credentials remain pipe-only.
+    git(source,['config','--replace-all','credential.helper','']);
+    git(source,['config','--add','credential.helper',helper]);
+    git(source,['config','credential.useHttpPath','true']);
+    git(source,['config','remote.origin.url','https://github.com/Aglit-AI/monorepo.git']);
+    git(source,['config','remote.origin.promisor','true']);
+    git(source,['config','remote.origin.partialclonefilter','blob:none']);
     const env = { ...process.env, GIT_TERMINAL_PROMPT:'0', AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE:config.githubExecutable };
     for (const key of Object.keys(env)) if (/^GIT_TRACE|^GIT_CURL_VERBOSE$/.test(key)) delete env[key];
     // Avoid local upload-pack compression over the operator's large task history.
     // The server-authorized exact commit is still verified after checkout.
-    await run('git', ['-c','credential.helper=','-c','credential.helper='+helper,'-c','credential.useHttpPath=true',...fetch,'--','https://github.com/Aglit-AI/monorepo.git',sha], { cwd:source, capture:true, env });
+    await run('git', ['-c','credential.helper=','-c','credential.helper='+helper,'-c','credential.useHttpPath=true',...fetch,'--filter=blob:none','--','https://github.com/Aglit-AI/monorepo.git',sha], { cwd:source, capture:true, env });
   } else await run('git', [...fetch, '--', config.repo, sha], { cwd:source, capture:true });
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, capture: true });
