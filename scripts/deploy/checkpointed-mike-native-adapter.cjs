@@ -100,9 +100,15 @@ function createAdapter(options){
     verifyLease,
     observe:async()=>{
       const [status,control]=await Promise.all([call('status'),call('inventory')]);const state=status.supervisor;
-      if(control.deviceId!==DEVICE||status.success!==true||!state||state.activeGenerationId!==ACTIVE||state.rollbackGenerationId!==ROLLBACK||state.process?.pid!==control.supervisorPid||control.activeGenerationId!==ACTIVE||control.untrackedRuntimeCount!==0||control.operationState!=='idle')throw Error('Original controller state changed');
+      if(control.deviceId!==DEVICE||status.success!==true||!state||state.activeGenerationId!==ACTIVE||state.rollbackGenerationId!==ROLLBACK||state.process?.pid!==control.supervisorPid||control.activeGenerationId!==ACTIVE||control.untrackedRuntimeCount!==0||!['idle','active'].includes(control.operationState))throw Error('Original controller state changed');
       const active=state.generations?.[ACTIVE],rollback=state.generations?.[ROLLBACK];
-      if(!active?.pid||!rollback?.pid)throw Error('Original generation pair unavailable');
+      // Inventory deliberately reports a retained draining generation as active.
+      // This approved whole-app maintenance interrupts that exact pair; it does
+      // not claim the drain is idle or permit another starting/unknown runtime.
+      // Apply still requires the exclusive deploy lease and the full process CAS.
+      if(!active?.pid||!rollback?.pid||active.status!=='ready'||rollback.status!=='draining'||
+        Object.keys(state.generations).length!==2||!Array.isArray(control.generations)||control.generations.length!==2||
+        control.generations.some(g=>g.id===ACTIVE?g.status!=='ready':g.id===ROLLBACK?g.status!=='draining':true))throw Error('Original generation pair unavailable');
       const rows=inventory(),roots=[state.process.pid,active.pid,rollback.pid],scope=new Map();
       for(const pid of roots){const root=rows.find(r=>r.pid===pid);if(!root)throw Error('Runtime root exited');scope.set(pid,root);for(const row of descendants(rows,pid))scope.set(row.pid,row);}
       const expected=cas.scope.map(({pid,ppid,startedAt,executable})=>({pid,ppid,startedAt:startedAt.replace(/\s+/g,' '),executable})).sort((a,b)=>a.pid-b.pid);
