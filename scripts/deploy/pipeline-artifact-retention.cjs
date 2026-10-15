@@ -74,6 +74,15 @@ function collectArtifacts(config) {
     const latest = jobs.filter(j => j.manifest.state === 'admitted' && Number.isSafeInteger(j.manifest.admittedAt))
       .sort((a, b) => b.manifest.admittedAt - a.manifest.admittedAt)[0];
     const pins = new Set();
+    // A newer code-only candidate must not collect its native compatibility
+    // baseline. Operator configuration, not candidate input, owns this pin.
+    const baseline = config.runtimeRelease?.baselineRoot;
+    if (baseline !== undefined) {
+      if (typeof baseline !== 'string' || !path.isAbsolute(baseline)) throw Error('Unknown native baseline path');
+      const relative = path.relative(root, baseline), parts = relative.split(path.sep);
+      if (!relative.startsWith('..') && !path.isAbsolute(relative) &&
+          ['jobs', 'candidates', 'admitted-releases'].includes(parts[0]) && ID.test(parts[1] || '')) pins.add(parts[1]);
+    }
     const uses = path.join(root, 'uses'); privateDirectory(root, uses);
     if (fs.existsSync(uses)) for (const name of fs.readdirSync(uses)) {
       // Unknown use markers block collection; a failed inventory is never an empty pin set.
@@ -131,7 +140,7 @@ function collectArtifacts(config) {
     return result;
   } finally { unlock(); }
 }
-module.exports = { collectArtifacts, saveManifest };
+module.exports = { collectArtifacts, saveManifest, pinRelease };
 if (require.main === module) {
   try {
     const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));

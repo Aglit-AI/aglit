@@ -77,6 +77,16 @@ updates fetch individual compiled Git blobs, not a gzip archive.
 
 ## Enrollment and Pipeline
 
+Existing managed guests can qualify this milestone independently of fresh
+customer setup. Keep their original hosts, VMs, identities, accounts and active
+generations. The one-time managed baseline enrolls the compiled key/feed and
+minified native-controller preset through the normal signed archive path. Then
+the same Pipeline Build/Canary actions select compatible signed runtime files.
+Customer host packaging, restore/bootstrap receipts and the first customer VM
+boot remain separate customer acceptance gates. Do not install new developer
+tools on a physical host to unblock the managed milestone; qualify the existing
+Git transport inside the original managed guest.
+
 One authorized native installer release must first enroll the supervisor and key:
 
 - `AGLIT_RUNTIME_RELEASE_PUBLIC_KEY`: Ed25519 PEM public key.
@@ -125,6 +135,29 @@ fetch loop. `publishRuntimePointer` is a separate authorized channel action; it
 requires the candidate to directly follow the exact approved prior commit and
 uses an ordinary fast-forward push with readback. Targeted fleet jobs never
 advance a global branch as a side effect.
+
+The installed Pipeline runner must also contain this runtime dispatch path;
+updating application source alone does not update a pinned runner checkout.
+The current integration retains its bounded logs, retained source registrations,
+artifact roots and version-2 retention manifests. A successful runtime build is
+marked admitted before completion so collection cannot classify it as a failed
+native build. Canary/promote hold an owned artifact pin through serving proof.
+The configured native baseline is retained independently of the newest candidate,
+so later code builds do not lose their compatibility reference after collection.
+
+The publisher preflight checks the configured absolute GitHub CLI's actual write
+permission on the compiled-release repository before compilation. Its fixed
+askpass helper accepts only GitHub HTTPS prompts and passes a credential directly
+from that CLI to Git, without logging it or storing it in a ref, URL, guest or
+release file. A read-only builder account is a configuration blocker; it cannot
+be repaired by relaxing candidate signatures or using another person's token.
+Guests continue to fetch public Git data without publisher credentials.
+
+Pipeline logs separate `runtimeCandidateStaged` publication duration from
+`runtimeActivation` device fetch/readiness/serving duration and records the exact
+source and Git commit. These are emitted only after their real operations pass.
+They do not establish commit-to-fleet timing, continuity or rollback acceptance
+without the actual corresponding device evidence.
 
 ## Footprint and unfinished acceptance
 

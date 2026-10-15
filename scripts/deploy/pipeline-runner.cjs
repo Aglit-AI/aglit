@@ -7,7 +7,7 @@ const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace,artifactRoot}=require('./pipeline-build-workspace.cjs');
-const {saveManifest}=require('./pipeline-artifact-retention.cjs');
+const {saveManifest,pinRelease}=require('./pipeline-artifact-retention.cjs');
 const {boundedLog}=require('./pipeline-bounded-log.cjs');
 const {executeRuntimeJob,runtimeConfig}=require('./pipeline-runtime-release.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
@@ -315,6 +315,7 @@ async function candidate(job){
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
   fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
   activeBuild=workspace;
+  fs.mkdirSync(path.dirname(source),{recursive:true,mode:0o700});
   await run('python3',[helper,source,'--branch','codex/pipeline-candidate-'+releaseId,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
  }
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
@@ -369,6 +370,7 @@ async function execute(job){
    await authorize();
    await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
    const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+   fs.mkdirSync(path.dirname(workspace.source),{recursive:true,mode:0o700});
    await run('python3',[path.join(config.repo,'scripts/dev/create-task-worktree.py'),workspace.source,'--branch','codex/pipeline-resource-'+job.id,'--base',job.sha,'--include','packages','--include','scripts','--include','patches']);
    const authorization=path.join(workspace.root,'release-authorization.json');
    fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
@@ -399,11 +401,22 @@ async function execute(job){
    return;
   }
   let build;
+  if(['canary','promote'].includes(job.action)&&releaseState(job.releaseId)===artifacts){
+   await authorize();
+   pinRelease(config,job.releaseId,job.id,process.pid);
+   useMarker=path.join(artifacts,'uses',job.id+'.json');
+  }
   const runtime = await executeRuntimeJob({ config, job, platform: buildPlatform,
     devicePlatforms: Object.fromEntries(Object.entries(registered).map(([id, value]) => [id, value.platform])),
     candidate, run, authorize, deviceInventory });
   if (runtime) {
     await authorize();
+    if(runtime.build){
+     if(job.action!=='build'||!activeBuild)throw Error('Runtime candidate lost build custody');
+     const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
+     if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.ownerPid!==process.pid||manifest.state!=='preparing')throw Error('Runtime build manifest changed');
+     saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now()});
+    }
     await api({ action:'complete', jobId:job.id, lease:job.lease, success:true,
       results:runtime.results, ...(runtime.build?{build:runtime.build}:{}) });
     return;
