@@ -11,21 +11,24 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  if(authorization.resume)throw Error('Retained cloud releases must use their original admitted recovery path');
  const runId=benchmark?authorization.scope.runId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  if(process.platform!=='darwin'||!/^[a-f0-9-]{36}$/.test(runId||'')||!/^[a-f0-9]{40}$/.test(source||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==source)throw Error('Local compiler source is not bound');
+ const shared=path.join(root,'packages/desktop-app/shared');
+ if(!fs.existsSync(shared)||!fs.lstatSync(shared).isDirectory()||fs.lstatSync(shared).isSymbolicLink())throw Error('Required Metro shared source is missing from selected checkout');
  const native=path.join(output,'native');fs.mkdirSync(native,{mode:0o700});
  const cacheRoot=process.env.AGLIT_DEPLOY_WORK_DIR;
  if(!path.isAbsolute(cacheRoot||''))throw Error('Persistent local compiler cache root is required');
  const cache=require('./pipeline-build-cache.cjs').buildCacheEnvironment(cacheRoot,root,output);
  const files={},hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
- const names=execFileSync('git',['ls-tree','-rz','--name-only',source,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','packages/shared-ui','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy','patches','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
+ const names=execFileSync('git',['ls-tree','-rz','--name-only',source,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','packages/shared-ui','packages/desktop-app/shared','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy','patches','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
  for(const name of names){
-  const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())continue;
+  const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile()){if(name.startsWith('packages/desktop-app/shared/'))throw Error('Required Metro shared input missing: '+name);continue;}
   if(/(?:^|\/)(?:\.env[^/]*|credentials\.json|secrets)(?:\/|$)|\.(?:p8|p12|keystore|mobileprovision)$/.test(name))throw Error('Private material is forbidden in compiler inputs');
   const bytes=fs.readFileSync(file);
   if(!bytes.equals(execFileSync('git',['show',source+':'+name],{cwd:root,maxBuffer:16000000})))throw Error('Local compiler input changed: '+name);
   files[name]=hash(bytes);
  }
  const app=JSON.parse(fs.readFileSync(path.join(appRoot,'app.json'))).expo;
- const recipe={source,version:app.version,build:String(app.ios.buildNumber),prefix:'8DVJD3J343',compiler:'local-xcode',runId,files};
+ const compiledResources=require('./ios-compiled-resources.cjs').readCompiledResources(root,source);
+ const recipe={...(compiledResources?{compiledResources}:{}),source,version:app.version,build:String(app.ios.buildNumber),prefix:'8DVJD3J343',compiler:'local-xcode',runId,files};
  const recipeFile=path.join(native,'source-recipe.json');fs.writeFileSync(recipeFile,JSON.stringify(recipe)+'\n',{flag:'wx',mode:0o600});
  const env={...Object.fromEntries(Object.entries(process.env).filter(([key])=>['HOME','PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','DEVELOPER_DIR','AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT','GOMAXPROCS','RAYON_NUM_THREADS','UV_THREADPOOL_SIZE'].includes(key))),...cache,USE_CCACHE:'1',CI:'1',EXPO_NO_DOTENV:'1',EXPO_PUBLIC_GOOGLE_LOGIN_IOS_CLIENT_ID:'457287340016-t3q5764gajh0ra0rs3psj9tosltjpn92.apps.googleusercontent.com',AGLIT_DEPLOY_SOURCE_REVISION:source,AGLIT_IOS_BUILD_RUN_ID:runId};
  const startedAt=Date.now();await authorize();
