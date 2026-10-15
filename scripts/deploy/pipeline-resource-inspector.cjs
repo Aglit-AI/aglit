@@ -41,7 +41,8 @@ function inspect(job){
       const reconciliation=await inspect(job);
       if(!lost)await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
       console.log(JSON.stringify({inspectionJob:job.id,completed:!lost}));
-     }catch{
+     }catch(error){
+      console.error('Resource reconciliation rejected: '+String(error.message||'inspection unavailable').slice(0,200));
       if(!lost)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,error:'Read-only resource inspection could not verify the outcome; original release remains protected'}).catch(()=>{});
      }finally{clearInterval(heartbeat);}
      lastError='';
