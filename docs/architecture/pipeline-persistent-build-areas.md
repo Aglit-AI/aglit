@@ -2,7 +2,7 @@
 
 Pipeline release builds use ordinary persistent Git clones, not per-job Git worktrees. The runner owns one build area per registered target and native platform/Node version. All adapters use the same source checkout, dependency preparation, package store and cache implementation in `scripts/deploy/pipeline-build-lane.cjs`.
 
-Default root: `~/Projects/aglit-ai-release-pipeline`. An operator can set `releasePipelineDirectory` to an absolute location. Existing configured artifact directories and legacy admitted releases continue to resolve in place.
+Default root: `~/Projects/aglit-ai-release-pipeline`. An operator can set `releasePipelineDirectory` to an absolute location. Artifact directories and legacy admitted releases continue to resolve in place; set `artifactDirectory` to `<release-root>/releases` when configuring a new installation if desired.
 
 ```text
 aglit-ai-release-pipeline/
@@ -16,7 +16,7 @@ aglit-ai-release-pipeline/
   mobile/ios/<platform-arch-node>/...
   mobile/android/<platform-arch-node>/...
   shared/package-store/     # content-addressed downloads reused across lockfile changes
-  releases/                 # default artifact root for new installations
+  releases/                 # optional configured artifact root; existing locations stay intact
     jobs/<release-id>/outputs/
     candidates/<release-id>/payload/
   release-tooling/<release-id>/source/
