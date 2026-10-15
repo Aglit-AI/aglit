@@ -27,8 +27,10 @@ Homebrew/Fink/MacPorts, gettext, Tcl/Tk, Perl, Python, Rust, expat and OpenSSL.
 System libcurl provides HTTPS. Git's runtime prefix supports relocation.
 Only `git` and `git-remote-http` are built. The HTTPS alias is a regular copy of
 the same upstream helper, matching the upstream alias implementation. Upstream
-test, GUI, documentation and translation directories are not extracted. No
-tests or installation on this builder or a customer host are performed.
+test, GUI and translation directories are not extracted. Keep Documentation for
+generated core headers and `gitweb/Makefile` for the top-level Makefile's
+unconditional include; neither becomes part of the shipped payload. No tests or
+installation on this builder or a customer host are performed.
 Actual public archive inspection found 5,082 members and 50,416,387 expanded
 bytes. Its optional `RelNotes` and GUI subproject symlinks are omitted with
 those disabled components; selected compilation sources remain regular files.
@@ -76,3 +78,9 @@ node scripts/deploy/with-heavy-deploy-lease.js --label customer-portable-git -- 
 Use the real queue's priority 19 and serialization policy; setting its flags
 without genuine ancestry and lease custody is rejected. The internal worker
 argument is accepted only through the native supervisor handshake.
+
+Darwin adds `__CF_USER_TEXT_ENCODING` even to an explicit child environment. The
+worker validates its bounded encoding fields and native UID instead of rejecting
+that platform field; other inherited aliases remain excluded. Apple identity
+verification passes the inline requirement as a literal argument starting with
+`=` after `-R`; omitting it makes `codesign` treat the requirement as a filename.
