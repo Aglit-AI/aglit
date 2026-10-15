@@ -43,6 +43,8 @@ Customer factory preparation must stay unbooted until the reviewed v2 offline bo
 
 ## Host And Guest Rules
 
+- For visible validation of an existing assigned VM, first inspect its existing Screen Sharing service. An SSH tunnel through the original physical host to the address returned by `tart ip <vm>` can display that guest directly in Apple's Screen Sharing app, without enabling physical-host Screen Sharing, restarting the VM or changing guest permissions. Use the documented guest machine account, keep the local forward bound to loopback, and never save its password in the viewer. This path was verified on Miki's original running guest.
+- Enabling the physical host's launchd Screen Sharing service does not establish usable screen access on modern macOS. Apple's viewer can still reject it pending System Settings or MDM activation; [Apple documents the command-line restriction](https://support.apple.com/guide/remote-desktop/enable-remote-management-apd8b1c65bd/mac). After a failed authorized temporary attempt, restore the original disabled/service state and remove its exact tunnel forward. Prefer working SSH and existing guest access for installation diagnosis; do not add host Screen Sharing to the installer.
 - Preferred VM path: Tart.
 - Managed macOS devices run from a VM image under `~/Projects/aglit-mac`.
 - New managed Mac guests start from the public Tahoe base image. Do not capture or retain per-device derivatives. Bootstrap the guest in place with its assigned device identity and required managed setup; never replace an existing assigned guest during an app rollout.

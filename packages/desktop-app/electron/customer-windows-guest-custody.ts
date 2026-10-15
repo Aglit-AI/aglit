@@ -383,8 +383,10 @@ export class CustomerWindowsGuestCustody {
     const imageHash = createHash('sha256');
     for await (const chunk of fs.createReadStream(path.win32.join(this.root,'installation.iso'))) imageHash.update(chunk);
     if (imageHash.digest('hex') !== record.imageSha256) throw new Error('Windows installation media changed');
+    if (!fs.existsSync(path.win32.join(this.root,'machines','aglit-'+record.vmId,'native-auxiliary-media.json')))
+      throw new Error('Finish automatic Windows installation preparation before starting the mini computer');
     await this.deps.assertConsent('open-mini-computer', record.vmId);
-    await this.run(['startvm',record.vmId,'--type','gui'],60000);
+    await this.run(['startvm',record.vmId,'--type','headless'],60000);
     // Booted Windows installer/OOBE is setup, not a configured employee or native-control readiness receipt.
   }
   async stop(): Promise<void> {
