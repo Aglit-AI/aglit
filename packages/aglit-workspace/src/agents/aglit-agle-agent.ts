@@ -1,5 +1,5 @@
 import { extendRootIC } from '@aglit-ai/root-workspace';
-import { DEMO_WORKSPACE_BASE, extendDemoIC } from '@aglit-ai/demo-workspace';
+import { DEMO_WORKSPACE_BASE, extendDemoIC } from '@aglit-ai/pipeline/presets/demo';
 import { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, type ToolId } from '@aglit-ai/types';
 import type { AgentConfig } from '@aglit-ai/types';
 import {
