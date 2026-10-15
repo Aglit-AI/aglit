@@ -587,7 +587,15 @@ async function execute(job){
    }
    if(buildPlatform==='mac')commits[0].pairedMobileRelease=pairedSourceCapability;
    const runtimeBranches=[];
-   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]}});
+   const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
+   try{await api({action:'source',source});}
+   catch(error){
+    // An explicit old-schema rejection has no side effects. Keep the runner
+    // available to deploy that schema update without advertising a capability
+    // the old backend cannot validate. Never retry an ambiguous RPC failure.
+    if(error.status!==400||!commits.some(c=>Object.hasOwn(c,'pairedMobileRelease')))throw error;
+    await api({action:'source',source:{...source,commits:commits.map(({pairedMobileRelease,...commit})=>commit)}});
+   }
   };
   let sourceTimer,retentionTimer;
   let runnerBusy=false;const buildWorkers=new Set();
