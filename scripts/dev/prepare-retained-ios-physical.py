@@ -3,6 +3,7 @@
 import fnmatch
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -102,10 +103,18 @@ def main():
     # signing operation; an unlock in a previous SSH command is insufficient.
     password = os.environ.pop('AGLIT_IOS_CODE_SIGN_KEYCHAIN_PASSWORD', None)
     if password:
-        try:
-            run(['security', 'unlock-keychain', '-p', password, config['keychain']])
-        except subprocess.CalledProcessError:
-            raise ValueError('Existing signing keychain could not be unlocked') from None
+        helper_path = source_root / 'scripts/deploy/managed-macos-unlock-keychains.py'
+        frozen_helper = run(['git', 'show', proof['source'] + ':scripts/deploy/managed-macos-unlock-keychains.py'], cwd=source_root)
+        if helper_path.is_symlink() or helper_path.read_bytes() != frozen_helper:
+            raise ValueError('Frozen private keychain helper changed')
+        spec = importlib.util.spec_from_file_location('managed_keychain_unlock', helper_path)
+        helper = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(helper)
+        # The existing bounded PTY helper supplies the secret at the native
+        # prompt; never place it in command arguments or saved configuration.
+        if not helper.unlock(config['keychain'], password):
+            raise ValueError('Existing signing keychain could not be unlocked')
+        del password
     prefix = proof['prefix'] + '.'
     targets = [
         ('ai.aglit.mobile.NotificationService', app / 'PlugIns/NotificationService.appex', 'NotificationService/NotificationService.entitlements'),
