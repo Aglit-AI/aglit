@@ -369,7 +369,7 @@ async function execute(job){
    return;
   }
   if(job.action==='resource-release'){
-   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play'].includes(job.resourceId))throw Error('Invalid native resource release');
+   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId))throw Error('Invalid native resource release');
    await authorize();
    await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
    const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
@@ -577,7 +577,7 @@ async function execute(job){
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    const refs=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/git/matching-refs/heads/codex/runtime-'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));
    const runtimeBranches=refs.filter(r=>/^refs\/heads\/codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(r.ref)&&r.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(r.object.sha)).slice(0,20).map(r=>({name:r.ref.slice('refs/heads/'.length),sha:r.object.sha}));
-   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
+   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]}});
   };
   let sourceTimer,retentionTimer;
   let runnerBusy=false;

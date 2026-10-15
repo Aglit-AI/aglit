@@ -6,8 +6,25 @@ const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
 
+function inspectPublicWorker(config,job){
+ const workspace=buildWorkspace(config,job.targetJobId);
+ const roots=[workspace.root,workspace.source,
+  path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',job.targetJobId),
+  path.join(config.stateDirectory,'candidates',job.targetJobId),
+  path.join(workspace.base,'candidates',job.targetJobId)];
+ let preparationState='absent',runnerState='unknown';
+ try{for(const root of new Set(roots)){try{fs.lstatSync(root);preparationState='present';}catch(error){if(error.code!=='ENOENT')throw error;}}}catch{preparationState='unknown';}
+ try{
+  const processes=execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});
+  const cwd=execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000});
+  runnerState=processes.split('\n').some(line=>{const m=line.match(/^\s*(\d+)\s+(.*)$/);return m&&Number(m[1])!==process.pid&&m[2].includes(job.targetJobId);})||cwd.split('\n').some(line=>line.startsWith('n')&&roots.some(root=>line.slice(1)===root||line.slice(1).startsWith(root+path.sep)))?'active':'idle';
+ }catch{}
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:job.resourceId,sha:job.sha,preparationState,publicationState:'unknown'}};
+}
+
 function inspect(config,job){
- if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight'||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','public-worker','website','web-app'].includes(job.resourceId)||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ if(['public-worker','website','web-app'].includes(job.resourceId))return inspectPublicWorker(config,job);
  const read=file=>execFileSync('git',['show',job.sha+':'+file],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:256000});
  const app=JSON.parse(read('packages/mobile-app/app.json'));
  const pkg=JSON.parse(read('packages/mobile-app/package.json'));
