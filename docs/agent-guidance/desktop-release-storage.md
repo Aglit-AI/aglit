@@ -2,7 +2,7 @@
 
 R2 VM images are independent of app installers. After the October 4 cleanup,
 `aglit-vm-images` contains the captured Windows image (145.6 GB) and Mac Tart
-export (44.4 GB). `packages/vms/vm-images.json` and each R2 chunk manifest are
+export (44.4 GB). `packages/pipeline/data/managed-vm-images.json` and each R2 chunk manifest are
 the restore source of truth. App release storage flags never move or delete VM images.
 
 For full installer releases using `packages/desktop-app/scripts/deploy.js`:

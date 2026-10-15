@@ -15,12 +15,15 @@ export const mapUnmanagedDraftToLocalGuestInput = (
   draft: UnmanagedEmployeeSetupDraft,
   options: { vmId?: string } = {}
 ): LocalGuestSetupInput => {
+  if (draft.skillFiles.length) {
+    throw new Error('Skill import is unavailable during local configuration.');
+  }
   const executionTarget = draft.executionTarget;
-  if (draft.provider !== 'codex' && draft.provider !== 'grok') {
+  if (draft.provider !== 'codex' && draft.provider !== 'grok' && draft.provider !== 'gemini' && draft.provider !== 'claude') {
     throw new Error('Unsupported local provider');
   }
-  if (executionTarget === 'host' && options.vmId) {
-    throw new Error('On-device setup cannot select a VM');
+  if (executionTarget !== 'vm') {
+    throw new Error('Local setup requires a virtual machine');
   }
   return {
     executionTarget,

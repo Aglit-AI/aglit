@@ -1,0 +1,56 @@
+import { Router } from 'express';
+import { RuntimeApiEndpoint, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
+import { requireLocalSdkHttpAuthorization } from '../middleware/local-sdk-http-authorization';
+import { standardRateLimit } from '../middleware/rate-limit-middleware';
+import { authorizeCustomerGuestSession, readCustomerGuestSessionJobState } from '../services/user/customer-guest-session-authority';
+import { CustomerGuestNativeReadinessAuthority } from '../services/user/customer-guest-native-readiness-authority';
+import { LocalHostTargetError } from '../standalone/local-host-shell-target';
+
+export function createCustomerGuestSessionRouter(deps: Parameters<typeof authorizeCustomerGuestSession>[0]) {
+  const router = Router();
+  const readiness = new CustomerGuestNativeReadinessAuthority(deps);
+  router.post(
+    RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.READ_CUSTOMER_GUEST_SESSION_JOB_STATE].openApiPath,
+    standardRateLimit, requireLocalSdkHttpAuthorization,
+    async (req, res) => {
+      try {
+        if (process.env.AGLIT_LOCAL_GUEST !== '1' ||
+            !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''))
+          throw new LocalHostTargetError(403, 'local_customer_guest_required');
+        const input = req.body;
+        if (Object.keys(req.query).length || !input || typeof input !== 'object' || Array.isArray(input) ||
+            Object.keys(input).join(',') !== 'sessionId' || typeof input.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(input.sessionId))
+          throw new LocalHostTargetError(400, 'invalid_customer_guest_session_input');
+        return res.json(await readCustomerGuestSessionJobState(deps, input.sessionId));
+      } catch (error) {
+        if (error instanceof LocalHostTargetError) return res.status(error.status).json({ error: error.message });
+        return res.status(503).json({ error: 'customer_guest_session_observation_unavailable' });
+      }
+    }
+  );
+  router.post(
+    RUNTIME_API_ROUTE_DEFS[RuntimeApiEndpoint.AUTHORIZE_CUSTOMER_GUEST_SESSION].openApiPath,
+    standardRateLimit, requireLocalSdkHttpAuthorization,
+    async (req, res) => {
+      try {
+        if (process.env.AGLIT_LOCAL_GUEST !== '1' ||
+            !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? ''))
+          throw new LocalHostTargetError(403, 'local_customer_guest_required');
+        const input = req.body;
+        if (Object.keys(req.query).length || !input || typeof input !== 'object' || Array.isArray(input))
+          throw new LocalHostTargetError(400, 'invalid_customer_guest_session_input');
+        const keys = Object.keys(input).sort().join(',');
+        if (keys === 'action' && input.action === 'start') return res.json(await readiness.start());
+        if (keys === 'action' && input.action === 'status') return res.json(await readiness.status());
+        if (keys !== 'sessionId' || typeof input.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(input.sessionId))
+          throw new LocalHostTargetError(400, 'invalid_customer_guest_session_input');
+        return res.json(await authorizeCustomerGuestSession(deps, input.sessionId));
+      } catch (error) {
+        if (error instanceof LocalHostTargetError)
+          return res.status(error.status).json({ error: error.message });
+        return res.status(503).json({ error: 'customer_guest_session_unavailable' });
+      }
+    }
+  );
+  return router;
+}

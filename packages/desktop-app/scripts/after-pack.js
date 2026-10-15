@@ -234,6 +234,9 @@ module.exports = async function afterPack(context) {
   const resourcesPath = macAppPath
     ? path.join(macAppPath, 'Contents', 'Resources')
     : path.join(context.appOutDir, 'resources');
+  const { verifySharedChromeResources } = require('../../../scripts/deploy/managed-chrome-extension-version.cjs');
+  verifySharedChromeResources(context, resourcesPath);
+  log('Verified exact shared Chrome extension resources before signing.');
   const sqliteScopeRelativePath = path.join(
     'dist-electron', 'desktop-app', 'api', 'src', 'services', 'core',
     'sqlite-storage-request-scope.cjs'

@@ -110,6 +110,28 @@ export interface GeneratedPublicApiRoutes {
   "success": boolean;
 };
   };
+  '/downloads/customer/mac': {
+    input: {};
+    output: components['schemas']['PublicCustomerDownload'];
+  };
+  '/downloads/customer/mac/versions/:version/assets/:assetName': {
+    input: {
+  "version": string;
+  "assetName": string;
+};
+    output: unknown;
+  };
+  '/downloads/customer/windows': {
+    input: {};
+    output: components['schemas']['PublicCustomerWindowsDownload'];
+  };
+  '/downloads/customer/windows/versions/:version/assets/:assetName': {
+    input: {
+  "version": string;
+  "assetName": string;
+};
+    output: unknown;
+  };
   '/models/:proxyPath': {
     input: {
   "proxyPath": string;
@@ -781,6 +803,38 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["platform","specs"],
+  },
+  '/downloads/customer/mac': {
+    pathTemplate: '/downloads/customer/mac',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/downloads/customer/mac/versions/:version/assets/:assetName': {
+    pathTemplate: '/downloads/customer/mac/versions/:version/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
+    requestBodyKeys: null,
+  },
+  '/downloads/customer/windows': {
+    pathTemplate: '/downloads/customer/windows',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/downloads/customer/windows/versions/:version/assets/:assetName': {
+    pathTemplate: '/downloads/customer/windows/versions/:version/assets/:assetName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
+    requestBodyKeys: null,
   },
   '/models/:proxyPath': {
     pathTemplate: '/models/:proxyPath',

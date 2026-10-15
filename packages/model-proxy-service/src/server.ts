@@ -85,6 +85,9 @@ type ServiceConfig = GlmFallbackConfig & {
   codexAccountHomes?: Record<string, string>;
   codexAccountPools?: Record<string, string[]>;
   localAccountOwners?: LocalModelAccountOwners;
+  /** Held native Windows guest proof; never loaded from environment or JSON.
+   * It proves private OS custody only. Signed local session grants still authorize dispatch. */
+  verifyProtectedLocalAccountHome?: (home: string) => string | null;
   localSignerPublicKey?: string;
   resolveLocalSessionGrant?: (grantId: string) => LocalModelSessionGrant | null;
   localAccountScoped?: boolean;
@@ -2083,13 +2086,17 @@ const normalizePoolId = (value: string | null | undefined): string =>
 const normalizeAccountId = (value: string | null | undefined): string =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : '';
 
-const protectedLocalHome = (home: string): string | null => {
+const protectedLocalHome = (home: string, config: ServiceConfig): string | null => {
   try {
     const resolved = realpathSync(home);
     const directory = statSync(resolved);
     const credential = statSync(join(resolved, 'auth.json'));
     if (!directory.isDirectory() || !credential.isFile()) return null;
-    if (process.platform === 'win32') return null;
+    if (process.platform === 'win32') {
+      if (typeof config.verifyProtectedLocalAccountHome !== 'function') return null;
+      const native = config.verifyProtectedLocalAccountHome(home);
+      return typeof native === 'string' && native.toLowerCase() === resolved.toLowerCase() ? resolved : null;
+    }
     const owner = process.getuid?.();
     if (
       owner === undefined ||
@@ -2120,14 +2127,14 @@ const resolveLocalAccountConfig = (
         ...Object.values(accounts.codex || {}),
         ...Object.values(accounts.grok || {}),
       ])
-      .map(home => (typeof home === 'string' ? protectedLocalHome(home) : null))
+      .map(home => (typeof home === 'string' ? protectedLocalHome(home, config) : null))
       .filter((home): home is string => Boolean(home))
   );
   const homes = (accounts: Record<string, string>): Record<string, string> | null => {
     const resolved: Record<string, string> = {};
     for (const [accountId, home] of Object.entries(accounts)) {
       if (!normalizeAccountId(accountId) || typeof home !== 'string') return null;
-      const protectedHome = protectedLocalHome(home);
+      const protectedHome = protectedLocalHome(home, config);
       if (!protectedHome || usedByOtherOwner.has(protectedHome)) return null;
       resolved[normalizeAccountId(accountId)] = protectedHome;
     }

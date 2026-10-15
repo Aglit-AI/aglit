@@ -25,9 +25,16 @@ and verify the failed operation succeeds before reporting recovery.
 
 Before starting heavy release work, inspect the shared build lease and its actual owner process. Queue behind a live owner; an idle CPU reading or external notarization wait does not make that owner stale. Keep the exact queued process handle and revalidate it before retrying. After the owned local build/signing work finishes, use the existing release-signal convention to release its CPU lease before external polling. Never release another job's lease or start duplicate release jobs because a progress observation timed out.
 
+## Customer Mac signing and notarization
+
+- Set electron-builder `CSC_NAME` to the publisher suffix, such as `Aglit AI, Inc. (8DVJD3J343)`, without the `Developer ID Application:` prefix. Keep native signing admission pinned to the full certificate subject and reviewed certificate fingerprint; the builder selector does not replace that guard.
+- With explicit authorization, unlock the existing signing/login keychains and perform native notary-profile enrollment in the same SSH session. The observed successful enrollment followed that sequence; an unlock in a separate SSH session did not establish usable Keychain context. Preserve the caller's actual heavy-build and finite-work queue admission, and release only the owned lease through its normal lifecycle.
+- The shared notarization hook accepts an existing native Keychain profile only. Use reviewed private stdin/PTY handling for authorized unlock/enrollment; never fall back to passwords in argv, environment variables, credential files, or raw diagnostic logs. Keep account identifiers and credential values out of receipts and guidance.
+- Native profile validation establishes credential enrollment, not release acceptance. Verify the final app and DMG signatures, Gatekeeper acceptance and applicable stapled tickets, plus archive provenance, before claiming the installer is accepted. Installation/startup checks do not satisfy a requested visible setup journey or E2E video.
+
 ## VM Image Bootstrap
 
-- Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/vms/vm-images.json` are not the provisioning source.
+- Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/pipeline/data/managed-vm-images.json` are not the provisioning source.
 - Use the base image only to provision a new guest. For an existing managed device, preserve its VM and guest data, stable `deviceId` and seeded identity keypair; routine app updates must use the reviewed shared release ZIP path above and preserve supervisor-managed active and rollback generations. Never replace an existing device VM with a fresh base image as part of an app rollout.
 - Complete the existing managed Mac bootstrap on the assigned guest before treating a new device as ready. Keep the guest on its originally assigned physical host and verify its original identity after bootstrap.
 - Do not create one-off image-transfer scripts. If the public-base provisioning flow needs code changes, update the existing bootstrap/deploy tooling while keeping ordinary application releases separate from VM provisioning.

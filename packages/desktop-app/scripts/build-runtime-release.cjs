@@ -16,6 +16,11 @@ async function buildRuntimeRelease(options) {
   const base = path.resolve(options.baselineRoot), work = path.resolve(options.workDirectory);
   if (work === base || work.startsWith(base + path.sep) || fs.existsSync(work)) throw Error('Runtime output must be a new isolated directory');
   const baselineInfo = JSON.parse(fs.readFileSync(path.join(base, 'dist-electron/desktop-app/build-info.json'), 'utf8'));
+  const enrolledFeed = baselineInfo.runtimeReleaseFeedUrl;
+  require('../api/src/services/deploy/runtime-release-git.cjs').gitFeed(enrolledFeed);
+  if (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL && process.env.AGLIT_RUNTIME_RELEASE_FEED_URL.trim() !== enrolledFeed) {
+    throw Error('Runtime build feed differs from enrolled native baseline');
+  }
   const key = require('node:crypto').createPrivateKey(fs.readFileSync(options.signingKeyPath));
   const publicKey = require('node:crypto').createPublicKey(key).export({ type: 'spki', format: 'pem' });
   const { sha } = require('../api/src/services/deploy/runtime-release.cjs');
@@ -28,6 +33,7 @@ async function buildRuntimeRelease(options) {
     AGLIT_DESKTOP_DIST_DIR: path.join(work, 'dist'),
     AGLIT_VITE_BUILD_OUT_DIR: path.join(work, 'dist'),
     AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: publicKey,
+    AGLIT_RUNTIME_RELEASE_FEED_URL: enrolledFeed,
     AGLIT_SKIP_API_DECLARATIONS: '1', AGLIT_SKIP_ELECTRON_TYPE_CHECK: '1',
     AGLIT_DEPLOY_SOURCE_COMMIT: source,
     AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON: '1', AGLIT_ELECTRON_SOURCEMAP: '0',

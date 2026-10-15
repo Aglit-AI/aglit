@@ -43,7 +43,7 @@ import {
   hashPushEncryptedAssetToken,
   PUSH_ENCRYPTED_ASSET_PREFIX,
 } from './push-notification-management-worker';
-import { createDesktopReleaseWorker } from './desktop-release-worker';
+import { createDesktopReleaseWorker, createPublicCustomerDownloadWorker } from './desktop-release-worker';
 import { createModelsWorker } from './models-worker';
 import { readAuthenticatedModelBody } from './model-request-body';
 import {
@@ -227,6 +227,11 @@ const metadataFreeNotFoundResponse = (): Response =>
 
 const PARENT_PUBLIC_API_ROUTES = [
   ...USER_WORKER_PUBLIC_ROUTES,
+  // Publisher-admitted installer bytes and public release information only.
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/windows$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/windows\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer-windows\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-windows-x64\.exe)$/),
   // Session sync is a bootstrap endpoint: the handler validates the submitted
   // session ID and CSRF token before setting host-scoped cookies. Keep the
   // canonical mounted path explicit so exact route matching does not force a
@@ -721,6 +726,10 @@ app.use('*', async (c,next) => {
   if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
+// Public installer handlers must finish before the mounted user worker's
+// wildcard authentication. The consolidated boundary still admits only the
+// exact GET download exceptions; private and malformed routes stay protected.
+app.route('/', createPublicCustomerDownloadWorker());
 app.route('/', userManagementApp);
 app.route('/', pushNotificationManagementApp);
 app.route('/', desktopReleaseApp);

@@ -23,10 +23,46 @@ Compare the packaged extension version and content hash with the installed bundl
 changed filtered bytes require a new version, even when executable extension code
 is unchanged. Windows shared-release deployment must use the extension contained
 in the reviewed ZIP, never replace it from the deployment tooling checkout.
+When a sparse desktop build includes `scripts/sync/sync-public-api-types.js`,
+also include its required `scripts/music/generate-contract.cjs` leaf. A dependency
+installation does not materialize this source. Preserve a failed build's generated
+bytes; reconcile a known owned whitespace-only schema change only after checking
+its native parsed value against the frozen committed schema.
+Separate a source manifest's total patterns from explicit worktree `--include`
+paths. The frozen helper profile owns optional stock roots; passing those as
+required includes can reject an absent `.nvmrc` before creating the checkout.
+Keep native entry-queue caches separate from freshly exclusive dependency config
+roots. Node can create its compile-cache directory before the dependency driver
+runs; an exclusive config mkdir there can fail before any package-manager work.
+Preserve that owned attempt and diagnose the exact phase before a new namespace
+or retry, without treating a wrapper exit as an installation failure.
+For `scripts/sync/sync-runtime-api.js`, include all three tracked schema inputs:
+`api.openapi.yaml`, `runtime-api.openapi.yaml` and `remote-api.openapi.yaml`.
+A zero remote-operation count can indicate a missing sparse input even when the
+generator exits successfully. Confirm the required input closure and regenerate;
+do not treat incomplete generated metadata as a contract pass.
 Normalize ASAR paths for policy matching, but use native separators for its
 metadata and extraction APIs. Verify archive admission on Windows as well as
 macOS; a public source directory named `cookies` must not bypass or break the
 browser credential-file guard.
+
+For native Mac bootstrap helpers, compare every request key with the frozen
+schema, including digits in names such as `bindingSha256`. Compare fixed SSH
+public-key paths with the actual frozen enrollment worker before compilation.
+File custody stamps must exclude access time: a read or execution can update it
+without changing bytes, inode, ownership, modification time or change time.
+Before diagnosing an Apple restore-catalog failure, verify the helper's actual
+`com.apple.security.virtualization:true` entitlement. An unsigned local Swift
+build can fail catalog loading even when the same source with that entitlement
+succeeds. Preserve the original outcome and binary; a separate local ad-hoc
+diagnostic copy is not production signing or distribution acceptance.
+For hardened-runtime admission, parse the unique native CodeDirectory flags field
+and require bit `0x10000`. An unanchored search over signing display output can
+match an executable pathname instead of the actual signing flags.
+When a signed catalog pins native helper hashes, preserve those exact admitted
+helper bytes through App signing and recheck copied signatures/hashes afterwards.
+The pinned osx-sign 1.3.3 path drops array ignores; compose fixed helper paths and
+inherited ignores into one function, retaining empty/null no-ignore behavior.
 
 
 For a fresh Windows VM, verify a guest reboot after interactive startup: inherited unattended AutoLogonCount can leave a healthy app at sign-in on its next boot. Use the existing credential through LSA, verify readback without printing it, remove the one-shot count and plaintext Winlogon value, and require Limited interactive app/signer startup plus live input after reconnect. Persistent login changes need explicit authorization.

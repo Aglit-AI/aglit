@@ -24,9 +24,9 @@ const MAX_SESSION_STOP_AUDIT_RECORDS = 20;
 // Native capabilities are invalidated synchronously before durable terminal writes.
 // A listener cannot delay or cancel Stop persistence, and clearing a terminal state
 // never resurrects a previously approved lease.
-const terminalListeners = new Set<(sessionId: string, agentId?: string | null) => void>();
+const terminalListeners = new Set<(sessionId: string, agentId?: string | null, reason?: SessionTerminalReason) => void>();
 export const onSessionTerminalState = (
-  listener: (sessionId: string, agentId?: string | null) => void
+  listener: (sessionId: string, agentId?: string | null, reason?: SessionTerminalReason) => void
 ): (() => void) => {
   terminalListeners.add(listener);
   return () => {
@@ -140,7 +140,7 @@ export const persistSessionTerminalState = (
 ): Promise<boolean> => {
   for (const listener of terminalListeners) {
     try {
-      listener(sessionId, options.agentId);
+      listener(sessionId, options.agentId, reason);
     } catch {
       console.warn('[SessionLifecycleState] Native terminal cleanup failed');
     }

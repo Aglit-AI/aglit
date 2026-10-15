@@ -69,8 +69,14 @@ export const useAutoUpdater = (options: UseAutoUpdaterOptions = {}) => {
     isDownloading: false,
   });
 
-  // Check if we're in Electron context
-  const isElectron = typeof window !== 'undefined' && window.electronAPI;
+  // Setup-only Electron windows intentionally expose no updater capability.
+  // Admit the complete updater contract before registering any native listener.
+  const updaterApi = typeof window !== 'undefined' ? window.electronAPI?.updater : undefined;
+  const isElectron = Boolean(updaterApi && ([
+    'checkForUpdates', 'downloadUpdate', 'installUpdate', 'getStatus',
+    'onUpdateChecking', 'onUpdateAvailable', 'onUpdateNotAvailable',
+    'onDownloadProgress', 'onUpdateDownloaded', 'onUpdateError',
+  ] as const).every(method => typeof updaterApi[method] === 'function'));
 
   const addNotification = useCallback((notification: Omit<UpdateNotification, 'id'>) => {
     const id = createUpdateNotificationId();
@@ -210,7 +216,7 @@ export const useAutoUpdater = (options: UseAutoUpdaterOptions = {}) => {
 
     // Double-check electronAPI availability at call time
     const electronAPI = typeof window !== 'undefined' ? window.electronAPI : null;
-    if (!electronAPI || !electronAPI.updater) {
+    if (!isElectron || !electronAPI || !electronAPI.updater) {
       console.error('[useAutoUpdater] electronAPI or updater not available at call time');
       trackUpdateEvent('app_update_install_request_failed', {
         reason: 'electron_api_unavailable',

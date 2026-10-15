@@ -4,6 +4,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const { MAX_BYTES, MANIFEST, sha, readEnvelope, assertBaseline, stageRuntimeFiles, verifyRuntimeDirectory, privateSubdirectory } = require('./runtime-release.cjs');
+const { resolvePortableGit } = require('./portable-runtime-git.cjs');
 
 function gitFeed(value) {
   const url = new URL(value);
@@ -24,16 +25,20 @@ function parseRuntimePointer(value, repository) {
   if (feed.repository !== repository) throw Error('Runtime repository differs from enrolled GitHub source');
   return value;
 }
-function git(args, cwd, { signal, input, quotaRoot, publisher, maxBytes = 2 * 1024 * 1024 } = {}) {
+function git(args, cwd, { signal, input, quotaRoot, nativeRoot, baseline, portableNativeGit, publisher, maxBytes = 2 * 1024 * 1024 } = {}) {
   if (publisher && (Object.keys(publisher).sort().join(',') !== 'askpass,githubExecutable' ||
       !['askpass', 'githubExecutable'].every(key => typeof publisher[key] === 'string' && path.isAbsolute(publisher[key])))) {
     throw Error('Closed CI publisher executable paths required');
   }
   return new Promise((resolve, reject) => {
+    const portable = nativeRoot ? portableNativeGit || resolvePortableGit(nativeRoot, baseline) : undefined;
+    portable?.assertCurrent();
+    const environment = { ...process.env };
+    if (portable) for (const key of Object.keys(environment)) if (key.startsWith('GIT_') || key.startsWith('DYLD_') || key === 'LD_LIBRARY_PATH') delete environment[key];
     // No repository hooks, credential prompts, submodules, LFS or checkout filters.
-    const child = spawn('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', '-c', 'pack.threads=1',
-      '-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=30', '-c', 'credential.helper=', '-c', 'protocol.file.allow=never', ...args], {
-      cwd, env: { ...process.env, ...(publisher ? { GIT_ASKPASS: publisher.askpass,
+    const child = spawn(portable?.executable || 'git', ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), '-c', 'gc.auto=0', '-c', 'pack.threads=1',
+      '-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=30', '-c', 'http.sslVerify=true', '-c', 'credential.helper=', '-c', 'protocol.file.allow=never', ...args], {
+      cwd, env: { ...environment, ...portable?.env, ...(publisher ? { GIT_ASKPASS: publisher.askpass,
         AGLIT_RUNTIME_GITHUB_EXECUTABLE: publisher.githubExecutable } : {}),
         GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' },
       stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], signal,
@@ -111,9 +116,24 @@ async function fetchRuntimeGitUnlocked(options) {
   if (offset !== batch.length) throw Error('Unexpected Git runtime bytes');
   const staged = stageRuntimeFiles({ inspected: { envelope, envelopeBytes, files }, directory: path.join(options.directory, 'releases'),
     publicKey: options.publicKey, baseline: options.baseline, nativeRoot: options.nativeRoot, profileRoot: options.profileRoot });
-  await git(['reflog', 'expire', '--expire=now', '--all'], cache, options);
-  await git(['gc', '--prune=now'], cache, options);
-  return { ...staged, commit, cacheBytes: cacheSize(cache), applicationBytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0) };
+  const maintain = async () => {
+    await git(['reflog', 'expire', '--expire=now', '--all'], cache, options);
+    await git(['gc', '--prune=now'], cache, { ...options, quotaRoot: cache });
+  };
+  if (!options.deferMaintenance) await maintain();
+  return { ...staged, commit, cacheBytes: cacheSize(cache), applicationBytes: total,
+    ...(options.deferMaintenance ? { maintainCache: async () => {
+      // Fetching releases the staging claim. Reacquire exclusive custody before
+      // cleanup; another fetch must never race pruning its newly fetched objects.
+      privateSubdirectory(options.profileRoot, options.directory);
+      const release = claimFetch(options.directory);
+      try {
+        if (fs.lstatSync(cache).isSymbolicLink() || fs.realpathSync(cache) !== cache) throw Error('Invalid Git runtime cache');
+        cacheSize(cache);
+        await maintain();
+      } finally { release(); }
+    } } : {}),
+  };
 }
 function deadPid(pid) {
   if (!Number.isSafeInteger(pid) || pid < 1) return false;
@@ -172,6 +192,10 @@ function reclaimRuntimeDirectories(options) {
   return reclaimed;
 }
 async function fetchRuntimeGit(options) {
+  if (!options.nativeRoot || !path.isAbsolute(options.nativeRoot)) throw Error('Guest Git updates require an admitted portable native baseline');
+  // Native files are hashed once per fetch, with named-identity checks before
+  // each process; do not reread a whole MinGit DLL closure for every Git command.
+  options = { ...options, portableNativeGit: resolvePortableGit(options.nativeRoot, options.baseline) };
   privateSubdirectory(options.profileRoot, options.directory);
   if (fs.lstatSync(options.directory).isSymbolicLink()) throw Error('Runtime storage must not be a link');
   const release = claimFetch(options.directory);

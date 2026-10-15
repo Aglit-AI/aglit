@@ -34,7 +34,11 @@ exports.default = async function notarizing(context) {
   if (process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' && process.env.SKIP_CODE_SIGNING !== '1') {
     const appPath = path.join(appOutDir, `${context.packager.appInfo.productFilename}.app`);
     const { sealMacNativeProvenance } = require('./utils/seal-mac-native-provenance');
-    sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), process.env.CSC_KEYCHAIN);
+    try {
+      sealMacNativeProvenance(appPath, path.join(__dirname, '..', 'entitlements.mac.plist'), process.env.CSC_KEYCHAIN);
+    } catch {
+      throw new Error('Native signing provenance failed');
+    }
   }
 
   // Skip if explicitly disabled
@@ -49,22 +53,23 @@ exports.default = async function notarizing(context) {
     return;
   }
 
-  // Get credentials from environment
-  const appleId = process.env.APPLE_ID;
-  const appleIdPassword = process.env.APPLE_APP_SPECIFIC_PASSWORD;
-  const teamId = process.env.APPLE_TEAM_ID;
-
-  if (!appleId || !appleIdPassword || !teamId) {
-    log('⏭️  Skipping notarization (missing credentials)');
-    log('   Set APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID to enable');
-    return;
+  // Only a public profile name crosses the subprocess boundary. Credentials stay
+  // in the existing Keychain profile managed by native notarytool.
+  const keychainProfile = process.env.APPLE_NOTARY_PROFILE;
+  if (typeof keychainProfile !== 'string' ||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(keychainProfile)) {
+    throw new Error('Notarization profile missing or invalid (APPLE_NOTARY_PROFILE)');
   }
 
-  const importResult = await import('@electron/notarize');
-  const notarize = importResult.notarize ?? importResult.default?.notarize ?? importResult.default;
+  let notarize;
+  try {
+    const importResult = await import('@electron/notarize');
+    notarize = importResult.notarize ?? importResult.default?.notarize ?? importResult.default;
+  } catch {
+    throw new Error('Notarization helper unavailable');
+  }
   if (typeof notarize !== 'function') {
-    log('⏭️  Skipping notarization (notarize helper unavailable)');
-    return;
+    throw new Error('Notarization helper unavailable');
   }
 
   const appName = context.packager.appInfo.productFilename;
@@ -73,8 +78,6 @@ exports.default = async function notarizing(context) {
   startTimer('notarization');
   log('🔐 Starting notarization...');
   log(`   App: ${appPath}`);
-  log(`   Apple ID: ${appleId}`);
-  log(`   Team ID: ${teamId}`);
   log('   Tool: notarytool');
 
   // Clean up any stray .cstemp files left by codesign
@@ -107,9 +110,7 @@ exports.default = async function notarizing(context) {
       startTimer(`notarization attempt ${attempt}`);
       await notarize({
         appPath,
-        appleId,
-        appleIdPassword,
-        teamId,
+        keychainProfile,
         tool: 'notarytool',
       });
 
@@ -120,7 +121,8 @@ exports.default = async function notarizing(context) {
     } catch (error) {
       endTimer(`notarization attempt ${attempt}`);
       // Check if it's a stapling error (stapling errors happen after successful notarization)
-      if (error.message && error.message.includes('staple') && error.message.includes('code: 65')) {
+      const message = String(error?.message || '');
+      if (message.includes('staple') && message.includes('code: 65')) {
         log('✅ Notarization completed successfully!');
         warn(
           '⚠️  Stapling failed (this is non-fatal). The app is notarized but the ticket needs to be stapled manually.'
@@ -146,18 +148,10 @@ exports.default = async function notarizing(context) {
         continue;
       }
 
-      err(`❌ Notarization failed: ${error.message}`);
-
-      // Provide helpful debugging info
-      if (error.message.includes('Invalid') || error.message.includes('code signing')) {
-        err('💡 The app may have code signing issues. Common causes:');
-        err('   1. App contains unsigned binaries or libraries');
-        err('   2. Entitlements are missing or incorrect');
-        err('   3. Hardened runtime is not enabled properly');
-        err('Check the detailed error above for specific files causing issues.');
-      }
-
-      throw error;
+      const category = isTimeoutError(error) ? 'timeout' :
+        /Invalid|code signing/i.test(message) ? 'signing-rejected' : 'submission-failed';
+      err(`Notarization failed (${category})`);
+      throw new Error(`Notarization failed (${category})`);
     }
   }
 

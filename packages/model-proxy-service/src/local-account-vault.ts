@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { mkdirSync, openSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync, closeSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type LocalAccountProvider = 'codex' | 'grok';
+export type LocalAccountProvider = 'codex' | 'grok' | 'gemini' | 'claude';
 
 export type LocalAccountReference = {
   id: string;
@@ -21,7 +21,7 @@ type SealedAccount = LocalAccountReference & {
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
 
 const isProvider = (value: unknown): value is LocalAccountProvider =>
-  value === 'codex' || value === 'grok';
+  value === 'codex' || value === 'grok' || value === 'gemini' || value === 'claude';
 
 export class LocalAccountVault {
   constructor(
@@ -86,7 +86,8 @@ export class LocalAccountVault {
     ) {
       throw new Error('Account unavailable.');
     }
-    this.unseal(record);
+    const verified = this.unseal(record);
+    verified.fill(0);
     return record;
   }
 
@@ -185,7 +186,8 @@ export class LocalAccountVault {
 
   rotate(ownerId: string, accountId: string, provider: LocalAccountProvider, credential: Buffer): void {
     if (!credential.length) throw new Error('Invalid account credential.');
-    this.credential(ownerId, accountId, provider);
+    const previous = this.credential(ownerId, accountId, provider);
+    previous.fill(0);
     const { id, models } = this.read(ownerId, accountId);
     this.persist(ownerId, this.seal(ownerId, { id, provider, models }, credential));
   }
