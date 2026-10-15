@@ -130,7 +130,11 @@ function createAdapter(options){
         if(stable([...scope.values()].sort((a,b)=>a.pid-b.pid))!==stable(lastObservation.processes))throw Error('New owned process detected; recheckpoint before interruption');
       }
       if(expected.registered)run('/bin/launchctl',['bootout','gui/501/'+expected.label],15000);
-      if(service(expected.label).registered)throw Error('Exact service registration did not stop');
+      const deadline=Date.now()+15000;
+      while(service(expected.label).registered){
+        if(Date.now()>=deadline)throw Error('Exact service registration did not stop');
+        await new Promise(resolve=>setTimeout(resolve,100));
+      }
     },
     readProcess:async pid=>inventory().find(r=>r.pid===pid)||null,
     readDescendants:async pid=>descendants(inventory(),pid),
