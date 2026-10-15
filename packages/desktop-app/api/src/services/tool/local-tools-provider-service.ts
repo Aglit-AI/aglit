@@ -24,6 +24,7 @@ import {
   type ManagedCustomToolResource,
 } from '../workspace/workspace-service';
 import { OAuthManager } from './auth/oauth-manager';
+import { refreshActionToolsContent } from './action-tools-content-refresh.cjs';
 import {
   normalizeSampleUtterances,
   SampleUtteranceConfig,
@@ -2172,50 +2173,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return path.join(this.editableActionToolsRoot, packageId);
   }
 
-  private computeActionToolsRootStamp(sourceRoot: string): string {
-    try {
-      const toolDirs = fs
-        .readdirSync(sourceRoot, { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => entry.name)
-        .sort();
-      const fingerprintParts: string[] = [];
-      for (const toolDir of toolDirs) {
-        const toolRoot = path.join(sourceRoot, toolDir);
-        const descriptorPath = this.resolveActionToolDescriptorPathForRoot(sourceRoot, toolDir);
-        if (!descriptorPath) continue;
-        const descriptorStats = fs.statSync(descriptorPath);
-        const mainJsPath = path.join(toolRoot, 'main.js');
-        const mainTsPath = path.join(toolRoot, 'main.ts');
-        const previewModulePath = path.join(toolRoot, 'preview-builder.js');
-        const mainJsStats = fs.existsSync(mainJsPath) ? fs.statSync(mainJsPath) : null;
-        const mainTsStats = fs.existsSync(mainTsPath) ? fs.statSync(mainTsPath) : null;
-        const previewModuleStats = fs.existsSync(previewModulePath)
-          ? fs.statSync(previewModulePath)
-          : null;
-        fingerprintParts.push(
-          [
-            toolDir,
-            descriptorStats.mtimeMs.toString(36),
-            descriptorStats.size.toString(36),
-            mainJsStats
-              ? `${mainJsStats.mtimeMs.toString(36)}:${mainJsStats.size.toString(36)}`
-              : '-',
-            mainTsStats
-              ? `${mainTsStats.mtimeMs.toString(36)}:${mainTsStats.size.toString(36)}`
-              : '-',
-            previewModuleStats
-              ? `${previewModuleStats.mtimeMs.toString(36)}:${previewModuleStats.size.toString(36)}`
-              : '-',
-          ].join('|')
-        );
-      }
-      return crypto.createHash('sha1').update(fingerprintParts.join('\n')).digest('hex');
-    } catch {
-      return '';
-    }
-  }
-
   private syncActionToolsRootToEditableOverlay(
     sourceRoot: string,
     targetRoot: string
@@ -2223,43 +2180,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!fs.existsSync(sourceRoot) || !this.hasLoadableActionToolMetadata(sourceRoot)) {
       return null;
     }
-
-    this.ensureDirectory(path.dirname(targetRoot));
-    const stampPath = path.join(targetRoot, '.aglit-sync-stamp.json');
-    const sourceStamp = this.computeActionToolsRootStamp(sourceRoot);
-
     try {
-      if (fs.existsSync(targetRoot) && sourceStamp) {
-        try {
-          const raw = fs.readFileSync(stampPath, 'utf8');
-          const existing = JSON.parse(raw) as { sourceRoot?: string; sourceStamp?: string };
-          if (
-            existing?.sourceRoot === sourceRoot &&
-            existing?.sourceStamp === sourceStamp &&
-            this.hasLoadableActionToolMetadata(targetRoot)
-          ) {
-            return targetRoot;
-          }
-        } catch {
-          // Continue with full sync when stamp is missing/corrupt.
-        }
-      }
-
-      fs.rmSync(targetRoot, { recursive: true, force: true });
-      fs.cpSync(sourceRoot, targetRoot, { recursive: true, force: true, dereference: true });
-      const stamp = {
+      const result = refreshActionToolsContent({
         sourceRoot,
-        sourceStamp,
-        syncedAt: new Date().toISOString(),
-      };
-      fs.writeFileSync(stampPath, `${JSON.stringify(stamp, null, 2)}\n`, 'utf8');
+        targetRoot,
+        backupRoot: path.join(this.editableActionToolsRoot, '.remote-update', 'backups'),
+        provenance: `packaged:${sourceRoot}`,
+      });
+      if (result.conflicts.length) {
+        console.warn(`[ACTION-TOOLS] Installed content differs from packaged content; refresh requires review: ${targetRoot}`, result);
+      }
       return targetRoot;
     } catch (error) {
-      console.warn(
-        `[ACTION-TOOLS] Failed to sync editable overlay from ${sourceRoot} to ${targetRoot}:`,
-        error
-      );
-      return null;
+      console.warn(`[ACTION-TOOLS] Could not reconcile editable overlay ${targetRoot}:`, error);
+      // Preserve the configured editable preference on failure, including local tools.
+      return fs.existsSync(targetRoot) && this.hasLoadableActionToolMetadata(targetRoot)
+        ? targetRoot : null;
     }
   }
 
@@ -2271,9 +2207,24 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const targetRoot = this.getEditableActionToolRoot(packageId);
       // Packaged roots are already executable. Seeding an unused editable copy here
       // blocks the API event loop for tens of seconds on Windows after each deploy.
-      if (!syncPackagedRoots) {
+      // A remote release is independently versioned. An app upgrade must not
+      // silently replace it with potentially older packaged resources.
+      if (!syncPackagedRoots || fs.existsSync(path.join(this.editableActionToolsRoot, ACTION_TOOLS_REMOTE_UPDATE_MARKER))) {
         if (fs.existsSync(targetRoot) && this.hasLoadableActionToolMetadata(targetRoot)) {
           editableRoots.push(targetRoot);
+          if (syncPackagedRoots) {
+            const packagedRoot = rootsByPackage[packageId].find(root => fs.existsSync(root) && this.hasLoadableActionToolMetadata(root));
+            if (packagedRoot) {
+              try {
+                const comparison = refreshActionToolsContent({
+                  sourceRoot: packagedRoot, targetRoot,
+                  backupRoot: path.join(this.editableActionToolsRoot, '.remote-update', 'backups'),
+                  provenance: `packaged:${packagedRoot}`, dryRun: true,
+                });
+                if (comparison.changedEntries.length) console.warn('[ACTION-TOOLS] Independently installed release differs from packaged tools; retained installed release:', targetRoot, comparison);
+              } catch (error) { console.warn('[ACTION-TOOLS] Could not compare installed release:', error); }
+            }
+          }
         }
         continue;
       }
@@ -2360,6 +2311,32 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
+    // App version is not installed tool provenance. Record the winning descriptor,
+    // schema and entry bytes after duplicate-root preference has been resolved.
+    try {
+      const tools = Array.from(this.actionToolsCache, ([toolId, metadata]) => {
+        const directory = this.actionToolDirectories.get(toolId)!;
+        const descriptor = this.resolveActionToolDescriptorPathForRoot(path.dirname(directory), toolId);
+        const entry = path.resolve(directory, metadata.entryPoint || 'main.js');
+        const digestFile = (file: string | null): string | null =>
+          file && fs.existsSync(file) && fs.lstatSync(file).isFile()
+            ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null;
+        return {
+          toolId, directory, descriptor, descriptorSha256: digestFile(descriptor),
+          inputSchemaSha256: crypto.createHash('sha256').update(JSON.stringify({
+            inputSchema: metadata.inputSchema, propertiesByAction: metadata.propertiesByAction,
+          })).digest('hex'),
+          entry, entrySha256: entry.startsWith(`${directory}${path.sep}`) ? digestFile(entry) : null,
+        };
+      });
+      this.ensureDirectory(this.editableActionToolsRoot);
+      const receipt = path.join(this.editableActionToolsRoot, '.aglit-loaded-tool-provenance.json');
+      const temporary = `${receipt}.${process.pid}.tmp`;
+      fs.writeFileSync(temporary, `${JSON.stringify({ schemaVersion: 1, pid: process.pid, discoveredAt: new Date().toISOString(), tools }, null, 2)}\n`, { mode: 0o600 });
+      fs.renameSync(temporary, receipt);
+    } catch (error) {
+      console.warn('[ACTION-TOOLS] Could not record loaded tool provenance:', error);
+    }
     console.log(`[ACTION-TOOLS] Loaded ${this.actionToolsCache.size} action tools`);
     this.actionToolsMetadataSignature = this.getActionToolMetadataSignature();
   }

@@ -9,6 +9,7 @@ import AdmZip from 'adm-zip';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { LocalToolsProviderService } from './local-tools-provider-service';
 import { ToolsProviderService } from './tools-provider-service';
+import { refreshActionToolsContent } from './action-tools-content-refresh.cjs';
 
 const ACTION_TOOL_PACKAGE_IDS = ['tools', 'app-tools', 'device-tools'] as const;
 type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
@@ -496,35 +497,15 @@ async function resolveExtractedPackageRoot(options: {
   return fallback;
 }
 
-async function replaceDirectoryAtomically(sourceRoot: string, targetRoot: string): Promise<void> {
-  const incomingRoot = `${targetRoot}.incoming-${Date.now()}-${randomUUID().slice(0, 8)}`;
-  const backupRoot = `${targetRoot}.backup-${Date.now()}-${randomUUID().slice(0, 8)}`;
-
-  await fs.mkdir(path.dirname(targetRoot), { recursive: true });
-  await fs.rm(incomingRoot, { recursive: true, force: true });
-  await fs.cp(sourceRoot, incomingRoot, { recursive: true, force: true, dereference: true });
-
-  let movedExistingToBackup = false;
-  if (await pathExists(targetRoot)) {
-    await fs.rename(targetRoot, backupRoot);
-    movedExistingToBackup = true;
-  }
-
-  try {
-    await fs.rename(incomingRoot, targetRoot);
-    if (movedExistingToBackup) {
-      await fs.rm(backupRoot, { recursive: true, force: true });
-    }
-  } catch (error) {
-    if (await pathExists(incomingRoot)) {
-      await fs.rm(incomingRoot, { recursive: true, force: true });
-    }
-    if (movedExistingToBackup && !(await pathExists(targetRoot))) {
-      await fs.rename(backupRoot, targetRoot).catch(() => {
-        // Best effort rollback.
-      });
-    }
-    throw error;
+async function refreshInstalledPackage(sourceRoot: string, targetRoot: string, provenance: string): Promise<void> {
+  const result = refreshActionToolsContent({
+    sourceRoot,
+    targetRoot,
+    backupRoot: path.join(path.dirname(targetRoot), UPDATE_STATE_DIR, 'backups'),
+    provenance,
+  });
+  if (result.conflicts.length) {
+    throw new Error(`Action-tools refresh requires review for ${targetRoot}: ${result.conflicts.join(', ')}. See .aglit-content-refresh.json; installed edits were preserved.`);
   }
 }
 
@@ -946,7 +927,7 @@ async function applyArchiveSource(options: {
 
       const targetPackageRoot = path.join(actionToolsRoot, packageId);
       await verifyActionToolsPackageImports(sourcePackageRoot, `${packageId} (archive)`);
-      await replaceDirectoryAtomically(sourcePackageRoot, targetPackageRoot);
+      await refreshInstalledPackage(sourcePackageRoot, targetPackageRoot, options.manifestUrl);
       appliedPackages.push(packageId);
     }
 
@@ -957,7 +938,7 @@ async function applyArchiveSource(options: {
     );
     if (await pathExists(sourceBinRoot)) {
       const targetBinRoot = path.join(actionToolsRoot, ACTION_TOOLS_BIN_DIR);
-      await replaceDirectoryAtomically(sourceBinRoot, targetBinRoot);
+      await refreshInstalledPackage(sourceBinRoot, targetBinRoot, options.manifestUrl);
     }
 
     return appliedPackages;
@@ -1024,7 +1005,7 @@ async function applyBundleSources(options: {
 
       const targetPackageRoot = path.join(actionToolsRoot, bundle.packageId);
       await verifyActionToolsPackageImports(sourcePackageRoot, `${bundle.packageId} (bundle)`);
-      await replaceDirectoryAtomically(sourcePackageRoot, targetPackageRoot);
+      await refreshInstalledPackage(sourcePackageRoot, targetPackageRoot, options.manifestUrl);
       appliedPackages.push(bundle.packageId);
     } finally {
       await fs.rm(extractionRoot, { recursive: true, force: true });
@@ -1100,7 +1081,9 @@ export async function runActionToolsBundleAutoUpdateOnce(
     };
   }
 
-  const appliedPackages =
+  let appliedPackages: ActionToolPackageId[];
+  try {
+    appliedPackages =
     normalizedManifest.source.type === 'archive'
       ? await applyArchiveSource({
           archive: normalizedManifest.source.archive,
@@ -1114,6 +1097,18 @@ export async function runActionToolsBundleAutoUpdateOnce(
           userDataPath: context.userDataPath,
           githubToken: context.config.githubToken,
         });
+
+  } catch (error) {
+    // A preceding package may already have activated before a later conflict or
+    // I/O failure. Reload its schema with its entry bytes, but never mark the
+    // complete manifest applied. Each activated package retains its backup.
+    if (context.onToolsUpdated) {
+      await context.onToolsUpdated().catch(refreshError => {
+        console.warn('[ACTION-TOOLS][AUTO-UPDATE] Partial update cache refresh failed:', refreshError);
+      });
+    }
+    throw error;
+  }
 
   const nowIso = new Date().toISOString();
   await fs.mkdir(path.dirname(markerPath), { recursive: true });

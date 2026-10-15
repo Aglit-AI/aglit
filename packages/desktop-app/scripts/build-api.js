@@ -140,6 +140,11 @@ try {
   }
   fs.mkdirSync(path.dirname(scopeOutput), { recursive: true });
   fs.copyFileSync(scopeSource, scopeOutput);
+  // Keep the exact CommonJS runtime filename used by app and operator refresh.
+  const refreshResource = 'services/tool/action-tools-content-refresh.cjs';
+  const refreshOutput = path.join(transpileOutDir, 'src', refreshResource);
+  fs.mkdirSync(path.dirname(refreshOutput), { recursive: true });
+  fs.copyFileSync(path.join(srcDir, refreshResource), refreshOutput);
 } catch (error) {
   console.error('[build-api] ❌ swc transpilation failed');
   process.exit(1);
