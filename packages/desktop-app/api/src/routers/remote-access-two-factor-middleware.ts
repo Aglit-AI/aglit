@@ -96,26 +96,10 @@ const getSessionTokenDetails = (
   return { token: null, source: null };
 };
 
-const CLIENT_IP_HEADERS = [
-  'x-aglit-remote-ip',
-  'cf-connecting-ip',
-  'true-client-ip',
-  'x-real-ip',
-  'x-forwarded-for',
-];
-
 const getClientIpAddress = (req: Request): string | undefined => {
-  for (const header of CLIENT_IP_HEADERS) {
-    const raw = req.headers?.[header];
-    const value = sanitizeHeaderValue(raw);
-    if (value) {
-      const [first] = value.split(',');
-      const trimmed = first?.trim();
-      if (trimmed) {
-        return trimmed;
-      }
-    }
-  }
+  const edgeIp = sanitizeHeaderValue(req.headers?.['cf-connecting-ip']);
+  const firstEdgeIp = edgeIp?.split(',')[0]?.trim();
+  if (firstEdgeIp) return firstEdgeIp;
   if (typeof req.ip === 'string' && req.ip.trim().length > 0) {
     return req.ip.trim();
   }
