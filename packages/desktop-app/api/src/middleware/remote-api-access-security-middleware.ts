@@ -1157,7 +1157,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // agent in the request body or path; middleware stores the result on the
       // request object and never rewrites URL query params.
       let agentId: string | null = null;
-      const usedDemoAgentFallback = false;
 
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
@@ -1468,7 +1467,6 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           });
         }
       } else if (requiredType === 'remote') {
-        const allowDemoRemoteBypass = usedDemoAgentFallback;
         const remoteUserEmail = extractRemoteUserEmail(req);
         const remoteUserToken = extractRemoteUserToken(req);
         const hasRemoteAuthArtifacts = Boolean(
@@ -1482,12 +1480,11 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             signatureInfo.source === 'query')
         );
 
-        isAuthorized =
-          hasRemoteAuthArtifacts || allowDemoRemoteBypass || allowRemoteBootstrapWithoutAuth;
+        isAuthorized = hasRemoteAuthArtifacts || allowRemoteBootstrapWithoutAuth;
 
         if (!isAuthorized) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote auth missing (hasArtifacts=${hasRemoteAuthArtifacts}, bootstrap=${allowRemoteBootstrapWithoutAuth}, demoFallback=${allowDemoRemoteBypass}, requiredType=${requiredType})`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote auth missing (hasArtifacts=${hasRemoteAuthArtifacts}, bootstrap=${allowRemoteBootstrapWithoutAuth}, requiredType=${requiredType})`
           );
           return res.status(403).json({
             error: 'Forbidden',

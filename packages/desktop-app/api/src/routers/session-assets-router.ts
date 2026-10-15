@@ -86,6 +86,18 @@ const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.conf',
   '.env',
 ]);
+const PRIVATE_HOST_FILE_PARTS = new Set([
+  '.git', '.ssh', '.aws', '.codex', 'secrets', 'keychains',
+  'auth.json', 'credentials.json', 'oauth-tokens.json', 'sdk-ipc.json',
+  'app-rsa-key.pem',
+]);
+
+const isPrivateHostFilePath = (candidatePath: string): boolean => {
+  const parts = candidatePath.split(path.sep).filter(Boolean).map(part => part.toLowerCase());
+  return parts.some(part =>
+    PRIVATE_HOST_FILE_PARTS.has(part) || part === '.env' || part.startsWith('.env.')
+  );
+};
 
 let cachedNativeImage:
   | {
@@ -434,28 +446,6 @@ const resolveHostFilePath = (req: Request): string | null => {
   return path.resolve(rawPath);
 };
 
-const collectPathVariants = (inputPath: string): string[] => {
-  const variants = new Set<string>();
-  const resolved = path.resolve(inputPath);
-  variants.add(resolved);
-
-  try {
-    variants.add(fs.realpathSync.native(resolved));
-  } catch {
-    // Best effort: keep resolved path when realpath cannot be computed.
-  }
-
-  if (process.platform === 'darwin') {
-    if (resolved.startsWith('/private/')) {
-      variants.add(resolved.slice('/private'.length));
-    } else {
-      variants.add(`/private${resolved}`);
-    }
-  }
-
-  return Array.from(variants);
-};
-
 const isAllowedHostFilePath = (
   candidatePath: string,
   storageManager: FileStorageManager
@@ -485,12 +475,21 @@ const isAllowedHostFilePath = (
     allowedRoots.push(path.resolve(discoveredWorkspaceRoot));
   }
 
-  const candidateVariants = collectPathVariants(candidatePath);
-  const rootVariants = allowedRoots.flatMap(root => collectPathVariants(root));
-
-  return rootVariants.some(root =>
-    candidateVariants.some(candidate => isPathWithinRoot(candidate, root))
-  );
+  try {
+    const canonicalCandidate = fs.realpathSync.native(candidatePath);
+    if (isPrivateHostFilePath(candidatePath) || isPrivateHostFilePath(canonicalCandidate)) {
+      return false;
+    }
+    return allowedRoots.some(root => {
+      try {
+        return isPathWithinRoot(canonicalCandidate, fs.realpathSync.native(root));
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
 };
 
 const readSnapshotTime = (entry: LiveStreamSnapshot): number => {
@@ -1480,6 +1479,21 @@ export function createSessionAssetsRouter(
         return res.status(404).json({ error: 'Asset not found' });
       }
 
+      // Check the resolved target rather than only its written path. A symlink inside
+      // an allowed directory must never escape the authorized file root.
+      const canonicalAssetPath = await fs.promises.realpath(assetPath);
+      if (isHostFile) {
+        if (!isAllowedHostFilePath(canonicalAssetPath, deps.storageManager)) {
+          return res.status(403).json({ error: 'Host file path is not allowed' });
+        }
+      } else if (
+        !sessionRoot ||
+        !isPathWithinRoot(canonicalAssetPath, await fs.promises.realpath(sessionRoot))
+      ) {
+        return res.status(403).json({ error: 'Access to the requested asset is forbidden' });
+      }
+      assetPath = canonicalAssetPath;
+
       // Detect MIME type for files without extensions
       const ext = path.extname(assetPath).toLowerCase();
       let contentType: string | undefined;
@@ -1536,11 +1550,8 @@ export function createSessionAssetsRouter(
         headers['Content-Type'] = 'text/plain; charset=utf-8';
       }
 
-      const sendFilePath = isHostFile ? assetPath : (relativeAssetPath ?? assetPath);
-      const sendFileOptions: { root?: string; headers: Record<string, string> } = { headers };
-      if (!isHostFile && sessionRoot) {
-        sendFileOptions.root = sessionRoot;
-      }
+      const sendFilePath = assetPath;
+      const sendFileOptions = { headers };
 
       if (req.method === 'POST') {
         res.type(contentType || (shouldForcePlainTextForHostFile(isHostFile, ext) ? 'text/plain' : ext || 'application/octet-stream'));
