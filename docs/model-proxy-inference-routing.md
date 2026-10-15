@@ -8,7 +8,7 @@ proof.
 Related: [Codex native session lifecycle](./codex-native-session-lifecycle.md),
 [Temporary GLM fallback](./glm-temporary-fallback.md),
 [Model proxy service](../packages/model-proxy-service/README.md),
-`codex-skills/aglit-model-proxy-rollout/SKILL.md`.
+`skills/aglit-model-proxy-rollout/SKILL.md`.
 
 ## Required path
 

@@ -484,10 +484,7 @@ const MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS = new Map([
 const MANAGED_DEVICE_REGISTRY_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'managed-device-registry.json'
+  'pipeline', 'data', 'managed-device-registry.json'
 );
 const MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH = path.join(
   REPO_ROOT,
@@ -4074,34 +4071,6 @@ function buildManagedMacBundleArtifacts({
   run('node scripts/write-build-info.js', { env, cwd: DESKTOP_APP_DIR });
 }
 
-const FORBIDDEN_BUNDLED_ENV_FILES = [
-  '.env',
-  '.env.production',
-  '.env.development',
-  '.env.macos',
-  '.env.production.macos',
-  '.env.development.macos',
-];
-
-const HIGH_RISK_ENV_KEY_REGEXES = [
-  /(?:^|_)(?:SECRET|TOKEN|PASSWORD)(?:$|_)/i,
-  /PRIVATE_KEY/i,
-  /DATABASE_URL/i,
-  /^API_KEY$/i,
-  /^AGLIT_.*API_KEY$/i,
-];
-
-const HIGH_RISK_ENV_KEYS = new Set([
-  'APPLE_APP_SPECIFIC_PASSWORD',
-  'GOOGLE_CLIENT_SECRET',
-  'STRIPE_SECRET_KEY',
-  'STRIPE_WEBHOOK_SECRET',
-  'GCP_KMS_KEY_URI',
-  'GCP_SIGNING_CERT_PATH',
-  'AWS_ACCESS_KEY_ID',
-  'AWS_SECRET_ACCESS_KEY',
-]);
-
 const FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS = [
   '.pem',
   '.key',
@@ -4119,48 +4088,14 @@ const FORBIDDEN_BUNDLED_CREDENTIAL_FILENAMES = [
   'google-play-key.json',
   'credentials.json',
   'oauth-tokens.json',
+  'auth.json',
+  'sdk-ipc.json',
+  'app-rsa-key.pem',
 ];
-
-function extractEnvKeysFromText(text) {
-  if (!text) {
-    return [];
-  }
-
-  const keys = new Set();
-  const lines = String(text).split(/\r?\n/);
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) {
-      continue;
-    }
-    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
-    if (match) {
-      keys.add(match[1]);
-    }
-  }
-  return [...keys];
-}
-
-function detectHighRiskEnvKeys(keys) {
-  const hits = [];
-  for (const key of keys) {
-    if (HIGH_RISK_ENV_KEYS.has(key)) {
-      hits.push(key);
-      continue;
-    }
-    for (const regex of HIGH_RISK_ENV_KEY_REGEXES) {
-      if (regex.test(key)) {
-        hits.push(key);
-        break;
-      }
-    }
-  }
-  return [...new Set(hits)];
-}
 
 function listZipEntries(zipPath) {
   if (!fs.existsSync(zipPath)) {
-    return [];
+    throw new Error('Release ZIP is missing');
   }
 
   try {
@@ -4175,26 +4110,7 @@ function listZipEntries(zipPath) {
       .map(line => line.trim())
       .filter(Boolean);
   } catch (err) {
-    log(`⚠️ Unable to list zip entries (${zipPath}): ${err.message}`);
-    return [];
-  }
-}
-
-function readZipEntryText(zipPath, entryName) {
-  if (!fs.existsSync(zipPath) || !entryName) {
-    return null;
-  }
-
-  try {
-    const content = execSync(`unzip -p ${quote(zipPath)} ${quote(entryName)}`, {
-      encoding: 'utf8',
-      maxBuffer: 50 * 1024 * 1024,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return content || '';
-  } catch (err) {
-    // If it's binary or unreadable, ignore; we only care about text env content.
-    return null;
+    throw new Error(`Unable to inspect release ZIP: ${err.message}`);
   }
 }
 
@@ -4203,7 +4119,7 @@ function looksLikeEnvFileName(fileName) {
     return false;
   }
 
-  const base = fileName.split('/').pop() || fileName;
+  const base = (fileName.split('/').pop() || fileName).toLowerCase();
   return base === '.env' || base.startsWith('.env.');
 }
 
@@ -4211,14 +4127,14 @@ function looksLikeForbiddenCredentialFileName(fileName) {
   if (!fileName) {
     return false;
   }
-  const base = fileName.split('/').pop() || fileName;
+  const base = (fileName.split('/').pop() || fileName).toLowerCase();
   return FORBIDDEN_BUNDLED_CREDENTIAL_FILENAMES.includes(base);
 }
 
 function scanZipForLeakedEnvCredentials(zipPath) {
   const entries = listZipEntries(zipPath);
   if (entries.length === 0) {
-    return { leaked: false, findings: [] };
+    throw new Error('Release ZIP has no entries');
   }
 
   const findings = [];
@@ -4231,18 +4147,7 @@ function scanZipForLeakedEnvCredentials(zipPath) {
       findings.push({ entry, forbiddenFileName: entry.split('/').pop() || entry });
       continue;
     }
-    if (!looksLikeEnvFileName(entry)) continue;
-
-    const text = readZipEntryText(zipPath, entry);
-    if (text == null) {
-      continue;
-    }
-
-    const keys = extractEnvKeysFromText(text);
-    const highRiskKeys = detectHighRiskEnvKeys(keys);
-    if (highRiskKeys.length > 0) {
-      findings.push({ entry, highRiskKeys });
-    }
+    if (looksLikeEnvFileName(entry)) findings.push({ entry, forbiddenFileName: '.env' });
   }
 
   return { leaked: findings.length > 0, findings };
@@ -4261,30 +4166,28 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
     'Contents',
     'Resources'
   );
-  const diskEnvFiles = FORBIDDEN_BUNDLED_ENV_FILES.filter(fileName =>
-    fs.existsSync(path.join(appResourcesDir, fileName))
-  );
-
+  // If resources cannot be inspected, packaging must not be reported as safe.
+  const resourceEntries = fs.readdirSync(appResourcesDir, { withFileTypes: true });
+  const diskEnvFiles = resourceEntries
+    .filter(entry => entry.isFile() && looksLikeEnvFileName(entry.name))
+    .map(entry => entry.name);
   if (diskEnvFiles.length > 0) {
-    error(
-      `Security check failed: bundled app contains forbidden env files: ${diskEnvFiles.join(', ')}`
-    );
+    error(`Security check failed: bundled app contains forbidden env files: ${diskEnvFiles.join(', ')}`);
     error(`Bundle path: ${appResourcesDir}`);
     process.exit(1);
   }
 
   // Block obviously credential-like files from being shipped in app resources.
-  try {
-    const resourceEntries = fs.readdirSync(appResourcesDir, { withFileTypes: true });
+  {
     const forbiddenExtHits = resourceEntries
       .filter(entry => entry.isFile())
       .map(entry => entry.name)
-      .filter(name => FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS.includes(path.extname(name)));
+      .filter(name => FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS.includes(path.extname(name).toLowerCase()));
 
     const forbiddenNameHits = resourceEntries
       .filter(entry => entry.isFile())
       .map(entry => entry.name)
-      .filter(name => FORBIDDEN_BUNDLED_CREDENTIAL_FILENAMES.includes(name));
+      .filter(name => looksLikeForbiddenCredentialFileName(name));
 
     if (forbiddenExtHits.length > 0) {
       error(
@@ -4305,8 +4208,6 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
       error(`Bundle path: ${appResourcesDir}`);
       process.exit(1);
     }
-  } catch (err) {
-    log(`⚠️ Unable to scan app resources dir (${appResourcesDir}): ${err.message}`);
   }
 
   if (!version || !fs.existsSync(releaseDir)) {
@@ -4338,9 +4239,7 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
     for (const leak of zipLeaks) {
       error(`  ${leak.file}`);
       for (const finding of leak.findings) {
-        if (finding.highRiskKeys) {
-          error(`    - ${finding.entry}: ${finding.highRiskKeys.join(', ')}`);
-        } else if (finding.forbiddenFileName) {
+        if (finding.forbiddenFileName) {
           error(
             `    - ${finding.entry}: forbidden credential filename (${finding.forbiddenFileName})`
           );
@@ -11315,6 +11214,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       : sourceArgs;
     const childEnv = {
       ...process.env,
+      NX_CACHE_DIRECTORY: process.env.NX_CACHE_DIRECTORY || path.join(committedSourceRoot, 'nx-cache', process.platform + '-' + process.arch),
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
       AGLIT_DEPLOY_CONFIG_ROOT: process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT,
       // Internal cold-build fallback may add --force-rebuild-managed, but only
@@ -12240,12 +12140,12 @@ async function main() {
       const managedRegistryChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/public-api/src/worker/managed-device-registry.json'
+          'packages/pipeline/data/managed-device-registry.json'
         );
       const generatedWorkspacesChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/public-api/src/worker/generated-enterprise-workspaces.json'
+          'packages/pipeline/data/generated-enterprise-workspaces.json'
         );
       const shouldSyncManagedRegistry = !pipelineReusePayload && (!skipChecks || managedRegistryChanged);
       const shouldSyncModelAllowlist =

@@ -40,7 +40,7 @@ const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`)
 const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
 const generatedWorkspacesPath = path.resolve(
   __dirname,
-  '../src/worker/generated-enterprise-workspaces.json'
+  '../../pipeline/data/generated-enterprise-workspaces.json'
 );
 const enterpriseWorkspaceAssetsRoot = path.resolve(
   __dirname,
@@ -388,7 +388,7 @@ if (shouldBuildDesktopBundle) {
     NODE_OPTIONS: ensureMinimumOldSpace(process.env.NODE_OPTIONS, minimumOldSpaceMb),
     ...(isolatedDesktopBuildDir
       ? {
-          AGLIT_VITE_BUILD_OUT_DIR: isolatedDesktopBuildDir,
+          AGLIT_VITE_BUILD_OUT_DIR: 'dist-remote-access',
           // Browser remote access only serves index.html. Electron's overlay entry points are
           // built by the normal desktop/package workflow and needlessly enlarge this deploy's
           // Rollup graph and peak memory when included here.
@@ -397,18 +397,11 @@ if (shouldBuildDesktopBundle) {
       : {}),
   };
   const buildCommand = process.platform === 'win32' ? 'pnpm' : 'nice';
-  const buildArgs =
-    process.platform === 'win32'
-      ? ['--filter', '@aglit-ai/desktop-app', 'run', buildScript]
-      : [
-          '-n',
-          String(parsePositiveInt(process.env.AGLIT_REMOTE_CHAT_BUILD_NICE, 10)),
-          'pnpm',
-          '--filter',
-          '@aglit-ai/desktop-app',
-          'run',
-          buildScript,
-        ];
+  const commandArgs = args.has('--dev')
+    ? ['--filter', '@aglit-ai/desktop-app', 'run', buildScript]
+    : ['exec', 'nx', 'run', '@aglit-ai/desktop-app:build-remote-ui', '--outputStyle=static'];
+  const buildArgs = process.platform === 'win32' ? commandArgs
+    : ['-n', String(parsePositiveInt(process.env.AGLIT_REMOTE_CHAT_BUILD_NICE, 10)), 'pnpm', ...commandArgs];
   const buildResult = spawnSync(buildCommand, buildArgs, {
     cwd: repoRoot,
     stdio: 'inherit',
@@ -429,6 +422,10 @@ if (shouldBuildDesktopBundle) {
   if (buildResult.status !== 0) {
     console.error('[copy-chat-dist] Desktop chat build failed with exit code', buildResult.status);
     process.exit(buildResult.status ?? 1);
+  }
+  if (isolatedDesktopBuildDir) {
+    cpSync(path.join(repoRoot, 'packages/desktop-app/dist-remote-access'), isolatedDesktopBuildDir,
+      { recursive: true });
   }
 } else if (shouldSkipBuild) {
   console.log('[copy-chat-dist] Skipping desktop chat build (AGLIT_SKIP_DESKTOP_CHAT_BUILD=1)');

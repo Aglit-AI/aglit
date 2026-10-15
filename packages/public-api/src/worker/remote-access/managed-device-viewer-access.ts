@@ -1,10 +1,6 @@
-import {
-  isAllowedEmailForPatterns,
-  normalizeRemoteAccessAllowedEmailPatterns,
-} from './email-access-policy';
 import { teamForDevice } from '../team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
-import managedDeviceRegistryRaw from '../managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../../pipeline/data/managed-device-registry.json';
 import {
   normalizeManagedDeviceRegistry,
   isManagedNativeWindowsRuntime,
@@ -27,14 +23,9 @@ export const isManagedDeviceViewerAuthorized = (
   if (entry.remoteAccess?.enabled === false || (entry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(entry))) return false;
   const email = viewerEmail?.trim().toLowerCase();
   if (!email) return false;
-  return (
-    email === entry.remoteAccess?.ownerEmail?.trim().toLowerCase() ||
-    email === entry.remoteAccess?.registeredByEmail?.trim().toLowerCase() ||
-    isAllowedEmailForPatterns(
-      email,
-      normalizeRemoteAccessAllowedEmailPatterns(entry.remoteAccessAllowedEmailPatterns)
-    )
-  );
+  // Contact/registration ownership and static domain patterns are not VM grants.
+  // Managed access is resolved exclusively through the effective team policy.
+  return false;
 };
 
 /** Effective team policy is checked before list metadata, tunnel resolution and scoped dispatch. */
@@ -45,7 +36,7 @@ export async function isManagedDeviceViewerAuthorizedWithTeamAccess(
   if (!entry) return true; // Ordinary ownership middleware remains authoritative for unmanaged devices.
   if (entry.remoteAccess?.enabled === false || (entry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(entry)) || !viewerEmail) return false;
   const team = teamForDevice(deviceId.trim().toLowerCase());
-  if (!team) return isManagedDeviceViewerAuthorized(deviceId, viewerEmail);
+  if (!team) return false;
   // Missing binding is a deployment error, never permission to use a stale allowlist.
   const result = await requestTeamPolicy<{ authorized: boolean }>(env, team, {
     action: 'authorize', email: viewerEmail, deviceId: deviceId.trim().toLowerCase(),
@@ -65,7 +56,7 @@ export async function authorizedManagedDeviceIds(
     if (!entry) continue;
     if (entry.remoteAccess?.enabled === false || (entry.runtimeTarget === 'host' && !isManagedNativeWindowsRuntime(entry))) continue;
     const team = teamForDevice(id);
-    if (!team) { if (isManagedDeviceViewerAuthorized(id, viewerEmail)) allowed.add(id); continue; }
+    if (!team) continue;
     const key = JSON.stringify([team.companyId, team.teamId]);
     const group = groups.get(key) ?? { team, ids: [] };
     group.ids.push(id); groups.set(key, group);

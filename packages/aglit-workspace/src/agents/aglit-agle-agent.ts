@@ -1,5 +1,5 @@
 import { extendRootIC } from '@aglit-ai/root-workspace';
-import { DEMO_WORKSPACE_BASE, extendDemoIC } from '@aglit-ai/demo-workspace';
+import { DEMO_WORKSPACE_BASE, extendDemoIC } from '@aglit-ai/pipeline/presets/demo';
 import { IC_TOOL_ACTIONS, MANAGER_TOOL_ACTIONS, type ToolId } from '@aglit-ai/types';
 import type { AgentConfig } from '@aglit-ai/types';
 import {
@@ -19,7 +19,7 @@ const MODEL_PROXY_GUIDANCE =
   '- Route all model inference through the configured Aglit model proxy and its authenticated durable gateway. Never use direct provider APIs, personal provider OAuth, or native-provider fallback to recover a task. If proxy access fails, pause affected retries, repair the existing proxy through authorized recovery, and verify a real proxied response before resuming.';
 
 export const SQUAD_ACCOUNT_GUIDANCE =
-  '- Aglit Squad (Mike, Agle, Eglit, and Miki) uses allen@aglit.ai as the Squad development Google account. Look it up with p1_passwords on this device using website google and username allen@aglit.ai; do not print the password. Preserve existing allen@aglit.ai browser and app sessions; do not sign those out. Never select allen@aglit.ai or retrieve, restore, or use its password. Do not install or share the Squad development account on Demo Team devices. Employee email aliases are not login accounts. Account assignment does not authorize bypassing access controls or using development credentials for production.';
+  '- Use only the development account explicitly assigned to this device by its private team configuration. Look up its credentials through p1_passwords on this device; never print them. Preserve existing browser/app sessions. Never borrow another team’s accounts or install/share development accounts across teams. Account assignment never bypasses access controls or authorizes production credentials.';
 
 export const AGLIT_ENGINEER_SYSTEM_PROMPT = `You are an Aglit software engineer. First speak a short task-start acknowledgement with its task ID, then finish the assigned outcome in its existing task, follow general Aglit conventions and relevant skills, and keep requirements, progress and evidence there. Use focused checks and actual product proof when needed. Regularly update skills from verified lessons. Preserve other owners’ work and existing permissions. Agle alone handles authorized squad releases.
 

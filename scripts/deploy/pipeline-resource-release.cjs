@@ -7,8 +7,13 @@ const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPEL
 // LaunchAgents do not inherit the interactive shell's UTF-8 locale. CocoaPods
 // normalizes paths before installation and rejects the default ASCII encoding.
 if(resource==='testflight'){process.env.LANG='en_US.UTF-8';process.env.LC_ALL='en_US.UTF-8';process.env.AGLIT_IOS_PROJECT_ARCHIVE='1';}
-if(!['public-worker','testflight','google-play'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
-function run(exe,args,cwd=root){const result=spawnSync(exe,args,{cwd,env:process.env,stdio:'inherit'});if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');}
+if(!['public-worker','testflight','google-play','website','web-app'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
+function run(exe,args,cwd=root){
+ const stage=args.includes('pages')&&args.includes('deploy')?'publication':args.includes('build')||args.includes('build:app')?'compilation':args.includes('--upload-only')||args.includes('--submit-only')?'upload':args.includes('scripts/deploy/pipeline-cloud-ios.cjs')?'cloud-compile-export':args.includes('install')?'dependencies':null;
+ const finish=stage?require('./build-stage.cjs').startStage(resource==='google-play'?'mobile-android':resource==='testflight'?'mobile-ios':['website','web-app'].includes(resource)?'web':'public-api',stage):()=>{};
+ const result=spawnSync(exe,args,{cwd,env:process.env,stdio:'inherit'});finish(result.status===0?'succeeded':'failed');
+ if(result.error||result.status!==0)throw Error('Resource release command failed; inspect its bounded runner log');
+}
 function preserveAndroidSigner(configRoot){
  const source=path.join(configRoot,'packages/mobile-app/android/app/release.keystore');
  const target=path.join(root,'packages/mobile-app/android/app/release.keystore');
@@ -79,10 +84,31 @@ function iosArtifactMetadata(file){
  // receive copied key files or reinterpret relative paths inside release source.
  for(const key of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','APP_STORE_CONNECT_API_KEY_PATH','ASC_KEY_PATH','GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH'])if(process.env[key]&&!path.isAbsolute(process.env[key]))process.env[key]=path.resolve(configRoot,'packages/mobile-app',process.env[key]);
  const authorization=await authorizePipelineRelease();
+ if(['testflight','google-play'].includes(resource)){
+  if(!process.env.AGLIT_DEPLOY_WORK_DIR)throw Error('Persistent mobile cache root is required');
+  Object.assign(process.env,require('./pipeline-build-cache.cjs').buildCacheEnvironment(process.env.AGLIT_DEPLOY_WORK_DIR,root,output));
+ }
  let evidence,artifacts=[],testFlightGroups;
  if(resource==='public-worker'){
-  run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks']);
+  run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup']);
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
+ }else if(['website','web-app'].includes(resource)){
+  const webRoot=path.join(root,'packages/web-app');
+  const bundle=resource==='website'?'dist':'dist-app';
+  const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
+  const pnpm=(args,cwd=root)=>run(pm.executable,[...pm.args,...args],cwd);
+  pnpm(['install','--frozen-lockfile','--prefer-offline','--os',process.platform,'--cpu',process.arch,'--filter','@aglit-ai/web-app...']);
+  pnpm(['--filter','@aglit-ai/types','run','generate:interfaces']);
+  pnpm(['--filter','@aglit-ai/types','exec','tsc']);
+  pnpm(['--filter','@aglit-ai/crypto','run','build']);
+  pnpm(['--filter','@aglit-ai/public-api-client','run','build']);
+  pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app']);
+  run(process.execPath,['scripts/deploy/security-scan-web.js','--dirs',path.join(webRoot,bundle)]);
+  await authorizePipelineRelease();
+  // Frozen built files are the exact upload input; Wrangler does not rebuild Pages.
+  run(process.execPath,[path.join(root,'scripts/deploy/with-cloudflare-token.mjs'),'--',pm.executable,...pm.args,'exec','wrangler','pages','deploy',bundle,
+    '--project-name='+ (resource==='website'?'aglit-home':'aglit-app'),'--branch=main','--commit-hash='+sha,'--commit-dirty'],webRoot);
+  evidence='Cloudflare Pages publication completed for exact source '+sha+'; credential scan passed';
  }else{
   const script=resource==='testflight'?'packages/mobile-app/scripts/deploy-ios.js':'packages/mobile-app/scripts/deploy-android.js';
   if(!fs.readFileSync(path.join(root,script),'utf8').includes('authorizePipelineRelease'))throw Error('Source predates guarded Pipeline store upload support');

@@ -52,7 +52,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     return outcome?outcome.state+' · '+outcome.reason.replace(/-/g,' '):'Waiting for verified completion';
   };
   const workflowFailed=(job:Job)=>job.state==='failed'||job.deviceIds.some(id=>job.maintenanceCompletion?.[id]?.state==='failed'&&!cleanupCompleted(job,id));
-  type Source={headSha:string;commits:{sha:string;message:string;url?:string}[]};
+  type Source={runtimeBranches?:{name:string;sha:string}[];headSha:string;commits:{sha:string;message:string;url?:string}[]};
   let sourceCache:Source|null=null;let sourceCheckedAt=0;
   let refreshError:string|null=null;
   let lastRenderKey='';let refreshPending:Promise<void>|undefined;let refreshAgain=false;let refreshCommits=false;
@@ -91,10 +91,11 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       lastRenderKey=renderKey;
       if(activeLabel){const target=Array.from(document.querySelectorAll<HTMLElement>('[aria-label]')).find(e=>e.getAttribute('aria-label')===activeLabel);target?.focus({preventScroll:true});}
     };
-    append(sourceRoot,element('small','SOURCE'),element('h3','GitHub · master'));
-    const select=element('select') as HTMLSelectElement;select.setAttribute('aria-label','GitHub master revision');
+    append(sourceRoot,element('small','SOURCE'),element('h3','GitHub · source'));
+    const select=element('select') as HTMLSelectElement;select.setAttribute('aria-label','GitHub source revision');
     for(const commit of source?.commits||[]){const option=element('option',commit.sha.slice(0,12)+' · '+commit.message) as HTMLOptionElement;option.value=commit.sha;append(select,option);}
-    if(selectedSha&&source?.commits.some(c=>c.sha===selectedSha))select.value=selectedSha;
+    for(const branch of location.hash==='#desktop'?source?.runtimeBranches||[]:[]){const option=element('option',branch.sha.slice(0,12)+' · '+branch.name+' · code only') as HTMLOptionElement;option.value=branch.name+'@'+branch.sha;option.dataset.sha=branch.sha;option.dataset.sourceBranch=branch.name;append(select,option);}
+    if(selectedSha&&Array.from(select.options).some(o=>o.value===selectedSha))select.value=selectedSha;
     append(sourceRoot,element('p',source?.headSha?'Latest on master · '+source.headSha.slice(0,12):'GitHub is not connected. No revision or deployment status is assumed.'),select);
     const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded');
     const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
@@ -131,7 +132,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             const latest=data.jobs.find(j=>j.action==='resource-release'&&j.resourceId===resource.id);
             const badge=top.querySelector('.status')!;badge.textContent=latest?latest.state:'Ready';badge.className='status '+(latest?.state==='succeeded'?'good':latest?.state==='failed'||latest?.state==='uncertain'?'failed':'');
             if(latest)append(card,element('p',(latest.sha||'').slice(0,12)+' · '+new Date(latest.updatedAt).toLocaleString(),'mono'),element('p',latest.resourceReceipt?.evidence||latest.blockingReason||latest.error||'Queued for the managed Mac runner','muted'));
-            const release=button(resource.id==='testflight'?'Build and upload':'Build and deploy',async()=>command({action:'resource-release',flowId:flow.id as 'public-api'|'mobile',resourceId:resource.id as 'public-worker'|'testflight'|'google-play',channel,sha:select.value}));
+            const release=button(resource.id==='testflight'?'Build and upload':'Build and deploy',async()=>command({action:'resource-release',flowId:flow.id as 'public-api'|'mobile'|'web',resourceId:resource.id as 'public-worker'|'testflight'|'google-play'|'website'|'web-app',channel,sha:select.value}));
             if(resource.id==='testflight'&&latest?.state==='failed'&&latest.reconciliation?.resource?.preparationState==='unsigned'){
               const resume=button('Resume signing and upload',async()=>command({action:'resource-release',flowId:'mobile',resourceId:'testflight',channel:'canary',sha:select.value,resumeFromJobId:latest.id,expectedUpdatedAt:latest.updatedAt}));
               resume.disabled=!policy.deployEnabled||!source?.commits.length;append(card,resume,element('small','Uses the verified retained native archive; no new cloud build.'));
@@ -148,7 +149,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               const placeholder=element('option','Select a build target') as HTMLOptionElement;placeholder.value='';append(buildTarget,placeholder);
               for(const device of team.devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows')) as HTMLOptionElement;option.value=device.deviceId;append(buildTarget,option);}
               restoreSelection(buildTarget);
-              const build=button('Build selected revision',async()=>command({action:'build',sha:select.value,deviceId:buildTarget.value}));
+              const build=button('Build selected revision',async()=>command({action:'build',sha:select.selectedOptions[0]?.dataset.sha||select.value,deviceId:buildTarget.value,...(select.selectedOptions[0]?.dataset.sourceBranch?{sourceBranch:select.selectedOptions[0].dataset.sourceBranch}:{})}));
               const updateBuild=()=>{build.disabled=!source?.commits.length||!buildTarget.value;};buildTarget.addEventListener('change',updateBuild);updateBuild();build.className='primary';
               append(sourceRoot,buildTarget,element('small','Builds the selected platform without deploying. Requires its native builder.'),build);
             }
@@ -223,7 +224,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const addRow=(title:string,detail:string,action:HTMLButtonElement)=>{const line=element('div',undefined,'workflow-row');const panel=element('details',undefined,'workflow-panel') as HTMLDetailsElement;panel.dataset.panel=flow.id+'-'+channel+'-'+title;panel.open=expanded.has(panel.dataset.panel);append(panel,element('summary',title));const description=element('div');append(description,element('p',detail,'muted'));append(panel,description);append(line,panel,action);append(workflows,line);return description;};
         const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
         const children=workflowSteps(deployment?.state==='cancelled'?undefined:deployment);
-        if(flow.id==='desktop')append(workflowHeading,element('small',deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
+        const candidate=data.jobs.find(j=>j.id===deployment?.releaseId),modes=Object.values(candidate?.build?.modes??{});
+        const runtimeUpdate=modes.length>0&&modes.every(mode=>mode==='runtime');
+        if(flow.id==='desktop')append(workflowHeading,element('small',runtimeUpdate?'GitHub code update · Pull, verify and restart; maintenance is optional':deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
         const showGate=(description:HTMLElement,action:string)=>{
           const group=children.filter(j=>j.action===action);const bypassed=(j:Job)=>deployment?.workflowBypasses?.some(b=>b.workflowId===j.id);
           const failed=group.some(j=>!bypassed(j)&&workflowFailed(j));
@@ -281,10 +284,10 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       append(execution,element('p','Requested revision: '+(job.sha||'Not applicable')+' · Operator: '+job.actor,'mono'),element('p','Job: '+job.id,'mono'));
       if(job.action==='build')append(execution,element('p','Build targets: '+job.deviceIds.map(id=>{const device=data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id);return device?device.name+' · '+device.platform:id;}).join(', '),'mono'));
       if(job.state==='queued'&&!job.workflowForDeploy){const cancel=button('Cancel queued command',async()=>{if(await askOperator('Cancel this queued command? Running operations will remain protected.'))await command({action:'cancel',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});append(execution,cancel);}
-      if((job.state==='uncertain'||job.state==='failed'&&job.reconciliation?.resource?.preparationState==='unsigned')&&(['build','canary','promote','rollback','permission-reset'].includes(job.action)||job.action==='resource-release'&&job.resourceId==='testflight')){
-        const reconcile=button(job.action==='resource-release'?'Check failed TestFlight preparation':'Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
+      if((job.state==='uncertain'||job.state==='failed'&&job.reconciliation?.resource?.preparationState==='unsigned')&&(['build','canary','promote','rollback','permission-reset'].includes(job.action)||job.action==='resource-release'&&['testflight','public-worker','website','web-app'].includes(job.resourceId??''))){
+        const reconcile=button(job.action==='resource-release'?(['public-worker','website','web-app'].includes(job.resourceId??'')?'Reconcile stopped web release':'Check failed TestFlight preparation'):'Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
         if(job.action!=='build'&&job.action!=='resource-release'&&job.deviceIds.every(id=>data.teams.find(t=>t.channel==='canary')!.devices.some(d=>d.deviceId===id))){const verify=button('Verify legacy Squad controllers',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt,verifyLegacyController:true});});verify.disabled=!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='canary')?.deployEnabled;append(execution,verify,element('p','Guarded controller adoption checks manifests, live generation health and idle ownership. Keeps the serving runtime, publisher and sessions; refuses incompatible or busy controllers.'));}
-        reconcile.disabled=data.jobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running'].includes(j.state));append(execution,reconcile,element('p',job.action==='resource-release'?'Read-only: checks the exact source, retained preparation, active runner and Apple build. Retained or uncertain uploads stay protected.':'Read-only checks. Ownership stays quarantined while any operation or device outcome is unknown.'));
+        reconcile.disabled=data.jobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running'].includes(j.state));append(execution,reconcile,element('p',job.action==='resource-release'?(['public-worker','website','web-app'].includes(job.resourceId??'')?'Read-only: checks the exact job paths and active runner. Prior publication remains unverified.':'Read-only: checks the exact source, retained preparation, active runner and Apple build. Retained or uncertain uploads stay protected.'):'Read-only checks. Ownership stays quarantined while any operation or device outcome is unknown.'));
       }
       if(job.reconciledDeviceIds?.length)append(execution,element('p','Ownership released for: '+job.reconciledDeviceIds.map(id=>data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id)?.name||id).join(', ')+' · Remaining devices stay quarantined until verified.','gates'));
       if(job.reconciliation){append(execution,element('p','Reconciliation: '+job.reconciliation.outcome+' · Runner '+job.reconciliation.runnerState+' · '+new Date(job.reconciliation.checkedAt).toLocaleString(),'gates'));for(const r of job.reconciliation.devices)append(execution,element('p',r.deviceId+' · '+r.operationState+' · '+r.reason,'mono'));}

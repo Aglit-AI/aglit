@@ -115,7 +115,6 @@ export type ManagedDeviceRegistryEntry = {
 
 export type ManagedDeviceRegistry = ManagedDeviceRegistryEntry[];
 
-const REQUIRED_FLEET_ACCESS_EMAIL = 'allen@aglit.ai';
 const normalizeRegistryIdentity = (value: string): string => value.trim().toLocaleLowerCase();
 
 /** The user-facing agent identity on a managed device is always the device identity. */
@@ -162,24 +161,6 @@ export const assertManagedDeviceRegistryInvariants = (
     if (workspaces.length !== 1) {
       throw new Error(
         `Managed employee "${device.deviceName}" must have exactly one workspace; found ${workspaces.length}. Register each additional workspace under a uniquely named employee.`
-      );
-    }
-
-    const deviceAllowedEmails = new Set(
-      (device.remoteAccessAllowedEmailPatterns ?? []).map(normalizeRegistryIdentity)
-    );
-    if (!deviceAllowedEmails.has(REQUIRED_FLEET_ACCESS_EMAIL)) {
-      throw new Error(
-        `Managed employee "${device.deviceName}" must allow ${REQUIRED_FLEET_ACCESS_EMAIL} at the device level.`
-      );
-    }
-
-    const workspaceAllowedEmails = new Set(
-      (workspaces[0]?.remoteAccessAllowedEmailPatterns ?? []).map(normalizeRegistryIdentity)
-    );
-    if (!workspaceAllowedEmails.has(REQUIRED_FLEET_ACCESS_EMAIL)) {
-      throw new Error(
-        `Managed employee "${device.deviceName}" must allow ${REQUIRED_FLEET_ACCESS_EMAIL} for its workspace.`
       );
     }
 

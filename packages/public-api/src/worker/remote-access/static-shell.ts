@@ -2,7 +2,7 @@ import { namespaceDesktopViteResponse } from '../../../infra/scripts/local-vite-
 import { infoLog } from '../../core/info-logging';
 import type { RemoteChatEnv } from './contracts';
 import { buildDeterministicDeviceApiOrigin, resolveDeviceTunnelOrigin } from './device-registry';
-import managedDeviceRegistry from '../managed-device-registry.json';
+import managedDeviceRegistry from '../../../../pipeline/data/managed-device-registry.json';
 import {
   applySecurityHeaders,
   getAppBaseUrl,

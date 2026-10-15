@@ -1,5 +1,5 @@
 import type { KVNamespace } from '@cloudflare/workers-types';
-import managedDeviceRegistryRaw from '../managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../../pipeline/data/managed-device-registry.json';
 import {
   normalizeManagedDeviceRegistry,
   type ManagedDeviceRegistryEntry,

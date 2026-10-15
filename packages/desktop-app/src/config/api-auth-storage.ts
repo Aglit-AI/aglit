@@ -863,7 +863,6 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   if (token) {
     const bearerToken = token.startsWith(BEARER_PREFIX) ? token : `${BEARER_PREFIX}${token}`;
     headers.Authorization = bearerToken;
-    headers['X-Aglit-Authorization'] = bearerToken;
   }
 
   const email = getRemoteUserEmail();
@@ -882,7 +881,6 @@ export const getRemotePublicApiAuthHeaders = (): Record<string, string> => {
   const publicSessionId = getPublicChatAuthSessionId();
   if (publicSessionId) {
     headers[REMOTE_PUBLIC_AUTH_SESSION_HEADER] = publicSessionId;
-    headers['X-Aglit-Auth-Mode'] = 'session';
   }
 
   const csrfToken =

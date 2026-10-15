@@ -52,7 +52,7 @@ async function run(): Promise<void> {
   const resources = await buildExportResources();
   const registry = JSON.parse(
     await fs.readFile(
-      path.resolve(__dirname, '../../public-api/src/worker/managed-device-registry.json'),
+      path.resolve(__dirname, '../../pipeline/data/managed-device-registry.json'),
       'utf8'
     )
   );

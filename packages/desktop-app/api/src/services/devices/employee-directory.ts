@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { container } from 'tsyringe';
-import registeredDevices from '../../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as registeredDevices } from '../core/managed-runtime-data';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from '../remote/remote-access-service';
 import type { ToolExecutionContext } from '../tool/tool-provider-types';

@@ -1,4 +1,4 @@
-import managedDevices from '../../../../../public-api/src/worker/managed-device-registry.json';
+import { managedRuntimeRegistry as managedDevices } from '../core/managed-runtime-data';
 
 const ENTERPRISE_PRIMARY_AGENT_NAMES: Record<string, string> = {
   'a16z-lucas-agent': 'Andre',

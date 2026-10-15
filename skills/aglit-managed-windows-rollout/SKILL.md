@@ -1,0 +1,114 @@
+---
+name: aglit-managed-windows-rollout
+description: Use when deploying, starting, inspecting, debugging, or validating Aglit managed Windows demo/canary devices, Hyper-V guests, Windows Anywhere Access, or Windows production desktop runtime.
+---
+
+# Aglit Managed Windows Rollout
+
+Use this skill for Windows managed-device work. Dedicated company Windows hosts/VMs receive built release artifacts only, never source checkouts.
+
+## Hosts
+
+- Current OpenAI Windows host over Tailscale: `ssh allen@aglit.ai`.
+- Current `iris` guest VM: `Aglit-Windows-VM`.
+- Preferred Windows build host: `allens-window`.
+- Repo path on trusted Windows build machines: `%USERPROFILE%\\Projects\\aglit-ai`.
+- Continuous sync from Mac to trusted build host: `pnpm run sync:windows` or `pnpm run sync:windows -- --rsync`.
+
+## Safety
+
+- Do not clone or sync the monorepo to dedicated company hosts/VMs such as `iris`.
+- Do not transfer raw secrets, credential stores, browser profiles, OAuth credentials, cookies, refresh tokens, or reusable auth material to company hosts/VMs.
+- Configure only minimum runtime credentials and seeded managed-device identity material.
+- Build Windows desktop release artifacts only on trusted `allens-*` Windows build machines.
+
+Pipeline standard archive Build requires a native Windows x64 runner. Its default
+path requests signing with `--sign` and `AGLIT_FORCE_WIN_SIGN=1`, using the builder's
+existing GCP KMS certificate configuration or local certificate-store identity.
+Native admission must accept the resulting Authenticode signature before retaining
+the release. Missing signing credentials remain a build/admission blocker. Only an
+explicitly authorized runner policy `allowUnsignedWindows: true` selects the
+unsigned path; do not enable that policy to recover a missing signer.
+
+## Runtime Rules
+
+- Launch Electron from the Windows interactive desktop session, not SSH session 0.
+- Follow each device's registered `runtimeTarget`. Native host setup uses `pnpm run bootstrap:managed-windows -- --device-id <device-id> --wifi-profile <saved-profile-name>` and the existing Windows login account.
+- Runtime private key path for the selected runtime user: `%APPDATA%\\Aglit AI\\app-rsa-key.pem`.
+- If the app process exists but Anywhere Access reports `tunnel_unreachable`, inspect guest stderr/logs for packaged artifact or ACL issues before changing public routing.
+
+Native Windows bootstrap has separate host preparation, runtime readiness, and Console acceptance stages. `host-prepared` and `staged` do not mean the employee is available. The native installer validates the reviewed team/employee signing-key roster and bundled workspace before stopping the old app, then configures the canonical `resources/workspaces/<slug>` metadata and assistant records. An imported pointer elsewhere can be overwritten by the managed workspace loader.
+
+After launch, require the installer's named readiness checks: native SQLite/ConPTY, unchanged device key, adopted team/assistant, exact local device health, authenticated signed gateway preflight, public alias identity, and a current connected Chrome extension with user scripts. `gateway_registration_not_published` requires an explicitly authorized gateway release; KV enrollment or local health cannot substitute for the gateway's deployed registry. Do not generate a replacement identity or retry indefinitely. Rerun `%APPDATA%\Aglit AI\managed-bootstrap\verify-runtime.ps1` after resolving the listed blockers; this reads readiness without reinstalling or restarting. Even `runtime-ready` leaves authenticated Console team grouping and a real chat/tool acceptance unverified. Never report bootstrap complete solely from process, local HTTP health, or an enabled Anywhere Access flag.
+
+## Power And Reachability
+
+- Ensure Tailscale and `sshd` services start at boot and recover on failure.
+- Keep host awake for remote work: sleep never, display never, hibernation disabled, Wi-Fi maximum performance.
+- Verify the keep-awake scheduled task after reboot/login.
+- If SSH suddenly times out, verify host Tailscale status before spending time on guest runtime code.
+
+## Packaging Checks
+
+The native Pipeline Windows builder runs inside Eglit's original assigned guest.
+Its local transport is limited to inventory and metrics while running a build;
+the registry's original physical host, guest alias and private-key fingerprint
+remain required. It cannot use local transport for deployment commands or OS
+permission resets. Claim the exact UI-authorized Windows job and reviewed source.
+Preserve a dirty or shallow employee checkout: prepare complete reviewed source
+history in a separate source cache, then create its task checkout with the
+mandatory sparse-worktree helper. Use the installed Python interpreter and
+packaged Node without changing the employee's global environment.
+
+- Before fresh prod packaging, delete stale compiled output under:
+  - `packages/desktop-app/dist-electron/desktop-app/electron`
+  - `packages/desktop-app/dist-electron/desktop-app/api`
+  - `packages/desktop-app/api/dist`
+- Rebuild Electron/API on Windows.
+- If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
+- Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
+
+## Validation
+
+Windows desktop startup must use a Limited interactive token. Installation and restart scripts verify the registered task principal; do not restore Highest elevation to fix input because this can break capture. Runtime readiness is service readiness only. Complete bootstrap only after authenticated Console proof of advancing video, a harmless click with a visible result, typing into a disposable field, and video/input again after viewer reconnect, plus a real model response/read-only tool. Keep missing or failed acceptance checks open in the canonical task. Pointer movement and DataChannel acknowledgements do not prove clicks affect Windows; elevated/security dialogs require separate handling without weakening UAC or firewall policy.
+
+Keep the device's native display scaling during acceptance, especially Retina/Boot Camp displays at 200–250%. The bundled Windows input helper must advertise `coordinateSystem: physical` in its ready response; bootstrap native-component admission rejects older helpers. Verify harmless visible click results at separated screen locations, then typing and a click after reconnect. Never reduce display scaling to hide a coordinate bug. The helper's capability probe is a prerequisite, not a substitute for these live checks.
+
+After deploy, use `aglit-remote-qa` against the stable scoped URL and verify chat, follow-up response, task launch, approval, desktop WebRTC, remote input, and terminal.
+
+For rejected guest credentials, use [SSH deployment and cleanup](../aglit-deploy-device-identity/references/ssh-deployment-and-cleanup.md). Preserve the registered host SSH account, check existing enrolled guest recovery access, and pass canonical account and identity roots into frozen deployments before asking the user to repair access.
+
+## Recovery checks
+
+- Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
+- If a follow-up is queued but no tools follow it, inspect the exact provider error and local signer health/preflight. A running desktop does not prove the model proxy is listening. Recover the existing signer task, preserve active streams, then resume the original authorized task and verify activity newer than the handoff.
+- Windows PowerShell converts native stderr into ErrorRecord. With ErrorActionPreference Stop, even a Node warning can terminate a foreground signer. Generated signer launchers explicitly use Continue for the native process and propagate LASTEXITCODE. Verify this with a disposable native stderr probe; never kill the shared signer to test recovery.
+- A successful browser action on a marketing page is not product QA. Verify the authenticated employee-scoped application route and resolved device. Treat absent local dev listeners and unauthenticated mailboxes as separate, concrete blockers.
+
+- A healthy desktop API is insufficient when its signed model proxy is absent. The managed installer now recovers the existing runtime-user signer task only when no listener exists, and requires an authenticated gateway preflight before accepting recovery. After recovery, verify a new assistant response/tool in the original task; queued/starting badges are not progress. Never resume explicitly paused tasks as a health probe.
+
+- Generation admission uses a bounded 15-second netstat probe: guest installs under load can exceed five seconds. Preserve fail-closed port ownership checks and include subprocess status/error in failures. If promotion fails, verify the serving commit independently; a healthy old alias is not a successful rollout.
+- Launch reviewed host probe scripts with the installer's process-scoped `-ExecutionPolicy Bypass`; never change the host's persistent execution policy. Pass the protected install-config path and expected device ID so the probe checks the original VM/user binding before loading its existing credential. Iris's final verification failed under Restricted policy even after the new generation was serving; repair and rerun that verification against the exact serving source rather than retransferring or replacing a healthy bundle.
+- Keep recovery-directory inheritance grants separate from explicit file grants. Repair existing protected config, helper and enrolled-key file ACLs for the existing installer owner and SYSTEM before reading or replacing them, then verify the scheduled service account can poll successfully. An administrator's foreground signed poll can succeed while the scheduled task fails on an empty helper/key ACL; inspect permissions and task exit status without logging key material or widening principals.
+
+- Cold controller recovery gets a bounded five-minute readiness window. A rejected rollback must preserve the candidate startup task until exact ownership and idle checks pass; never disable the startup task before those checks. After a timeout, inspect actual controller identity, active generation, live health, and scheduled-task enablement. If the exact staged controller is healthy, recover promotion through the authenticated deployment API and verify its serving commit; do not mistake a recovered older runtime for the requested release.
+
+- Cold staged Node/native-module startup has a bounded 60-second outer watchdog. A 20-second failure was reproduced during payload I/O while the identical staged ConPTY later passed spawn/output/exit in 8.6 seconds. Keep the actual success marker, clean exit, damaged-package rejection, and exact owned-process-tree cleanup; never accept an old healthy alias instead.
+
+- Resolve packaged Codex through its exact platform package/vendor paths. Never recursively scan the installed node_modules tree during deployment: a real Eglit rollout stalled there before payload installation. Check the per-install `.progress.log` to distinguish this from extension reload failure, and stop only the owned superseded installer tree before retrying.
+
+Classify missing verified success evidence as failure even when host PowerShell exits zero, then clean up the guest installer by its exact emitted ManagedStaging script path. Never reap other installers by broad command matching.
+
+Keep managed app processes at normal scheduling priority. Raising the full Electron tree above normal can starve installer extraction and browser helpers while tasks are busy. Diagnose CPU scheduling before treating slow extraction as disk failure; preserve live tasks when normalizing an exact verified app process.
+
+Before staging, the managed cleanup reaps only renderer processes inside immutable deployment bundles whose parent has exited or whose parent PID was reused. It rechecks executable path and creation time before stopping the exact PID, never a process tree. Live-parent renderers, API processes, providers, shells, and unrelated applications are preserved.
+
+Progress logging is best effort. Use locally caught terminating write errors so a reader temporarily holding the log cannot emit a nonterminating PowerShell error into the host remoting stream and falsely fail a deployment. Verification must rely on the install result and live generation health.
+
+A Chrome process alone does not prove its extension profile is open. Explicit extension setup may open the existing installed-extension profile once (deduplicated and rate limited), even when Chrome is showing a profile picker. Verify the live ID/version after setup and again after promotion; rollback can restore the previous extension bundle.
+
+A fresh Chrome profile needs a visible **Load unpacked** installation of `%APPDATA%\Aglit AI\chrome-extension` in the existing profile. Enable **Allow User Scripts** on that Aglit extension's details page, then reload that extension. Verify the prepared ID/version, native-host connection, and `userScriptsSupported`, `userScriptsEnabled`, and `userScriptsConfigured` through `/system/chrome-extension-status`. Preserve other extensions and profiles. Preparing the bundle and native host does not install an absent extension.
+
+Managed deployments from the repository root use `pnpm run deploy`. The command archives the requested committed source (default: checkout HEAD); its deployment scripts and support helpers come from that same revision. Record launcher HEAD separately. An older launcher must not overlay older scripts onto a newer release archive.
+
+Standard full releases can keep the pure JavaScript `ws` package inside `app.asar`. Validate it with a bounded Node-mode module load using the verified candidate's Electron executable and its exact staged ASAR. Do not demand an unpacked copy or borrow one from an older generation. Keep unpacked checks for native SQLite, ConPTY, Sharp and cloudflared, and retain the separate legacy-layout checks. A packed-file stat alone does not prove module loading.

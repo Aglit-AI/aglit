@@ -26,7 +26,6 @@ import {
   getLocalDesktopRuntimeOrigin,
 } from '@aglit-ai/types';
 
-import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import { Footer } from '../components/Footer';
 import { CustomerDownloadButton } from '../components/CustomerDownloadButton';
 import {
@@ -140,10 +139,8 @@ type GeneratedEnterpriseWorkspaceBootstrap = {
   remoteAccessAllowedEmailPatterns?: string[];
 };
 
-const GENERATED_ENTERPRISE_WORKSPACES =
-  (generatedEnterpriseWorkspaces.workspaces as
-    | GeneratedEnterpriseWorkspaceBootstrap[]
-    | undefined) ?? [];
+// Workspace metadata arrives through the authenticated bootstrap; no fleet catalog ships to browsers.
+const GENERATED_ENTERPRISE_WORKSPACES: GeneratedEnterpriseWorkspaceBootstrap[] = [];
 
 const resolveVanityWorkspaceBootstrap = (): GeneratedEnterpriseWorkspaceBootstrap | null => {
   if (typeof window === 'undefined' || !isWorkspaceVanityHost()) {
@@ -2320,18 +2317,6 @@ function MarketingHomePage() {
 
     window.location.assign(getAppEntryUrl());
   }, [isAuthenticated, openMarketingLoginDialog, signOut, user]);
-
-  const openHireEmployeeFlow = useCallback(() => {
-    trackEvent('hire_employee_click', {
-      surface: 'marketing_nav',
-      authenticated: Boolean(user || isAuthenticated),
-    });
-    setDemoModalMode('hire');
-    setDemoEmail(user?.email ?? '');
-    setDemoRequestError(null);
-    setDemoRequestSuccess(null);
-    setIsDemoModalOpen(true);
-  }, [isAuthenticated, user]);
 
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {

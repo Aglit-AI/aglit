@@ -319,6 +319,21 @@ const runtimePublicApiClient = publicApiClient.createPublicApiClient({
       commitNativeRemoteBootstrap(bootstrap, clientEncryptionPublicKey, {
         deviceId: getRemoteDeviceId(), accountId: getRemoteUserEmail()?.trim().toLowerCase() ?? null,
       }),
+    onAuthenticatedBootstrapPublished: (bootstrap, clientInstanceId) => {
+      const deviceId = getRemoteDeviceId();
+      // All verified bootstrap paths (including auth-gate checks) must advance
+      // binding metadata with the credentials, not trigger another startup repair.
+      if (
+        deviceId && clientInstanceId && bootstrap.sessionId && bootstrap.sessionToken &&
+        getRemoteSessionId() === bootstrap.sessionId &&
+        getRemoteSessionToken() === bootstrap.sessionToken
+      ) {
+        setRemoteSessionBinding({
+          version: 1, deviceId, clientInstanceId,
+          sessionId: bootstrap.sessionId, sessionToken: bootstrap.sessionToken,
+        });
+      }
+    },
     setRemoteSessionToken,
     setRemoteSessionId,
     setRemoteUserEmail,
@@ -1578,6 +1593,9 @@ const repairRemoteSessionAuth = async (
 
   const inflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
     if (getRepairBindingKey() !== repairBindingKey) return false;
+    // A verified bootstrap may finish while this request waits for the lock.
+    // Startup only needs a current binding; a server-rejected session still repairs.
+    if (reason === 'startup_fresh_binding' && hasCurrentRemoteSessionBinding()) return true;
     const currentCredentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
     if (currentCredentialSnapshot !== credentialSnapshot && hasCurrentRemoteSessionBinding()) {
       clearDerivedKeyCache();
@@ -1770,6 +1788,9 @@ const ensureFreshRemoteSessionBindingForRequest = async (
     return;
   }
 
+  // Bootstrap publishes credentials and binding together after verification.
+  // Do not race that publication with a second startup authentication request.
+  await requireRuntimePublicApiSecurity().waitForCredentialUpdate();
   const bindingKey = getRemoteSessionFreshBindingKey();
   if (!bindingKey || hasCurrentRemoteSessionBinding()) {
     return;
@@ -4158,7 +4179,7 @@ export class RuntimeAPI {
    * Build request headers for API calls.
    *
    * This is the single source of truth for building headers that include:
-   * - OAuth authorization (Authorization, X-Aglit-Authorization)
+   * - OAuth authorization (Authorization)
    * - 2FA session token (X-Aglit-Remote-Session)
    * - Request signing for mutations (x-aglit-request-nonce, x-aglit-request-signature)
    *

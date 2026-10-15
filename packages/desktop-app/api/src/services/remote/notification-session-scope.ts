@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createPublicKey } from 'node:crypto';
 
-import managedDeviceRegistry from '../../../../../public-api/src/worker/managed-device-registry.json';
+import { managedRuntimeRegistry as managedDeviceRegistry } from '../core/managed-runtime-data';
 
 import type { Task } from '@aglit-ai/types';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';

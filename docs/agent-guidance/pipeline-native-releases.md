@@ -33,7 +33,7 @@ Queued top-level commands can be cancelled through Pipeline using their exact ob
 
 An operator may record a capacity-only exception for one deployment and device after its sanity workflow succeeds and a fresh guest sample proves it is below 50 GB. This preserves the cleanup task and its native approval, does not claim completion, and retains the native installation disk, signing, identity and health checks. Stale or unavailable capacity and non-cleanup workflows cannot use this exception.
 
-Cleanup workflows ship the canonical `codex-skills/aglit-computer-cleanup/SKILL.md`
+Cleanup workflows ship the canonical `skills/aglit-computer-cleanup/SKILL.md`
 and their native compiler collectors from the same reviewed runner source. Each
 file is hash-verified and stored immutably under the device maintenance tools
 directory for that commit. Artifact-only devices read that shipped code directly;

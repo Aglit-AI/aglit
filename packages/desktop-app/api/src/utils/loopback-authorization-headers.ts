@@ -11,11 +11,7 @@ export const copyLoopbackAuthorizationHeaders = (
   requestHeaders: RequestHeaders
 ): Record<string, string> => {
   const headers: Record<string, string> = {};
-  const authorization = readStringHeader(requestHeaders, 'authorization');
-  if (authorization) headers.Authorization = authorization;
-
   for (const headerName of [
-    'x-aglit-authorization',
     'x-aglit-user-token',
     'x-aglit-model-proxy-token',
     'x-api-key',
@@ -29,11 +25,6 @@ export const copyLoopbackAuthorizationHeaders = (
     const value = readStringHeader(requestHeaders, headerName);
     if (value) headers[headerName] = value;
   }
-
-  const cloudflareEmail =
-    readStringHeader(requestHeaders, 'x-cloudflare-oauth-email') ||
-    readStringHeader(requestHeaders, 'cf-access-authenticated-user-email');
-  if (cloudflareEmail) headers['x-cloudflare-oauth-email'] = cloudflareEmail;
 
   return headers;
 };

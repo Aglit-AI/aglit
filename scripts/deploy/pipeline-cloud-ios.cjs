@@ -1,9 +1,16 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync,spawnSync}=require('node:child_process');
-const {authorizePipelineRelease}=require('./pipeline-release-authorize.cjs');
+const compileOnly=process.argv[3]==='--compile-only';
+if(process.argv.length!==(compileOnly?4:3))throw Error('Unknown unsigned compiler arguments');
+const pipelineAuthorize=require('./pipeline-release-authorize.cjs').authorizePipelineRelease;
+const authorizePipelineRelease=()=>compileOnly
+ ?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(process.argv[2]):process.env.AGLIT_IOS_CLI_CLOUD_SCOPE
+ ?require('./ios-cli-cloud-scope.cjs').authorizeCliCloud(process.argv[2]):pipelineAuthorize();
 const root=path.resolve(__dirname,'../..'),appRoot=path.join(root,'packages/mobile-app'),output=process.argv[2];
-const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
+const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION;
+const cliScope=compileOnly?require('./ios-cli-cloud-scope.cjs').authorizeCliBenchmark(output).scope:process.env.AGLIT_IOS_CLI_CLOUD_SCOPE?require('./ios-cli-cloud-scope.cjs').authorizeCliCloud(output).scope:null;
+const jobId=cliScope?cliScope.runId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex');
 function fileHash(file){const hash=crypto.createHash('sha256'),fd=fs.openSync(file,'r'),buffer=Buffer.alloc(65536);try{let n;while((n=fs.readSync(fd,buffer,0,buffer.length,null))>0)hash.update(buffer.subarray(0,n));return hash.digest('hex');}finally{fs.closeSync(fd);}}
 function save(file,value){fs.writeFileSync(file,JSON.stringify(value)+'\n',{mode:0o600,flag:'wx'});}
@@ -16,6 +23,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // Older installed runner profiles omit this newly tracked root file. Materialize
  // only its frozen bytes in this owned source, without changing runner tooling.
  if(!fs.existsSync(path.join(root,'.easignore')))execFileSync('git',['checkout','--ignore-skip-worktree-bits','--','.easignore'],{cwd:root});
+ if(!fs.existsSync(path.join(root,'scripts/install/ensure-pnpm.js')))execFileSync('git',['sparse-checkout','add','/scripts/install/'],{cwd:root});
  const ignore=fs.readFileSync(path.join(root,'.easignore'));
  if(!ignore.equals(execFileSync('git',['show',sha+':.easignore'],{cwd:root})))throw Error('Cloud ignore policy differs from frozen source');
  const cloud=path.join(output,'cloud');fs.mkdirSync(cloud,{mode:0o700});
@@ -41,7 +49,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   console.log('Exact admitted unsigned archive retained for local signing; no cloud build created');
  }else{
  const files={};
- const names=execFileSync('git',['ls-tree','-rz','--name-only',sha,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
+ const names=execFileSync('git',['ls-tree','-rz','--name-only',sha,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy/build-stage.cjs','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
  for(const name of names){
   const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())continue;
   if(/(?:^|\/)(?:\.env[^/]*|credentials\.json|secrets)(?:\/|$)|\.(?:p8|p12|keystore|mobileprovision)$/.test(name))throw Error('Private source material cannot enter the cloud compiler');
@@ -59,7 +67,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   try{return JSON.parse(r.stdout);}catch{throw Error('Cloud response could not be bound');}
  };
  await authorizePipelineRelease();
- save(path.join(cloud,'submission-started.json'),{source:sha,jobId,startedAt:Date.now()});
+ save(path.join(cloud,'submission-started.json'),{source:sha,...(cliScope?{executionKind:compileOnly?'operator-cli-benchmark':'operator-cli',runId:jobId}:{jobId}),startedAt:Date.now()});
  const result=cli(['build','--platform','ios','--profile','fido-unsigned','--non-interactive','--json','--no-wait']);
  let build=Array.isArray(result)?result[0]:result;
  const validate=b=>{
@@ -75,6 +83,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   await sleep(30000);await authorizePipelineRelease();
   build=cli(['build:view',buildId,'--json']);validate(build);
  }
+ save(path.join(cloud,'cloud-timing.json'),{source:sha,buildId,createdAt:build.createdAt,startedAt:build.startedAt,completedAt:build.completedAt,metrics:build.metrics});
  const download=async(url,redirects=0)=>{
   const u=new URL(url);if(u.protocol!=='https:'||!(['expo.dev','expo.io','storage.googleapis.com'].includes(u.hostname)||u.hostname.endsWith('.expo.dev')||u.hostname.endsWith('.eascdn.net'))||redirects>5)throw Error('Untrusted cloud artifact location');
   const response=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(120000)});
@@ -96,7 +105,13 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
  if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version||fs.existsSync(path.join(application,'_CodeSignature'))||digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))!==proof.binarySha256)throw Error('Unsigned application admission failed');
  await authorizePipelineRelease();
- const resultExport=spawnSync(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-ios-export-'+jobId,'--wait-ms','7200000','--',process.execPath,'packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',archive,'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1'},stdio:'inherit'});
+ if(compileOnly){
+  if(fileHash(archiveFile)!==tarSha)throw Error('Unsigned measurement artifact changed');
+  save(path.join(cloud,'benchmark-completed.json'),{source:recipe.source,version:recipe.version,build:recipe.build,cloudBuildId:buildId,nativeArchiveSha256:tarSha,completedAt:Date.now(),purpose:'unsigned-cache-measurement'});
+  console.log('Unsigned cache measurement complete; no local signing or Store operation performed');
+  return;
+ }
+ const resultExport=spawnSync(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-ios-export-'+jobId,'--wait-ms','7200000','--',process.execPath,'packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',archive,'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1',...(cliScope?{AGLIT_IOS_CLI_CLOUD_SCOPE:process.env.AGLIT_IOS_CLI_CLOUD_SCOPE}:{})},stdio:'inherit'});
  if(resultExport.status!==0)throw Error('Local signed export failed; retain the admitted unsigned archive');
  if(fileHash(archiveFile)!==tarSha)throw Error('Unsigned archive changed after admission');
  console.log('Cloud source and unsigned artifact verified; local signing/export completed');

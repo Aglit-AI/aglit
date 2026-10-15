@@ -1,0 +1,25 @@
+{
+  "name": "@aglit-ai/pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Private managed-device configuration and release control data",
+  "files": [
+    "data",
+    "runtime-device-data.cjs",
+    "presets"
+  ],
+  "scripts": {
+    "build:managed-workspaces": "pnpm --filter @aglit-ai/aglit-workspace run build && pnpm --filter @aglit-ai/enterprise-workspace run build"
+  },
+  "exports": {
+    "./presets/demo": {
+      "types": "./presets/demo/index.d.ts",
+      "import": "./presets/demo/index.cjs",
+      "require": "./presets/demo/index.cjs"
+    }
+  },
+  "dependencies": {
+    "@aglit-ai/root-workspace": "workspace:*",
+    "@aglit-ai/types": "workspace:*"
+  }
+}

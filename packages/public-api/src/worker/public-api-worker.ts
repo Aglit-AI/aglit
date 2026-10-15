@@ -472,6 +472,7 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
 const ALLOWED_ORIGINS = [
   // Production
   'https://console.aglit.ai',
+  'https://app.aglit.ai',
   'https://aglit.ai',
   // Development
   ...getAllowedLocalAppOrigins(),

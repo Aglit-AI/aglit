@@ -23,7 +23,7 @@ const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'in
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
-let activeBuild;
+let activeBuild,pipelineCache;
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -61,7 +61,7 @@ async function api(body){
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
-  const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
+  const env={...process.env,...options.env,...pipelineCache?.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
   const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
@@ -74,8 +74,8 @@ function run(exe,args,options={}){
  });
 }
 function trustedDevices(){
- const registry=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/public-api/src/worker/managed-device-registry.json'),'utf8'));
- const workspaces=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/public-api/src/worker/generated-enterprise-workspaces.json'),'utf8'));
+ const registry=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/pipeline/data/managed-device-registry.json'),'utf8'));
+ const workspaces=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/pipeline/data/generated-enterprise-workspaces.json'),'utf8'));
  const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team'].includes(t.id));
  if(teams.length!==2||new Set(teams.map(t=>t.id)).size!==2)throw Error('Team catalog mismatch');
  const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){
@@ -91,7 +91,7 @@ async function deviceInventory(id,job){
  const input={action:job?.action==='runtime-update'?'runtime-update':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(config.repo)}:{}),
-  ...(job?.action==='runtime-update'?{runtimeRelease:job.runtimeRelease,generationId:job.generationId}:{}),
+  ...(job?.action==='runtime-update'?{runtimeRelease:job.runtimeRelease,generationId:job.generationId,managedData:require(path.join(config.repo,'packages/pipeline/runtime-device-data.cjs')).runtimeDeviceData(id)}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const safeGuestErrors=['Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
@@ -309,8 +309,10 @@ async function candidate(job){
  const oldBuildSource=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',releaseId,'source');
  const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:fs.existsSync(oldBuildSource)?oldBuildSource:legacySource;
  if(job.action==='build'){
-  await run('git',['fetch','origin','master']);
-  git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+  if(!job.sourceBranch){
+   await run('git',['fetch','origin','master']);
+   git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+  }
   const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
   fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
@@ -341,6 +343,7 @@ function runnerOperationState(targetJobId,targetAction){
  }catch{return 'unknown';}
 }
 async function execute(job){
+ const jobStartedAt=Date.now();
  let lostLease=false,heartbeatPending=false,executionFinished=false,lastConfirmedLease=Date.now();
  const heartbeat=setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
@@ -357,6 +360,11 @@ async function execute(job){
  const results=[],maintenance=[];let useMarker;
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  if(['build','resource-release'].includes(job.action)){
+   await authorize();
+   try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value));}
+   catch{logger.error('Durable Nx cache unavailable; compiling without cache for this job');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'true',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
+  }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
    if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
    await authorize();
@@ -366,7 +374,7 @@ async function execute(job){
    return;
   }
   if(job.action==='resource-release'){
-   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play'].includes(job.resourceId))throw Error('Invalid native resource release');
+   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId))throw Error('Invalid native resource release');
    await authorize();
    await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
    const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
@@ -375,7 +383,7 @@ async function execute(job){
    const authorization=path.join(workspace.root,'release-authorization.json');
    fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
    fs.mkdirSync(workspace.outputs,{mode:0o700});
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:workspace.cache,AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
+   const env={NX_DAEMON:'false',AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:workspace.cache,NX_CACHE_DIRECTORY:path.join(workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
    try{
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:workspace.source,env});
     await authorize();
@@ -406,7 +414,15 @@ async function execute(job){
    pinRelease(config,job.releaseId,job.id,process.pid);
    useMarker=path.join(artifacts,'uses',job.id+'.json');
   }
-  const runtime = await executeRuntimeJob({ config, job, platform: buildPlatform,
+  if(job.action==='build'&&job.sourceBranch){
+   if(!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(job.sourceBranch)||!/^([a-f0-9]{40})$/.test(job.sha))throw Error('Invalid runtime branch build');
+   await authorize();
+   const fetchedRef='refs/pipeline/runtime-build/'+job.id;
+   if(!/^[A-Za-z0-9._-]{1,128}$/.test(job.id))throw Error('Invalid build reference');
+   await run('git',['fetch','--no-tags','origin','refs/heads/'+job.sourceBranch+':'+fetchedRef]);
+   if(git(['rev-parse',fetchedRef])!==job.sha)throw Error('Runtime branch moved; refresh and queue its new head');
+  }
+  const runtime = await executeRuntimeJob({ config, job, log: value=>logger.log(value), platform: buildPlatform,
     devicePlatforms: Object.fromEntries(Object.entries(registered).map(([id, value]) => [id, value.platform])),
     candidate, run, authorize, deviceInventory });
   if (runtime) {
@@ -457,13 +473,19 @@ async function execute(job){
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
    }
    if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--admission']);
-   if(job.action!=='build'&&releaseState(job.releaseId)===artifacts){
+   if(job.action!=='build'&&releaseState(job.releaseId)===artifacts&&!useMarker){
     await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--pin',job.releaseId,job.id,String(process.pid)]);
     useMarker=path.join(artifacts,'uses',job.id+'.json');
    }
    const c=await candidate(job);await authorize();
-   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
-   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
+   if(job.action!=='build'){
+    // Retention may have reclaimed the completed build's dependency links. Restore
+    // the frozen deploy-tool closure without compiling or signing the installer again.
+    const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
+    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts','--os',process.platform,'--cpu',process.arch,'--network-concurrency','4','--filter','@aglit-ai/desktop-app...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+   }
+   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
+   const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
    if(job.action==='build'){
     const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
     const nativePlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
@@ -528,6 +550,8 @@ async function execute(job){
   throw error;
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
+  if(pipelineCache){const cache=pipelineCache;pipelineCache=undefined;await cache.close().catch(()=>logger.error('Job-local cache finalization deferred; durable artifacts preserved'));}
+  logger.log(JSON.stringify({pipelineJobTiming:{jobId:job.id,source:job.sha,action:job.action,phase:'execution-total',elapsedMs:Date.now()-jobStartedAt}}));
   try{
   if(useMarker)fs.unlinkSync(useMarker);
   if(activeBuild){
@@ -563,7 +587,9 @@ async function execute(job){
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
+   const refs=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/git/matching-refs/heads/codex/runtime-'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));
+   const runtimeBranches=refs.filter(r=>/^refs\/heads\/codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(r.ref)&&r.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(r.object.sha)).slice(0,20).map(r=>({name:r.ref.slice('refs/heads/'.length),sha:r.object.sha}));
+   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]}});
   };
   let sourceTimer,retentionTimer;
   let runnerBusy=false;

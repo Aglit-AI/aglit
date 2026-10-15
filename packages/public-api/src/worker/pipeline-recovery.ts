@@ -10,10 +10,20 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
       !Number.isSafeInteger(value.checkedAt) || Math.abs(Date.now()-Number(value.checkedAt)) > 20_000 ||
       !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'||resourceTarget?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
   if(resourceTarget){
-    strictObject(value.resource,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId']);
     const r=value.resource;
+    if(['public-worker','website','web-app'].includes(target.resourceId??'')){
+      strictObject(r,['resourceId','sha','preparationState','publicationState']);
+      if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid public Worker reconciliation');
+    }else{
+    strictObject(r,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId','externalCompletion']);
     if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','unsigned','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
+    if(r.externalCompletion!==undefined){
+      const c=r.externalCompletion;strictObject(c,['nativeSourceSha','archiveSha256','ipaSha256','appleBuildId','uploadedAt','verifiedAt']);
+      const nativeSource=target.resourceResume?.source||target.sha;
+      if(r.preparationState!=='present'||r.storeState!=='present'||c.nativeSourceSha!==nativeSource||typeof c.archiveSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.archiveSha256)||typeof c.ipaSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.ipaSha256)||typeof c.appleBuildId!=='string'||!/^[a-f0-9-]{36}$/.test(c.appleBuildId)||!Number.isSafeInteger(c.uploadedAt)||Number(c.uploadedAt)>Date.now()||!Number.isSafeInteger(c.verifiedAt)||Math.abs(Date.now()-Number(c.verifiedAt))>20_000||target.resourceResume&&(c.archiveSha256!==target.resourceResume.archiveSha256))throw Error('Invalid completed external native release receipt');
+    }
     if(r.preparationState==='unsigned'?(typeof r.archiveSha256!=='string'||! /^[a-f0-9]{64}$/.test(r.archiveSha256)||typeof r.cloudBuildId!=='string'||! /^[a-f0-9-]{36}$/.test(r.cloudBuildId)):(r.archiveSha256!==undefined||r.cloudBuildId!==undefined))throw Error('Invalid unsigned archive receipt');
+    }
   }
   for (const device of value.devices) {
     strictObject(device, ['deviceId','operationState','reason']);
@@ -31,10 +41,19 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
 
 export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliation, results: PipelineInventory[]): NonNullable<Reconciliation['outcome']> {
   if(target.action==='resource-release'){
+    if(['public-worker','website','web-app'].includes(target.resourceId??'')){
+      // Release only the stopped attempt's ownership. Never infer what was published.
+      if(receipt.runnerState==='active')return 'active';
+      return receipt.runnerState==='idle'&&['absent','source-only'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.publicationState==='unknown'?'failed':'unknown';
+    }
     // Never infer store publication or manufacture a successful release. Only a
-    // stopped preparation with no candidate, or an admitted unsigned archive, and no Apple build can
-    // release this resource; all other outcomes remain quarantined.
+    // stopped preparation with no candidate, or an admitted unsigned archive, and no Apple build
+    // releases preparation ownership. A separately verified external completion
+    // may end the stopped attempt without claiming that Pipeline published it.
     if(receipt.runnerState==='active')return 'active';
+    // End only the stopped Pipeline attempt; preserve its failed outcome and all
+    // artifacts while separately recording the verified external completion.
+    if(receipt.runnerState==='idle'&&receipt.resource?.externalCompletion)return 'failed';
     return receipt.runnerState==='idle'&&['absent','unsigned'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.storeState==='absent'?'failed':'unknown';
   }
   if(target.action==='build')return receipt.runnerState==='idle'?'failed':receipt.runnerState==='active'?'active':'unknown';

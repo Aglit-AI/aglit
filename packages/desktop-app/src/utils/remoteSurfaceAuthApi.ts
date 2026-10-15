@@ -79,8 +79,7 @@ export const buildRemoteSurfaceAuthHeaders = (
   const hasPublicAuthMaterial = Boolean(
     headers['x-aglit-public-chat-session'] ||
     headers['X-Aglit-Public-Chat-Session'] ||
-    headers.Authorization ||
-    headers['X-Aglit-Authorization']
+    headers.Authorization
   );
   if (!hasPublicAuthMaterial && !hasExplicitUserEmailHeader) {
     delete headers['X-Aglit-User-Email'];

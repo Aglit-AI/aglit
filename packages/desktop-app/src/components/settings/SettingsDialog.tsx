@@ -2508,7 +2508,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-slate-100">Billing</p>
                   <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                    Contact allen@aglit.ai for sales.
+                    Contact your team administrator for purchasing.
                   </p>
                 </div>
               </div>

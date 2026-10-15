@@ -23,6 +23,26 @@ def ccache_enabled?(podfile_properties)
   podfile_properties['apple.ccacheEnabled'] == 'true'
 end
 
+def configure_xcode_compiler_cache!(installer)
+  binary = ENV['CCACHE_BINARY'] || `command -v ccache`.strip
+  raise 'An installed ccache compiler launcher is required' unless Pathname.new(binary).absolute? && File.executable?(binary)
+  projects = ([installer.pods_project] + installer.aggregate_targets.map(&:user_project)).compact.uniq
+  projects.each do |project|
+    configurations = project.build_configurations + project.targets.flat_map(&:build_configurations)
+    configurations.each do |configuration|
+      # RN's linker wrappers use PODS_ROOT, which is absent on app extensions.
+      # Keep Xcode's real compilers/linkers and cache compilation through its
+      # supported launcher so explicit modules and extension linking still work.
+      %w[CC CXX LD LDPLUSPLUS].each do |key|
+        configuration.build_settings.delete(key) if configuration.build_settings[key].to_s.include?('ccache-clang')
+      end
+      configuration.build_settings['C_COMPILER_LAUNCHER'] = binary
+      configuration.build_settings['CLANG_ENABLE_EXPLICIT_MODULES_WITH_COMPILER_LAUNCHER'] = 'YES'
+    end
+    project.save
+  end
+end
+
 
 def normalize_pnpm_ios_pod_paths!(installer)
   pods_root = installer.sandbox.root.to_s
@@ -209,6 +229,7 @@ target 'AglitAI' do
       :ccache_enabled => ccache_enabled?(podfile_properties),
     )
     normalize_pnpm_ios_pod_paths!(installer)
+    configure_xcode_compiler_cache!(installer) if ccache_enabled?(podfile_properties)
     # Work around RN 0.81 iOS debug crash in jsinspector-modern HostTarget::registerInstance.
     disable_fusebox_debugger!(installer)
   end

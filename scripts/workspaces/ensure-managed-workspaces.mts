@@ -189,7 +189,7 @@ const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
 const loadManagedDeviceRegistry = (): ManagedRegistryHostEntry[] => {
   const registryPath = path.join(
     repoRoot,
-    'packages/public-api/src/worker/managed-device-registry.json'
+    'packages/pipeline/data/managed-device-registry.json'
   );
   const parsed = readJson<unknown>(registryPath);
   if (!Array.isArray(parsed)) {

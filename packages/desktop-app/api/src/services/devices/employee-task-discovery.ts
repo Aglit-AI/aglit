@@ -12,7 +12,7 @@ import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
 } from '@aglit-ai/crypto/managed-device-request';
-import registeredDevices from '../../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as registeredDevices } from '../core/managed-runtime-data';
 import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteAccessService } from '../remote/remote-access-service';

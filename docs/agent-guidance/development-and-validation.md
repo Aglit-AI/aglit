@@ -1,6 +1,6 @@
 # Aglit guidance
 
-This guide now lives in the [aglit-development-validation skill](../../codex-skills/aglit-development-validation/SKILL.md). Its [maintained reference](../../codex-skills/aglit-development-validation/references/guidance.md) preserves the detailed guidance.
+This guide now lives in the [aglit-development-validation skill](../../skills/aglit-development-validation/SKILL.md). Its [maintained reference](../../skills/aglit-development-validation/references/guidance.md) preserves the detailed guidance.
 
 ### Explicit lean desktop preset
 
@@ -23,3 +23,81 @@ Ask the original owner to release a stale stack through its supported lifecycle;
 do not launch a second stack or stop unrelated services. Inspect the selection
 without starting anything with
 `node scripts/dev/dev.js --preset=lean --print-command-selection`.
+
+## Pipeline compilation caches
+
+Pipeline builds and resource releases use an empty job-local Nx cache plus a
+private persistent tier under `<artifact root>/cache/durable-nx-v1/<platform>-<arch>`.
+Nx 22.7.1's native local cache deletes records after seven days regardless of its
+capacity setting. The Pipeline tier uses Nx's supported HTTP cache protocol and
+the original task input hashes; it has no age expiry. It evicts least-recently-used
+entries only to enforce a 50 GiB capacity limit and 50 GiB free-space reserve.
+The loopback server has a fresh per-job bearer token, validates successful archive
+metadata and safe paths, admits immutable artifacts atomically and verifies byte
+digests before restoration. It closes and removes the job-local duplicate cache
+after execution. Unknown owners remain protected; proven dead owners release only
+their own incomplete temporary writes. Cache startup/storage failures fall back to
+compilation rather than blocking releases. The older `cache/nx` directory remains
+intact during migration; do not delete another job's cache to manufacture a cold run.
+Committed-source commands outside Pipeline keep their existing local cache policy.
+Sparse task checkouts include `nx.json`; keep `scripts/build` available when using
+Nx targets because the toolchain fingerprint is a shared input.
+
+Web landing/app builds and public API compilation use explicit Nx targets. Public
+API workspace generation and remote UI preparation still run before compilation.
+Remote UI builds use a separate `desktop-app:build-remote-ui` target and
+`dist-remote-access` output, then copy the result into the existing private staging
+area. They cannot restore over a live desktop development bundle. Desktop named
+inputs exclude dependency build outputs and caches to avoid invalidating themselves
+when outputs are restored. Source, generated contracts, configuration, lockfile,
+Node version, OS/architecture and relevant build environment values remain inputs.
+Environment-file contents contribute only a digest; values are never logged.
+
+Caching covers compilation only. Source freshness, release authorization, security
+scans, signing and publication still execute through their existing boundaries.
+Landing-page SEO generation runs after cache restoration so date-dependent metadata
+stays current. The first build for new inputs remains cold; later jobs can restore
+matching outputs. Local caches remain runner-owned and are not shared with untrusted
+runners. To diagnose a cache issue, bypass Nx with `NX_SKIP_NX_CACHE=true` for the
+specific authorized job rather than deleting all dependency/build state.
+
+Pipeline uses the deployer's existing `--skip-startup-cleanup` option to avoid a
+repeated registered-worktree census/cleanup on each release's critical path. This
+previously cost roughly 9–10 seconds in measured API runs. Pipeline admission,
+idle artifact retention and the deployer's independent disk/source/signing checks
+remain active. Do not remove authentication, freshness or publication gates to
+improve a timing result.
+
+For retention proof, distinguish a controlled old-metadata diagnostic from an
+actual historical baseline. A real completed remote-UI cache artifact restored
+through Nx's native HTTP client after server restart into an empty local cache;
+changed hashes missed and corrupted/invalid archives were rejected. Real Pipeline
+first/warm runs must record HTTP cache hits as well as successful publication.
+
+### Recovering blocked API and Pages pipelines
+
+Public API and Pages use the same signed `resource-release` runner boundary.
+Web cards become connected only after the native runner advertises their adapter;
+production deployment policy remains a separate operator-controlled switch.
+An uncertain Public API/Pages attempt exposes **Reconcile stopped web release**.
+That read-only job checks the exact source, job, legacy and candidate paths plus
+runner process/cwd ownership. An idle runner with no retained preparation can
+release the old attempt as failed. Public API also admits a retained source-only
+checkout: exact frozen Git revision, clean deploy inputs, no built Worker or Pages
+output, no receipt/candidate, and a frozen deploy script that requires compilation
+before publication. The checkout remains intact for audit. Missing/unknown
+observations or other retained files keep it quarantined. Its prior publication remains explicitly unverified; recovery
+never fabricates a success receipt or modifies traffic. A subsequent release is a
+new operator request through Pipeline.
+
+Flow: operator recovery request → existing job/revision/lease checks → signed
+native read-only inspection → fresh bound evidence → failed attempt with original
+audit history retained → new exact-source Pipeline release. Pages runs frozen
+workspace installation/generation, cached web compilation and credential scanning
+before reauthorizing and publishing the selected project.
+
+When adopting resource recovery changes, refresh the independent
+`pipeline-resource-inspector.cjs` listener as well as build/inventory listeners.
+Its supported resource IDs must match the server claim filter before new jobs run;
+otherwise an older inspector can claim a new resource and leave it waiting for
+lease expiry. Preserve the failed/uncertain attempt while that lease drains.

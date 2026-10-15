@@ -1,4 +1,4 @@
-import generatedEnterpriseWorkspaces from '../src/worker/generated-enterprise-workspaces.json' with { type: 'json' };
+import generatedEnterpriseWorkspaces from '../../pipeline/data/generated-enterprise-workspaces.json' with { type: 'json' };
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';

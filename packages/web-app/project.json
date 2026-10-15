@@ -1,0 +1,54 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "@aglit-ai/web-app",
+  "implicitDependencies": [
+    "@aglit-ai/shared-ui",
+    "@aglit-ai/types",
+    "@aglit-ai/crypto",
+    "@aglit-ai/public-api-client"
+  ],
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/scripts/deploy/**/*",
+        "{workspaceRoot}/scripts/dev/**/*",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs web-app"
+        }
+      ],
+      "outputs": [
+        "{projectRoot}/dist"
+      ],
+      "options": {
+        "cwd": "packages/web-app",
+        "command": "pnpm run build:raw",
+        "forwardAllArgs": false
+      }
+    },
+    "build-app": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/scripts/deploy/**/*",
+        "{workspaceRoot}/scripts/dev/**/*",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs web-app"
+        }
+      ],
+      "outputs": [
+        "{projectRoot}/dist-app"
+      ],
+      "options": {
+        "cwd": "packages/web-app",
+        "command": "pnpm run build:app:raw",
+        "forwardAllArgs": false
+      }
+    }
+  }
+}

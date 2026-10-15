@@ -1,0 +1,70 @@
+---
+name: aglit-development-validation
+description: Build and validate changes in aglit-ai using focused checks, lean VM workflows, and existing authenticated product surfaces.
+---
+
+Use this skill for work in the aglit-ai repository. Read [the task guidance](references/guidance.md) when this topic applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
+
+For missing development settings or a fresh checkout, read [development configuration](references/development-configuration.md). Use the managed-device setup skill for the Squad Google account and credential recovery.
+
+Keep reusable executable helpers under the appropriate `scripts/` directory and authored reference material under `docs/`. Keep temporary task files and generated output in the owning session or outside-Git task workspace. Store acceptance evidence and handoff context in the canonical task/chat; do not create loose proof, evidence, handoff, `.agle*`, or agent-named artifacts in the repository root.
+
+On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
+
+Builds and deploys require Allen’s explicit request in the current conversation. He generally uses his MacBook Air for those operations; that location hint does not authorize agents to start them. See the explicit-request section in the guidance.
+
+## Shared installer resource admission
+
+Include `packages/chrome-extension` when creating a desktop packaging worktree.
+Electron-builder can silently omit an extra resource absent from a sparse checkout;
+require the packaged Chrome manifest and SQLite worker dependency closure before
+signing. Use the same deterministic extension version in all released installers.
+Compare the packaged extension version and content hash with the installed bundle:
+changed filtered bytes require a new version, even when executable extension code
+is unchanged. Windows shared-release deployment must use the extension contained
+in the reviewed ZIP, never replace it from the deployment tooling checkout.
+When a sparse desktop build includes `scripts/sync/sync-public-api-types.js`,
+also include its required `scripts/music/generate-contract.cjs` leaf. A dependency
+installation does not materialize this source. Preserve a failed build's generated
+bytes; reconcile a known owned whitespace-only schema change only after checking
+its native parsed value against the frozen committed schema.
+Separate a source manifest's total patterns from explicit worktree `--include`
+paths. The frozen helper profile owns optional stock roots; passing those as
+required includes can reject an absent `.nvmrc` before creating the checkout.
+Keep native entry-queue caches separate from freshly exclusive dependency config
+roots. Node can create its compile-cache directory before the dependency driver
+runs; an exclusive config mkdir there can fail before any package-manager work.
+Preserve that owned attempt and diagnose the exact phase before a new namespace
+or retry, without treating a wrapper exit as an installation failure.
+For `scripts/sync/sync-runtime-api.js`, include all three tracked schema inputs:
+`api.openapi.yaml`, `runtime-api.openapi.yaml` and `remote-api.openapi.yaml`.
+A zero remote-operation count can indicate a missing sparse input even when the
+generator exits successfully. Confirm the required input closure and regenerate;
+do not treat incomplete generated metadata as a contract pass.
+Normalize ASAR paths for policy matching, but use native separators for its
+metadata and extraction APIs. Verify archive admission on Windows as well as
+macOS; a public source directory named `cookies` must not bypass or break the
+browser credential-file guard.
+
+For native Mac bootstrap helpers, compare every request key with the frozen
+schema, including digits in names such as `bindingSha256`. Compare fixed SSH
+public-key paths with the actual frozen enrollment worker before compilation.
+File custody stamps must exclude access time: a read or execution can update it
+without changing bytes, inode, ownership, modification time or change time.
+Before diagnosing an Apple restore-catalog failure, verify the helper's actual
+`com.apple.security.virtualization:true` entitlement. An unsigned local Swift
+build can fail catalog loading even when the same source with that entitlement
+succeeds. Preserve the original outcome and binary; a separate local ad-hoc
+diagnostic copy is not production signing or distribution acceptance.
+For hardened-runtime admission, parse the unique native CodeDirectory flags field
+and require bit `0x10000`. An unanchored search over signing display output can
+match an executable pathname instead of the actual signing flags.
+When a signed catalog pins native helper hashes, preserve those exact admitted
+helper bytes through App signing and recheck copied signatures/hashes afterwards.
+The pinned osx-sign 1.3.3 path drops array ignores; compose fixed helper paths and
+inherited ignores into one function, retaining empty/null no-ignore behavior.
+
+
+For a fresh Windows VM, verify a guest reboot after interactive startup: inherited unattended AutoLogonCount can leave a healthy app at sign-in on its next boot. Use the existing credential through LSA, verify readback without printing it, remove the one-shot count and plaintext Winlogon value, and require Limited interactive app/signer startup plus live input after reconnect. Persistent login changes need explicit authorization.
+
+Use the app-equivalent Node HTTP client for the signed model preflight. A PowerShell Invoke-WebRequest 502 with signed_proxy_failed/fetch failed can differ from a passing Node request; compare bounded public transport checks before restarting a healthy signer. Never infer model readiness from its listening port.

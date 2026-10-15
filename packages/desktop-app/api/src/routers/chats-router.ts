@@ -9,7 +9,7 @@ import { createApprovalOversightHandlers } from './approval-oversight-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
-import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as managedDeviceRegistrations } from '../services/core/managed-runtime-data';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeInventoryAssignments,
@@ -228,13 +228,6 @@ export const buildProviderStreamForwardHeaders = (req: Request): Record<string, 
   copyStringHeader(req, headers, 'x-aglit-user-token', 'x-aglit-user-token');
   copyStringHeader(req, headers, 'x-aglit-model-proxy-token', 'x-aglit-model-proxy-token');
   copyStringHeader(req, headers, 'x-aglit-user-email', 'x-aglit-user-email');
-  copyStringHeader(req, headers, 'x-cloudflare-oauth-email', 'x-cloudflare-oauth-email');
-  copyStringHeader(
-    req,
-    headers,
-    'cf-access-authenticated-user-email',
-    'cf-access-authenticated-user-email'
-  );
   copyStringHeader(req, headers, 'x-aglit-remote-session', 'x-aglit-remote-session');
   copyStringHeader(req, headers, 'x-aglit-public-chat-session', 'x-aglit-public-chat-session');
   copyStringHeader(req, headers, 'x-aglit-session-owner', 'x-aglit-session-owner');

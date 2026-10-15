@@ -758,7 +758,7 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 <div>
                   <h2 className="text-[15px] font-semibold">New hire setup</h2>
                   <p className="mt-1 text-[12px] leading-5 text-neutral-600">
-                    Email allen@aglit.ai to acquire a new employee profile.
+                    Ask your team administrator to provision a new employee profile.
                   </p>
                 </div>
                 <button
@@ -785,12 +785,6 @@ export const RemoteEmployeeSelector = memo(function RemoteEmployeeSelector({
                 >
                   Close
                 </button>
-                <a
-                  href="mailto:allen@aglit.ai?subject=New%20hire%20employee%20setup"
-                  className="rounded-[10px] bg-neutral-950 px-3 py-2 text-[12px] font-semibold text-white transition hover:bg-neutral-800"
-                >
-                  Email allen@aglit.ai
-                </a>
               </div>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
+import { pipelineWakeChannels } from './pipeline-runner-wake';
 import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery';
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
@@ -37,6 +38,47 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS retention_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
+    // Maintain the pending-cleanup projection with every writer, including
+    // overlapping older Worker generations. No catalogue hydration per poll.
+    ctx.storage.transactionSync(() => {
+      ctx.storage.sql.exec(`
+        CREATE TABLE IF NOT EXISTS pipeline_migrations (id TEXT PRIMARY KEY);
+        CREATE TRIGGER IF NOT EXISTS maintenance_waiters_insert AFTER INSERT ON jobs
+        WHEN NEW.state='succeeded' AND json_extract(NEW.data,'$.action')='maintenance'
+        BEGIN
+          INSERT OR IGNORE INTO maintenance_waiters
+          SELECT NEW.id WHERE EXISTS (
+            SELECT 1 FROM json_each(NEW.data,'$.deviceIds') AS device
+            WHERE json_extract(NEW.data,'$.maintenance') IS NOT NULL AND
+              COALESCE(json_extract(NEW.data,'$.maintenanceCompletion.' || device.value || '.state'),'pending')='pending'
+          );
+        END;
+        CREATE TRIGGER IF NOT EXISTS maintenance_waiters_update AFTER UPDATE ON jobs
+        WHEN json_extract(OLD.data,'$.action')='maintenance' OR json_extract(NEW.data,'$.action')='maintenance'
+        BEGIN
+          DELETE FROM maintenance_waiters WHERE job_id=NEW.id;
+          INSERT OR IGNORE INTO maintenance_waiters
+          SELECT NEW.id WHERE NEW.state='succeeded' AND json_extract(NEW.data,'$.action')='maintenance' AND EXISTS (
+            SELECT 1 FROM json_each(NEW.data,'$.deviceIds') AS device
+            WHERE json_extract(NEW.data,'$.maintenance') IS NOT NULL AND
+              COALESCE(json_extract(NEW.data,'$.maintenanceCompletion.' || device.value || '.state'),'pending')='pending'
+          );
+        END;
+        CREATE TRIGGER IF NOT EXISTS maintenance_waiters_delete AFTER DELETE ON jobs
+        WHEN json_extract(OLD.data,'$.action')='maintenance'
+        BEGIN DELETE FROM maintenance_waiters WHERE job_id=OLD.id; END;
+      `);
+      const migrated = [...ctx.storage.sql.exec<{id:string}>("SELECT id FROM pipeline_migrations WHERE id='maintenance-waiters-v1'")].length;
+      if (!migrated) {
+        ctx.storage.sql.exec(`INSERT OR IGNORE INTO maintenance_waiters
+          SELECT jobs.id FROM jobs WHERE state='succeeded' AND json_extract(data,'$.action')='maintenance'
+          AND json_extract(data,'$.maintenance') IS NOT NULL AND EXISTS (
+            SELECT 1 FROM json_each(jobs.data,'$.deviceIds') AS device
+            WHERE COALESCE(json_extract(jobs.data,'$.maintenanceCompletion.' || device.value || '.state'),'pending')='pending'
+          )`);
+        ctx.storage.sql.exec("INSERT INTO pipeline_migrations VALUES ('maintenance-waiters-v1')");
+      }
+    });
   }
   private read(id: string): PipelineJob | undefined {
     const row = [...this.ctx.storage.sql.exec<{ data: string }>('SELECT data FROM jobs WHERE id = ?', id)][0];
@@ -68,9 +110,16 @@ export class PipelineState {
     const history=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.workflowForDeploy') = ? ORDER BY created_at DESC LIMIT 100",job.id)].map(r=>JSON.parse(r.data) as PipelineJob);
     const latest=new Map<string,PipelineJob>();for(const step of history){const key=step.action+':'+step.deviceIds.join(',');if(!latest.has(key))latest.set(key,step);}return [...latest.values()];
   }
+  private isRuntimeUpdate(job:PipelineJob):boolean {
+    if(!['canary','promote'].includes(job.action)||!job.releaseId)return false;
+    const release=this.read(job.releaseId),modes=Object.values(release?.build?.modes??{});
+    return release?.action==='build'&&release.state==='succeeded'&&Boolean(release.build?.receiptDigest)&&modes.length>0&&modes.every(mode=>mode==='runtime');
+  }
   private workflowBlocking(job:PipelineJob):string|null {
     if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
-    if(!['canary','promote'].includes(job.action))return null;
+    // Signed runtime activation verifies identity, compatibility and readiness in the guest.
+    // It does not require an AI cleanup task or a second pre-deploy sanity job.
+    if(!['canary','promote'].includes(job.action)||this.isRuntimeUpdate(job))return null;
     const required=this.workflows(job);
     if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
     for(const step of required){
@@ -92,7 +141,7 @@ export class PipelineState {
     return null;
   }
   private prepareWorkflows(job:PipelineJob){
-    if(!['canary','promote'].includes(job.action)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
+    if(!['canary','promote'].includes(job.action)||this.isRuntimeUpdate(job)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
     // Leave this parent queued without preventing other claimable work from freeing capacity.
     if(this.active().length+job.deviceIds.length*2>20)return;
     const channel=job.action==='canary'?'canary':'production';
@@ -146,7 +195,7 @@ export class PipelineState {
         let resourceResume:PipelineJob['resourceResume'];
         if(command.resumeFromJobId){
           const target=this.read(command.resumeFromJobId), receipt=target?.reconciliation, r=receipt?.resource;
-          if(!target||target.state!=='failed'||target.updatedAt!==command.expectedUpdatedAt||target.resourceId!==command.resourceId||target.flowId!==command.flowId||target.channel!==command.channel||receipt?.outcome!=='failed'||receipt.runnerState!=='idle'||r?.preparationState!=='unsigned'||r.storeState!=='absent'||!r.archiveSha256||!r.cloudBuildId||Date.now()-receipt.checkedAt>600000)throw new Conflict('A fresh verified retained unsigned archive is required');
+          if(!target||target.state!=='failed'||target.updatedAt!==command.expectedUpdatedAt||target.resourceId!==command.resourceId||target.flowId!==command.flowId||target.channel!==command.channel||receipt?.outcome!=='failed'||receipt.runnerState!=='idle'||r?.preparationState!=='unsigned'||r.storeState!=='absent'||!r.archiveSha256||!r.cloudBuildId||typeof r.version!=='string'||typeof r.build!=='string'||Date.now()-receipt.checkedAt>600000)throw new Conflict('A fresh verified retained unsigned archive is required');
           if([...this.ctx.storage.sql.exec<{id:string}>("SELECT id FROM jobs WHERE json_extract(data, '$.resourceResume.targetJobId') = ? LIMIT 1",target.id)].length)throw new Conflict('Retained archive already has a resume owner');
           resourceResume={targetJobId:target.id,archiveOwnerJobId:target.resourceResume?.archiveOwnerJobId||target.resourceResume?.targetJobId||target.id,source:target.resourceResume?.source||r.sha,archiveSha256:r.archiveSha256,cloudBuildId:r.cloudBuildId,version:r.version,build:r.build,checkedAt:receipt.checkedAt};
         }
@@ -168,7 +217,7 @@ export class PipelineState {
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const target=this.read(command.targetJobId);
         if(!target||!(target.state==='uncertain'||target.state==='failed'&&target.reconciliation?.resource?.preparationState==='unsigned')||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
-        if(target.action==='resource-release'&&(target.resourceId!=='testflight'||target.resourceReceipt||!this.env.PIPELINE_BUILD_TOKEN))throw new Conflict('Only unconfirmed TestFlight preparation supports resource reconciliation');
+        if(target.action==='resource-release'&&(!['testflight','public-worker','website','web-app'].includes(target.resourceId??'')||target.resourceReceipt||!this.env.PIPELINE_BUILD_TOKEN))throw new Conflict('Only unconfirmed TestFlight or public Worker releases support resource reconciliation');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
         const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'||target.action==='resource-release'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,...(target.action==='resource-release'?{flowId:target.flowId,resourceId:target.resourceId,channel:target.channel,...(target.resourceResume?{resourceResume:target.resourceResume}:{})}:{}),createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         if(command.verifyLegacyController){
@@ -267,13 +316,16 @@ export class PipelineState {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       return this.runnerSockets.connect(request);
-    const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string}} | null;
+    const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
     const result = await this.handleRequest(request);
     if(result.ok && ['claim','claim-build','heartbeat','authorize'].includes(payload?.body?.action ?? '')) await this.scheduleRunnerWake();
     if (result.ok && payload && (['command','control'].includes(payload.operation ?? '') ||
         ['complete','maintenance-observe'].includes(payload.body?.action ?? '') ||
         payload.body?.action === 'observe' && this.active().some(job => job.state === 'queued'))) {
-      await this.runnerSockets.notify();
+      const observedIds = payload.body?.action === 'observe'
+        ? new Set([...(payload.body.results ?? []), ...(payload.body.observations ?? [])].map(value => value.deviceId))
+        : undefined;
+      await this.notifyQueuedRunners(observedIds);
       await this.scheduleRunnerWake();
     }
     return result;
@@ -300,7 +352,10 @@ export class PipelineState {
   private expireRunnerLeases(): void {
     for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) <= Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
   }
-  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.runnerSockets.notify(); await this.scheduleRunnerWake(); }
+  private async notifyQueuedRunners(observedDeviceIds?: Set<string>): Promise<void> {
+    await this.runnerSockets.notify(pipelineWakeChannels(this.active(), Boolean(this.env.PIPELINE_GITHUB_TOKEN), observedDeviceIds));
+  }
+  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
   private async handleRequest(request: Request): Promise<Response> {
     try {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
@@ -357,9 +412,14 @@ export class PipelineState {
             const commit = await (await github(this.env, '/commits/' + command.sha)).json() as { sha: string };
             if (commit.sha !== command.sha) throw new Conflict('GitHub revision mismatch');
           }else{
-            const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string}[]}>('github-source');
-            if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha))throw new Conflict('Select a fresh observed GitHub master revision');
+            const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string}[];runtimeBranches?:{name:string;sha:string}[]}>('github-source');
+            if(!source||Date.now()-source.checkedAt>180000||!(source.commits.some(c=>c.sha===command.sha)||command.action==='build'&&command.sourceBranch&&source.runtimeBranches?.some(b=>b.name===command.sourceBranch&&b.sha===command.sha)))throw new Conflict('Select a fresh observed GitHub master revision');
           }
+        }
+        if(command.action==='build'&&command.sourceBranch){
+          const source=await this.ctx.storage.get<{checkedAt:number;runtimeBranches?:{name:string;sha:string}[]}>('github-source');
+          if(!source||Date.now()-source.checkedAt>180000||!source.runtimeBranches?.some(b=>b.name===command.sourceBranch&&b.sha===command.sha))throw new Conflict('Select a fresh observed runtime branch head');
+          if(!await this.runnerSockets.hasBuildRunner())throw new Conflict('Runtime branch builds require the connected native build runner');
         }
         if(command.action==='resource-release'){const source=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');if(!source||Date.now()-source.checkedAt>180000||!source.resourceAdapters?.includes(command.resourceId))throw new Conflict('A fresh managed resource adapter observation is required');}
         const { job, created } = this.command(command,actor!);
@@ -368,10 +428,14 @@ export class PipelineState {
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters']);const source=value as {branch:string;headSha:string;checkedAt:number;resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string}[]};
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches']);const source=value as {branch:string;headSha:string;checkedAt:number;runtimeBranches?:{name:string;sha:string}[];resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string}[]};
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
         for(const c of source.commits){strictObject(c,['sha','message','committedAt','url']);if(!/^[a-f0-9]{40}$/.test(c.sha)||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
-        if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>3||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play'].includes(id))))throw Error('Invalid resource adapter observation');
+        if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>5||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app'].includes(id))))throw Error('Invalid resource adapter observation');
+        if(source.runtimeBranches!==undefined){
+          if(!Array.isArray(source.runtimeBranches)||source.runtimeBranches.length>20||new Set(source.runtimeBranches.map(b=>b?.name)).size!==source.runtimeBranches.length)throw Error('Invalid runtime branch observation');
+          for(const b of source.runtimeBranches){strictObject(b,['name','sha']);if(typeof b.name!=='string'||!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(b.name)||!/^([a-f0-9]{40})$/.test(b.sha))throw Error('Invalid runtime branch head');}
+        }
         if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
@@ -385,9 +449,7 @@ export class PipelineState {
       if(operation==='runner'&&(body as {action?:string}).action==='maintenance-pending'){
         strictObject(body,['action']);
         return this.ctx.storage.transactionSync(()=>{
-        // Retain existing launch receipts; new waiters stay discoverable beyond history limits.
-        const legacy=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' AND json_extract(data, '$.action')='maintenance' ORDER BY created_at DESC LIMIT 100")].map(r=>JSON.parse(r.data) as PipelineJob);
-        for(const job of legacy)if(job.maintenance&&job.deviceIds.some(id=>!job.maintenanceCompletion?.[id]||job.maintenanceCompletion[id].state==='pending'))this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);
+        // SQL triggers retain launch receipts and reconcile all writers atomically.
         const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM maintenance_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:''};
         type Waiter={created_at:number;id:string;data:string};
         const selected=[...this.ctx.storage.sql.exec<Waiter>('SELECT jobs.created_at,jobs.id,jobs.data FROM maintenance_waiters JOIN jobs ON jobs.id=maintenance_waiters.job_id WHERE jobs.created_at>? OR (jobs.created_at=? AND jobs.id>?) ORDER BY jobs.created_at,jobs.id LIMIT 20',cursor.created_at,cursor.created_at,cursor.job_id)];
@@ -499,7 +561,7 @@ export class PipelineState {
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
           if(target.action==='resource-release' && receipt.outcome==='failed'){
-            target={...target,state:'failed',reconciliation:receipt,error:((target.error||'Unconfirmed resource release')+(receipt.resource?.preparationState==='unsigned'?'; recovery verified retained unsigned archive, idle runner and no Apple build; signing may resume.':'; recovery verified no prepared candidate, active runner or Apple build; no upload was retried.')).slice(0,500)};this.save(target);
+            target={...target,state:'failed',reconciliation:receipt,error:(receipt.resource?.externalCompletion?'Reconciled stopped TestFlight attempt: matching retained native release completed externally and is available in internal TestFlight; original attempt remains failed and artifacts are preserved.':['public-worker','website','web-app'].includes(target.resourceId??'')?'Reconciled stopped web release attempt: no built Worker/Pages output or active runner; any verified source-only checkout is retained; prior publication remains unverified.':((target.error||'Unconfirmed resource release')+(receipt.resource?.preparationState==='unsigned'?'; recovery verified retained unsigned archive, idle runner and no Apple build; signing may resume.':'; recovery verified no prepared candidate, active runner or Apple build; no upload was retried.'))).slice(0,500)};this.save(target);
           }
           if(target.action==='build' && receipt.outcome==='failed'){
             target.state='failed';target.reconciliation=receipt;target.error='Reconciled: interrupted build has no running process; request a new candidate build';this.save(target);

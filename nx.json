@@ -10,25 +10,44 @@
     "sharedGlobals": [
       "{workspaceRoot}/package.json",
       "{workspaceRoot}/pnpm-lock.yaml",
-      "{workspaceRoot}/nx.json"
+      "{workspaceRoot}/nx.json",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/scripts/build/pipeline-environment-fingerprint.cjs",
+      {
+        "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs toolchain"
+      }
     ],
-    "default": ["{projectRoot}/**/*", "sharedGlobals"],
+    "default": [
+      "{projectRoot}/**/*",
+      "sharedGlobals"
+    ],
     "production": [
       "default",
       "!{projectRoot}/dist/**",
       "!{projectRoot}/dist-electron/**",
       "!{projectRoot}/coverage/**",
-      "!{projectRoot}/node_modules/**"
+      "!{projectRoot}/node_modules/**",
+      "!{projectRoot}/dist-*/**",
+      "!{projectRoot}/.cache/**",
+      "!{projectRoot}/.wrangler/**",
+      "!{projectRoot}/remote-access-dist/**",
+      "!{projectRoot}/remote-access-dev-dist/**"
     ]
   },
   "targetDefaults": {
     "build": {
       "cache": true,
-      "inputs": ["production", "^production"]
+      "inputs": [
+        "production",
+        "^production"
+      ]
     },
     "type-check": {
       "cache": true,
-      "inputs": ["production", "^production"]
+      "inputs": [
+        "production",
+        "^production"
+      ]
     },
     "typecheck-ui": {
       "cache": true

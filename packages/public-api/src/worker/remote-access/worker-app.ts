@@ -48,13 +48,13 @@ import {
   BUILTIN_COMPANY_ALLOWLIST,
   type BuiltinCompanyAllowlistEntry,
 } from '../builtin-company-allowlist';
-import generatedEnterpriseWorkspaces from '../generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../../pipeline/data/generated-enterprise-workspaces.json';
 import {
   alignResolvedEmployeeAuthContext,
   applyEmployeeAuthAgent,
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
-import managedDeviceRegistryRaw from '../managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../../pipeline/data/managed-device-registry.json';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess, authorizedManagedDeviceIds } from './managed-device-viewer-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
@@ -160,7 +160,6 @@ import type {
 type HonoRequestContext = Context;
 
 const WORKSPACE_COLOR_THEMES_ENABLED = false;
-const AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS = ['allen@aglit.ai'];
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
@@ -239,18 +238,8 @@ const isLoginSafeMetadataString = (
   });
 };
 
-const buildRemoteAccessAllowedEmailPatternsForCompanyDomain = (
-  companyDomain: string | null | undefined
-): string[] => {
-  const normalizedDomain = normalizeCompanyDomain(companyDomain);
-  if (!normalizedDomain) {
-    return [];
-  }
-  if (normalizedDomain === 'aglit.ai') {
-    return AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS;
-  }
-  return [`*@${normalizedDomain}`];
-};
+// A company domain or a particular email address never grants device access.
+const buildRemoteAccessAllowedEmailPatternsForCompanyDomain = (_companyDomain: string | null | undefined): string[] => [];
 
 const buildPublicLoginHintPayload = (
   accessPayload: Record<string, unknown> | null | undefined,
@@ -2997,7 +2986,9 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       const decisions = new Map<string, boolean>();
       let catalogPolicy: Set<string> | undefined;
       const prepareCatalogPolicy = async (ids: string[]): Promise<void> => {
-        const managedIds = ids.filter(id => MANAGED_DEVICE_REGISTRY_BY_ID.has(id.toLowerCase()));
+        // Reuse only this request's fresh decisions, including denials. Do not
+        // authorize the selected device again when hydrating its picker.
+        const managedIds = ids.filter(id => MANAGED_DEVICE_REGISTRY_BY_ID.has(id.toLowerCase()) && !decisions.has(id));
         if (managedIds.length) catalogPolicy = await authorizedManagedDeviceIds(env, managedIds, viewer.email ?? '');
       };
       const authorizeDevice = async (deviceId: string): Promise<boolean> => {
@@ -3804,10 +3795,8 @@ const createProxiedRequest = async (
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
-  headers.delete('Authorization');
   headers.delete('x-aglit-authorization');
   headers.delete('cookie');
-  headers.delete('Cookie');
   headers.delete('cf-access-authenticated-user-email');
   headers.delete('x-cloudflare-oauth-email');
   headers.delete(PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER);
@@ -3816,7 +3805,12 @@ const createProxiedRequest = async (
   headers.delete('x-aglit-auth-mode');
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
-  headers.delete('X-Aglit-Remote-Session');
+  // The desktop records these as session IP metadata. Do not let a viewer
+  // supply them through the authenticated worker hop.
+  headers.delete('x-aglit-remote-ip');
+  headers.delete('true-client-ip');
+  headers.delete('x-real-ip');
+  headers.delete('x-forwarded-for');
   if (!isBootstrapAuthRequest) {
     headers.set(REMOTE_ACCESS_REQUEST_HEADER, '1');
     headers.set('x-aglit-remote-access-source', 'public-api');
@@ -3826,9 +3820,7 @@ const createProxiedRequest = async (
   }
   if (isBootstrapAuthRequest) {
     headers.delete('if-none-match');
-    headers.delete('If-None-Match');
     headers.delete('if-modified-since');
-    headers.delete('If-Modified-Since');
     headers.set('cache-control', 'no-store, no-cache, must-revalidate');
     headers.set('pragma', 'no-cache');
   }
@@ -3927,11 +3919,8 @@ const createProxiedRequest = async (
   if (stripRemoteSessionHeader) {
     // Cross-device switch requests must not forward stale signing/encryption headers.
     headers.delete('x-aglit-request-nonce');
-    headers.delete('X-Aglit-Request-Nonce');
     headers.delete('x-aglit-request-signature');
-    headers.delete('X-Aglit-Request-Signature');
     headers.delete('x-aglit-encrypted');
-    headers.delete('X-Aglit-Encrypted');
   }
   if (wantsEventStream) {
     headers.set('accept', 'text/event-stream');
@@ -5435,9 +5424,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (requestedCode && requestedEmail) {
       const clientIp =
         c.req.header('cf-connecting-ip')?.trim() ||
-        c.req.header('true-client-ip')?.trim() ||
-        c.req.header('x-real-ip')?.trim() ||
-        c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
         '0.0.0.0';
 
       try {
@@ -5456,9 +5442,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (requestedEmail && requestedVerifyCode) {
       const clientIp =
         c.req.header('cf-connecting-ip')?.trim() ||
-        c.req.header('true-client-ip')?.trim() ||
-        c.req.header('x-real-ip')?.trim() ||
-        c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
         '0.0.0.0';
       try {
         await verifyEmailLoginChallengeCode(env, requestedEmail, requestedVerifyCode, clientIp);

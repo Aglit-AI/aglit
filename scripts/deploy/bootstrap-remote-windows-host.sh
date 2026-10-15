@@ -11,7 +11,7 @@ Usage: bootstrap-remote-windows-host.sh (--host-id <host> | --device-id <id>) [-
 
 Bootstrap an existing native Windows installation over authenticated SSH.
 Configure host power/recovery, Chrome and the registered runtime identity.
-Complete Windows first login and enable OpenSSH Server before running this command.
+Complete Windows first login, enable OpenSSH Server, and connect Tailscale before running this command.
 Install the complete packaged Aglit app separately after bootstrap.
 This prepares the host only; it does not register/publish its gateway identity or
 prove Console availability. The managed app installer must pass remote readiness.
@@ -39,7 +39,7 @@ fi
 selector=(--device-id "$DEVICE_ID")
 if [[ -n "$HOST_ID" ]]; then selector=(--host-id "$HOST_ID"); fi
 resolved="$(node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" \
-  resolve-windows --registry "$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json" "${selector[@]}")"
+  resolve-windows --registry "$ROOT_DIR/packages/pipeline/data/managed-device-registry.json" "${selector[@]}")"
 # Resolve and validate the exact native target before any remote side effects.
 ssh_host="$(printf '%s' "$resolved" | node -e '
 let input=""; process.stdin.on("data", d => input += d); process.stdin.on("end", () => {

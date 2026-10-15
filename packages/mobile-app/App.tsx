@@ -1414,14 +1414,8 @@ function AppContent(): React.JSX.Element {
         isScopeCurrent: scopeIsCurrent,
       });
       if (!scopeIsCurrent()) return false;
-      await setVerifiedMobileNotificationTrust({
-        accountId: scope.accountId, deviceId: snapshot.deviceId,
-        fingerprint: verifiedIdentityFingerprint,
-        publicKeyBase64: snapshot.deviceIdentityProof.identityPublicKey,
-        store: SharedKeychainModule,
-        isCurrent: () => !notificationEnrollmentPausedRef.current && scopeIsCurrent(),
-      });
-      if (!scopeIsCurrent()) return false;
+      // Notification storage is enrolled separately after the verified session commit.
+      // Its native Keychain failures must not reject the desktop connection.
       let aesKey: ReturnType<typeof deriveAESKey>;
       try {
         aesKey = deriveAESKey(keys.privateKeyBase64, snapshot.serverPublicKey);
@@ -1639,15 +1633,7 @@ function AppContent(): React.JSX.Element {
           isScopeCurrent: () => scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
         });
         if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
-        await setVerifiedMobileNotificationTrust({
-          accountId: nativeSessionScopeRef.current.accountId!, deviceId,
-          fingerprint: verifiedIdentityFingerprint,
-          publicKeyBase64: payload.deviceIdentityProof.identityPublicKey,
-          store: SharedKeychainModule,
-          isCurrent: () => !notificationEnrollmentPausedRef.current &&
-            scopeIsCurrent() && deviceId === activeRemoteDeviceIdRef.current,
-        });
-        if (!scopeIsCurrent() || deviceId !== activeRemoteDeviceIdRef.current) return false;
+        // Notification enrollment must not gate or restart this verified connection.
         const verifiedSession = { ...session, verifiedIdentityFingerprint,
           verifiedIdentityPublicKey: payload.deviceIdentityProof.identityPublicKey,
           verifiedAccountId: nativeSessionScopeRef.current.accountId! };
@@ -1816,24 +1802,31 @@ function AppContent(): React.JSX.Element {
           !notificationEnrollmentPausedRef.current &&
           nativeSessionScopeRef.current.accountId === registeredRecipient.userEmail;
         if (!session.verifiedIdentityPublicKey) {
-          if (deviceId === nativeSessionScopeRef.current.deviceId) {
-            const repaired = await repairMobileWebRemoteSessionAuthNative('notification_enrollment');
-            receipt({ stage: 'identity_repair',
-              outcome: repaired ? 'refreshed' : 'unavailable' });
-            throw new NotificationRecipientUpdateError(
-              'Notification identity refresh required before enrollment', null, repaired
-            );
-          }
+          // Wait for the connection owner's verified bootstrap to supply the key.
+          // A notification side effect must never replace its session or reload its WebView.
           receipt({ stage: 'identity_readiness',
-            outcome: 'off_scope_identity_unavailable' });
+            outcome: 'waiting_for_verified_session_identity' });
           return;
         }
-        if (!session.verifiedIdentityFingerprint || !await setVerifiedMobileNotificationTrust({
-              accountId: registeredRecipient.userEmail, deviceId,
-              fingerprint: session.verifiedIdentityFingerprint,
-              publicKeyBase64: session.verifiedIdentityPublicKey,
-              store: SharedKeychainModule, isCurrent,
-            })) throw new Error('Verified native notification trust is unavailable');
+        if (!session.verifiedIdentityFingerprint) return;
+        try {
+          const trusted = await setVerifiedMobileNotificationTrust({
+            accountId: registeredRecipient.userEmail, deviceId,
+            fingerprint: session.verifiedIdentityFingerprint,
+            publicKeyBase64: session.verifiedIdentityPublicKey,
+            store: SharedKeychainModule, isCurrent,
+          });
+          if (!isCurrent()) return;
+          if (!trusted) throw new Error('Native notification trust was not stored');
+        } catch {
+          if (!isCurrent()) return;
+          receipt({ stage: 'native_trust', outcome: 'unavailable' });
+          // Use the existing bounded enrollment backoff. Never repair the desktop
+          // session or send a recipient key before native trust is confirmed.
+          throw new NotificationRecipientUpdateError(
+            'Verified native notification trust is unavailable', null, true
+          );
+        }
         try {
           await updateMobileNotificationRecipient({
             action: 'enroll', recipient: registeredRecipient, deviceId, session,
@@ -1883,8 +1876,7 @@ function AppContent(): React.JSX.Element {
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, [registeredRecipient, remoteSessionByDevice, userEmail, hasSession,
-    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision,
-    repairMobileWebRemoteSessionAuthNative]);
+    accessTokenVersion, buildAuthHeaders, notificationEnrollmentRevision]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', state => {

@@ -843,7 +843,6 @@ const getRuntimeMediaRequestHeaders = (
     const publicAuthSessionId = getPublicChatAuthSessionId();
     if (publicAuthSessionId) {
       requestHeaders['x-aglit-public-chat-session'] = publicAuthSessionId;
-      requestHeaders['X-Aglit-Auth-Mode'] = 'session';
     }
   }
   return requestHeaders;
@@ -1118,7 +1117,6 @@ async function fetchWithSignedHeaders(
       const publicAuthSessionId = getPublicChatAuthSessionId();
       if (publicAuthSessionId) {
         authHeaders['x-aglit-public-chat-session'] = publicAuthSessionId;
-        authHeaders['X-Aglit-Auth-Mode'] = 'session';
       }
     }
     if (baseUrl.includes('/session-assets/') && !shouldSign) {

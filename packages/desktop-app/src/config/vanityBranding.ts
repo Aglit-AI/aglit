@@ -8,57 +8,57 @@ const STATIC_VANITY_BRANDING: Record<string, VanityBrandingConfig> = {
   aglit: {
     companyName: 'Aglit AI',
     companyLogoUrl: '/remote-access/assets/company-assets/aglit/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['allen@aglit.ai'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   openai: {
     companyName: 'OpenAI',
     companyLogoUrl: '/remote-access/assets/company-assets/openai/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@openai.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   anthropic: {
     companyName: 'Anthropic',
     companyLogoUrl: 'https://www.anthropic.com/favicon.ico',
-    remoteAccessAllowedEmailPatterns: ['*@anthropic.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   xai: {
     companyName: 'xAI',
     companyLogoUrl: '/remote-access/assets/company-assets/xai/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@x.ai'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   x: {
     companyName: 'xAI',
     companyLogoUrl: '/remote-access/assets/company-assets/xai/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@x.ai'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   meridian: {
     companyName: 'Meridian',
     companyLogoUrl: '/remote-access/assets/company-assets/meridian/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@meridian.ai'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   scaleai: {
     companyName: 'Scale AI',
     companyLogoUrl: '/remote-access/assets/company-assets/scaleai/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@scale.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   scale: {
     companyName: 'Scale AI',
     companyLogoUrl: '/remote-access/assets/company-assets/scaleai/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@scale.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   meta: {
     companyName: 'Meta',
     companyLogoUrl: '/remote-access/assets/company-assets/meta/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@meta.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   handshake: {
     companyName: 'Handshake',
     companyLogoUrl: '/remote-access/assets/company-assets/joinhandshake/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@joinhandshake.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
   joinhandshake: {
     companyName: 'Handshake',
     companyLogoUrl: '/remote-access/assets/company-assets/joinhandshake/company-logo.png',
-    remoteAccessAllowedEmailPatterns: ['*@joinhandshake.com'],
+    remoteAccessAllowedEmailPatterns: [],
   },
 };
 

@@ -84,11 +84,14 @@ function success(message) {
   console.log(`✅ [Android Deploy] ${message}`);
 }
 
+const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
+
 function run(command, options = {}) {
   if (!options.silent) {
     const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
     log(`Running: ${sanitizedCommand}`);
   }
+  const finish = /gradlew.*(?:bundleRelease|assemble)/.test(command) ? startStage('mobile-android', 'compile-sign') : () => {};
   try {
     const result = execSync(command, {
       stdio: options.silent ? 'pipe' : 'inherit',
@@ -96,8 +99,10 @@ function run(command, options = {}) {
       encoding: 'utf8',
       env: { ...process.env, ...options.env },
     });
+    finish('succeeded');
     return result;
   } catch (err) {
+    finish('failed');
     if (!options.allowFail) {
       const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
       error(`Command failed: ${sanitizedCommand}`);
@@ -703,7 +708,7 @@ function buildAAB() {
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const signingArgs = buildGradleSigningArgs();
-  run(`${gradlew} --no-daemon bundleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
+  run(`${gradlew} --no-daemon --build-cache bundleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,
@@ -764,7 +769,7 @@ function buildAPK({ qaDebugSigning = false } = {}) {
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const signingArgs = buildGradleSigningArgs();
   const variant = qaDebugSigning ? 'Qa' : 'Release';
-  run(`${gradlew} --no-daemon assemble${variant}${!qaDebugSigning && signingArgs ? ` ${signingArgs}` : ''}`, {
+  run(`${gradlew} --no-daemon --build-cache assemble${variant}${!qaDebugSigning && signingArgs ? ` ${signingArgs}` : ''}`, {
     cwd: ANDROID_PROJECT_PATH,
     env,
     sanitize: true,

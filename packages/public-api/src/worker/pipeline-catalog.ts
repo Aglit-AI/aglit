@@ -13,8 +13,8 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   ]},
   {id:'web',name:'Web',resources:[
     {id:'local-console',name:'console.aglit.app',stage:'canary',provider:'Local development',integration:'local',note:'Local console stays local.',url:'https://console.aglit.app'},
-    {id:'website',name:'aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-home',integration:'pending',note:'Website build and Pages deployment.',url:'https://aglit.ai'},
-    {id:'web-app',name:'aglit.app',stage:'production',provider:'Cloudflare Pages · aglit-app',integration:'pending',note:'Web app build and Pages deployment.',url:'https://aglit.app'},
+    {id:'website',name:'aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-home',integration:'resource-runner',note:'Website build and Pages deployment.',url:'https://aglit.ai'},
+    {id:'web-app',name:'app.aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-app',integration:'resource-runner',note:'Web app build and Pages deployment.',url:'https://app.aglit.ai'},
   ]},
   {id:'desktop',name:'Desktop app',resources:[
     {id:'squad',name:'Aglit Squad',stage:'canary',provider:'Managed devices',integration:'desktop-runner',note:'Sealed candidate → registered Squad devices.'},

@@ -1,4 +1,4 @@
-import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
 import type {
   ManagedDeviceRegistryEntry,
   ManagedRegistryWorkspace,

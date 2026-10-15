@@ -86,7 +86,6 @@ const HOST_FILE_TEXT_EXTENSIONS = new Set([
   '.conf',
   '.env',
 ]);
-
 let cachedNativeImage:
   | {
       createFromPath: (filePath: string) => {
@@ -1480,6 +1479,17 @@ export function createSessionAssetsRouter(
         return res.status(404).json({ error: 'Asset not found' });
       }
 
+      if (!isHostFile) {
+        // A session asset must stay in its owned session directory even when
+        // the stored path contains a symlink.
+        const canonicalAssetPath = await fs.promises.realpath(assetPath);
+        if (!sessionRoot ||
+            !isPathWithinRoot(canonicalAssetPath, await fs.promises.realpath(sessionRoot))) {
+          return res.status(403).json({ error: 'Access to the requested asset is forbidden' });
+        }
+        assetPath = canonicalAssetPath;
+      }
+
       // Detect MIME type for files without extensions
       const ext = path.extname(assetPath).toLowerCase();
       let contentType: string | undefined;
@@ -1536,11 +1546,8 @@ export function createSessionAssetsRouter(
         headers['Content-Type'] = 'text/plain; charset=utf-8';
       }
 
-      const sendFilePath = isHostFile ? assetPath : (relativeAssetPath ?? assetPath);
-      const sendFileOptions: { root?: string; headers: Record<string, string> } = { headers };
-      if (!isHostFile && sessionRoot) {
-        sendFileOptions.root = sessionRoot;
-      }
+      const sendFilePath = assetPath;
+      const sendFileOptions = { headers };
 
       if (req.method === 'POST') {
         res.type(contentType || (shouldForcePlainTextForHostFile(isHostFile, ext) ? 'text/plain' : ext || 'application/octet-stream'));

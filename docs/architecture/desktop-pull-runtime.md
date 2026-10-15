@@ -360,3 +360,15 @@ the new application feed can remain unpublished during preparation. Final native
 Git artifacts, successful platform qualification and immutable baseline binding
 remain actual build/acceptance gates; synthetic header/manifest fixtures are not
 native HTTPS proof.
+
+### Pipeline runtime branch builds
+
+The desktop source picker includes up to twenty freshly observed `codex/runtime-<name>` branch heads alongside master revisions. A runtime branch build freezes its branch and SHA, requires the connected authenticated native build runner, and verifies the exact fetched branch head before compatibility classification. A moved branch or missing/incompatible enrolled baseline fails the build; it never falls back to native packaging. Other pipeline resources continue to use master revisions.
+
+This source control does not grant GitHub publication access. The configured publisher, signed artifact verification, native enrollment, device admission and rollback gates remain separate requirements.
+
+### Existing external release operator
+
+A native runner with read-only GitHub credentials can explicitly set `runtimeRelease.publisher` to `external-operator` (default: `github-cli`). Pipeline still compiles and signs the exact compatible candidate. It then writes an owner-only `runtime-external-publication.json` beside the isolated output, identifying the signed archive hash, manifest/key identity, exact file hashes, expected Git tree and immutable candidate ref. The existing authorized release operator publishes that complete tree through its own GitHub connection; credentials never move to the runner. Create the candidate ref only after every blob and the complete commit are ready.
+
+The running Pipeline job keeps its lease and authorization checks during a fifteen-minute publication polling window; individual Git calls retain their existing bounded deadlines. Public Git readback must match the candidate head, tree and every signed byte before admission. A mismatch, lost authorization or timeout fails closed. Failed outputs follow the existing retention policy and may be collected; a failed job does not promise a reusable signed artifact. This publishes only an isolated candidate; existing separate production-channel parent and advancement checks remain intact.

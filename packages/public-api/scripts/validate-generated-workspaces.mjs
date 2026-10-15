@@ -1,5 +1,5 @@
-import generatedEnterpriseWorkspaces from '../src/worker/generated-enterprise-workspaces.json' with { type: 'json' };
-import managedDeviceRegistry from '../src/worker/managed-device-registry.json' with { type: 'json' };
+import generatedEnterpriseWorkspaces from '../../pipeline/data/generated-enterprise-workspaces.json' with { type: 'json' };
+import managedDeviceRegistry from '../../pipeline/data/managed-device-registry.json' with { type: 'json' };
 
 const fail = message => {
   throw new Error(message);
@@ -31,16 +31,12 @@ for (const device of managedDeviceRegistry) {
   }
   managedDeviceNames.add(normalizedDeviceName);
 
-  if (!device.remoteAccessAllowedEmailPatterns?.includes('allen@aglit.ai')) {
-    fail(`${deviceName} must retain the fleet email allowlist.`);
-  }
+  if ((device.remoteAccessAllowedEmailPatterns ?? []).length) fail('Managed device grants must use explicit team membership.');
   if (!Array.isArray(device.workspaces) || device.workspaces.length !== 1) {
     fail(`${deviceName} must have exactly one static workspace reference.`);
   }
   const workspace = device.workspaces[0];
-  if (!workspace.remoteAccessAllowedEmailPatterns?.includes('allen@aglit.ai')) {
-    fail(`${deviceName} workspace must retain the fleet email allowlist.`);
-  }
+  if ((workspace.remoteAccessAllowedEmailPatterns ?? []).length) fail('Managed workspace grants must use explicit team membership.');
   if (
     typeof workspace.primaryAssistantName === 'string' &&
     workspace.primaryAssistantName.trim().toLocaleLowerCase() !== normalizedDeviceName
@@ -145,21 +141,12 @@ if (mikiWorkspace.companyId !== 'miki.aglit.ai') {
   );
 }
 
-const expectedMikiEmailPatterns = [
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-  'allen@aglit.ai',
-];
+const expectedMikiEmailPatterns = [];
 const actualMikiEmailPatterns = Array.isArray(mikiWorkspace.remoteAccessAllowedEmailPatterns)
   ? mikiWorkspace.remoteAccessAllowedEmailPatterns
   : [];
 if (JSON.stringify(actualMikiEmailPatterns) !== JSON.stringify(expectedMikiEmailPatterns)) {
-  fail(`Miki workspace allowed emails mismatch, got ${JSON.stringify(actualMikiEmailPatterns)}.`);
+  fail('Miki workspace must not grant access through static email patterns.');
 }
 
 const mikiTasks = Array.isArray(mikiWorkspace.bootstrapResources?.tasks)

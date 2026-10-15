@@ -1,0 +1,47 @@
+---
+name: aglit-tool-preview-design
+description: Design or change Aglit tool previews with consistent density, heights, file and diff typography, terminal colors, and evidence presentation.
+---
+
+Apply this to tool preview work in aglit-ai. The canonical source is skills/aglit-tool-preview-design in the repository on agle.tailnet.ts.net at /Users/admin/Projects/aglit-ai.
+
+## Presentation contract
+
+Chat actions awaiting the user share `UserActionChatDialogCard` and the single
+`UserActionChatDialogArea` in `TextChatTimeline`. Pass task admission through `taskActionCard`;
+native tool approvals take precedence. Keep scheduled trigger details in Task settings rather
+than adding a second composer banner. Preserve the existing approval and task controllers.
+
+Reuse the shared preview shell, header, status, request/reason, and evidence primitives. Render audited backend metadata; do not infer branding or labels from tool IDs. Timeline, compact, approval, and detail views are variants of the same canonical model. Specialized bodies are appropriate for artifacts such as code, diffs, terminal output, and images.
+
+## Simple layouts
+
+Browser requests without a frame show their action and explicit target rather than an empty log preview. Read completed browser logs from the canonical structured result, including direct MCP results. File search requests show the reason, exact search pattern, and folder in a compact wrapping box; keep that context readable at narrow widths.
+
+Choose the layout that best fits the result and available space; vertical cards are optional. Prefer short sentences for roster and metadata summaries. Avoid expandable detail sections or decorative UI when plain text conveys the result. Use min-w-0 and break-words so narrow chat docks remain readable. Specialized artifacts such as split diffs retain their meaningful internal columns.
+
+## Compact density
+
+- Body/detail text: 10px. Code, diff, and terminal lines: 14px line height, monospace.
+- Headings: 11px; ordinary header icons: 12px; tight 6px vertical padding.
+- Standard file-read and diff bodies: 144px (h-36), with overflow scrolling. Use the same body height for comparable artifact previews; headers sit outside this measurement.
+- Terminal output uses the same 10px/14px density with a bounded 144px output viewport. Command-only, empty-state, and metadata cards can fit their content; do not add blank filler.
+- Do not use responsive font shrinking or per-tool text-sm overrides in compact cards. Full editors/interactive terminals may use their existing larger accessible text.
+
+## File and diff surfaces
+
+Keep file reads, code, Markdown source, and editors on white backgrounds with dark text and a light syntax theme. Compact reads match diffs at 10px/14px, including line-number gutters and row padding. Preserve diff additions/deletions and line highlights with legible tinted surfaces. Use FileTextPreview and CodePreview rather than hand-built code blocks; SplitDiffPreview owns diff rows. Markdown rendered-document views may use prose typography when expanded.
+
+## Terminal surfaces
+
+Keep static command/output and compact live terminal previews on neutral-950 (#0a0a0a), with neutral-100 (#f5f5f5) primary text. Retain meaningful ANSI/error colors and use muted text only for secondary metadata. Expanded xterm content uses the same base palette while retaining its interactive font size.
+
+Use one UI-generated command marker: "$ " in green. It is a presentation marker, not a claim about the actual shell. Preserve actual shell prompts and output verbatim; do not replace PowerShell, REPL, or continuation prompts. Remove an echoed first command line only when it exactly matches the submitted command, optionally prefixed by "$ " or "> ". Never strip arbitrary output merely because it starts with a prompt character.
+
+## Evidence and transitions
+
+Reuse underlying p1_browser/p1_desktop proof and session-scoped assets. Keep one primary tab/window/stream identity for a user-visible step. A screenshot can represent a spreadsheet/document result; do not substitute raw DOM inventories as the preview. Keep stable keys and bounded geometry during request-to-response and new-card transitions; respect reduced motion and preserve scrolling and selection.
+
+## Verification
+
+Inspect the relevant shared primitive and its consumers before editing. Use focused checks and the existing authenticated browser surface; compare a file read, diff, and terminal card at the same compact width. Report if actual UI verification was unavailable. Remote-facing changes require the authorized Public API and proxy rollout; local desktop HMR does not prove production parity.

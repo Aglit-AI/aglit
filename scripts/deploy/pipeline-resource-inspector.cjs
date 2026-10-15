@@ -21,7 +21,7 @@ function inspect(job){
   child.stdout.on('data',chunk=>{size+=chunk.length;if(size>16000)child.kill('SIGTERM');else output+=chunk;});
   // SDK/key paths and child errors never enter pipeline logs.
   child.stderr.resume();child.stdin.on('error',()=>{});child.stdin.end(JSON.stringify(job));
-  const timer=setTimeout(()=>child?.kill('SIGTERM'),70000);
+  const timer=setTimeout(()=>child?.kill('SIGTERM'),120000);
   child.on('error',()=>{clearTimeout(timer);child=null;reject(Error('Read-only inspector could not start'));});
   child.on('exit',code=>{clearTimeout(timer);child=null;if(code!==0||size>16000)return reject(Error('Read-only inspection failed; original release remains protected'));try{resolve(JSON.parse(output));}catch{reject(Error('Invalid inspection response'));}});
  });
@@ -34,14 +34,15 @@ function inspect(job){
     let claimed;
     do{
      const {job}=await api({action:'claim-resource-inspection',platform:'mac'});claimed=Boolean(job);if(!job)break;
-     if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight')throw Error('Unexpected resource inspection assignment');
+     if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','public-worker','website','web-app'].includes(job.resourceId))throw Error('Unexpected resource inspection assignment');
      let lost=false;
      const heartbeat=setInterval(()=>{void api({action:'heartbeat',jobId:job.id,lease:job.lease}).catch(()=>{lost=true;child?.kill('SIGTERM');});},15000);
      try{
       const reconciliation=await inspect(job);
       if(!lost)await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
       console.log(JSON.stringify({inspectionJob:job.id,completed:!lost}));
-     }catch{
+     }catch(error){
+      console.error('Resource reconciliation rejected: '+String(error.message||'inspection unavailable').slice(0,200));
       if(!lost)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,error:'Read-only resource inspection could not verify the outcome; original release remains protected'}).catch(()=>{});
      }finally{clearInterval(heartbeat);}
      lastError='';

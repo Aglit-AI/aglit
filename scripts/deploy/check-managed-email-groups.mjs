@@ -12,18 +12,12 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const MANAGED_DEVICE_REGISTRY_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'managed-device-registry.json'
+  'pipeline', 'data', 'managed-device-registry.json'
 );
 const GENERATED_WORKSPACES_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'generated-enterprise-workspaces.json'
+  'pipeline', 'data', 'generated-enterprise-workspaces.json'
 );
 const ENTERPRISE_WORKSPACES_DIR = path.join(
   REPO_ROOT,

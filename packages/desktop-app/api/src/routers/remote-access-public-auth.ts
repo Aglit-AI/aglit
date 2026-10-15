@@ -243,24 +243,9 @@ const getRemoteSessionToken = (req: RemoteAccessRequest): string | null => {
 };
 
 const getClientIpAddress = (req: RemoteAccessRequest): string | undefined => {
-  const headerCandidates = [
-    'x-aglit-remote-ip',
-    'cf-connecting-ip',
-    'true-client-ip',
-    'x-real-ip',
-    'x-forwarded-for',
-  ];
-  for (const header of headerCandidates) {
-    const raw = sanitizeHeaderValue(req.headers?.[header]);
-    if (!raw) {
-      continue;
-    }
-    const [first] = raw.split(',');
-    const trimmed = first?.trim();
-    if (trimmed) {
-      return trimmed;
-    }
-  }
+  const edgeIp = sanitizeHeaderValue(req.headers?.['cf-connecting-ip']);
+  const firstEdgeIp = edgeIp?.split(',')[0]?.trim();
+  if (firstEdgeIp) return firstEdgeIp;
   if (typeof req.ip === 'string' && req.ip.trim().length > 0) {
     return req.ip.trim();
   }
@@ -1413,8 +1398,6 @@ const getTrustedOAuthEmail = (req: RemoteAccessRequest): string | null => {
   const candidates = [
     req.remoteUser?.email,
     req.headers['x-aglit-user-email'],
-    req.headers['x-cloudflare-oauth-email'],
-    req.headers['cf-access-authenticated-user-email'],
   ];
   for (const value of candidates) {
     const normalized = sanitizeHeaderValue(value);

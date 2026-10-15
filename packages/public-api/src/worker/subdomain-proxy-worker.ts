@@ -19,7 +19,7 @@ import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import managedDevices from './managed-device-registry.json';
+import managedDevices from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 // Import Cloudflare Workers types
@@ -614,8 +614,8 @@ app.all('*', async c => {
   const url = new URL(c.req.url);
   const { requestHostWithPort, hostname } = resolveRequestHost(c.req.raw, c.env);
 
-  // Exclude console.aglit.ai - let Cloudflare Pages handle it
-  if (hostname === 'console.aglit.ai') {
+  // Existing Pages custom domains must bypass device-subdomain resolution.
+  if (hostname === 'console.aglit.ai' || hostname === 'app.aglit.ai') {
     return fetch(c.req.raw);
   }
 

@@ -12,7 +12,7 @@ function resolveDevManagedDeviceId(userDataPath) {
     .export({ format: 'der', type: 'spki' });
   const registry = JSON.parse(
     fs.readFileSync(
-      path.resolve(__dirname, '../../public-api/src/worker/managed-device-registry.json'),
+      path.resolve(__dirname, '../../pipeline/data/managed-device-registry.json'),
       'utf8'
     )
   );

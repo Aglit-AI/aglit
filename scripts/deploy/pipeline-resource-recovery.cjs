@@ -6,8 +6,52 @@ const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
 
+function inspectPublicWorker(config,job){
+ const workspace=buildWorkspace(config,job.targetJobId);
+ const roots=[workspace.root,workspace.source,
+  path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',job.targetJobId),
+  path.join(config.stateDirectory,'candidates',job.targetJobId),
+  path.join(workspace.base,'candidates',job.targetJobId)];
+ let preparationState='absent',runnerState='unknown';
+ const legacy=roots[2];
+ const isSourceOnly=root=>{
+  const source=root===legacy?path.join(root,'source'):root;
+  const stat=fs.lstatSync(root);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(root)!==root)return false;
+  if(root===legacy&&fs.readdirSync(root).join(',')!=='source')return false;
+  const ss=fs.lstatSync(source);if(!ss.isDirectory()||ss.isSymbolicLink()||fs.realpathSync(source)!==source)return false;
+  if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
+  execFileSync('git',['diff','--quiet','HEAD','--','packages/public-api','packages/web-app','scripts/deploy','packages/types/schema/public-api.openapi.yaml'],{cwd:source,timeout:5000});
+  for(const name of ['payload','outputs','resource-receipt.json','packages/public-api/dist','packages/web-app/dist','packages/web-app/dist-app']){
+   try{fs.lstatSync(path.join(source,name));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
+  }
+  // The frozen publication path requires Worker compilation before any upload.
+  if(job.resourceId==='public-worker'){
+   const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/public-api/package.json'),'utf8'));
+   return pkg.scripts?.['deploy:production']?.includes('pnpm run build:raw')&&pkg.scripts?.['build:raw']?.includes('tsc');
+  }
+  const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/web-app/package.json'),'utf8'));
+  const adapter=fs.readFileSync(path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),'utf8');
+  return ['website','web-app'].includes(job.resourceId)&&pkg.scripts?.[job.resourceId==='website'?'build:raw':'build:app:raw']?.includes('tsc')&&adapter.includes("pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app'])")&&adapter.indexOf("pnpm(['--filter','@aglit-ai/web-app'")<adapter.indexOf("'wrangler','pages','deploy'");
+ };
+ try{for(const root of new Set(roots)){
+  try{fs.lstatSync(root);}catch(error){if(error.code==='ENOENT')continue;throw error;}
+  const emptyOutputs=root===workspace.root&&fs.lstatSync(root).isDirectory()&&!fs.lstatSync(root).isSymbolicLink()&&fs.realpathSync(root)===root&&fs.readdirSync(root).join(',')==='outputs'&&fs.lstatSync(workspace.outputs).isDirectory()&&!fs.lstatSync(workspace.outputs).isSymbolicLink()&&!fs.readdirSync(workspace.outputs).length;
+  if(emptyOutputs||((root===legacy||root===workspace.source)&&isSourceOnly(root))){
+   if(preparationState==='absent')preparationState='source-only';
+  }else preparationState='present';
+ }}catch{preparationState='unknown';}
+ try{
+  const processes=execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});
+  const cwd=execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000});
+  runnerState=processes.split('\n').some(line=>{const m=line.match(/^\s*(\d+)\s+(.*)$/);return m&&Number(m[1])!==process.pid&&m[2].includes(job.targetJobId);})||cwd.split('\n').some(line=>line.startsWith('n')&&roots.some(root=>line.slice(1)===root||line.slice(1).startsWith(root+path.sep)))?'active':'idle';
+ }catch{}
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:job.resourceId,sha:job.sha,preparationState,publicationState:'unknown'}};
+}
+
 function inspect(config,job){
- if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight'||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','public-worker','website','web-app'].includes(job.resourceId)||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ if(['public-worker','website','web-app'].includes(job.resourceId))return inspectPublicWorker(config,job);
  const read=file=>execFileSync('git',['show',job.sha+':'+file],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:256000});
  const app=JSON.parse(read('packages/mobile-app/app.json'));
  const pkg=JSON.parse(read('packages/mobile-app/package.json'));
@@ -140,7 +184,16 @@ function inspect(config,job){
   storeState=data.data.length||data.meta.paging.total?'present':'absent';
  }catch{}
  try{if(runnerState==='idle'&&processes())runnerState='active';}catch{runnerState='unknown';}
- return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{})}};
+ let externalCompletion;
+ if(runnerState==='idle'&&storeState==='present'){
+  try{
+   const observed=spawnSync(process.execPath,[path.join(__dirname,'pipeline-external-ios-receipt.cjs')],{input:JSON.stringify({job,version,build}),env:process.env,encoding:'utf8',timeout:55000,maxBuffer:16000});
+   if(observed.status===0){const value=JSON.parse(observed.stdout);if(value){externalCompletion=value;preparationState='present';unsignedReceipt=undefined;}}
+  }catch{}
+ }
+ // Check again after provider observations; an active owner always retains quarantine.
+ try{if(runnerState==='idle'&&processes()){runnerState='active';externalCompletion=undefined;}}catch{runnerState='unknown';externalCompletion=undefined;}
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{}),...(externalCompletion?{externalCompletion}:{})}};
 }
 module.exports={inspect};
 if(require.main===module){

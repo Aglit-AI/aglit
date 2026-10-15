@@ -1,0 +1,190 @@
+Repository policy: automated test files, runners and formatting tooling are removed. Do not recreate them. Older test references in runbooks are historical; use focused syntax/compilation and authenticated product checks instead. Commit hooks do not run formatters, tests or automatic typechecks.
+
+## Development Commands
+
+### Browser availability and evidence
+
+Browser diagnostics report the authenticated native connection and failure cause without launching Chrome, reinstalling a host, or retrying a failed status request. A running process, historical crash dialog, or extension version is not current browser-operation proof. A native disconnect after tab cleanup can leave Chrome running with no usable extension-bearing window.
+
+When background actions report `no_safe_background_window`, preserve profiles, user tabs and focus. Inspect the scoped desktop target and recover through supported setup only with authorization for the required foreground action. Retry the original operation and inspect `get_state` plus a fresh screenshot. Attach that original result image or recording to the matching todo; label diagnostic captures as blocker evidence and leave visual acceptance unfinished. Do not claim every agent or device is repaired based on one successful attachment or local code tests.
+
+If opening Chrome returns a Problem Reporter or crash dialog instead of a browser window, inspect its latest screenshot and accessibility controls (using the desktop tools). Handle the observed reopen or dismiss control through the canonical desktop tool on that exact dialog when authorized; do not repeatedly open Chrome or infer recovery from an app-open receipt. Verify a real Chrome window and extension response afterward. Record any user intervention explicitly: in AGLI-2666, the user dismissed the error dialog before browser calls resumed, so the successful call was not an autonomous recovery.
+
+### Test Scope and Resource Safety
+
+- Chrome bootstrap must stop before spawning a process whenever Chrome is already running, including when a destination URL is supplied. Reuse the verified extension connection or report unavailable; a URL is not permission to create a replacement process/window. Test the real bootstrap method with a spawn spy, rather than only its argument builder. In AGLI-2666, retired October 3 reports showed Node-parented Chrome startup aborts inside macOS application registration; no October 4/5 report tied those incidents to the user's dismissed dialog. Preserve that distinction when diagnosing crash evidence.
+
+- Do not run a repository-wide, workspace-wide, package-wide, or otherwise full test suite by
+  default. Agents must run only the smallest relevant test file(s) for the code they changed and
+  expand scope only when a focused failure or an explicit user request requires it.
+- On interactive managed machines, run relevant tests serially (`--runInBand` or the equivalent)
+  unless the user explicitly requests parallel or load testing. Never leave watch mode, test
+  workers, coverage workers, temporary servers, validation agents, or detached test applications
+  running after the focused check finishes.
+- Before starting a test, inspect for an existing equivalent test/dev process and reuse or wait for
+  it instead of starting a competing run. After the test, verify that every process created by the
+  test has exited; terminate the exact owned process tree if graceful cleanup fails.
+- Builds, type checks, linting, and generated-client validation follow the same narrow-scope rule:
+  select the smallest command that covers the changed surface. Full validation is reserved for an
+  explicit release gate or explicit user request.
+- Same-device remote-desktop validation must keep the exact viewer tab in the background and target
+  it by its owned `windowId`/`tabId`; never foreground a viewer onto the same display it is
+  capturing. Foreground self-view creates a recursive capture/decode loop that can saturate
+  WindowServer, the browser GPU process, and the desktop publisher. Renew the viewer's explicit
+  automation activity lease, allow only one self-test viewer, and close that exact tab immediately
+  after the check. If a long visual soak must remain foregrounded, run the viewer from another
+  physical device/runtime or a second display excluded from the capture target.
+
+- Canonical local hosted UI: `https://console.aglit.app/`. Always use this authenticated product surface for local chat, task, and stream validation. `aglit.dev` is not an Aglit name. Local app and device endpoints come from `AGLIT_APP_ORIGIN` and `AGLIT_DEVICE_API_ORIGIN` in the env file.
+- Never navigate directly to renderer or proxy implementation origins for product validation. `agile.dev` is not an Aglit hostname.
+- Local `/chats` and `/chats/:id` HTML navigation goes through the Public API worker's authenticated `/remote-access` shell, which injects remote runtime configuration and serves desktop Vite. JSON requests, writes and event streams stay on the desktop API. Forwarding chat documents through web Vite can return a built remote-access bundle; a healthy listener or current checkout alone does not prove the browser loaded that source. Inspect the owned page's script URLs when diagnosing stale local UI. The local host proxy loads its routing at process start; after a routing change, gracefully reload its verified owner through the existing supervisor. Preserve production and model-proxy services.
+- Start dev:
+  - `pnpm run dev`
+  - `pnpm run dev:all`
+  - `pnpm run dev:desktop-only`
+- Before starting dev, check if a dev session already exists; reuse when possible.
+- Local Wrangler configs must isolate local KV and omit only the production publication-freshness build command. Otherwise an unrelated merge to master can make Wrangler's watched rebuild exit and leave the proxy returning connection refused. Use the generated local config resolver; preserve canonical production configs and the publication guard for remote-KV modes. Check the actual Worker response after supervisor recovery, then retry the original product operation once. A healthy proxy alone does not prove its Worker is listening.
+- Vite worktrees: run the config from the intended checkout. Desktop, app and web configs explicitly select their own package root/environment directory and keep writable optimizer caches in that package's `.cache/vite/<surface>` outside `node_modules`. Set `AGLIT_LOCAL_DESKTOP_VITE_PORT`, `AGLIT_LOCAL_APP_VITE_PORT` and `AGLIT_LOCAL_WEB_VITE_PORT` for separate renderer ports; their existing `VITE_*_PORT` aliases remain supported. Canonical `AGLIT_LOCAL_*` values take precedence and invalid ports fail before startup. Keep the proxy's matching ports and API origins aligned with the same checkout. Strict ports reject collisions instead of silently moving another worktree's renderer. The canonical local host has one serving owner; coordinate its source switch rather than launching competing stacks or taking over another owner's listeners.
+- Route `.cache/vite/<surface>/deps/` to its matching Vite server and namespace desktop imports under `/remote-access`; moving cache directories without updating the proxy produces React-module 404s. React and React DOM must resolve to one canonical installed dependency identity per surface; symlinked worktree dependencies can otherwise cause invalid-hook failures. Verify actual config loading with the serving checkout's installed dependencies and inspect real browser module responses. Isolated optimizer caches add disk usage per active worktree; measure the exact cache directories and retire them with their worktree instead of copying dependency trees.
+- tmux:
+  - `tmux attach -t aglit-dev`
+  - `Ctrl+B` + arrows: move panes
+  - `Ctrl+B z`: zoom pane
+  - `Ctrl+B d`: detach
+
+### Lean VM Dev
+
+- Prefer performance diagnosis and remediation inside the VM. When an authorized task needs physical-host access, use the device's verified registered host for guest address discovery, connectivity recovery or performance diagnosis without requiring a separate host-specific request or emergency. Preserve active host/guest work, identity and original assignment. Changes to VM allocations, host processes or launch settings must be necessary for the authorized task; host access alone does not authorize destructive cleanup, new access grants or an unrequested deployment.
+
+- Include the repository's `.watchmanconfig` in sparse task checkouts. Watches with no commands for one hour become eligible for Watchman's idle reaping; subscriptions and triggers preserve their watches. Existing watched roots keep their loaded configuration until their watch is recreated, so a merged configuration change alone does not update a live watcher. If an unused Watchman server is consuming memory, inspect its subscriptions, triggers and client connections before supported shutdown; preserve active consumers and do not use blanket `watch-del-all` cleanup.
+
+- Continuous iPhone syslog collection is off by default. Start `idevicesyslog` only for a specific active debugging need, with a bounded duration and cleanup of the exact owned process on timeout, interruption, and completion. Do not detach collectors or leave them behind after QA.
+- Lean dev preflight stops current-user orphaned `idevicesyslog` processes; it preserves collectors whose parent is still alive. When physical-host cleanup is needed for the authorized task, run `node scripts/dev/stop-orphaned-iphone-logs.js` on the verified registered host (`--dry-run` previews the targets). VM cleanup cannot reclaim host processes, and the full VM preflight should not be run on the physical host just to stop collectors.
+
+- Create task checkouts with `python3 scripts/dev/create-task-worktree.py <path> --branch <branch> --base <reviewed-ref> --include <needed-path>`. The versioned profile applies sparse rules before checkout and verifies that excluded proof/media and generated files are absent. Avoid broad `docs`/`packages` selections when a source/test leaf is enough. Archived media requires explicit `--with-proof-media`.
+- Put durable task worktrees outside OS temporary directories, for example `~/Projects/aglit-task-worktrees/<task>`. The macOS temporary-file cleaner was observed scanning old checkout files under `/private/tmp`; Git registration does not exclude them from that cleaner. Preserve existing active worktrees rather than moving or deleting them during performance cleanup.
+- Start dependency-free and install only the required package closure when a focused check needs it. Never copy or share writable `node_modules` across checkouts. Sparse checkout does not limit untracked dependency installs; inspect their scope and headroom separately.
+
+- In the managed macOS VM, use `pnpm run dev:lean-vm` before long local dev, mobile QA, or deploy loops to stop stale simulator/log-stream probes and booted simulators while keeping the packaged managed supervisor/tunnel running.
+- The expected VM steady state is Chrome plus local Aglit dev. Keep iOS Simulator shut down; mobile QA uses the attached physical phone through its registered host bridge.
+- Never stop, kill, or restart Chrome from lean-VM/dev tooling. Preserve the existing Chrome process, authenticated profiles, tabs, and extension state. Use `pnpm run dev:lean-vm -- --stop-screen-sharing` when CUA/screenshots are enough and VNC is not needed.
+- Do not stop packaged `/Applications/Aglit AI.app` on managed remote devices unless you are deliberately debugging packaged startup; the managed supervisor keeps the remote tunnel alive while local dev runs.
+
+## HMR Notes
+
+- HMR supported:
+  - Desktop API (`packages/desktop-app/api/src/*`)
+  - Action tools (`packages/*-tools/src/tools/*`)
+  - Desktop UI (`packages/desktop-app/src/*`)
+- Restart required:
+  - Electron main (`packages/desktop-app/electron/*`)
+  - Electron preload (`packages/desktop-app/electron/preload*.ts`)
+
+## Modular Type Checks
+
+Run the smallest check covering your changes:
+
+- Desktop API:
+  - `pnpm --filter @aglit-ai/desktop-app exec tsc -p api/tsconfig.json --noEmit --incremental`
+- Desktop UI:
+  - `pnpm --filter @aglit-ai/desktop-app exec tsc -p tsconfig.json --noEmit --incremental`
+- Electron main/preload:
+  - `pnpm --filter @aglit-ai/desktop-app exec tsc -p tsconfig.electron.json --noEmit --incremental`
+- Shared types:
+  - `pnpm --filter @aglit-ai/types run build`
+- Web app:
+  - `pnpm --filter @aglit-ai/web-app run type-check`
+
+## Safe diagnostic output
+
+Do not dump credential-bearing SSH helpers, runbooks, device defaults, authentication files or their subprocess output into tool results, logs or task evidence. Read-only inspection is not permission to disclose their contents. Do not use `inspect.signature` or print function signatures: defaults and annotation representations can contain secrets. When only a helper's calling convention is needed, parse its source with Python AST and emit only function/parameter names (`FunctionDef.name` and `ast.arg.arg`), excluding default, value and annotation nodes. Do not import or execute the helper for introspection, or print its AST/source/signature.
+
+Report failures through fixed categories such as `auth_denied`, `host_unreachable`, `unknown_host_key`, `missing_runtime`, `permission_required` or `internal_error`. Keep diagnostics bounded and use only reviewed nonsecret fields. Raw exception messages, tracebacks, command arguments, environment dumps and stdout/stderr can reproduce credentials; replacing a secret after printing it does not undo disclosure. For Windows customer startup, create new intended customer storage with native owner/SYSTEM protected ACLs before startup logging; POSIX mode `0700` does not establish Windows privacy. Refuse and preserve existing damaged profiles instead of repairing or adopting them, and do not expose credential-bearing startup output.
+
+## Validation
+
+Use the smallest relevant syntax or compilation check, and targeted authenticated product or physical-device checks for native input, capture, tunnel routing, signing/TCC or runtime continuity. Report exactly what was verified. SSH transfer, signature assessment, installer completion and startup/health checks prove only those phases. They do not satisfy a requested visible end-to-end journey or video. For Download → install → fresh VM setup → account reuse → AI browser control, validate the actual product journey on the assigned device and record the requested visible steps and original successful browser action. Label partial checks and blocker recordings accurately; keep E2E/video acceptance open until the journey and recording have actually been inspected. Do not add test files or test runners. For visual changes, inspect the affected rendered surface when available; record unavailable product access without launching unrelated journeys.
+
+For a pristine Mac guest, Apple's `sshd -T` requires an existing host key.
+Admit the fixed SSH policy bytes before enrollment; run native effective-policy
+and syntax checks after generating the new guest host key. An absent-key rejection
+does not show that the policy itself is invalid.
+
+For isolated package-manager bootstrap, resolve the executable declared by the
+actual owned package's `bin` field and verify its native `--version` in both the
+tooling and source contexts. Do not assume a `bin/pnpm.cjs` layout from another
+version. Preserve the failed namespace and diagnose the actual phase before
+repeating dependencies or rebuilding. Likewise, queue exit 137 alone does not
+prove memory pressure: a supervising guard can deliberately kill its own group.
+Preserve the original stage and native exit before cleanup, and distinguish an
+empty pre-admission ledger from a failed artifact operation.
+
+Apple's system Python 3.9 gives fresh interpreters different `time.monotonic()`
+origins. Do not pass that absolute value as a child deadline. Use the verified
+shared native `clock_gettime(CLOCK_MONOTONIC)` clock for cross-process deadlines,
+derived conservatively from the parent's remaining local budget, while retaining
+the original parent timeout. A real Agle probe reproduced the rejected child
+budget and deliberate guard termination; no memory-pressure inference was needed.
+See the [official clock documentation](https://docs.python.org/3/library/time.html#time.monotonic).
+
+After a separately authorized purge, recheck exact source, artifact and dependency
+paths before resuming a job. A retained receipt cannot admit a missing artifact.
+Respect the user's centralized retention choice; do not rebuild an older artifact
+collection or undo cleanup. Use an immutable task-worktree queue closure for new
+native jobs, preserving other owners' live source and processes.
+
+## Explicit build and deployment requests
+
+Do not run builds, packaging, signing or deployment operations unless Allen explicitly asks for them in the current conversation. Implementation or feature verification requests do not imply build/deploy permission. The resource queue, a previous release, or an available build machine does not authorize the next job.
+
+As a location hint only, Allen generally performs requested builds and deployment orchestration on his MacBook Air (`/Users/allen/Projects/monorepo`). This is not a standing assignment to agents or permission to start a job. Confirm the requested target from the conversation, preserve original employee physical-host assignments, and retain their implementation and feature-verification responsibilities. Preserve existing live jobs and dirty work; do not migrate or terminate them based on this hint.
+
+## Build resource limits
+
+For strictly allowlisted native Mac worker environments, account for Darwin's
+injected `__CF_USER_TEXT_ENCODING`: validate its bounded hexadecimal format and
+native UID, while continuing to reject unrelated aliases. An explicitly supplied
+child environment still receives this field. Keep public Git's Documentation and
+unconditional `gitweb/Makefile` include when extracting core compilation inputs;
+they are required before the selected core binaries can build and need not ship.
+Pass an inline Apple code requirement as an argument beginning with `=` after
+`codesign -R`; otherwise the native tool interprets the text as a filename. Retain
+the strict anchor, publisher/team, hardened-runtime and timestamp checks.
+
+For source-only native build packets, compare each bootstrap leaf with the frozen
+revision before copying it from an older seed. The task-worktree profile can
+change while the queue wrappers and worktree helper remain unchanged. Preserve
+an interrupted transfer, verify its existing payload hashes, and exclusively add
+the missing reviewed leaf instead of replacing the seed or weakening its pins.
+Read the pinned package manager's actual executable layout before invocation.
+pnpm 12.6.0 ships `bin/pnpm.mjs` and a native-binary launcher; the older
+`bin/pnpm.cjs` path is absent. Keep its downloads and dependency installation in
+the task's isolated home/config/cache with lifecycle scripts initially disabled.
+
+Finite build/check work uses the shared low-resource queue with CPU-based concurrency. Available memory and kernel pressure do not reject new jobs or impose a pre-start memory wait. Deploys retain their shared heavy-work lease, startup cleanup, lower scheduling priority and build worker caps. The low-resource runner lowers priority without suspending process groups.
+
+Swap occupancy alone is historical and does not establish active thrashing: compare swap-in/out counters over a bounded interval and inspect current memory pressure. Do not purge swap, restart Chrome or kill serving processes to lower a number.
+
+Prebuilds default to serial on hosts with at most 16 GiB RAM; `AGLIT_SERIAL_PREBUILD=0` is an explicit opt-out. Prebuild generates interfaces but the main build compiles the API once afterward. Dependency/build caches are preserved; use `AGLIT_CLEAN_BUILD_CACHE=1` only for an identified cache problem. Prefer the smallest component build, including the supervisor-only build when appropriate.
+
+Desktop prebuild, shared-dependency builds and standard API/UI/Electron build commands enter the shared queue automatically. Nested commands inherit the existing lease. Raw targets are implementation details for an already-governed release owner; running raw targets directly bypasses the queue.
+
+For a signed app-only build waiting on Apple notarization, release its heavy-build
+lease through the existing `AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH` protocol only
+after the upload has a real submission ID and native inspection proves no local
+packaging/signing child remains. Recheck the exact lease PID, label and checkout
+immediately before requesting release. Preserve the notarization process; do not
+kill a waiter or remove another owner's lock. Archive/DMG work needs its own lease.
+Unlock an approved existing signing keychain after queue admission, immediately
+before the signing stage, so waiting does not consume its unlocked interval.
+The Electron build flag is exactly `AGLIT_SKIP_ELECTRON_TYPE_CHECK=1`; do not use
+`AGLIT_SKIP_ELECTRON_TYPECHECK`, which silently leaves the broad typecheck enabled.
+
+Prebuild does not automatically rerun the entire dependency/helper matrix after SIGKILL/137. Record the failed component, inspect pressure and rerun that component deliberately rather than repeating successful compilation.
+## Supervisor builds
+
+For runtime-supervisor or runtime-generation-supervisor changes, use `pnpm --dir packages/desktop-app run build:control-plane` after the normal dependency/shared-contract bootstrap. This compiles only the two supervisor entrypoints and preserves main, preload, UI, publisher assets and API outputs. It does not run the full Electron typecheck, native helper rebuild, UI build or packaging pipeline. Use an isolated `AGLIT_ELECTRON_DIST_DIR` when comparing artifacts.
+
+This is a compilation boundary, not a fully independent remote-access service: the supervisor still uses Electron capture and shared API code. Changes to those broader dependencies require the corresponding build. Signed releases and rollout verification still use the authorized release path. Do not substitute these two files into a running signed application.
+
+Nx API and Electron outputs are scoped separately so restoring API build artifacts cannot restore an old desktop main bundle. The supervisor-only target is uncached until its transitive inputs have a complete independent dependency manifest.

@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.273",
+    "version": "1.0.274",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -69,7 +69,7 @@
       "associatedDomains": [
         "applinks:console.aglit.ai"
       ],
-      "buildNumber": "385",
+      "buildNumber": "386",
       "entitlements": {
         "com.apple.developer.nfc.readersession.formats": [
           "TAG"
@@ -117,7 +117,7 @@
           ]
         }
       ],
-      "versionCode": 68
+      "versionCode": 69
     },
     "autolinking": {
       "exclude": [

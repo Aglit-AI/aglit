@@ -5,7 +5,7 @@
  * Builds and submits iOS app using Xcode
  */
 
-const { execSync, spawnSync } = require('child_process');
+const { execSync, execFileSync, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
@@ -14,8 +14,14 @@ const path = require('path');
 const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
+function timeNativeCommand(command) {
+  if (!command.includes('xcodebuild') || !/(?:\barchive\b|\bbuild\b|-exportArchive)/.test(command)) return () => {};
+  return startStage('mobile-ios', /-exportArchive/.test(command) ? 'export-sign' : 'compile');
+}
 
 async function authorizePipelineRelease() {
+  if (process.env.AGLIT_IOS_CLI_CLOUD_SCOPE) return require('../../../scripts/deploy/ios-cli-cloud-scope.cjs').authorizeCliIos();
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) return require('../../../scripts/deploy/retained-ios-release.cjs').authorizeRetainedIosRelease();
   if (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
   if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
@@ -351,6 +357,7 @@ function run(command, options = {}) {
       : command;
     log(`Running: ${sanitizedCommand}`);
   }
+  const finish = timeNativeCommand(command);
   try {
     const result = execSync(command, {
       stdio: options.silent ? 'pipe' : 'inherit',
@@ -358,8 +365,10 @@ function run(command, options = {}) {
       encoding: 'utf8',
       env: { ...process.env, ...options.env },
     });
+    finish('succeeded');
     return result;
   } catch (err) {
+    finish('failed');
     if (!options.allowFail) {
       // Sanitize password from error logs too
       const sanitizedCommand = options.sanitize
@@ -601,12 +610,14 @@ function runWithLog(command, options = {}) {
 
   const teeCommand = `set -o pipefail; ${command} 2>&1 | tee ${quoteShellArg(logPath)}`;
   log(`Running: bash -lc ${quoteShellArg(teeCommand)}`);
+  const finish = timeNativeCommand(command);
   const result = spawnSync('bash', ['-lc', teeCommand], {
     cwd: options.cwd || process.cwd(),
     env: { ...process.env, ...options.env },
     stdio: 'inherit',
     encoding: 'utf8',
   });
+  finish(result.status === 0 ? 'succeeded' : 'failed');
   const output = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
   return {
     ok: result.status === 0,
@@ -752,6 +763,11 @@ function isXcodeManagedProvisioningProfile(profileXml, name) {
   );
 }
 
+function profileHasNfcTagReading(xml) {
+  const formats = xml.match(/<key>com\.apple\.developer\.nfc\.readersession\.formats<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] || '';
+  return /<string>TAG<\/string>/.test(formats);
+}
+
 function findProvisioningProfileDirectories() {
   return [
     path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'UserData', 'Provisioning Profiles'),
@@ -763,6 +779,13 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
   const requested = new Set(bundleIds);
   const profiles = {};
   const now = Date.now();
+  const identities = spawnSync('security', ['find-identity','-v','-p','codesigning',resolveDefaultKeychainPath()], {encoding:'utf8'});
+  if (identities.status !== 0) throw new Error('Signing identity readback failed');
+  const localCertificates = new Set([...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+"/g)].map(m=>m[1].toLowerCase()));
+  const pinnedCertificate = (process.env.AGLIT_IOS_DISTRIBUTION_CERTIFICATE_SHA1 || '').trim().toLowerCase();
+  if (pinnedCertificate && (!/^[a-f0-9]{40}$/.test(pinnedCertificate) || !localCertificates.has(pinnedCertificate))) {
+    throw new Error('Requested distribution certificate is not an installed signing identity');
+  }
 
   for (const dir of findProvisioningProfileDirectories()) {
     for (const fileName of fs.readdirSync(dir)) {
@@ -774,6 +797,12 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       if (!profileXml || !isDistributionProvisioningProfile(profileXml)) {
         continue;
       }
+      const certificatesXml = profileXml.match(/<key>DeveloperCertificates<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] || '';
+      const profileCertificates = [...certificatesXml.matchAll(/<data>([\s\S]*?)<\/data>/g)].map(m=>crypto.createHash('sha1').update(Buffer.from(m[1].replace(/\s/g,''),'base64')).digest('hex'));
+      if (!profileCertificates.some(c=>localCertificates.has(c))) continue;
+      // Keep all targets on the explicitly selected existing signer when older
+      // profiles for another installed distribution identity remain available.
+      if (pinnedCertificate && !profileCertificates.includes(pinnedCertificate)) continue;
       const name = readProvisioningProfileValue(profileXml, 'Name');
       const expirationRaw = readProvisioningProfileValue(profileXml, 'ExpirationDate');
       const applicationIdentifier = readProvisioningProfileValue(
@@ -795,7 +824,7 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       if (bundleId === (process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile')) {
         const appEntitlements = fs.readFileSync(path.join(IOS_PROJECT_PATH, 'AglitAI', 'AglitAI.entitlements'), 'utf8');
         if (appEntitlements.includes('<key>com.apple.developer.nfc.readersession.formats</key>') &&
-            !/<key>com.apple.developer.nfc.readersession.formats<\/key>\s*<array>\s*<string>TAG<\/string>/.test(profileXml)) {
+            !profileHasNfcTagReading(profileXml)) {
           log('Ignoring app profile without the requested NFC tag-reading capability.');
           continue;
         }
@@ -817,6 +846,7 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
           path: profilePath,
           expirationRaw,
           expirationTime,
+          certificateFingerprints: profileCertificates.filter(c=>localCertificates.has(c)),
         };
       }
     }
@@ -872,7 +902,12 @@ function resolveSigningConfig() {
       `Manual App Store export profiles missing for: ${missingDistributionProfileBundleIds.join(', ')}. Export will use automatic signing.`
     );
   }
+  const sharedCertificates = missingDistributionProfileBundleIds.length === 0
+    ? Object.values(distributionProfiles).reduce((common,p)=>common===null?p.certificateFingerprints:common.filter(c=>p.certificateFingerprints.includes(c)),null)
+    : [];
+  if (missingDistributionProfileBundleIds.length === 0 && sharedCertificates.length !== 1) throw new Error('Manual export requires one shared installed distribution certificate');
   return {
+    distributionCertificate: sharedCertificates[0] || null,
     bundleId,
     teamId,
     signingStyle: 'automatic',
@@ -1214,6 +1249,61 @@ async function validateImportedUnsignedArchive(input, exportPath, version, build
   return archive;
 }
 
+function signImportedArchive(archivePath, exportPath, signingConfig) {
+  if (!signingConfig.hasDistributionProfiles || !signingConfig.distributionCertificate) throw new Error('Imported archive requires exact local signing profiles');
+  const app = path.join(archivePath,'Products/Applications/AglitAI.app');
+  const targets = [
+    {bundle:'ai.aglit.mobile.NotificationService',app:path.join(app,'PlugIns/NotificationService.appex'),source:path.join(IOS_PROJECT_PATH,'NotificationService/NotificationService.entitlements')},
+    {bundle:'ai.aglit.mobile.VoiceLiveActivity',app:path.join(app,'PlugIns/VoiceLiveActivity.appex'),source:path.join(IOS_PROJECT_PATH,'VoiceLiveActivity/VoiceLiveActivity.entitlements')},
+    {bundle:'ai.aglit.mobile',app,source:path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements')},
+  ];
+  const prefix = resolveUnsignedArchiveIdentifierPrefix(signingConfig);
+  const prepare = `import sys,json,plistlib,subprocess,pathlib,fnmatch,shutil
+r=json.loads(sys.argv[1]); p=pathlib.Path(r['app']); info=p/'Info.plist'
+i=plistlib.loads(info.read_bytes())
+if i.get('CFBundleIdentifier')!=r['bundle']: raise ValueError('Unexpected imported signing target')
+profile=plistlib.loads(subprocess.check_output(['security','cms','-D','-i',r['profile']],stderr=subprocess.DEVNULL)); allowed=profile['Entitlements']
+e=plistlib.loads(pathlib.Path(r['source']).read_text().replace('$(AppIdentifierPrefix)',r['prefix']).encode())
+e.update({'application-identifier':r['prefix']+r['bundle'],'com.apple.developer.team-identifier':r['team'],'get-task-allow':False,'beta-reports-active':True})
+def admits(value,rule):
+ if isinstance(value,list): return all(any(admits(v,a) for a in (rule if isinstance(rule,list) else [rule])) for v in value)
+ if isinstance(value,str) and isinstance(rule,str): return fnmatch.fnmatchcase(value,rule)
+ return value==rule
+if any(k not in allowed or not admits(v,allowed[k]) for k,v in e.items()): raise ValueError('Source entitlement not allowed by exact profile')
+i['AppIdentifierPrefix']=r['prefix']; info.write_bytes(plistlib.dumps(i))
+shutil.copyfile(r['profile'],p/'embedded.mobileprovision')
+pathlib.Path(r['entitlements']).write_bytes(plistlib.dumps(e))
+`;
+  for (const target of targets) {
+    target.entitlements = path.join(exportPath,`${target.bundle}.signing.plist`);
+    execFileSync('python3',['-c',prepare,JSON.stringify({...target,entitlements:target.entitlements,profile:signingConfig.distributionProfiles[target.bundle].path,prefix,team:signingConfig.teamId})],{stdio:['ignore','pipe','pipe']});
+  }
+  const certificate = signingConfig.distributionCertificate;
+  const keychain = resolveDefaultKeychainPath();
+  const sign = (target,entitlements) => {
+    const args = ['--force','--sign',certificate,'--keychain',keychain,'--generate-entitlement-der'];
+    if (entitlements) args.push('--entitlements',entitlements);
+    args.push(target);
+    execFileSync('codesign',args,{stdio:['ignore','pipe','pipe']});
+  };
+  // Sign nested code first; never apply app entitlements to embedded libraries.
+  const frameworks = path.join(app,'Frameworks');
+  const nested=[];
+  function visit(dir) {
+    for (const entry of fs.readdirSync(dir,{withFileTypes:true})) {
+      const file=path.join(dir,entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) { visit(file); if(entry.name.endsWith('.framework'))nested.push(file); }
+      else if(entry.name.endsWith('.dylib'))nested.push(file);
+    }
+  }
+  if(fs.existsSync(frameworks))visit(frameworks);
+  for(const file of nested)sign(file);
+  for(const target of targets)sign(target.app,target.entitlements);
+  execFileSync('codesign',['--verify','--deep','--strict',app],{stdio:['ignore','pipe','pipe']});
+  log('Imported archive signed locally with source entitlements and exact provisioning profiles.');
+}
+
 function exportArchive(archivePath, exportPath, signingConfig) {
   log('Exporting IPA for App Store...');
   const manualProfileEntries = signingConfig.hasDistributionProfiles
@@ -1234,7 +1324,7 @@ function exportArchive(archivePath, exportPath, signingConfig) {
 ${
   signingConfig.hasDistributionProfiles
     ? `    <key>signingCertificate</key>
-    <string>Apple Distribution</string>
+    <string>${signingConfig.distributionCertificate}</string>
     <key>provisioningProfiles</key>
     <dict>
 ${manualProfileEntries}
@@ -1676,10 +1766,10 @@ async function ascRequest(token, pathOrUrl, options = {}) {
     },
   });
 
-  const contentType = response.headers.get('content-type') || '';
+  const contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
   const text = await response.text();
   let payload = text;
-  if (contentType.includes('application/json') && text.trim()) {
+  if ((contentType === 'application/json' || /^application\/[a-z0-9!#$&^_.+-]+\+json$/.test(contentType)) && text.trim()) {
     try {
       payload = JSON.parse(text);
     } catch {
@@ -1718,6 +1808,51 @@ async function ensureImportedArchiveNfcCapability() {
   const observed = await ascRequest(token,`/bundleIds/${id}/bundleIdCapabilities`);
   if (!(observed.data || []).some(item=>item.attributes?.capabilityType==='NFC_TAG_READING')) throw new Error('NFC provisioning capability was not confirmed');
   log('Existing mobile App ID NFC capability verified; signing keys remain local.');
+}
+
+async function ensureImportedArchiveDistributionProfiles() {
+  await authorizePipelineRelease();
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning', resolveDefaultKeychainPath()], {encoding:'utf8'});
+  if (identities.status !== 0) throw new Error('Local distribution identity is unavailable');
+  const fingerprints = [...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+ \(8DVJD3J343\)"/g)].map(m=>m[1].toLowerCase());
+  const pinnedCertificate = (process.env.AGLIT_IOS_DISTRIBUTION_CERTIFICATE_SHA1 || '').trim().toLowerCase();
+  if (pinnedCertificate && (!/^[a-f0-9]{40}$/.test(pinnedCertificate) || !fingerprints.includes(pinnedCertificate))) {
+    throw new Error('Requested distribution certificate is not an installed signing identity');
+  }
+  const certificates = await ascRequest(token, '/certificates?limit=200');
+  if (certificates.links?.next) throw new Error('Incomplete distribution certificate readback');
+  const matches = (certificates.data || []).filter(c=>['DISTRIBUTION','IOS_DISTRIBUTION'].includes(c.attributes?.certificateType) && Date.parse(c.attributes.expirationDate)>Date.now() && fingerprints.includes(crypto.createHash('sha1').update(Buffer.from(c.attributes.certificateContent,'base64')).digest('hex')) && (!pinnedCertificate || crypto.createHash('sha1').update(Buffer.from(c.attributes.certificateContent,'base64')).digest('hex') === pinnedCertificate));
+  if (matches.length !== 1) throw new Error('One existing local distribution certificate is required');
+  const certificate = matches[0];
+  const bundles = await ascRequest(token, '/bundleIds?filter[identifier]=ai.aglit.mobile&limit=200');
+  const existing = await ascRequest(token, '/profiles?filter[profileType]=IOS_APP_STORE&limit=200');
+  if (bundles.links?.next || existing.links?.next) throw new Error('Incomplete provisioning readback');
+  const directory = path.join(os.homedir(),'Library/MobileDevice/Provisioning Profiles');
+  fs.mkdirSync(directory,{recursive:true,mode:0o700});
+  for (const bundleId of Object.values(resolveIosBundleIds('ai.aglit.mobile'))) {
+    const exact = (bundles.data || []).filter(b=>b.attributes?.identifier===bundleId);
+    if (exact.length !== 1) throw new Error('Exact provisioning bundle is required');
+    const name = `Aglit retained ${getCurrentBuildNumber()} ${certificate.id} ${bundleId}`;
+    const prior = (existing.data || []).filter(p=>p.attributes?.name===name);
+    if (prior.length>1 || prior.some(p=>p.attributes.profileState!=='ACTIVE')) throw new Error('Retained profile requires inspection');
+    await authorizePipelineRelease();
+    const profile = prior[0] || (await ascRequest(token,'/profiles',{method:'POST',body:JSON.stringify({data:{type:'profiles',attributes:{name,profileType:'IOS_APP_STORE'},relationships:{bundleId:{data:{type:'bundleIds',id:exact[0].id}},certificates:{data:[{type:'certificates',id:certificate.id}]}}}})})).data;
+    const certs = await ascRequest(token,`/profiles/${profile.id}/certificates`);
+    const bound = await ascRequest(token,`/profiles/${profile.id}/bundleId`);
+    if (certs.data?.length!==1 || certs.data[0].id!==certificate.id || bound.data?.id!==exact[0].id || !/^[a-f0-9-]{36}$/i.test(profile.attributes?.uuid)) throw new Error('Retained profile identity readback failed');
+    const bytes = Buffer.from(profile.attributes.profileContent || '', 'base64');
+    if (!bytes.length) throw new Error('Retained profile content missing');
+    const file = path.join(directory,`${profile.attributes.uuid}.mobileprovision`);
+    if (fs.existsSync(file)) {
+      if (!fs.readFileSync(file).equals(bytes)) throw new Error('Installed profile differs from Apple receipt');
+    } else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
+    const xml = decodeProvisioningProfile(file);
+    if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`8DVJD3J343.${bundleId}`) throw new Error('Downloaded profile validation failed');
+    if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !profileHasNfcTagReading(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
+  }
+  log('Exact App Store profiles verified against the existing local distribution identity.');
 }
 
 async function listIosAppStoreVersions(token, appId) {
@@ -3036,7 +3171,7 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const importIndex = args.indexOf('--import-unsigned-archive');
   const importedArchive = importIndex < 0 ? null : args[importIndex + 1];
-  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT))) {
+  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT && !process.env.AGLIT_IOS_CLI_CLOUD_SCOPE))) {
     throw new Error('Unsigned archive import requires an authorized frozen build-only export');
   }
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) await authorizePipelineRelease();
@@ -3144,7 +3279,10 @@ async function main() {
   if (importedArchive) {
     const output = resolveReleaseOutput({args:rawArgs,repoRoot,version:getCurrentVersion(),build:getCurrentBuildNumber()});
     await validateImportedUnsignedArchive(importedArchive,output,getCurrentVersion(),getCurrentBuildNumber());
-    if (!isDryRun) await ensureImportedArchiveNfcCapability();
+    if (!isDryRun) {
+      await ensureImportedArchiveNfcCapability();
+      await ensureImportedArchiveDistributionProfiles();
+    }
   }
   const signingConfig = resolveSigningConfig();
 
@@ -3262,6 +3400,7 @@ async function main() {
         archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
         await authorizePipelineRelease();
       } else archivePath = buildArchive(exportPath, signingConfig);
+      if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else if (uploadOnly) {
       // Use only the explicitly selected IPA

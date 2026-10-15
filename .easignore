@@ -43,10 +43,11 @@ oauth-tokens.json
 
 # Cloud compilation needs app/shared source, not operations or task records.
 /docs/**
-/codex-skills/**
+/skills/**
 /agents/**
 /AGENTS.md
 /scripts/deploy/**
+!/scripts/deploy/build-stage.cjs
 
 # Unsigned cloud compilation uses this reviewed source recipe and public receipt.
 !/.eas/

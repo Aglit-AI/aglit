@@ -10,7 +10,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 const gitRoot = process.env.AGLIT_DEPLOY_SOURCE_GIT_ROOT?.trim() || repoRoot;
 const registryPath = path.join(
   repoRoot,
-  'packages/public-api/src/worker/managed-device-registry.json'
+  'packages/pipeline/data/managed-device-registry.json'
 );
 const desktopDir = path.join(repoRoot, 'packages/desktop-app');
 const args = process.argv.slice(2);

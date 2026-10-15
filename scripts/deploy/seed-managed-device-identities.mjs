@@ -17,10 +17,7 @@ const repoRoot = path.resolve(new URL('../..', import.meta.url).pathname);
 const registryPath = path.join(
   repoRoot,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'managed-device-registry.json'
+  'pipeline', 'data', 'managed-device-registry.json'
 );
 const identityRoot = resolveIdentityRoot();
 

@@ -2,7 +2,7 @@ import type { R2Bucket } from '@cloudflare/workers-types';
 import { createHash } from 'node:crypto';
 import { parseManagedDeviceEnvelope } from '@aglit-ai/crypto/sealed-managed-device';
 import { employeeTeamPublicKeys, selectEmployeeTeamAssignments } from '@aglit-ai/types/employee-task-delegation';
-import workspaces from '../generated-enterprise-workspaces.json';
+import workspaces from '../../../../pipeline/data/generated-enterprise-workspaces.json';
 import { verifyThirdPartyDeviceRequest } from '../third-party-api/device-signature-auth';
 
 const TASK_ROUTE = /^\/remote-access\/api\/agents\/([^/]+)\/tools\/execute$/;

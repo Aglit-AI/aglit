@@ -87,7 +87,7 @@ import {
   authenticateRemoteSurface,
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
-import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
+import { shouldRetryRemoteAuthCheckWithoutSession, shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
 import {
   buildRemoteOAuthRecoveryLoginUrl,
   isRemoteWorkspaceLoginEntry,
@@ -2062,7 +2062,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             ? {
                 headers: {
                   'x-aglit-public-chat-session': publicChatSessionId,
-                  'X-Aglit-Auth-Mode': 'session',
                 },
               }
             : {}),
@@ -2296,7 +2295,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           !payloadSessionToken ||
           !signingReady ||
           !encryptionReady ||
-          !storedEncryptionMatchesServer
+          !storedEncryptionMatchesServer ||
+          shouldEnrollMissingRemoteIdentityProof(payload)
         ) {
           logHydrationPhase('key-bootstrap-start', {
             hasPayloadSessionId: Boolean(payloadSessionId),

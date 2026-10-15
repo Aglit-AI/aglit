@@ -146,24 +146,10 @@ function syncWorkspacesIntoApp(appPath) {
   }
 
   const targetRoot = path.join(resourcesRoot, 'workspaces');
-  const aglitDefaults = path.join(repoRoot, 'packages', 'aglit-workspace', 'dist', 'defaults');
-  const enterpriseWorkspaces = path.join(
-    repoRoot,
-    'packages',
-    'enterprise-workspace',
-    'dist',
-    'defaults',
-    'workspaces'
-  );
 
   resetDirectory(targetRoot);
-  copyDirectory(aglitDefaults, path.join(targetRoot, 'aglit-workspace'));
-  for (const entry of fs.readdirSync(enterpriseWorkspaces, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-    copyDirectory(path.join(enterpriseWorkspaces, entry.name), path.join(targetRoot, entry.name));
-  }
+  fs.writeFileSync(path.join(targetRoot, '.keep'), '');
+
 
   return targetRoot;
 }
@@ -177,8 +163,8 @@ function main() {
     );
   }
   if (!args.skipExport) {
-    exportWorkspaceDefaults('aglit-workspace', { skipIfCurrent: args.skipExportIfCurrent });
-    exportWorkspaceDefaults('enterprise-workspace', { skipIfCurrent: args.skipExportIfCurrent });
+    // Managed workspace exports belong to Pipeline and are installed per device.
+    // The customer app uses its ordinary local workspace/bootstrap service.
   }
 
   if (args.appPath) {

@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { stageRuntimeCandidate, readRuntimeCandidate } = require('./runtime-release-storage.cjs');
+const { resumePending, retainPending } = require('./runtime-pending-archive.cjs');
 const { sourceChangesSupportRuntimeRelease } = require('../../packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs');
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
@@ -27,10 +28,11 @@ function runtimeConfig(config) {
   const value = config.runtimeRelease;
   if (value === undefined || value === null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !['baselineRoot', 'signingKeyPath', 'feedUrl'].includes(key)) ||
+      Object.keys(value).some(key => !['baselineRoot', 'signingKeyPath', 'feedUrl', 'publisher'].includes(key)) ||
       !['baselineRoot', 'signingKeyPath'].every(key => typeof value[key] === 'string' && path.isAbsolute(value[key]))) {
     throw Error('Invalid runtime release runner configuration');
   }
+  if(value.publisher!==undefined&&!['github-cli','external-operator'].includes(value.publisher))throw Error('Invalid runtime publisher mode');
   const { gitFeed } = require('../../packages/desktop-app/api/src/services/deploy/runtime-release-git.cjs');
   const feed = gitFeed(value.feedUrl);
   const stat = fs.lstatSync(value.signingKeyPath);
@@ -53,35 +55,65 @@ function eligibleSource(repo, source, settings) {
     return sourceChangesSupportRuntimeRelease(changed);
   } catch { return false; }
 }
-async function executeRuntimeJob({ config, job, platform, devicePlatforms, candidate, run, authorize, deviceInventory }) {
+async function executeRuntimeJob({ config, job, platform, devicePlatforms, candidate, run, authorize, deviceInventory, log = console.log }) {
   if (!['build', 'canary', 'promote'].includes(job.action)) return null;
+  const startedAt=Date.now();
+  const timing=(phase,phaseStartedAt,extra={})=>log(JSON.stringify({runtimeJobTiming:{jobId:job.id,source:job.sha,phase,elapsedMs:Date.now()-phaseStartedAt,...extra}}));
   const settings = runtimeConfig(config);
   if (job.action === 'build') {
-    if (process.platform === 'win32' || !settings || !eligibleSource(config.repo, job.sha, settings)) return null;
+    if (process.platform === 'win32' || !settings || !eligibleSource(config.repo, job.sha, settings)) {
+      if(job.sourceBranch)throw Error('Runtime branch requires an enrolled compatible code-only baseline');
+      return null;
+    }
     if (!platform || job.deviceIds.some(id => devicePlatforms[id] !== platform)) throw Error('Runtime build requires its selected native platform');
     await authorize();
-    const publisher = publisherOptions(config, settings.repository);
+    const externalOperator=settings.publisher==='external-operator';
+    const publisher = externalOperator ? undefined : publisherOptions(config, settings.repository);
     const c = await candidate(job);
     fs.mkdirSync(path.join(c.payload, platform), { recursive: true, mode: 0o700 });
     const archive = path.join(c.payload, platform, 'release.runtime.gz');
-    // Finite JS compilation uses the CPU queue, independent of an installer
-    // holding its heavyweight signing/notarization lease. All outputs are local
-    // to this candidate; device activation still uses the authorized job lease.
-    await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', process.execPath, 'packages/desktop-app/scripts/build-runtime-release.cjs',
-      '--baseline-root', settings.baselineRoot, '--signing-key', settings.signingKeyPath,
-      '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime'), '--install-dependencies'], {
-      cwd: c.source, env: { AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: settings.publicKey,
-        AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
-    });
+    const baseline=JSON.parse(fs.readFileSync(path.join(settings.baselineRoot,'dist-electron/desktop-app/build-info.json')));
+    const sourceDigest=execFileSync('git',['rev-parse',job.sha+':packages/desktop-app'],{cwd:config.repo,encoding:'utf8'}).trim();
+    const pending={stateDirectory:config.stateDirectory,publicKey:settings.publicKey,baseline,archive,
+      identity:{source:job.sha,platform:process.platform,arch:process.arch,keyId:settings.keyId,feedUrl:settings.feedUrl,baselineFingerprint:baseline.fingerprint,sourceDigest}};
+    const lookupStartedAt=Date.now();
+    let provenance=await resumePending(pending);
+    timing('archive-lookup',lookupStartedAt,{cacheHit:Boolean(provenance)});
+    if(!provenance){
+      // build:deps also compiles these workspaces; they are not desktop package dependencies.
+      const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
+      const installStartedAt=Date.now();
+      await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts',
+        '--os',process.platform,'--cpu',process.arch,'--network-concurrency','4',
+        '--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/aglit-workspace...',
+        '--filter','@aglit-ai/enterprise-workspace...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+      timing('dependencies',installStartedAt);
+      // Finite JS compilation uses the CPU queue, independent of an installer
+      // holding its heavyweight signing/notarization lease. All outputs are local
+      // to this candidate; device activation still uses the authorized job lease.
+      const compilationStartedAt=Date.now();
+      await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', process.execPath, 'packages/desktop-app/scripts/build-runtime-release.cjs',
+        '--baseline-root', settings.baselineRoot, '--signing-key', settings.signingKeyPath,
+        '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime')], {
+        cwd: c.source, env: { AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: settings.publicKey,
+          AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
+      });
+      timing('compile-and-sign',compilationStartedAt);
+      await authorize();
+      provenance=await retainPending({...pending,compiledByJobId:job.id});
+    }
+    log(JSON.stringify({runtimeCompilation:{source:job.sha,compiledByJobId:provenance.compiledByJobId,archiveSha256:provenance.archiveSha256,reused:provenance.compiledByJobId!==job.id}}));
     await authorize();
     const publicationStartedAt = Date.now();
-    const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher });
-    console.log(JSON.stringify({runtimeCandidateStaged:{source:job.sha,commit:pointer.commit,elapsedMs:Date.now()-publicationStartedAt}}));
+    const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher, externalOperator, authorize });
+    log(JSON.stringify({runtimeCandidateStaged:{source:job.sha,commit:pointer.commit,elapsedMs:Date.now()-publicationStartedAt}}));
+    timing('publish-and-verify',publicationStartedAt);
     if (pointer.source !== job.sha) throw Error('Runtime build source mismatch');
     const receipt = { version: 3, sha: job.sha, payloads: { [platform]: { mode: 'runtime', archive: platform + '/release.runtime.gz', pointer } } };
     fs.writeFileSync(c.receipt, JSON.stringify(receipt), { flag: 'wx', mode: 0o444 });
     const name = 'desktop-app';
     const digest = execFileSync('git', ['rev-parse', job.sha + ':packages/' + name], { cwd: config.repo, encoding: 'utf8' }).trim();
+    timing('build-total',startedAt,{cacheHit:provenance.compiledByJobId!==job.id});
     return { build: { receiptDigest: sha(fs.readFileSync(c.receipt)), packages: [{ name, sourceDigest: digest }], modes: { [platform]: 'runtime' } }, results: [] };
   }
   const c = await candidate(job), receipt = JSON.parse(fs.readFileSync(c.receipt, 'utf8'));
@@ -96,8 +128,9 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     if (!release || release.pointer.url !== settings.repository) throw Error('Runtime candidate target or origin mismatch');
     const startedAt = Date.now();
     results.push(await deviceInventory(id, { action: 'runtime-update', runtimeRelease: release.pointer, generationId: 'runtime-' + job.id }));
-    console.log(JSON.stringify({runtimeActivation:{deviceId:id,source:release.pointer.source,commit:release.pointer.commit,elapsedMs:Date.now()-startedAt}}));
+    log(JSON.stringify({runtimeActivation:{deviceId:id,source:release.pointer.source,commit:release.pointer.commit,elapsedMs:Date.now()-startedAt}}));
   }
+  timing('activation-total',startedAt);
   return { results };
 }
 module.exports = { runtimeConfig, eligibleSource, executeRuntimeJob, publisherOptions };

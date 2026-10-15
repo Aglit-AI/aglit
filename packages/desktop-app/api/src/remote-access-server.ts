@@ -1220,34 +1220,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   };
 
   const getRemoteUserEmail = (req: any): string | null => {
-    const headers = req.headers || {};
-    const candidates = [
-      headers['cf-access-authenticated-user-email'],
-      headers['x-cloudflare-oauth-email'],
-      headers['x-aglit-user-email'],
-    ];
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim()) {
-        return candidate.trim().toLowerCase();
-      }
-      if (Array.isArray(candidate) && candidate.length > 0) {
-        const value = candidate[0];
-        if (typeof value === 'string' && value.trim()) {
-          return value.trim().toLowerCase();
-        }
-      }
-    }
-
-    const cookies = req.cookies as Record<string, unknown> | undefined;
-    const spoofTargetEmail =
-      typeof cookies?.aglit_spoof_target_email === 'string'
-        ? cookies.aglit_spoof_target_email.trim().toLowerCase()
-        : '';
-    if (spoofTargetEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(spoofTargetEmail)) {
-      return spoofTargetEmail;
-    }
-
-    return null;
+    const raw = req.headers?.[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER];
+    const email = Array.isArray(raw) ? raw[0] : raw;
+    return typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
   };
 
   const hasRemoteOwnerContext = (req: any): boolean => {
@@ -1282,13 +1257,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
       return false;
     }
-    const modeHeaderRaw =
-      typeof req.headers?.['x-aglit-auth-mode'] === 'string'
-        ? req.headers['x-aglit-auth-mode']
-        : Array.isArray(req.headers?.['x-aglit-auth-mode'])
-          ? req.headers['x-aglit-auth-mode'][0]
-          : null;
-    const modeHeader = typeof modeHeaderRaw === 'string' ? modeHeaderRaw.toLowerCase() : null;
     const hasBearerToken =
       typeof req.headers?.authorization === 'string' &&
       req.headers.authorization.toLowerCase().startsWith('bearer ');
@@ -1300,18 +1268,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       return true;
     }
 
-    if (!modeHeader) {
-      return false;
-    }
-
-    return modeHeader === 'oauth' || modeHeader === 'oauth-token' || modeHeader === 'session';
+    return false;
   };
 
   const ensureAnywhereAccessEnabled: RequestHandler = async (req, res, next) => {
     const remoteUserEmail =
       (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined)?.trim() ||
-      (req.headers['x-cloudflare-oauth-email'] as string | undefined)?.trim() ||
-      (req.headers['cf-access-authenticated-user-email'] as string | undefined)?.trim() ||
       '';
 
     if (!remoteUserEmail) {
@@ -1359,8 +1321,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   ): { ok: true; remoteUserEmail: string } | { ok: false } => {
     const remoteUserEmail =
       (req.headers[PUBLIC_API_REMOTE_AUTH_USER_EMAIL_HEADER] as string | undefined)?.trim() ||
-      (req.headers['x-cloudflare-oauth-email'] as string | undefined)?.trim() ||
-      (req.headers['cf-access-authenticated-user-email'] as string | undefined)?.trim() ||
       '';
 
     if (!remoteUserEmail) {
@@ -1981,10 +1941,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       }
 
       const headers: Record<string, string> = {
-        ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
-        ...(req.headers['x-aglit-authorization']
-          ? { 'x-aglit-authorization': req.headers['x-aglit-authorization'] as string }
-          : {}),
         ...(req.headers['x-aglit-user-token']
           ? { 'x-aglit-user-token': req.headers['x-aglit-user-token'] as string }
           : {}),
@@ -1993,12 +1949,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           : {}),
         ...(req.headers['x-api-key'] ? { 'x-api-key': req.headers['x-api-key'] as string } : {}),
       };
-      const cloudflareEmailHeader =
-        (req.headers['x-cloudflare-oauth-email'] as string | undefined) ||
-        (req.headers['cf-access-authenticated-user-email'] as string | undefined);
-      if (cloudflareEmailHeader) {
-        headers['x-cloudflare-oauth-email'] = cloudflareEmailHeader;
-      }
       if (typeof req.headers['x-aglit-user-email'] === 'string') {
         headers['x-aglit-user-email'] = req.headers['x-aglit-user-email'] as string;
       }

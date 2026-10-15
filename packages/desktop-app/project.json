@@ -28,7 +28,11 @@
       "{projectRoot}/scripts/ui-build-environment-fingerprint.cjs",
       {
         "runtime": "node packages/desktop-app/scripts/ui-build-environment-fingerprint.cjs"
-      }
+      },
+      "!{workspaceRoot}/packages/**/dist/**",
+      "!{workspaceRoot}/packages/**/dist-*/**",
+      "!{workspaceRoot}/packages/**/node_modules/**",
+      "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "apiInputs": [
       "{projectRoot}/api/src/**/*",
@@ -41,7 +45,11 @@
       "{workspaceRoot}/packages/default-workspace/**/*",
       "{workspaceRoot}/packages/enterprise-workspace/**/*",
       "{projectRoot}/scripts/build-api.js",
-      "{projectRoot}/scripts/write-build-info.js"
+      "{projectRoot}/scripts/write-build-info.js",
+      "!{workspaceRoot}/packages/**/dist/**",
+      "!{workspaceRoot}/packages/**/dist-*/**",
+      "!{workspaceRoot}/packages/**/node_modules/**",
+      "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
@@ -51,7 +59,11 @@
       "{workspaceRoot}/packages/types/**/*",
       "{projectRoot}/shared/**/*",
       "{projectRoot}/scripts/utils/**/*",
-      "{workspaceRoot}/packages/root-workspace/**/*"
+      "{workspaceRoot}/packages/root-workspace/**/*",
+      "!{workspaceRoot}/packages/**/dist/**",
+      "!{workspaceRoot}/packages/**/dist-*/**",
+      "!{workspaceRoot}/packages/**/node_modules/**",
+      "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "runtimeInputs": [
       "{projectRoot}/scripts/bundle-node.js",
@@ -59,7 +71,11 @@
       "{projectRoot}/scripts/sync-runtime-scripts.js",
       "{projectRoot}/resources/**/*",
       "{projectRoot}/package.json",
-      "{workspaceRoot}/packages/default-workspace/**/*"
+      "{workspaceRoot}/packages/default-workspace/**/*",
+      "!{workspaceRoot}/packages/**/dist/**",
+      "!{workspaceRoot}/packages/**/dist-*/**",
+      "!{workspaceRoot}/packages/**/node_modules/**",
+      "!{workspaceRoot}/packages/**/.cache/**"
     ],
     "interfaceInputs": [
       "{workspaceRoot}/scripts/sync/**/*",
@@ -228,6 +244,25 @@
         "{projectRoot}/dist-electron/desktop-app/electron/runtime-supervisor.js",
         "{projectRoot}/dist-electron/desktop-app/electron/runtime-generation-supervisor.js"
       ]
+    },
+    "build-remote-ui": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "uiInputs",
+        "{workspaceRoot}/scripts/build/pipeline-environment-fingerprint.cjs",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs desktop-app"
+        }
+      ],
+      "outputs": [
+        "{projectRoot}/dist-remote-access"
+      ],
+      "options": {
+        "cwd": "packages/desktop-app",
+        "command": "pnpm exec cross-env AGLIT_VITE_BUILD_OUT_DIR=dist-remote-access AGLIT_VITE_MAIN_ENTRY_ONLY=1 pnpm run build:ui",
+        "forwardAllArgs": false
+      }
     }
   }
 }

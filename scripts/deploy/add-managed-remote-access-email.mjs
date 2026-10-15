@@ -11,10 +11,7 @@ const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const REGISTRY_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'managed-device-registry.json'
+  'pipeline', 'data', 'managed-device-registry.json'
 );
 const SYNC_SCRIPT_PATH = path.join(
   REPO_ROOT,
