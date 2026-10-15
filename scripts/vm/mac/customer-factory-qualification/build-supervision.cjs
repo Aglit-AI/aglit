@@ -159,6 +159,14 @@ function nativeEnvironment(notary) {
     GOMAXPROCS: '1', RAYON_NUM_THREADS: '1', UV_THREADPOOL_SIZE: '1', NX_DAEMON: 'false' };
   if (process.env.HOME !== undefined) env.HOME = process.env.HOME;
   for (const key of ['USER','LOGNAME']) if (process.env[key] !== undefined) { need(process.env[key] === info.username); env[key] = process.env[key]; }
+  // Darwin adds this CoreFoundation field even to an explicitly minimal child
+  // environment. Keep its encoding fields bounded and bound its user to the
+  // native principal; unrelated inherited aliases remain excluded.
+  if (process.env.__CF_USER_TEXT_ENCODING !== undefined) {
+    const encoding = /^0x([0-9a-f]{1,8}):0x[0-9a-f]{1,8}:0x[0-9a-f]{1,8}$/i.exec(process.env.__CF_USER_TEXT_ENCODING);
+    need(encoding && Number.parseInt(encoding[1],16) === info.uid);
+    env.__CF_USER_TEXT_ENCODING = process.env.__CF_USER_TEXT_ENCODING;
+  }
   if (notary) { const profile = process.env.APPLE_NOTARY_PROFILE; need(typeof profile === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile)); env.APPLE_NOTARY_PROFILE = profile; }
   else env.PATH = '/usr/bin:/bin:/usr/sbin:/sbin';
   for (const key of ['TMPDIR','AGLIT_DEPLOY_WORK_DIR','AGLIT_HEAVY_DEPLOY_LOCK_ROOT','AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID',
