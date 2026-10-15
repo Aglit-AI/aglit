@@ -1,10 +1,10 @@
 import type { DesktopWebAuthnViewerControls } from './useDesktopWebAuthnViewer';
 import { WEB_AUTHN_APP_GUIDANCE } from './desktopWebAuthnClient';
 
-/** Inline connection feedback only; credential approval belongs to the browser/provider. */
+/** Only actionable setup and active prompts belong here; forwarding failures stay silent. */
 export function DesktopWebAuthnPanel({ controls }: { controls: DesktopWebAuthnViewerControls }) {
   const { state } = controls;
-  const message = state.message || (state.phase === 'connecting'
+  const message = state.message === WEB_AUTHN_APP_GUIDANCE ? WEB_AUTHN_APP_GUIDANCE : (state.phase === 'connecting'
     ? 'Connecting security-key forwarding…'
     : state.phase === 'working' && state.request
       ? `Complete the credential prompt on this device for ${state.request.origin}.`

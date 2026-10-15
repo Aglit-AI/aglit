@@ -479,6 +479,9 @@ async function execute(job){
       env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY = runtimeSettings.publicKey;
       env.AGLIT_RUNTIME_RELEASE_FEED_URL = runtimeSettings.feedUrl || '';
       env.AGLIT_BUILD_RUNTIME_RELEASE = '1';
+      // Enrollment changes compile-time controller trust and minification even
+      // when the source SHA is unchanged. Do not reuse a pre-enrollment bundle.
+      args.push('--force-rebuild-managed');
     }
     const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
     if(capacityGrant){

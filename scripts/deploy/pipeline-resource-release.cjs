@@ -69,7 +69,7 @@ function iosArtifactMetadata(file){
  // Keep private keys in the existing operator store; source worktrees never
  // receive copied key files or reinterpret relative paths inside release source.
  for(const key of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','APP_STORE_CONNECT_API_KEY_PATH','ASC_KEY_PATH','GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH'])if(process.env[key]&&!path.isAbsolute(process.env[key]))process.env[key]=path.resolve(configRoot,'packages/mobile-app',process.env[key]);
- await authorizePipelineRelease();
+ const authorization=await authorizePipelineRelease();
  let evidence,artifacts=[];
  if(resource==='public-worker'){
   run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks']);
@@ -108,6 +108,6 @@ function iosArtifactMetadata(file){
   }
   if(artifacts.length!==1)throw Error('Exactly one newly built signed mobile artifact is required');
  }
- const receipt={version:1,jobId,sha,resourceId:resource,createdAt:Date.now(),evidence,artifacts};
+ const receipt={version:1,jobId,sha,...(authorization?.resume?{nativeSourceSha:authorization.resume.source,resumedFromJobId:authorization.resume.targetJobId}:{}),resourceId:resource,createdAt:Date.now(),evidence,artifacts};
  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
 })().catch(()=>{console.error('Resource release failed; retained exact source and outputs for inspection');process.exitCode=1;});
