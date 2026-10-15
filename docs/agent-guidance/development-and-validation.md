@@ -26,10 +26,20 @@ without starting anything with
 
 ## Pipeline compilation caches
 
-Pipeline build and public-worker jobs keep the local Nx artifact cache under
-`<pipeline artifact root>/cache/nx/<platform>-<arch>`, outside disposable job/source
-checkouts. Committed-source deployments select a persistent cache below their
-committed-source root when the caller has not supplied `NX_CACHE_DIRECTORY`.
+Pipeline builds and resource releases use an empty job-local Nx cache plus a
+private persistent tier under `<artifact root>/cache/durable-nx-v1/<platform>-<arch>`.
+Nx 22.7.1's native local cache deletes records after seven days regardless of its
+capacity setting. The Pipeline tier uses Nx's supported HTTP cache protocol and
+the original task input hashes; it has no age expiry. It evicts least-recently-used
+entries only to enforce a 50 GiB capacity limit and 50 GiB free-space reserve.
+The loopback server has a fresh per-job bearer token, validates successful archive
+metadata and safe paths, admits immutable artifacts atomically and verifies byte
+digests before restoration. It closes and removes the job-local duplicate cache
+after execution. Unknown owners remain protected; proven dead owners release only
+their own incomplete temporary writes. Cache startup/storage failures fall back to
+compilation rather than blocking releases. The older `cache/nx` directory remains
+intact during migration; do not delete another job's cache to manufacture a cold run.
+Committed-source commands outside Pipeline keep their existing local cache policy.
 Sparse task checkouts include `nx.json`; keep `scripts/build` available when using
 Nx targets because the toolchain fingerprint is a shared input.
 
@@ -50,6 +60,19 @@ stays current. The first build for new inputs remains cold; later jobs can resto
 matching outputs. Local caches remain runner-owned and are not shared with untrusted
 runners. To diagnose a cache issue, bypass Nx with `NX_SKIP_NX_CACHE=true` for the
 specific authorized job rather than deleting all dependency/build state.
+
+Pipeline uses the deployer's existing `--skip-startup-cleanup` option to avoid a
+repeated registered-worktree census/cleanup on each release's critical path. This
+previously cost roughly 9–10 seconds in measured API runs. Pipeline admission,
+idle artifact retention and the deployer's independent disk/source/signing checks
+remain active. Do not remove authentication, freshness or publication gates to
+improve a timing result.
+
+For retention proof, distinguish a controlled old-metadata diagnostic from an
+actual historical baseline. A real completed remote-UI cache artifact restored
+through Nx's native HTTP client after server restart into an empty local cache;
+changed hashes missed and corrupted/invalid archives were rejected. Real Pipeline
+first/warm runs must record HTTP cache hits as well as successful publication.
 
 ### Recovering blocked API and Pages pipelines
 
