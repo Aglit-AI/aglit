@@ -8129,6 +8129,9 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     fs.mkdirSync(releaseDir, { recursive: true });
   }
 
+  // Compiler timing records are written before electron-builder recreates output.
+  fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
+
   const env = { ...process.env };
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
