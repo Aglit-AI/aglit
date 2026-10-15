@@ -8,10 +8,29 @@ node_modules, private keys, provisioning profiles and signed release artifacts a
 through these compiler caches. Existing committed-source and action-tool caches retain their
 source/provenance admission checks and retention rules.
 
-The unsigned EAS iOS recipe explicitly restores and saves its compiler cache and enables
-ccache before CocoaPods generates its build project. Only the unsigned compiler cache is
-saved to EAS; signing remains on the authorized release Mac. Agle's local cache cannot warm
-an EAS worker, and enabling a cache does not establish a measured cache hit or speedup.
+New iOS Pipeline releases compile unsigned iPhoneOS archives locally on the managed
+release Mac through `pipeline-local-ios.cjs`. The shared heavy lease and low-resource
+compiler runner remain mandatory. Clang compiler objects persist across jobs, while
+DerivedData, source recipes, unsigned archives and signed exports remain job-owned.
+No EAS account, upload, build quota or cloud worker is involved in a new compile.
+The cloud adapter remains only for explicit recovery of already-admitted cloud archives.
+
+The local compiler receives an allowlisted environment without Apple/signing credentials.
+It verifies frozen input bytes, native app identity and the unsigned binary, then emits a
+source/run-bound completion receipt. The existing local exporter rechecks that receipt
+and binary before signing with the unchanged provisioning profiles and keys. Store
+upload, internal TestFlight processing and physical-device acceptance retain their
+separate checks. A compile-only measurement receipt cannot authorize signing.
+
+```mermaid
+flowchart LR
+  P[Authorized Pipeline job] --> L[Shared heavy build lease]
+  L --> C[Local unsigned Xcode compiler]
+  K[Persistent compiler objects] <--> C
+  C --> A[Source and native artifact admission]
+  A --> S[Existing local signing and security checks]
+  S --> U[Apple upload and processing]
+```
 
 Build scripts emit structured `buildTiming` records and Pipeline jobs retain them in
 `outputs/build-timings.jsonl`. They contain product, stage, UTC start/end, monotonic elapsed
@@ -63,6 +82,7 @@ runner or incomplete/mismatched evidence retains quarantine.
 For an authorized unsigned-only cache measurement, the compiler accepts
 `--compile-only` with a separate private `ios-cli-benchmark-v1` scope. That scope
 cannot authorize the iOS signing/upload script and contains no TestFlight groups.
-Source and native archive admission are unchanged; completion returns before local
-export or Store operations. Use a fresh source worktree/output for each intentional
-cold or warm run; never replay an uncertain submission or relabel an accepted IPA.
+The local adapter accepts the same measurement scope without contacting EAS and
+returns before signing or Store operations. Use a fresh output for each intentional
+cold or warm run; preserve the frozen source and identify any same-source comparison
+explicitly. Never replay an uncertain submission or relabel an accepted IPA.
