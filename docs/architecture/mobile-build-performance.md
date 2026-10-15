@@ -1,0 +1,34 @@
+# Mobile pipeline caches and timing
+
+Pipeline jobs share compiler/task caches under the configured artifact cache directory,
+outside each job's source checkout and immutable release outputs. Cache lanes separate OS,
+architecture and Node major version. Gradle's build cache is enabled for Android release compilation; its user home persists
+across jobs. ccache uses compiler-content checks and a 5 GiB bound. Source, writable
+node_modules, private keys, provisioning profiles and signed release artifacts are not shared
+through these compiler caches. Existing committed-source and action-tool caches retain their
+source/provenance admission checks and retention rules.
+
+The unsigned EAS iOS recipe explicitly restores and saves its compiler cache and enables
+ccache before CocoaPods generates its build project. Only the unsigned compiler cache is
+saved to EAS; signing remains on the authorized release Mac. Agle's local cache cannot warm
+an EAS worker, and enabling a cache does not establish a measured cache hit or speedup.
+
+Build scripts emit structured `buildTiming` records and Pipeline jobs retain them in
+`outputs/build-timings.jsonl`. They contain product, stage, UTC start/end, monotonic elapsed
+milliseconds and success/failure only; command arguments and credentials are excluded.
+Native mobile compilation is timed separately from upload and Store processing.
+A cloud compile/export stage can contain a native compile stage; never sum nested rows
+to calculate a release's duration.
+
+Calculate observed minimum, median and p95 from explicit retained logs:
+
+```sh
+node scripts/deploy/build-timing-report.cjs /absolute/job/outputs/build-timings.jsonl
+```
+
+Failed/incomplete stages are excluded from completed-build statistics. Duplicate records
+copied into a parent log are counted once. Cold and warm build comparisons require the same
+toolchain, native dependencies, target and worker settings plus observed cache diagnostics.
+Store processing, queue waits, deployment and device acceptance are not compilation time.
+The existing heavy-build lease remains mandatory; do not change worker throttles or restart
+an active release to introduce caching.

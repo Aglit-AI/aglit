@@ -47,6 +47,7 @@ oauth-tokens.json
 /agents/**
 /AGENTS.md
 /scripts/deploy/**
+!/scripts/deploy/build-stage.cjs
 
 # Unsigned cloud compilation uses this reviewed source recipe and public receipt.
 !/.eas/

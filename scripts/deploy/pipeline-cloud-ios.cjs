@@ -41,7 +41,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   console.log('Exact admitted unsigned archive retained for local signing; no cloud build created');
  }else{
  const files={};
- const names=execFileSync('git',['ls-tree','-rz','--name-only',sha,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
+ const names=execFileSync('git',['ls-tree','-rz','--name-only',sha,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','scripts/deploy/build-stage.cjs','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
  for(const name of names){
   const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())continue;
   if(/(?:^|\/)(?:\.env[^/]*|credentials\.json|secrets)(?:\/|$)|\.(?:p8|p12|keystore|mobileprovision)$/.test(name))throw Error('Private source material cannot enter the cloud compiler');
@@ -75,6 +75,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   await sleep(30000);await authorizePipelineRelease();
   build=cli(['build:view',buildId,'--json']);validate(build);
  }
+ save(path.join(cloud,'cloud-timing.json'),{source:sha,buildId,createdAt:build.createdAt,startedAt:build.startedAt,completedAt:build.completedAt,metrics:build.metrics});
  const download=async(url,redirects=0)=>{
   const u=new URL(url);if(u.protocol!=='https:'||!(['expo.dev','expo.io','storage.googleapis.com'].includes(u.hostname)||u.hostname.endsWith('.expo.dev')||u.hostname.endsWith('.eascdn.net'))||redirects>5)throw Error('Untrusted cloud artifact location');
   const response=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(120000)});
