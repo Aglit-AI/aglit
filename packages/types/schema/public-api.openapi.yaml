@@ -3733,6 +3733,7 @@ components:
           required: [action, requestId, sha, flowId, resourceId, channel]
           properties:
             action: { type: string, const: resource-release }
+            pairedMobileRelease: { type: boolean, description: Release one signed artifact to testing and production submission; both transition gates apply. }
             resumeFromJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             expectedUpdatedAt: { type: integer, minimum: 1 }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
@@ -3946,6 +3947,7 @@ components:
             required: [sha, message, committedAt, url]
             properties:
               sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+              pairedMobileRelease: { type: boolean }
               message: { type: string, maxLength: 500 }
               committedAt: { type: string }
               url: { type: string }
@@ -4329,6 +4331,7 @@ components:
         resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
         resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
         resumeFromJobId: { type: string, readOnly: true }
+        pairedMobileRelease: { type: boolean }
         resourceResume: { $ref: '#/components/schemas/PipelineResourceResume' }
         platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
@@ -4532,7 +4535,7 @@ components:
               name: { type: string }
               stage: { type: string, enum: [canary, production] }
               provider: { type: string }
-              integration: { type: string, enum: [desktop-runner, resource-runner, local, pending] }
+              integration: { type: string, enum: [desktop-runner, resource-runner, shared-release, local, pending] }
               note: { type: string }
               url: { type: string }
     MusicRequest: {"oneOf":[{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"capabilities"}},"required":["action"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_audio"},"audio_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","audio_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"separate"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"replace_lyrics"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"original_text":{"type":"string","minLength":1,"maxLength":500},"replacement_text":{"type":"string","minLength":1,"maxLength":500},"start_seconds":{"type":"number","minimum":0,"maximum":300},"end_seconds":{"type":"number","exclusiveMinimum":0,"maximum":300},"seed":{"type":"integer","minimum":0,"maximum":2147483647}},"required":["action","asset_id","idempotency_key","original_text","replacement_text","start_seconds","end_seconds"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"cancel_job"},"job_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","job_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"get_asset"},"asset_id":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"import_score"},"format":{"type":"string","enum":["pdf","png","musicxml","midi"]},"data_base64":{"type":"string","minLength":1,"maxLength":41943040}},"required":["action","format","data_base64"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_notes"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"tempo":{"type":"number","minimum":30,"maximum":240}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"transcribe_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"render_score"},"asset_id":{"type":"string","minLength":1,"maxLength":200},"idempotency_key":{"type":"string","minLength":1,"maxLength":200}},"required":["action","asset_id","idempotency_key"]},{"type":"object","additionalProperties":false,"properties":{"action":{"type":"string","const":"generate_song"},"idempotency_key":{"type":"string","minLength":1,"maxLength":200},"prompt":{"type":"string","minLength":1,"maxLength":4000,"description":"Musical style: genre, instruments, vocal character, language and tempo."},"lyrics":{"type":"string","minLength":1,"maxLength":4000,"description":"Words to sing, with section tags such as [Verse] and [Chorus]."},"abc":{"type":"string","minLength":1,"maxLength":20000,"description":"Optional YuE2 melody ABC with Vocal and Ins voices."},"seed":{"type":"integer","minimum":0,"maximum":2147483647},"max_tokens":{"type":"integer","minimum":128,"maximum":2048,"description":"Semantic token budget; defaults to 1024. Inspect truncated flags."}},"required":["action","idempotency_key","prompt","lyrics"]}],"discriminator":{"propertyName":"action"}}

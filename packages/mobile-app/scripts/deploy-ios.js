@@ -2066,7 +2066,16 @@ async function listCandidateBuilds(token, appId, versionString, buildNumber) {
   });
 }
 
-async function waitForProcessedBuild(tokenProvider, appId, versionString, buildNumber) {
+const processingWaits=new Map();
+function waitForProcessedBuild(tokenProvider,appId,versionString,buildNumber){
+  const key=JSON.stringify([appId,versionString,buildNumber]);
+  if(!processingWaits.has(key))processingWaits.set(key,(async()=>{
+    const finish=startStage('mobile-ios','apple-processing');
+    try{const build=await waitForProcessedBuildUncached(tokenProvider,appId,versionString,buildNumber);finish('succeeded');return build;}catch(error){finish('failed');throw error;}
+  })());
+  return processingWaits.get(key);
+}
+async function waitForProcessedBuildUncached(tokenProvider, appId, versionString, buildNumber) {
   const timeoutMs = process.env.IOS_REVIEW_SUBMIT_WAIT_MS
     ? Number(process.env.IOS_REVIEW_SUBMIT_WAIT_MS)
     : 45 * 60 * 1000;
@@ -3188,6 +3197,7 @@ async function main() {
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
+  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&submitForReview&&(await authorizePipelineRelease())?.pairedMobileRelease!==true)throw new Error('App Store target is not authorized for this Pipeline release');
   const submitToTestFlight =
     !args.includes('--no-testflight') &&
     !buildOnly &&
@@ -3433,23 +3443,25 @@ async function main() {
       // Upload and Apple processing must not occupy the shared CPU build slot.
       requestHeavyDeployLeaseRelease('local heavy work complete');
       if (!submitOnly) {
-        const uploadedArtifact = await uploadToAppStore(ipaPath);
+        const finishUpload=startStage('mobile-ios','store-upload');
+        let uploadedArtifact;
+        try{uploadedArtifact=await uploadToAppStore(ipaPath);finishUpload('succeeded');}catch(error){finishUpload('failed');throw error;}
         newVersion = uploadedArtifact.version;
         newBuild = uploadedArtifact.build;
       }
-      if (submitToTestFlight) {
-        await submitBuildToTestFlight({
-          version: newVersion,
-          build: newBuild ?? getCurrentBuildNumber(),
-          groupSelectors: testFlightGroupSelectors,
-          submitBetaReview,
-        });
-      }
-      if (submitForReview) {
-        await submitAppStoreVersionForReview({
-          version: newVersion,
-          build: newBuild ?? getCurrentBuildNumber(),
-        });
+      if (submitToTestFlight && submitForReview) {
+        const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()})]];
+        const outcomes=await Promise.allSettled(targets.map(async([target,operation])=>{
+          const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
+          try{const result=await operation();if(target==='app-store'&&(result?.alreadyComplete||!result?.submissionId||result.state==='unknown'))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');}catch(error){finish('failed');throw error;}
+        }));
+        const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
+        fs.writeFileSync(path.join(destination,'store-targets.json'),JSON.stringify({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed'}))})+'\n',{flag:'wx',mode:0o600});
+        if(outcomes.some(r=>r.status==='rejected'))throw new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
+      } else if (submitToTestFlight) {
+        await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview});
+      } else if (submitForReview) {
+        await submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()});
       } else if (agenticSubmit) {
         await maybeTriggerAgenticAppStoreSubmit({
           enabled: true,

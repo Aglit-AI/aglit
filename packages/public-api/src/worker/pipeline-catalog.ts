@@ -2,10 +2,10 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   { id:'mobile', name:'Mobile app', resources:[
-    {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'Manual exact revision → signed archive → TestFlight upload; Apple processing and device acceptance remain separate.'},
-    {id:'android-internal',name:'Android internal build',stage:'canary',provider:'Google Play',integration:'pending',note:'Signed Android build; release track must be configured.'},
-    {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'pending',note:'Review and publish the validated mobile release.'},
-    {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'Manual exact revision → signed bundle → existing production review submission.'},
+    {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'One signed upload → TestFlight distribution and App Store review submission; both release gates apply.'},
+    {id:'android-internal',name:'Android internal build',stage:'canary',provider:'Google Play',integration:'shared-release',note:'Internal testing uses the same signed bundle and release job as Google Play production.'},
+    {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'App Store review uses the same signed build and release job as TestFlight; publication follows Apple review.'},
+    {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
   {id:'public-api',name:'Public API',resources:[
     {id:'local-api',name:'Local public API',stage:'canary',provider:'Wrangler local',integration:'local',note:'Local development; no staging Worker assumed.'},
