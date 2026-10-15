@@ -23,7 +23,7 @@ const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'in
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
-let activeBuild;
+let activeBuild,pipelineCache;
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -61,7 +61,7 @@ async function api(body){
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
-  const env={...process.env,...options.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
+  const env={...process.env,...options.env,...pipelineCache?.env};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
   const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
@@ -360,6 +360,11 @@ async function execute(job){
  const results=[],maintenance=[];let useMarker;
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  if(['build','resource-release'].includes(job.action)){
+   await authorize();
+   try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value));}
+   catch{logger.error('Durable Nx cache unavailable; compiling without cache for this job');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'true',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
+  }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
    if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
    await authorize();
@@ -473,7 +478,7 @@ async function execute(job){
     useMarker=path.join(artifacts,'uses',job.id+'.json');
    }
    const c=await candidate(job);await authorize();
-   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy'];
+   const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
    const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
    if(job.action==='build'){
     const platforms=[...new Set(job.deviceIds.map(id=>registered[id].platform))];
@@ -539,6 +544,7 @@ async function execute(job){
   throw error;
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
+  if(pipelineCache){const cache=pipelineCache;pipelineCache=undefined;await cache.close().catch(()=>logger.error('Job-local cache finalization deferred; durable artifacts preserved'));}
   logger.log(JSON.stringify({pipelineJobTiming:{jobId:job.id,source:job.sha,action:job.action,phase:'execution-total',elapsedMs:Date.now()-jobStartedAt}}));
   try{
   if(useMarker)fs.unlinkSync(useMarker);

@@ -90,7 +90,7 @@ function iosArtifactMetadata(file){
  }
  let evidence,artifacts=[],testFlightGroups;
  if(resource==='public-worker'){
-  run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks']);
+  run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup']);
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
  }else if(['website','web-app'].includes(resource)){
   const webRoot=path.join(root,'packages/web-app');
