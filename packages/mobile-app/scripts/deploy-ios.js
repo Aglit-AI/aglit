@@ -828,6 +828,7 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
           path: profilePath,
           expirationRaw,
           expirationTime,
+          certificateFingerprints: profileCertificates.filter(c=>localCertificates.has(c)),
         };
       }
     }
@@ -883,7 +884,12 @@ function resolveSigningConfig() {
       `Manual App Store export profiles missing for: ${missingDistributionProfileBundleIds.join(', ')}. Export will use automatic signing.`
     );
   }
+  const sharedCertificates = missingDistributionProfileBundleIds.length === 0
+    ? Object.values(distributionProfiles).reduce((common,p)=>common===null?p.certificateFingerprints:common.filter(c=>p.certificateFingerprints.includes(c)),null)
+    : [];
+  if (missingDistributionProfileBundleIds.length === 0 && sharedCertificates.length !== 1) throw new Error('Manual export requires one shared installed distribution certificate');
   return {
+    distributionCertificate: sharedCertificates[0] || null,
     bundleId,
     teamId,
     signingStyle: 'automatic',
@@ -1245,7 +1251,7 @@ function exportArchive(archivePath, exportPath, signingConfig) {
 ${
   signingConfig.hasDistributionProfiles
     ? `    <key>signingCertificate</key>
-    <string>Apple Distribution</string>
+    <string>${signingConfig.distributionCertificate}</string>
     <key>provisioningProfiles</key>
     <dict>
 ${manualProfileEntries}
