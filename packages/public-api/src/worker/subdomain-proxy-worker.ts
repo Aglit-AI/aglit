@@ -19,7 +19,7 @@ import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { shouldLogInfo } from '../core/info-logging';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
-import managedDevices from './managed-device-registry.json';
+import managedDevices from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 // Import Cloudflare Workers types

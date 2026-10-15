@@ -1,5 +1,5 @@
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
-import catalog from '../../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as catalog } from '../core/managed-runtime-data';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { resolveLocalAttentionOwner } from '../remote/notification-session-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../workspace/workspace-service';

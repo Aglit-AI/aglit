@@ -4,8 +4,8 @@ import {
   employeeTeamPublicKeys,
   selectEmployeeTeamAssignments,
 } from "@aglit-ai/types/employee-task-delegation";
-import workspaces from "./generated-enterprise-workspaces.json";
-import managedRaw from "./managed-device-registry.json";
+import workspaces from "../../../pipeline/data/generated-enterprise-workspaces.json";
+import managedRaw from "../../../pipeline/data/managed-device-registry.json";
 import { normalizeManagedDeviceRegistry } from "./managed-device-registry-types";
 import { verifyThirdPartyDeviceRequest } from "./third-party-api/device-signature-auth";
 

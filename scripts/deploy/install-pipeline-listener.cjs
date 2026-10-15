@@ -7,7 +7,7 @@ const {resolveCloudflareDeployToken}=require('./cloudflare-deploy-auth.cjs');
 (async()=>{
  if(process.platform!=='darwin'||!fs.existsSync('/Library/LaunchDaemons/com.cirruslabs.tart-guest-agent.plist')&&!execFileSync('pgrep',['-f','[t]art-guest-agent'],{encoding:'utf8'}).trim())throw Error('Install only inside the managed Mac guest');
  const repo=path.resolve(__dirname,'../..'),state=path.join(os.homedir(),'.aglit-ai/pipeline');
- const registry=JSON.parse(fs.readFileSync(path.join(repo,'packages/public-api/src/worker/managed-device-registry.json')));
+ const registry=JSON.parse(fs.readFileSync(path.join(repo,'packages/pipeline/data/managed-device-registry.json')));
  const key=crypto.createPublicKey(fs.readFileSync(path.join(os.homedir(),'Library/Application Support/Aglit AI/app-rsa-key.pem'))).export({type:'spki',format:'der'});
  if(crypto.createHash('sha256').update(key).digest('hex')!==registry.find(d=>d.deviceId==='6274c588cc041450')?.deviceIdentity?.publicKeyFingerprint)throw Error('Agle guest identity mismatch');
  fs.mkdirSync(state,{recursive:true,mode:0o700});fs.chmodSync(state,0o700);

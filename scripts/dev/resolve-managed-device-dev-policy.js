@@ -9,10 +9,7 @@ const DEFAULT_REGISTRY_PATH = path.resolve(
   '..',
   '..',
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'managed-device-registry.json'
+  'pipeline', 'data', 'managed-device-registry.json'
 );
 
 function readJson(filePath) {

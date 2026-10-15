@@ -35,18 +35,12 @@ function readManagedDeviceRegistry() {
       '..',
       '..',
       'packages',
-      'public-api',
-      'src',
-      'worker',
-      'managed-device-registry.json'
+      'pipeline', 'data', 'managed-device-registry.json'
     ),
     path.resolve(
       process.cwd(),
       'packages',
-      'public-api',
-      'src',
-      'worker',
-      'managed-device-registry.json'
+      'pipeline', 'data', 'managed-device-registry.json'
     ),
   ];
   for (const candidate of candidates) {

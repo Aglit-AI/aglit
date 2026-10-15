@@ -14,7 +14,7 @@ from managed_recovery_operator import BASE_SSH, ManagerTransport, run
 
 
 def windows_setup(args, root):
-    registry = json.loads((root / 'packages/public-api/src/worker/managed-device-registry.json').read_text())
+    registry = json.loads((root / 'packages/pipeline/data/managed-device-registry.json').read_text())
 
     def device(device_id, platform):
         matches = [d for d in registry if d.get('deviceId') == device_id and d.get('platform') == platform]

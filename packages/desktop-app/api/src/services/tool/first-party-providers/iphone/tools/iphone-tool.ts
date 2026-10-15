@@ -8,7 +8,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { rewriteTartGuestBridgeUrl } from '../../common/tart-guest-gateway';
-import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as registeredDeviceCatalog } from '../../../../core/managed-runtime-data';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import {
   buildHostIphoneVideoUrl,

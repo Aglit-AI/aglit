@@ -27,7 +27,7 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
+REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
 
 OS_NAME=""
 HOST_ID=""

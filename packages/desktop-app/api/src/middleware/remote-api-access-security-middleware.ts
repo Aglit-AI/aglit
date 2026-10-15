@@ -10,7 +10,7 @@ import {
 } from '@aglit-ai/public-api-client';
 import { EncryptionKeyAlgorithm, RemoteClientSession, matchRoute, parseSessionAssetReference, ParsedSessionAssetReference } from '@aglit-ai/types';
 import { container } from 'tsyringe';
-import registeredDeviceCatalogSource from '../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as registeredDeviceCatalogSource } from '../services/core/managed-runtime-data';
 import { normalizeRegisteredDeviceCatalog } from '@aglit-ai/types/device-registration';
 import { resolveAssignedDeviceConnection } from '../services/devices/registered-device-service';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';

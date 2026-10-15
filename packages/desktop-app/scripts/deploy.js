@@ -484,10 +484,7 @@ const MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS = new Map([
 const MANAGED_DEVICE_REGISTRY_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'managed-device-registry.json'
+  'pipeline', 'data', 'managed-device-registry.json'
 );
 const MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH = path.join(
   REPO_ROOT,
@@ -12148,12 +12145,12 @@ async function main() {
       const managedRegistryChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/public-api/src/worker/managed-device-registry.json'
+          'packages/pipeline/data/managed-device-registry.json'
         );
       const generatedWorkspacesChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/public-api/src/worker/generated-enterprise-workspaces.json'
+          'packages/pipeline/data/generated-enterprise-workspaces.json'
         );
       const shouldSyncManagedRegistry = !pipelineReusePayload && (!skipChecks || managedRegistryChanged);
       const shouldSyncModelAllowlist =

@@ -11,7 +11,7 @@ import type { DeviceAuthResult } from './third-party-api/device-signature-auth';
 
 import type { KVNamespace } from '@cloudflare/workers-types';
 import type { Context, MiddlewareHandler } from 'hono';
-import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
 
 type AuthenticatedUser = {
   id?: string;

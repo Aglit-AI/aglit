@@ -7,7 +7,7 @@ import {
   selectEmployeeInventoryAssignments,
 } from '../../../../devices/registered-device-service';
 import { resolveWorkspaceScope } from './workspace-scope';
-import registeredDeviceCatalog from '../../../../../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as registeredDeviceCatalog } from '../../../../core/managed-runtime-data';
 import * as fs from 'fs';
 import * as crypto from 'crypto';
 import * as os from 'os';
@@ -178,10 +178,7 @@ const resolveManagedDeviceRegistryPath = (): string | null => {
     const candidate = path.join(
       current,
       'packages',
-      'public-api',
-      'src',
-      'worker',
-      'managed-device-registry.json'
+      'pipeline', 'data', 'managed-device-registry.json'
     );
     if (fs.existsSync(candidate)) {
       return candidate;

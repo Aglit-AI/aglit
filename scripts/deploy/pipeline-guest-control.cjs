@@ -2,7 +2,7 @@
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
   if(!input||typeof input!=='object'||Array.isArray(input)||!['runtime-update','inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='runtime-update'?['runtimeRelease','generationId']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
+  const keys=['action','deviceId','fingerprint',...(input.action==='runtime-update'?['runtimeRelease','generationId','managedData']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   if(input.action==='runtime-update') {
     const value=input.runtimeRelease;
@@ -90,6 +90,16 @@ async function control(input) {
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
   if(input.action==='runtime-update') {
+    // The authenticated Pipeline runner supplies private setup metadata separately
+    // from the GitHub code tree. Bind it to this original guest's installed key.
+    const data=input.managedData;
+    if(!data||Object.keys(data).sort().join(',')!=='catalog,deviceId,registry,version,workspaces'||data.version!==1||data.deviceId!==input.deviceId||!Array.isArray(data.registry)||data.registry.length>50||!Array.isArray(data.workspaces?.workspaces)||!Array.isArray(data.catalog?.devices))throw Error('Invalid managed setup data');
+    const own=data.registry.filter(entry=>entry.deviceId===input.deviceId);
+    if(own.length!==1||!own[0].deviceIdentity?.publicKey||!crypto.createPublicKey(own[0].deviceIdentity.publicKey).export({type:'spki',format:'der'}).equals(der))throw Error('Managed setup identity mismatch');
+    const bytes=Buffer.from(JSON.stringify(data));if(bytes.length>128000)throw Error('Managed setup data exceeds budget');
+    const target=path.join(userData,'managed-device-data.json'),temp=target+'.'+process.pid;
+    if(fs.existsSync(target)&&(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()))throw Error('Unsafe managed setup data');
+    fs.writeFileSync(temp,bytes,{flag:'wx',mode:0o600});fs.renameSync(temp,target);
     const initial=await call('inventory'),status=await call('status');
     if(initial.deviceId!==input.deviceId||status.supervisor?.capabilities?.runtimeReleaseVersion!==1)throw Error('Runtime native bootstrap is required');
     const receipt=await call('promote',{runtimeGitRelease:input.runtimeRelease,generationId:input.generationId,
