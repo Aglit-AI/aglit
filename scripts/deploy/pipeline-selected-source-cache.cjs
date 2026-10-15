@@ -19,9 +19,17 @@ async function runCachedBuild({config,resource,output,sha,jobId,authorize,comman
   function run(executable, args, options = {}) {
     if (stopping) return Promise.reject(Error('Pipeline release stopped'));
     return new Promise((resolve, reject) => {
-      child = spawn(executable, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: options.capture ? ['ignore', 'ignore', 'ignore'] : 'inherit' });
+      child = spawn(executable, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: options.capture ? ['ignore', 'ignore', 'pipe'] : 'inherit' });
+      let diagnostic = '';
+      if(options.capture)child.stderr.on('data', bytes => { if(diagnostic.length<16000)diagnostic+=bytes.toString().slice(0,16000-diagnostic.length); });
       child.once('error', reject);
-      child.once('exit', code => { child = undefined; code === 0 ? resolve() : reject(Error('Pipeline cached release command failed')); });
+      child.once('close', (code, signal) => {
+        child = undefined;
+        if(code===0)return resolve();
+        if(executable==='git')console.error(JSON.stringify({pipelineSourceFailure:{jobId,phase:args.includes('fetch')?'fetch':args[0],exitCode:code,signal,
+          reason:/authentication|username|password/i.test(diagnostic)?'authentication':/untracked|overwritten|local changes/i.test(diagnostic)?'source-conflict':/lock/i.test(diagnostic)?'source-lock':'source-transfer'}}));
+        reject(Error('Pipeline cached release command failed'));
+      });
     });
   }
   let lane;

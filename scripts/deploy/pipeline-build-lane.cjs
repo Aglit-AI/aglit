@@ -48,7 +48,18 @@ async function checkout(config, source, sha, run) {
     // Preserve manually edited tracked files; never reset or stash another owner's work.
     if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
   }
-  await run('git', ['fetch', '--no-tags', '--', config.repo, sha], { cwd: source, capture: true });
+  const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--negotiation-tip=HEAD'];
+  if (config.githubExecutable) {
+    if (!path.isAbsolute(config.githubExecutable)) throw Error('Pipeline GitHub CLI must be absolute');
+    const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
+    const shellPath = value => process.platform === 'win32' ? value.replace(/\\/g, '/') : value;
+    const helper = '!' + quote(shellPath(process.execPath)) + ' ' + quote(shellPath(path.join(__dirname,'pipeline-source-credential.cjs')));
+    const env = { ...process.env, GIT_TERMINAL_PROMPT:'0', AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE:config.githubExecutable };
+    for (const key of Object.keys(env)) if (/^GIT_TRACE|^GIT_CURL_VERBOSE$/.test(key)) delete env[key];
+    // Avoid local upload-pack compression over the operator's large task history.
+    // The server-authorized exact commit is still verified after checkout.
+    await run('git', ['-c','credential.helper=','-c','credential.helper='+helper,'-c','credential.useHttpPath=true',...fetch,'--','https://github.com/Aglit-AI/monorepo.git',sha], { cwd:source, capture:true, env });
+  } else await run('git', [...fetch, '--', config.repo, sha], { cwd:source, capture:true });
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
