@@ -3817,6 +3817,12 @@ const createProxiedRequest = async (
   headers.delete(AGLIT_PROXY_TARGET_HOST_HEADER);
   headers.delete('x-aglit-remote-session');
   headers.delete('X-Aglit-Remote-Session');
+  // The desktop records these as session IP metadata. Do not let a viewer
+  // supply them through the authenticated worker hop.
+  headers.delete('x-aglit-remote-ip');
+  headers.delete('true-client-ip');
+  headers.delete('x-real-ip');
+  headers.delete('x-forwarded-for');
   if (!isBootstrapAuthRequest) {
     headers.set(REMOTE_ACCESS_REQUEST_HEADER, '1');
     headers.set('x-aglit-remote-access-source', 'public-api');

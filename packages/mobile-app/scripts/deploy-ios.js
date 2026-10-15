@@ -14,8 +14,14 @@ const path = require('path');
 const { updateAppReviewNotes } = require('./app-review-notes');
 const { resolveReleaseOutput, reserveReleaseOutput } = require('./release-output.cjs');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
+const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
+function timeNativeCommand(command) {
+  if (!command.includes('xcodebuild') || !/(?:\barchive\b|\bbuild\b|-exportArchive)/.test(command)) return () => {};
+  return startStage('mobile-ios', /-exportArchive/.test(command) ? 'export-sign' : 'compile');
+}
 
 async function authorizePipelineRelease() {
+  if (process.env.AGLIT_IOS_CLI_CLOUD_SCOPE) return require('../../../scripts/deploy/ios-cli-cloud-scope.cjs').authorizeCliIos();
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) return require('../../../scripts/deploy/retained-ios-release.cjs').authorizeRetainedIosRelease();
   if (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
   if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
@@ -351,6 +357,7 @@ function run(command, options = {}) {
       : command;
     log(`Running: ${sanitizedCommand}`);
   }
+  const finish = timeNativeCommand(command);
   try {
     const result = execSync(command, {
       stdio: options.silent ? 'pipe' : 'inherit',
@@ -358,8 +365,10 @@ function run(command, options = {}) {
       encoding: 'utf8',
       env: { ...process.env, ...options.env },
     });
+    finish('succeeded');
     return result;
   } catch (err) {
+    finish('failed');
     if (!options.allowFail) {
       // Sanitize password from error logs too
       const sanitizedCommand = options.sanitize
@@ -601,12 +610,14 @@ function runWithLog(command, options = {}) {
 
   const teeCommand = `set -o pipefail; ${command} 2>&1 | tee ${quoteShellArg(logPath)}`;
   log(`Running: bash -lc ${quoteShellArg(teeCommand)}`);
+  const finish = timeNativeCommand(command);
   const result = spawnSync('bash', ['-lc', teeCommand], {
     cwd: options.cwd || process.cwd(),
     env: { ...process.env, ...options.env },
     stdio: 'inherit',
     encoding: 'utf8',
   });
+  finish(result.status === 0 ? 'succeeded' : 'failed');
   const output = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
   return {
     ok: result.status === 0,
@@ -3156,7 +3167,7 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const importIndex = args.indexOf('--import-unsigned-archive');
   const importedArchive = importIndex < 0 ? null : args[importIndex + 1];
-  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT))) {
+  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT && !process.env.AGLIT_IOS_CLI_CLOUD_SCOPE))) {
     throw new Error('Unsigned archive import requires an authorized frozen build-only export');
   }
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) await authorizePipelineRelease();

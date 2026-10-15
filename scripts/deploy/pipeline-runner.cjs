@@ -343,6 +343,7 @@ function runnerOperationState(targetJobId,targetAction){
  }catch{return 'unknown';}
 }
 async function execute(job){
+ const jobStartedAt=Date.now();
  let lostLease=false,heartbeatPending=false,executionFinished=false,lastConfirmedLease=Date.now();
  const heartbeat=setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
@@ -416,7 +417,7 @@ async function execute(job){
    await run('git',['fetch','--no-tags','origin','refs/heads/'+job.sourceBranch+':'+fetchedRef]);
    if(git(['rev-parse',fetchedRef])!==job.sha)throw Error('Runtime branch moved; refresh and queue its new head');
   }
-  const runtime = await executeRuntimeJob({ config, job, platform: buildPlatform,
+  const runtime = await executeRuntimeJob({ config, job, log: value=>logger.log(value), platform: buildPlatform,
     devicePlatforms: Object.fromEntries(Object.entries(registered).map(([id, value]) => [id, value.platform])),
     candidate, run, authorize, deviceInventory });
   if (runtime) {
@@ -538,6 +539,7 @@ async function execute(job){
   throw error;
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
+  logger.log(JSON.stringify({pipelineJobTiming:{jobId:job.id,source:job.sha,action:job.action,phase:'execution-total',elapsedMs:Date.now()-jobStartedAt}}));
   try{
   if(useMarker)fs.unlinkSync(useMarker);
   if(activeBuild){
