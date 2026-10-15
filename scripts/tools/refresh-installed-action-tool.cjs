@@ -46,14 +46,18 @@ const validateImports = (file, code) => {
   const nodes = [parse(code, { ecmaVersion: 'latest', sourceType: 'module', allowReturnOutsideFunction: true })];
   while (nodes.length) {
     const node = nodes.pop();
+    const requireMember = node.type === 'CallExpression' && node.callee.type === 'MemberExpression' &&
+      node.callee.object.type === 'Identifier' && node.callee.object.name === 'require';
+    const memberName = requireMember && (node.callee.computed ? staticString(node.callee.property) : node.callee.property.name);
+    if (requireMember && node.callee.computed && memberName !== 'resolve') {
+      throw new Error(`Scoped artifact has an unsupported computed require member call: ${path.relative(sourceRoot, file)}`);
+    }
     let specifier;
     if (['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration', 'ImportExpression'].includes(node.type)) {
       specifier = node.source;
     } else if (node.type === 'CallExpression' &&
         (node.callee.type === 'Identifier' && node.callee.name === 'require' ||
-         node.callee.type === 'MemberExpression' && !node.callee.computed &&
-         node.callee.object.type === 'Identifier' && node.callee.object.name === 'require' &&
-         node.callee.property.name === 'resolve')) {
+         requireMember && memberName === 'resolve')) {
       if (node.arguments.length !== 1) throw new Error(`Scoped artifact has an unresolved dynamic import: ${path.relative(sourceRoot, file)}`);
       specifier = node.arguments[0];
     }
