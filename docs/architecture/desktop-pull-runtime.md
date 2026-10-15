@@ -159,6 +159,102 @@ source and Git commit. These are emitted only after their real operations pass.
 They do not establish commit-to-fleet timing, continuity or rollback acceptance
 without the actual corresponding device evidence.
 
+## Next managed execution: original guest, one owner
+
+As of the October 14 recovery checkpoint, PRs 974/975/976 are merged; the
+controller diagnostics checkpoint is `835d653448310cb8ee9afe26c4b27c63743f0d31`.
+This is a source checkpoint, not an installed baseline. The recovery operator
+owns the live build/install lane. Do not enqueue another install while its
+activation failure remains unresolved or its job/process ownership is unknown.
+The existing healthy runtime remains the serving and rollback reference.
+
+1. **Prepare the builder, then enroll once.** At an idle runner checkpoint, the
+   recovery operator replaces the pinned pre-runtime-dispatch runner with a
+   reviewed checkout containing this checkpoint, preserving its existing config,
+   artifact/source roots, credentials and jobs. Changing the application checkout
+   alone does not replace that pinned runner. Merge the following fields into
+   the operator config; never replace the entire device/credential configuration:
+
+   ```json
+   {
+     "githubExecutable": "/opt/homebrew/bin/gh",
+     "runtimeRelease": {
+       "baselineRoot": "/Users/admin/.aglit-ai/pipeline/runtime-enrollment/managed-mac-4a034fc4-682c-483d-804e-3b81541a7ca2/baseline",
+       "signingKeyPath": "/Users/admin/.aglit-ai/pipeline/runtime-enrollment/managed-mac-4a034fc4-682c-483d-804e-3b81541a7ca2/runtime-release-key.pem",
+       "feedUrl": "https://github.com/Aglit-AI/desktop-app-release.git#runtime-managed-canary/darwin/arm64/4a034fc4-682c-483d-804e-3b81541a7ca2"
+     }
+   }
+   ```
+
+   These paths describe the existing prepared enrollment on original Agle, not a
+   second host or a new employee identity. The public key ID is
+   `60d21abfbef98f1a76f4ee424d1b6867835c2bd7eced1cdde43216abc81b4961`.
+   The key is already prepared; do not print it or generate a replacement under
+   the same enrollment. The baseline directory has not yet been qualified.
+   With no eligible baseline, Pipeline **Build** follows the normal signed Mac
+   archive path and injects this key/feed and minification preset. Select the
+   exact original managed canary in Pipeline; the UUID in this branch name is
+   not a device registry ID. Have the same operator activate that admitted native
+   build only after recovery permits it. Verify original device identity,
+   supervisor ownership, key/feed/build identity and `runtimeReleaseVersion: 1`
+   through authenticated Pipeline inventory. Preserve old work and rollback.
+
+2. **Retain the exact compiled baseline.** From that admitted native build, retain
+   `dist-electron/desktop-app/build-info.json` and the five controller/publisher
+   comparison inputs listed in `package-runtime-release.cjs`, preserving exact
+   presence and bytes. Do not substitute files from a newer source checkout or
+   a failed candidate. Bind this reference to the admitted native receipt and
+   installed source/fingerprint, outside disposable scratch at `baselineRoot`.
+   No full installer or dependency tree is needed for this compatibility
+   reference; it is not itself an installation artifact. The configured root
+   is protected by Pipeline retention. Qualification must establish its receipt
+   provenance before a code-only build; JSON identity by itself is insufficient.
+
+3. **Resolve publisher access before compiling.** The existing original Agle CLI
+   reported `permissions.push=false` for `Aglit-AI/desktop-app-release`. An
+   authorized release operator must sign in with their own approved publishing
+   identity or arrange an approved CI identity on this runner. Do not copy a
+   human connector token, borrow another session, or grant guests writer access.
+   The owner can perform this bounded preflight from the reviewed runner source:
+
+   ```sh
+   /opt/homebrew/Cellar/node@24/24.14.1_1/bin/node -e 'require("./scripts/deploy/pipeline-runtime-release.cjs").publisherOptions({githubExecutable:"/opt/homebrew/bin/gh"},"https://github.com/Aglit-AI/desktop-app-release.git"); console.log("compiled-release publisher ready")'
+   ```
+
+   This reads repository write permission through the configured CLI; it does
+   not read a signing key, publish a branch or contact a managed device. A denial
+   must remain a clear blocker. Use the verified native Node executable if that
+   runner uses a different absolute Node path.
+
+4. **Build one reviewed compatible code candidate.** Check that the enrolled
+   baseline is an ancestor of the selected source and that `eligibleSource`
+   returns true before selecting Pipeline **Build**. A false result chooses the
+   full native path; do not mistake that fallback for a fast runtime build.
+   Native/controller/dependency changes intentionally need another baseline.
+   The successful runtime job must produce a version-3 receipt with
+   `payloads.mac.mode="runtime"`, exact source and signed Git pointer, plus
+   `runtimeCandidateStaged`. Build publishes only an immutable candidate ref;
+   it must not advance the enrolled canary or production polling branch.
+
+5. **Canary and measure, then qualify rollback.** The recovery operator selects
+   that exact receipt and original enrolled device in Pipeline **Canary**.
+   The guest fetches the pointer's exact Git commit, verifies it, and requests
+   `completion:"serving"` with the expected active-generation owner. Require
+   fresh authenticated inventory and `runtimeActivation`, same device identity
+   and stable supervisor/publisher, chat/tools/model/stream/input continuity,
+   and a real rollback through Pipeline before accepting this milestone.
+   Record build/dependency time, candidate publication time, publication-to-serving
+   wall time, transfer bytes and peak disk/memory separately. A candidate can sit
+   awaiting approval, so adding the two logged durations is not publication-to-
+   serving wall time. Existing cold-build/readiness deadlines can exceed five
+   minutes; no shorter target is proven until the actual run passes.
+
+This targeted managed canary requires neither a production channel publication
+nor the customer installer, customer anonymous canary or Windows qualification.
+Those remain independent release gates. The earlier 986 ms public Git fetch is
+transport-only evidence and cannot satisfy step 5. No step above has been
+executed by writing this plan.
+
 ## Footprint and unfinished acceptance
 
 Application files are bounded to 128 MiB expanded and 12,000 files; the Git cache
