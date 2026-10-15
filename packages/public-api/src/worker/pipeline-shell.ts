@@ -52,7 +52,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     return outcome?outcome.state+' · '+outcome.reason.replace(/-/g,' '):'Waiting for verified completion';
   };
   const workflowFailed=(job:Job)=>job.state==='failed'||job.deviceIds.some(id=>job.maintenanceCompletion?.[id]?.state==='failed'&&!cleanupCompleted(job,id));
-  type Source={runtimeBranches?:{name:string;sha:string}[];headSha:string;commits:{sha:string;message:string;url?:string}[]};
+  type Source=components['schemas']['PipelineSource'];
   let sourceCache:Source|null=null;let sourceCheckedAt=0;
   let refreshError:string|null=null;
   let lastRenderKey='';let refreshPending:Promise<void>|undefined;let refreshAgain=false;let refreshCommits=false;

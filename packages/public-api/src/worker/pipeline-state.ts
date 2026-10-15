@@ -406,7 +406,7 @@ export class PipelineState {
       if (operation === 'command') {
         const command = body as PipelineCommand;
         if(command.action==='build'&&command.sourceBranch)throw new Conflict('GitHub code-only builds are retired');
-        if(['canary','promote'].includes(command.action)&&command.releaseId&&Object.values(this.read(command.releaseId)?.build?.modes??{}).includes('runtime'))throw new Conflict('GitHub runtime candidates are retired; select a native installer');
+        if((command.action==='canary'||command.action==='promote')&&command.releaseId&&Object.values(this.read(command.releaseId)?.build?.modes??{}).includes('runtime'))throw new Conflict('GitHub runtime candidates are retired; select a native installer');
         if (!['build','resource-release'].includes(command.action) && !(command.action==='reconcile'&&this.read(command.targetJobId)?.action==='resource-release') && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
         if (command.action === 'build'||command.action==='resource-release') {
           if (!this.env.PIPELINE_BUILD_TOKEN) throw new Conflict('Runner credential is not configured');
