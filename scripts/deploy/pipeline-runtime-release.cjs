@@ -27,10 +27,11 @@ function runtimeConfig(config) {
   const value = config.runtimeRelease;
   if (value === undefined || value === null) return null;
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(key => !['baselineRoot', 'signingKeyPath', 'feedUrl'].includes(key)) ||
+      Object.keys(value).some(key => !['baselineRoot', 'signingKeyPath', 'feedUrl', 'publisher'].includes(key)) ||
       !['baselineRoot', 'signingKeyPath'].every(key => typeof value[key] === 'string' && path.isAbsolute(value[key]))) {
     throw Error('Invalid runtime release runner configuration');
   }
+  if(value.publisher!==undefined&&!['github-cli','external-operator'].includes(value.publisher))throw Error('Invalid runtime publisher mode');
   const { gitFeed } = require('../../packages/desktop-app/api/src/services/deploy/runtime-release-git.cjs');
   const feed = gitFeed(value.feedUrl);
   const stat = fs.lstatSync(value.signingKeyPath);
@@ -63,7 +64,8 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     }
     if (!platform || job.deviceIds.some(id => devicePlatforms[id] !== platform)) throw Error('Runtime build requires its selected native platform');
     await authorize();
-    const publisher = publisherOptions(config, settings.repository);
+    const externalOperator=settings.publisher==='external-operator';
+    const publisher = externalOperator ? undefined : publisherOptions(config, settings.repository);
     const c = await candidate(job);
     fs.mkdirSync(path.join(c.payload, platform), { recursive: true, mode: 0o700 });
     const archive = path.join(c.payload, platform, 'release.runtime.gz');
@@ -78,7 +80,7 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     });
     await authorize();
     const publicationStartedAt = Date.now();
-    const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher });
+    const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher, externalOperator, authorize });
     console.log(JSON.stringify({runtimeCandidateStaged:{source:job.sha,commit:pointer.commit,elapsedMs:Date.now()-publicationStartedAt}}));
     if (pointer.source !== job.sha) throw Error('Runtime build source mismatch');
     const receipt = { version: 3, sha: job.sha, payloads: { [platform]: { mode: 'runtime', archive: platform + '/release.runtime.gz', pointer } } };
