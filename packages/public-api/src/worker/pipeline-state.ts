@@ -142,8 +142,16 @@ export class PipelineState {
         const policy=this.policies.read(command.flowId,command.channel);
         if(!policy.deployEnabled)throw new Conflict('Deploys disabled for this transition');
         if(this.active().some(j=>j.action==='resource-release'&&j.resourceId===command.resourceId))throw new Conflict('A release already owns this resource');
+        if(command.resourceId==='testflight'&&!command.resumeFromJobId&&[...this.ctx.storage.sql.exec<{id:string}>("SELECT id FROM jobs WHERE state='failed' AND json_extract(data, '$.resourceId')='testflight' AND json_extract(data, '$.reconciliation.resource.preparationState')='unsigned' AND NOT EXISTS (SELECT 1 FROM jobs resumed WHERE json_extract(resumed.data, '$.resourceResume.targetJobId')=jobs.id AND resumed.state='succeeded') LIMIT 1")].length)throw new Conflict('Resume the retained unsigned artifact before requesting another native build');
+        let resourceResume:PipelineJob['resourceResume'];
+        if(command.resumeFromJobId){
+          const target=this.read(command.resumeFromJobId), receipt=target?.reconciliation, r=receipt?.resource;
+          if(!target||target.state!=='failed'||target.updatedAt!==command.expectedUpdatedAt||target.resourceId!==command.resourceId||target.flowId!==command.flowId||target.channel!==command.channel||receipt?.outcome!=='failed'||receipt.runnerState!=='idle'||r?.preparationState!=='unsigned'||r.storeState!=='absent'||!r.archiveSha256||!r.cloudBuildId||Date.now()-receipt.checkedAt>600000)throw new Conflict('A fresh verified retained unsigned archive is required');
+          if([...this.ctx.storage.sql.exec<{id:string}>("SELECT id FROM jobs WHERE json_extract(data, '$.resourceResume.targetJobId') = ? LIMIT 1",target.id)].length)throw new Conflict('Retained archive already has a resume owner');
+          resourceResume={targetJobId:target.id,source:r.sha,archiveSha256:r.archiveSha256,cloudBuildId:r.cloudBuildId,version:r.version,build:r.build,checkedAt:receipt.checkedAt};
+        }
         const id=crypto.randomUUID();
-        const job:PipelineJob & {command:PipelineCommand}={...command,command,id,actor,releaseId:id,deviceIds:[],createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,...(resourceResume?{resourceResume}:{}),id,actor,releaseId:id,deviceIds:[],createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         this.save(job);return {job,created:true};
       }
       if(command.action==='cancel'){
@@ -159,7 +167,7 @@ export class PipelineState {
       if(command.action==='reconcile'){
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const target=this.read(command.targetJobId);
-        if(!target||target.state!=='uncertain'||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
+        if(!target||!(target.state==='uncertain'||target.state==='failed'&&target.reconciliation?.resource?.preparationState==='unsigned')||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
         if(target.action==='resource-release'&&(target.resourceId!=='testflight'||target.resourceReceipt||!this.env.PIPELINE_BUILD_TOKEN))throw new Conflict('Only unconfirmed TestFlight preparation supports resource reconciliation');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
         const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'||target.action==='resource-release'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,...(target.action==='resource-release'?{flowId:target.flowId,resourceId:target.resourceId,channel:target.channel}:{}),createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
@@ -473,7 +481,7 @@ export class PipelineState {
       if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
-      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true }); }
+      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
       if(job.action==='reconcile' && body.success===false){
         if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
         job.state='failed';job.error=body.error;this.save(job);return Response.json({job,ownershipRetained:true});
@@ -484,14 +492,14 @@ export class PipelineState {
         if(new Set(results.map(r=>r.deviceId)).size!==results.length||results.some(r=>!job.deviceIds.includes(r.deviceId)))throw Error('Unexpected reconciliation device');
         return this.ctx.storage.transactionSync(()=>{
           const originalTarget=this.read(job.targetJobId!);
-          if(!originalTarget||originalTarget.state!=='uncertain'||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
+          if(!originalTarget||!(originalTarget.state==='uncertain'||originalTarget.state==='failed'&&originalTarget.reconciliation?.resource?.preparationState==='unsigned')||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
           let target:PipelineJob=originalTarget;
           if(target.action!=='build'&&target.action!=='resource-release'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
           const parsedReceipt=parseReconciliation(body.reconciliation,target,results,job.verifyLegacyController===true);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
           if(target.action==='resource-release' && receipt.outcome==='failed'){
-            target={...target,state:'failed',reconciliation:receipt,error:((target.error||'Unconfirmed resource release')+'; recovery verified no prepared candidate, active runner or Apple build; no upload was retried.').slice(0,500)};this.save(target);
+            target={...target,state:'failed',reconciliation:receipt,error:((target.error||'Unconfirmed resource release')+(receipt.resource?.preparationState==='unsigned'?'; recovery verified retained unsigned archive, idle runner and no Apple build; signing may resume.':'; recovery verified no prepared candidate, active runner or Apple build; no upload was retried.')).slice(0,500)};this.save(target);
           }
           if(target.action==='build' && receipt.outcome==='failed'){
             target.state='failed';target.reconciliation=receipt;target.error='Reconciled: interrupted build has no running process; request a new candidate build';this.save(target);
@@ -517,7 +525,7 @@ export class PipelineState {
         if(job.action!=='resource-release')throw Error('Only resource releases report resource receipts');
         const receipt=body.resourceReceipt;strictObject(receipt,['jobId','sha','resourceId','receiptDigest','verifiedAt','evidence']);
         if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId||typeof receipt.receiptDigest!=='string'||!/^[a-f0-9]{64}$/.test(receipt.receiptDigest)||!Number.isSafeInteger(receipt.verifiedAt)||Number(receipt.verifiedAt)<job.createdAt||Math.abs(Date.now()-Number(receipt.verifiedAt))>120000||typeof receipt.evidence!=='string'||!receipt.evidence.trim()||receipt.evidence.length>500)throw Error('Invalid bound resource receipt');
-        job.resourceReceipt=receipt as PipelineJob['resourceReceipt'];
+        job.resourceReceipt={...receipt,nativeSourceSha:job.resourceResume?.source||job.sha} as PipelineJob['resourceReceipt'];
       }
       if(body.success&&job.action==='resource-release'&&!job.resourceReceipt)throw new Conflict('Verified resource receipt required');
       if (body.build !== undefined) {

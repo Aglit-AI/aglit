@@ -21,7 +21,7 @@ function inspect(config,job){
   if(!path.isAbsolute(config.artifactDirectory))throw Error('Invalid artifact root');
   roots.push(path.join(config.artifactDirectory,'jobs',job.targetJobId),path.join(config.artifactDirectory,'candidates',job.targetJobId));
  }
- let preparationState='absent';
+ let preparationState='absent',unsignedReceipt;
  try{
   const sourceRoots=new Set([workspace.source,path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId),path.join(legacy,'source')]);
   const sourceOnly=root=>{
@@ -63,7 +63,13 @@ function inspect(config,job){
   const unstartedOutputs=root=>{
    if(emptyDirectory(root))return true;
    const entries=fs.readdirSync(root);
-   if(entries.length===1&&entries[0]==='cloud')return failedUnsignedCloud(path.join(root,'cloud'));
+   if(entries.length===1&&entries[0]==='cloud'){
+    try{
+     const admitted=require('./pipeline-unsigned-archive.cjs').inspectUnsignedArchive(config,{targetJobId:job.targetJobId,source:job.sha,version,build});
+     if(root!==path.join(config.artifactDirectory,'jobs',job.targetJobId,'outputs'))return false;
+     unsignedReceipt={archiveSha256:admitted.archiveSha256,cloudBuildId:admitted.cloudBuildId};return true;
+    }catch{return failedUnsignedCloud(path.join(root,'cloud'));}
+   }
    if(entries.length!==1||entries[0]!=='ios')return false;
    const ios=path.join(root,'ios'),stat=fs.lstatSync(ios);
    if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios)return false;
@@ -97,6 +103,7 @@ function inspect(config,job){
   const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
   for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
  }catch{preparationState='unknown';}
+ if(preparationState==='absent'&&unsignedReceipt)preparationState='unsigned';
  let runnerState='unknown';
  const processes=()=>execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000}).split('\n').some(line=>{
   const m=line.match(/^\s*(\d+)\s+(.*)$/);return m&&Number(m[1])!==process.pid&&m[2].includes(job.targetJobId);
@@ -121,7 +128,7 @@ function inspect(config,job){
   storeState=data.data.length||data.meta.paging.total?'present':'absent';
  }catch{}
  try{if(runnerState==='idle'&&processes())runnerState='active';}catch{runnerState='unknown';}
- return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState}};
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{})}};
 }
 module.exports={inspect};
 if(require.main===module){
