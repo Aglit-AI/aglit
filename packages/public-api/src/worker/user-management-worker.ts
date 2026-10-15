@@ -66,7 +66,7 @@ import {
   type ScopeMembershipRecord,
 } from '../services/company-scope-access-service';
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
-import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
 import { getEmployeeDesktopLabel } from '@aglit-ai/types/device-registration';
 import {
   employeeTeamForDevice,
@@ -74,7 +74,7 @@ import {
   employeeProfileForWorkspace,
   isRetiredEmployeeDevice,
 } from './employee-team-presentation';
-import managedDeviceRegistryRaw from './managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../pipeline/data/managed-device-registry.json';
 import {
   getManagedDeviceAgentName,
   normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,

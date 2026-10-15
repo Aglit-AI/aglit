@@ -13,7 +13,7 @@ const repoRoot = path.resolve(packageRoot, '../..');
 const manifestPath = path.join(packageRoot, 'vm-images.json');
 const managedDeviceRegistryPath = path.join(
   repoRoot,
-  'packages/public-api/src/worker/managed-device-registry.json'
+  'packages/pipeline/data/managed-device-registry.json'
 );
 const managedDeviceIdentityRoot = path.join(
   repoRoot,

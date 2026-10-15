@@ -48,13 +48,13 @@ import {
   BUILTIN_COMPANY_ALLOWLIST,
   type BuiltinCompanyAllowlistEntry,
 } from '../builtin-company-allowlist';
-import generatedEnterpriseWorkspaces from '../generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../../pipeline/data/generated-enterprise-workspaces.json';
 import {
   alignResolvedEmployeeAuthContext,
   applyEmployeeAuthAgent,
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
-import managedDeviceRegistryRaw from '../managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../../pipeline/data/managed-device-registry.json';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess, authorizedManagedDeviceIds } from './managed-device-viewer-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';
@@ -160,7 +160,6 @@ import type {
 type HonoRequestContext = Context;
 
 const WORKSPACE_COLOR_THEMES_ENABLED = false;
-const AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS = ['allen@aglit.ai'];
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
@@ -239,18 +238,8 @@ const isLoginSafeMetadataString = (
   });
 };
 
-const buildRemoteAccessAllowedEmailPatternsForCompanyDomain = (
-  companyDomain: string | null | undefined
-): string[] => {
-  const normalizedDomain = normalizeCompanyDomain(companyDomain);
-  if (!normalizedDomain) {
-    return [];
-  }
-  if (normalizedDomain === 'aglit.ai') {
-    return AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS;
-  }
-  return [`*@${normalizedDomain}`];
-};
+// A company domain or a particular email address never grants device access.
+const buildRemoteAccessAllowedEmailPatternsForCompanyDomain = (_companyDomain: string | null | undefined): string[] => [];
 
 const buildPublicLoginHintPayload = (
   accessPayload: Record<string, unknown> | null | undefined,

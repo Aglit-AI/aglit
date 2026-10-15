@@ -92,8 +92,7 @@ export async function registerIphoneToolStream(
     const { resolveWorkspaceScope } =
       await import('../tool/first-party-providers/system/tools/workspace-scope');
     const { getManagedWorkspaceDeviceAssignments } = await import('../workspace/workspace-service');
-    const { default: registry } =
-      await import('../../../../../public-api/src/worker/registered-device-catalog.json');
+    const { managedRuntimeCatalog : registry } = await import('../core/managed-runtime-data');
     const { LiveStreamControllerService } =
       await import('../live-stream/live-stream-controller-service');
     const storage = container.resolve(FileStorageManager);

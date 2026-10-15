@@ -9,7 +9,7 @@ from managed_recovery_operator import BASE_SSH, ManagerTransport, bootstrap_oper
 
 
 def mac_setup(args, root):
-    registry = json.loads((root / 'packages/public-api/src/worker/managed-device-registry.json').read_text())
+    registry = json.loads((root / 'packages/pipeline/data/managed-device-registry.json').read_text())
 
     def device(device_id):
         matches = [d for d in registry if d.get('deviceId') == device_id and d.get('platform') == 'mac']

@@ -40,7 +40,7 @@ const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`)
 const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
 const generatedWorkspacesPath = path.resolve(
   __dirname,
-  '../src/worker/generated-enterprise-workspaces.json'
+  '../../pipeline/data/generated-enterprise-workspaces.json'
 );
 const enterpriseWorkspaceAssetsRoot = path.resolve(
   __dirname,

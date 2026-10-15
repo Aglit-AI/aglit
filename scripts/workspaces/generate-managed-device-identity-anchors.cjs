@@ -14,7 +14,7 @@ if (args.length !== 1 || !['--write', '--check'].includes(args[0])) {
 const schema = JSON.parse(fs.readFileSync(path.join(root,
   'packages/crypto/src/managed-device-identity-anchors.schema.json'), 'utf8'));
 const registry = JSON.parse(fs.readFileSync(path.join(root,
-  'packages/public-api/src/worker/managed-device-registry.json'), 'utf8'));
+  'packages/pipeline/data/managed-device-registry.json'), 'utf8'));
 if (!Array.isArray(registry)) throw new Error('Managed registry must be an array');
 const fingerprints = Object.create(null);
 const seenIds = new Set();

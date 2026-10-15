@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_API_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PUBLIC_API_ROOT, '..', '..');
 const employeeKeyRegistry = JSON.parse(
-  await fs.readFile(path.join(PUBLIC_API_ROOT, 'src/worker/managed-device-registry.json'), 'utf8')
+  await fs.readFile(path.join(PUBLIC_API_ROOT, '../pipeline/data/managed-device-registry.json'), 'utf8')
 );
 const ENTERPRISE_WORKSPACES_ROOT = path.join(
   REPO_ROOT,
@@ -24,9 +24,7 @@ const ENTERPRISE_WORKSPACES_ROOT = path.join(
 const PUBLIC_API_COMPANY_ASSETS_ROOT = path.join(PUBLIC_API_ROOT, 'company-assets');
 const OUTPUT_PATH = path.join(
   PUBLIC_API_ROOT,
-  'src',
-  'worker',
-  'generated-enterprise-workspaces.json'
+  '..', 'pipeline', 'data', 'generated-enterprise-workspaces.json'
 );
 
 const WORKSPACE_OVERRIDES = {

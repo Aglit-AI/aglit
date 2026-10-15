@@ -9,6 +9,8 @@ const { execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 
+async function main() {
+
 const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');
 const srcDir = path.join(apiDir, 'src');
@@ -224,7 +226,7 @@ try {
   const sharedWorkerRoot = path.resolve(packageDir, '../public-api/src/worker');
   const sharedWorkerOutput = path.join(electronDistDir, 'public-api/src/worker');
   fs.rmSync(sharedWorkerOutput, { recursive: true, force: true });
-  require('esbuild').buildSync({
+  await require('esbuild').build({
     entryPoints: sharedWorkerEntries.map(entry => path.join(sharedWorkerRoot, `${entry}.ts`)),
     outbase: sharedWorkerRoot,
     outdir: sharedWorkerOutput,
@@ -233,13 +235,21 @@ try {
     format: 'cjs',
     target: 'node20',
     packages: 'external',
+    plugins: [{ name: 'private-managed-data', setup(build) {
+      const names = { 'managed-device-registry.json': 'managedRuntimeRegistry',
+        'generated-enterprise-workspaces.json': 'managedRuntimeWorkspaces',
+        'registered-device-catalog.json': 'managedRuntimeCatalog' };
+      build.onLoad({ filter: /[\\/]pipeline[\\/]data[\\/].+\.json$/ }, args => {
+        const exported = names[path.basename(args.path)];
+        if (!exported) throw new Error('Unknown private Pipeline data import');
+        const loader = path.join(srcDir, 'services/core/managed-runtime-data.ts');
+        return { contents: 'export { ' + exported + ' as default } from ' + JSON.stringify(loader), loader: 'js', resolveDir: srcDir };
+      });
+    } }],
     minify: process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1',
     sourcemap: false,
     logLevel: 'info',
   });
-  for (const resource of ['registered-device-catalog.json', 'managed-device-registry.json']) {
-    fs.copyFileSync(path.join(sharedWorkerRoot, resource), path.join(sharedWorkerOutput, resource));
-  }
   console.log('[build-api] Shared worker runtime dependency closure bundled.');
 } catch (error) {
   console.error('[build-api] Failed to package shared worker runtime dependencies', error);
@@ -256,3 +266,6 @@ try {
   console.error('[build-api] ❌ Failed to write desktop build info');
   process.exit(1);
 }
+
+}
+main().catch(error => { console.error('[build-api] Compilation failed', error); process.exitCode = 1; });

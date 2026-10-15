@@ -1,6 +1,6 @@
 import type { CallToolResult, P1ChatInput } from '@aglit-ai/types';
 import type { TeamDefinition } from './team-access-catalog';
-import generatedWorkspaces from './generated-enterprise-workspaces.json';
+import generatedWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
 import {
   applyTeamOperation,
   TeamPolicyError,

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { container } from 'tsyringe';
-import registry from '../../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as registry } from '../core/managed-runtime-data';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { RemoteDesktopWebRtcService } from '../core/desktop/remote-desktop-webrtc-service';
 import type { WebRtcInputMessage } from '../core/desktop/remote-desktop-webrtc-input-dispatch';

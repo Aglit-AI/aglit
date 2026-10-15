@@ -9,7 +9,7 @@ import { createApprovalOversightHandlers } from './approval-oversight-handler';
 import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
 import { createPendingChatMessageHandler } from './pending-chat-message-handler';
 import { streamTaskChanges } from './task-changes-stream';
-import managedDeviceRegistrations from '../../../../public-api/src/worker/registered-device-catalog.json';
+import { managedRuntimeCatalog as managedDeviceRegistrations } from '../services/core/managed-runtime-data';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeInventoryAssignments,

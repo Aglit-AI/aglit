@@ -17,10 +17,7 @@ const backupRoot = path.join(temporaryRoot, `backup-${process.pid}`);
 const generatedWorkspacesPath = path.join(
   repoRoot,
   'packages',
-  'public-api',
-  'src',
-  'worker',
-  'generated-enterprise-workspaces.json'
+  'pipeline', 'data', 'generated-enterprise-workspaces.json'
 );
 const enterpriseWorkspaceAssetsRoot = path.join(
   repoRoot,

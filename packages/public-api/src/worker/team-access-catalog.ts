@@ -1,5 +1,5 @@
-import workspaces from './generated-enterprise-workspaces.json';
-import registry from './managed-device-registry.json';
+import workspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
+import registry from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
 import { normalizeRemoteAccessAllowedEmailPatterns } from './remote-access/email-access-policy';

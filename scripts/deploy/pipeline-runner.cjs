@@ -74,8 +74,8 @@ function run(exe,args,options={}){
  });
 }
 function trustedDevices(){
- const registry=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/public-api/src/worker/managed-device-registry.json'),'utf8'));
- const workspaces=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/public-api/src/worker/generated-enterprise-workspaces.json'),'utf8'));
+ const registry=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/pipeline/data/managed-device-registry.json'),'utf8'));
+ const workspaces=JSON.parse(fs.readFileSync(path.join(config.repo,'packages/pipeline/data/generated-enterprise-workspaces.json'),'utf8'));
  const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team'].includes(t.id));
  if(teams.length!==2||new Set(teams.map(t=>t.id)).size!==2)throw Error('Team catalog mismatch');
  const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){
@@ -91,7 +91,7 @@ async function deviceInventory(id,job){
  const input={action:job?.action==='runtime-update'?'runtime-update':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(config.repo)}:{}),
-  ...(job?.action==='runtime-update'?{runtimeRelease:job.runtimeRelease,generationId:job.generationId}:{}),
+  ...(job?.action==='runtime-update'?{runtimeRelease:job.runtimeRelease,generationId:job.generationId,managedData:require(path.join(config.repo,'packages/pipeline/runtime-device-data.cjs')).runtimeDeviceData(id)}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const safeGuestErrors=['Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];

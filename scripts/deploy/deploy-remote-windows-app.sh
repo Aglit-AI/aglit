@@ -34,7 +34,7 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
 REMOTE_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-windows-app.ps1"
 REMOTE_HOST_RUNTIME_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-windows-host-runtime.ps1"
 REMOTE_HOST_READINESS_SCRIPT="$ROOT_DIR/scripts/deploy/managed-windows-host-readiness.cjs"
@@ -594,7 +594,7 @@ if [[ "$RUNTIME_TARGET" == "host" ]]; then
   # A missing/ambiguous team or stale signing-key roster blocks before uploads,
   # identity writes, or stopping the existing runtime. This never publishes a gateway.
   MANAGED_RUNTIME_CONFIGURATION_BASE64="$(node "$REMOTE_HOST_READINESS_SCRIPT" configuration \
-    "$MANAGED_DEVICE_REGISTRY_PATH" "$ROOT_DIR/packages/public-api/src/worker/generated-enterprise-workspaces.json" "$MANAGED_DEVICE_ID")"
+    "$MANAGED_DEVICE_REGISTRY_PATH" "$ROOT_DIR/packages/pipeline/data/generated-enterprise-workspaces.json" "$MANAGED_DEVICE_ID")"
 fi
 MANAGED_WORKSPACE_IDS="$(
   printf '%s' "$resolved_host_json" | node -e 'const fs=require("fs"); const data=JSON.parse(fs.readFileSync(0,"utf8")); process.stdout.write(Array.isArray(data.managedWorkspaceIds) ? data.managedWorkspaceIds.filter(Boolean).join(",") : "");'

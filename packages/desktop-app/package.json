@@ -120,7 +120,7 @@
     "enterprise:vanity:check": "node scripts/validate-enterprise-vanity-workspaces.mjs",
     "enterprise:share-links": "node scripts/generate-enterprise-share-links.mjs",
     "deploy:dry-run": "node scripts/deploy.js --dry-run",
-    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build && pnpm --filter @aglit-ai/aglit-workspace run build && pnpm --filter @aglit-ai/enterprise-workspace run build",
+    "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build",
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only"
   },
   "dependencies": {
@@ -328,20 +328,6 @@
         ]
       },
       {
-        "from": "../../packages/aglit-workspace/dist/defaults",
-        "to": "workspaces/aglit-workspace",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
-        "from": "../../packages/enterprise-workspace/dist/defaults/workspaces",
-        "to": "workspaces",
-        "filter": [
-          "**/*"
-        ]
-      },
-      {
         "from": "resources/audio-runtime",
         "to": "audio-runtime",
         "filter": [
@@ -365,6 +351,13 @@
         "to": "python-standalone",
         "filter": [
           "**/*"
+        ]
+      },
+      {
+        "from": "resources/workspaces",
+        "to": "workspaces",
+        "filter": [
+          ".keep"
         ]
       }
     ],

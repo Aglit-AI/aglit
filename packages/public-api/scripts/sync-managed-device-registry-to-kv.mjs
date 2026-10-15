@@ -8,10 +8,10 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PACKAGE_DIR = path.resolve(__dirname, '..');
-const REGISTRY_PATH = path.resolve(PACKAGE_DIR, 'src/worker/managed-device-registry.json');
+const REGISTRY_PATH = path.resolve(PACKAGE_DIR, '../pipeline/data/managed-device-registry.json');
 const GENERATED_WORKSPACES_PATH = path.resolve(
   PACKAGE_DIR,
-  'src/worker/generated-enterprise-workspaces.json'
+  '../pipeline/data/generated-enterprise-workspaces.json'
 );
 const WRANGLER_CWD = PACKAGE_DIR;
 const NOW_ISO = new Date().toISOString();

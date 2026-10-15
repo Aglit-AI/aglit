@@ -91,7 +91,7 @@ print(base64.b64encode(json.dumps(payload, separators=(',', ':')).encode('utf-8'
 PY
 }
 
-MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/mac-arm64/Aglit AI.app"
@@ -1732,7 +1732,7 @@ def write_launch_agent(app_path, target):
         'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1'),
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
-            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+            os.path.expanduser('~/Projects/aglit-ai/packages/pipeline/data/managed-device-registry.json'),
         ),
         'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': os.environ.get(
             'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY', ''
@@ -2040,7 +2040,7 @@ def write_launch_agent(app_path, target):
         'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1'),
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
-            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+            os.path.expanduser('~/Projects/aglit-ai/packages/pipeline/data/managed-device-registry.json'),
         ),
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', ''),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', ''),
@@ -4739,7 +4739,7 @@ env.update({
     'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': expected_resources,
     'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
-        os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+        os.path.expanduser('~/Projects/aglit-ai/packages/pipeline/data/managed-device-registry.json'),
     ),
     'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': expected_worker_public_key,
     'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
@@ -6827,7 +6827,7 @@ payload = {{
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
-            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+            os.path.expanduser('~/Projects/aglit-ai/packages/pipeline/data/managed-device-registry.json'),
         ),
         'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': remote_worker_identity_public_key,
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
@@ -10114,7 +10114,7 @@ env.update({
     'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': expected_resources,
     'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
-        os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+        os.path.expanduser('~/Projects/aglit-ai/packages/pipeline/data/managed-device-registry.json'),
     ),
     'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': expected_worker_public_key,
     'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),
@@ -12192,7 +12192,7 @@ payload = {{
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT': bundled_workspace_root,
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
-            os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
+            os.path.expanduser('~/Projects/aglit-ai/packages/pipeline/data/managed-device-registry.json'),
         ),
         'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': remote_worker_identity_public_key,
         'AGLIT_USER_DATA_PATH': os.path.expanduser('~/Library/Application Support/Aglit AI'),

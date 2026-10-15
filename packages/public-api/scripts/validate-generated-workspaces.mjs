@@ -1,5 +1,5 @@
-import generatedEnterpriseWorkspaces from '../src/worker/generated-enterprise-workspaces.json' with { type: 'json' };
-import managedDeviceRegistry from '../src/worker/managed-device-registry.json' with { type: 'json' };
+import generatedEnterpriseWorkspaces from '../../pipeline/data/generated-enterprise-workspaces.json' with { type: 'json' };
+import managedDeviceRegistry from '../../pipeline/data/managed-device-registry.json' with { type: 'json' };
 
 const fail = message => {
   throw new Error(message);

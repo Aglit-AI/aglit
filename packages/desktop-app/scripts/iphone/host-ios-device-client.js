@@ -25,10 +25,7 @@ function readManagedBridgeUrl() {
       '..',
       '..',
       '..',
-      'public-api',
-      'src',
-      'worker',
-      'managed-device-registry.json'
+      'pipeline', 'data', 'managed-device-registry.json'
     ),
   ].filter(Boolean);
   for (const registryPath of registryCandidates) {

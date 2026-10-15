@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const PACKAGE_DIR = path.resolve(__dirname, '..');
-const REGISTRY_PATH = path.resolve(PACKAGE_DIR, 'src/worker/managed-device-registry.json');
+const REGISTRY_PATH = path.resolve(PACKAGE_DIR, '../pipeline/data/managed-device-registry.json');
 
 const registry = JSON.parse(fs.readFileSync(REGISTRY_PATH, 'utf8'));
 const registryEntries = Array.isArray(registry) ? registry : [];

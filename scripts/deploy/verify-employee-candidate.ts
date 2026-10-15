@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { createRuntimeApiClient } from '../../packages/types/src/generated/runtime-api-types';
-import registry from '../../packages/public-api/src/worker/managed-device-registry.json';
+import registry from '../../packages/pipeline/data/managed-device-registry.json';
 import { AGLIT_AGLIT_PACKAGE } from '../../packages/aglit-workspace/src/manifest';
 import { createDesktopClient } from '../../packages/sdk/src/desktop-client';
 import { createManagedDeviceRequestHeaders } from '../../packages/crypto/src/managed-device-request';

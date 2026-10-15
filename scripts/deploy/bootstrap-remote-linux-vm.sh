@@ -29,7 +29,7 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
 HOST_ID=""
 TARGET_DEVICE_ID=""
 HOST_PROJECT_DIR="${AGLIT_MANAGED_LINUX_PROJECT_DIR:-}"

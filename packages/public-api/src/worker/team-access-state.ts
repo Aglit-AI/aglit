@@ -152,18 +152,13 @@ export function applyTeamOperation(
     rule => !rule.grandfathered && isAllowedEmailForPatterns(email, [rule.pattern])
   );
   const accepted = member?.status === 'accepted';
-  const unapprovedRequest =
-    !member &&
-    (policy.invitationRequests ?? []).some(
-      request => request.email === email && request.status !== 'approved'
-    );
   const invitation = () => ({
     teamId: team.teamId,
     teamName: team.teamName,
     managerName: team.managerName,
     managerEmail: team.managerEmail,
     status:
-      accepted || grandfathered.length
+      accepted
         ? 'accepted'
         : member?.status === 'pending'
           ? 'pending'
@@ -182,16 +177,13 @@ export function applyTeamOperation(
         op.deviceIds.some(id => typeof id !== 'string' || !team.deviceIds.includes(id)) ||
         new Set(op.deviceIds).size !== op.deviceIds.length)
       throw new TeamPolicyError('Invalid device authorization batch', 400);
-    return { authorizedDeviceIds: op.deviceIds.filter(deviceId =>
-      member ? accepted : grandfathered.some(rule => rule.deviceIds.includes(deviceId))) };
+    return { authorizedDeviceIds: op.deviceIds.filter(() => accepted) };
   }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
     // Explicit pending/revoked records override every legacy wildcard. No static fallback after initialization.
     return {
-      authorized: member
-        ? accepted
-        : grandfathered.some(rule => rule.deviceIds.includes(op.deviceId!)),
+      authorized: accepted,
     };
   }
   if (op.action === 'mine')
@@ -199,30 +191,18 @@ export function applyTeamOperation(
       ? null
       : invitation();
   if (op.action === 'accept') {
-    if (unapprovedRequest && !grandfathered.length)
-      throw new TeamPolicyError('Invitation approval required');
-    if (member?.status === 'revoked' || (!member && !eligible && !grandfathered.length))
-      throw new TeamPolicyError('No invitation for this email');
-    // Validate stored binding before changing acceptance, including an interrupted bootstrap.
-    if (member?.conversation?.state === 'ready') readyConversation(member, team);
-    if (!member && !eligible && grandfathered.length)
-      return { ...invitation(), status: 'accepted' };
-    if (!member) {
-      if (policy.members.length >= 250) throw new TeamPolicyError('Team member limit reached', 409);
-      policy.members.push({
-        email,
-        role: 'member',
-        status: 'accepted',
-        acceptedAt: new Date(now).toISOString(),
-      });
-    } else if (!accepted) {
+    // Domains and migrated wildcard rules can suggest invitations, but cannot create grants.
+    if (!member || member.status === 'revoked') throw new TeamPolicyError('Explicit invitation required');
+    if (member.conversation?.state === 'ready') readyConversation(member, team);
+    if (!accepted) {
       member.status = 'accepted';
       member.acceptedAt = new Date(now).toISOString();
     }
     return { ...invitation(), status: 'accepted' };
   }
+
   const administrator = accepted && member?.role === 'team_admin';
-  const teamMember = accepted || (!member && grandfathered.length > 0);
+  const teamMember = accepted;
   if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
   if (op.action === 'view')
     return {
