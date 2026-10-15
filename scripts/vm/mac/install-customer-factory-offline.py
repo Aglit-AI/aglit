@@ -396,21 +396,43 @@ def owned_volumes(attachment):
     stores = [Path(item["dev-entry"]).name for item in attachment["system-entities"] if item.get("content-hint") == "Apple_APFS" and
               re.fullmatch(re.escape(whole) + r"s[0-9]+", item.get("dev-entry", ""))]
     require(len(stores) == 1, "volume")
-    value = plistlib.loads(command(["/usr/sbin/diskutil", "apfs", "list", "-plist", stores[0]]))
+    # diskutil apfs list accepts a container, not its physical-store partition.
+    # Follow only the pointer returned for this attachment's exact main store;
+    # the container must independently report that same sole physical store.
+    store = plistlib.loads(command(["/usr/sbin/diskutil", "info", "-plist", stores[0]]))
+    require(store.get("DeviceIdentifier") == stores[0] and store.get("Content") == "Apple_APFS", "volume")
+    reference = volume_id(store.get("APFSContainerReference"))
+    require(re.fullmatch(r"disk[0-9]+", reference), "volume")
+    value = plistlib.loads(command(["/usr/sbin/diskutil", "apfs", "list", "-plist", reference]))
     containers = value.get("Containers")
     require(type(containers) is list and len(containers) == 1, "volume")
     container = containers[0]
     physical = container.get("PhysicalStores", container.get("APFSPhysicalStores"))
     require(type(physical) is list and len(physical) == 1 and physical[0].get("DeviceIdentifier") == stores[0], "volume")
     container_device = volume_id(container.get("ContainerReference"))
+    require(container_device == reference, "volume")
     volumes = container.get("Volumes")
     require(type(volumes) is list and all(type(item) is dict for item in volumes), "volume")
     data = [item for item in volumes if item.get("Roles") == ["Data"]]
     system = [item for item in volumes if item.get("Roles") == ["System"]]
-    require(len(data) == len(system) == 1 and group_id(data[0]) == group_id(system[0]), "volume")
+    require(len(data) == len(system) == 1, "volume")
+    groups = []
     for item in data + system:
-        require(re.fullmatch(re.escape(container_device) + r"s[0-9]+", volume_id(item.get("DeviceIdentifier"))) and not item.get("MountPoint"), "volume")
-    return whole, data[0], group_id(data[0])
+        device = volume_id(item.get("DeviceIdentifier"))
+        require(re.fullmatch(re.escape(container_device) + r"s[0-9]+", device) and not item.get("MountPoint"), "volume")
+        # The container list omits volume-group IDs on current macOS. Read the
+        # group's native per-volume identity, binding it back to this container
+        # and the UUID already observed in its closed volume list.
+        info = plistlib.loads(command(["/usr/sbin/diskutil", "info", "-plist", device]))
+        require(info.get("DeviceIdentifier") == device and info.get("DeviceNode") == "/dev/" + device and
+                info.get("APFSContainerReference") == container_device and not info.get("MountPoint") and
+                guid(info.get("VolumeUUID")) == guid(item.get("APFSVolumeUUID")), "volume")
+        group = group_id(info)
+        if any(key in item for key in ("APFSVolumeGroupUUID", "VolumeGroupUUID", "APFSVolumeGroupID")):
+            require(group_id(item) == group, "volume")
+        groups.append(group)
+    require(len(set(groups)) == 1, "volume")
+    return whole, data[0], groups[0]
 
 
 def media_identity(whole, cleanup=False):
