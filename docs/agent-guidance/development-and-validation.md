@@ -69,3 +69,9 @@ native read-only inspection → fresh bound evidence → failed attempt with ori
 audit history retained → new exact-source Pipeline release. Pages runs frozen
 workspace installation/generation, cached web compilation and credential scanning
 before reauthorizing and publishing the selected project.
+
+When adopting resource recovery changes, refresh the independent
+`pipeline-resource-inspector.cjs` listener as well as build/inventory listeners.
+Its supported resource IDs must match the server claim filter before new jobs run;
+otherwise an older inspector can claim a new resource and leave it waiting for
+lease expiry. Preserve the failed/uncertain attempt while that lease drains.
