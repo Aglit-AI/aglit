@@ -81,11 +81,8 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     timing('archive-lookup',lookupStartedAt,{cacheHit:Boolean(provenance)});
     if(!provenance){
       // build:deps also compiles these workspaces; they are not desktop package dependencies.
-      const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
       const installStartedAt=Date.now();
-      await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts',
-        '--os',process.platform,'--cpu',process.arch,'--network-concurrency','4',
-        '--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/pipeline...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+      await require('./pipeline-build-lane.cjs').installDependencies({lane:c.lane,job,run,log,runtime:true});
       timing('dependencies',installStartedAt);
       // Finite JS compilation uses the CPU queue, independent of an installer
       // holding its heavyweight signing/notarization lease. All outputs are local
