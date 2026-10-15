@@ -309,8 +309,10 @@ async function candidate(job){
  const oldBuildSource=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',releaseId,'source');
  const source=job.action==='build'||fs.existsSync(workspace.source)?workspace.source:fs.existsSync(oldBuildSource)?oldBuildSource:legacySource;
  if(job.action==='build'){
-  await run('git',['fetch','origin','master']);
-  git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+  if(!job.sourceBranch){
+   await run('git',['fetch','origin','master']);
+   git(['merge-base','--is-ancestor',job.sha,'origin/master']);
+  }
   const helper=path.join(config.repo,'scripts/dev/create-task-worktree.py');
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
   fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
@@ -405,6 +407,14 @@ async function execute(job){
    await authorize();
    pinRelease(config,job.releaseId,job.id,process.pid);
    useMarker=path.join(artifacts,'uses',job.id+'.json');
+  }
+  if(job.action==='build'&&job.sourceBranch){
+   if(!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(job.sourceBranch)||!/^([a-f0-9]{40})$/.test(job.sha))throw Error('Invalid runtime branch build');
+   await authorize();
+   const fetchedRef='refs/pipeline/runtime-build/'+job.id;
+   if(!/^[A-Za-z0-9._-]{1,128}$/.test(job.id))throw Error('Invalid build reference');
+   await run('git',['fetch','--no-tags','origin','refs/heads/'+job.sourceBranch+':'+fetchedRef]);
+   if(git(['rev-parse',fetchedRef])!==job.sha)throw Error('Runtime branch moved; refresh and queue its new head');
   }
   const runtime = await executeRuntimeJob({ config, job, platform: buildPlatform,
     devicePlatforms: Object.fromEntries(Object.entries(registered).map(([id, value]) => [id, value.platform])),
@@ -563,7 +573,9 @@ async function execute(job){
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
+   const refs=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/git/matching-refs/heads/codex/runtime-'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));
+   const runtimeBranches=refs.filter(r=>/^refs\/heads\/codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(r.ref)&&r.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(r.object.sha)).slice(0,20).map(r=>({name:r.ref.slice('refs/heads/'.length),sha:r.object.sha}));
+   await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play']:[]}});
   };
   let sourceTimer,retentionTimer;
   let runnerBusy=false;

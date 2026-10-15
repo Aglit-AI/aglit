@@ -3616,6 +3616,10 @@ components:
             action:
               type: string
               const: build
+            sourceBranch:
+              type: string
+              pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$'
+              description: Fresh observed runtime branch head; branch builds require the code-only compatibility path.
             deviceId:
               type: string
               pattern: '^[a-f0-9]{16}$'
@@ -3762,6 +3766,16 @@ components:
       additionalProperties: false
       required: [branch, headSha, checkedAt, commits]
       properties:
+        runtimeBranches:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, sha]
+            properties:
+              name: { type: string, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
+              sha: { type: string, pattern: '^[a-f0-9]{40}$' }
         resourceAdapters:
           type: array
           maxItems: 3
@@ -4145,6 +4159,7 @@ components:
         - state
         - actor
       properties:
+        sourceBranch: { type: string, readOnly: true, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
         flowId: { type: string, enum: [public-api, mobile] }
         resourceId: { type: string, enum: [public-worker, testflight, google-play] }
         resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
