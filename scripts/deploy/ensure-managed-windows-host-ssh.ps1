@@ -127,6 +127,48 @@ try {
   }
 } catch {}
 
+# Windows OpenSSH installs a Private-profile rule that accepts TCP/22 from any
+# address. Keep SSH available through Tailscale, including during deploys, then
+# block the physical ingress paths before disabling that default rule.
+$tailscaleAdapter = Get-NetAdapter -Name 'Tailscale' -ErrorAction Stop
+if ($tailscaleAdapter.Status -ne 'Up' -or -not @(
+  Get-NetIPAddress -InterfaceAlias 'Tailscale' -AddressFamily IPv4 -ErrorAction Stop |
+    Where-Object { $_.IPAddress -like '100.*' -and $_.AddressState -eq 'Preferred' }
+).Count) {
+  throw 'Tailscale must have an active tailnet address before SSH firewall hardening.'
+}
+
+$physicalAliases = @(Get-NetAdapter -Physical -ErrorAction Stop |
+  Where-Object { $_.Name -ne 'Tailscale' } |
+  ForEach-Object { $_.Name })
+if (-not $physicalAliases.Count) {
+  throw 'No physical adapter was found for the SSH ingress block.'
+}
+
+$tailnetSources = @('TAILNET_IP/10', 'fd7a:115c:a1e0::/48')
+$tailscaleRule = Get-NetFirewallRule -Name 'Aglit-SSH-Tailscale-Only' -ErrorAction SilentlyContinue
+if ($tailscaleRule) {
+  Set-NetFirewallRule -Name 'Aglit-SSH-Tailscale-Only' -Enabled True -Direction Inbound -Action Allow `
+    -Protocol TCP -LocalPort 22 -InterfaceAlias 'Tailscale' -RemoteAddress $tailnetSources -Profile Any -ErrorAction Stop
+} else {
+  New-NetFirewallRule -Name 'Aglit-SSH-Tailscale-Only' -DisplayName 'Aglit SSH via Tailscale only' `
+    -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -InterfaceAlias 'Tailscale' `
+    -RemoteAddress $tailnetSources -Profile Any -ErrorAction Stop | Out-Null
+}
+
+$physicalBlock = Get-NetFirewallRule -Name 'Aglit-Block-SSH-Physical' -ErrorAction SilentlyContinue
+if ($physicalBlock) {
+  Set-NetFirewallRule -Name 'Aglit-Block-SSH-Physical' -Enabled True -Direction Inbound -Action Block `
+    -Protocol TCP -LocalPort 22 -InterfaceAlias $physicalAliases -Profile Any -ErrorAction Stop
+} else {
+  New-NetFirewallRule -Name 'Aglit-Block-SSH-Physical' -DisplayName 'Block SSH on physical adapters' `
+    -Direction Inbound -Action Block -Protocol TCP -LocalPort 22 -InterfaceAlias $physicalAliases `
+    -Profile Any -ErrorAction Stop | Out-Null
+}
+
+Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue |
+  Disable-NetFirewallRule -ErrorAction Stop | Out-Null
+
 try {
   powercfg /change standby-timeout-ac 0 | Out-Null
   powercfg /change standby-timeout-dc 0 | Out-Null
