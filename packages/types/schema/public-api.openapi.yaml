@@ -3585,8 +3585,8 @@ components:
             expectedUpdatedAt: { type: integer, minimum: 1 }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
-            flowId: { type: string, enum: [public-api, mobile] }
-            resourceId: { type: string, enum: [public-worker, testflight, google-play] }
+            flowId: { type: string, enum: [public-api, mobile, web] }
+            resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
             channel: { type: string, enum: [canary, production] }
         - type: object
           additionalProperties: false
@@ -3778,9 +3778,9 @@ components:
               sha: { type: string, pattern: '^[a-f0-9]{40}$' }
         resourceAdapters:
           type: array
-          maxItems: 3
+          maxItems: 5
           uniqueItems: true
-          items: { type: string, enum: [public-worker, testflight, google-play] }
+          items: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
         branch: { type: string, const: master }
         headSha: { type: string, pattern: '^[a-f0-9]{40}$' }
         checkedAt: { type: integer }
@@ -3841,9 +3841,9 @@ components:
         resource:
           type: object
           additionalProperties: false
-          required: [resourceId, sha, version, build, preparationState, storeState]
+          required: [resourceId, sha, preparationState]
           properties:
-            resourceId: { type: string, const: testflight }
+            resourceId: { type: string, enum: [testflight, public-worker, website, web-app] }
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
             version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
             build: { type: string, pattern: '^\d+$' }
@@ -3851,6 +3851,7 @@ components:
             archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
             cloudBuildId: { type: string, format: uuid }
             storeState: { type: string, enum: [absent, present, unknown] }
+            publicationState: { type: string, const: unknown, description: Public Worker recovery never infers prior publication success. }
         devices:
           type: array
           maxItems: 20
@@ -4129,7 +4130,7 @@ components:
         nativeSourceSha: { type: string, readOnly: true, pattern: '^[a-f0-9]{40}$' }
         jobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
         sha: { type: string, pattern: '^[a-f0-9]{40}$' }
-        resourceId: { type: string, enum: [public-worker, testflight, google-play] }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
         receiptDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
         verifiedAt: { type: integer, minimum: 1 }
         evidence: { type: string, minLength: 1, maxLength: 500 }
@@ -4160,8 +4161,8 @@ components:
         - actor
       properties:
         sourceBranch: { type: string, readOnly: true, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
-        flowId: { type: string, enum: [public-api, mobile] }
-        resourceId: { type: string, enum: [public-worker, testflight, google-play] }
+        flowId: { type: string, enum: [public-api, mobile, web] }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
         resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
         resumeFromJobId: { type: string, readOnly: true }
         resourceResume: { $ref: '#/components/schemas/PipelineResourceResume' }

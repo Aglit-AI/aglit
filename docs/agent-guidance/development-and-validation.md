@@ -50,3 +50,22 @@ stays current. The first build for new inputs remains cold; later jobs can resto
 matching outputs. Local caches remain runner-owned and are not shared with untrusted
 runners. To diagnose a cache issue, bypass Nx with `NX_SKIP_NX_CACHE=true` for the
 specific authorized job rather than deleting all dependency/build state.
+
+### Recovering blocked API and Pages pipelines
+
+Public API and Pages use the same signed `resource-release` runner boundary.
+Web cards become connected only after the native runner advertises their adapter;
+production deployment policy remains a separate operator-controlled switch.
+An uncertain Public API/Pages attempt exposes **Reconcile stopped web release**.
+That read-only job checks the exact source, job, legacy and candidate paths plus
+runner process/cwd ownership. Only an idle runner with no retained preparation can
+release the old attempt as failed. Missing/unknown observations or retained files
+keep it quarantined. Its prior publication remains explicitly unverified; recovery
+never fabricates a success receipt or modifies traffic. A subsequent release is a
+new operator request through Pipeline.
+
+Flow: operator recovery request → existing job/revision/lease checks → signed
+native read-only inspection → fresh bound evidence → failed attempt with original
+audit history retained → new exact-source Pipeline release. Pages runs frozen
+workspace installation/generation, cached web compilation and credential scanning
+before reauthorizing and publishing the selected project.
