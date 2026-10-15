@@ -763,6 +763,9 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
   const requested = new Set(bundleIds);
   const profiles = {};
   const now = Date.now();
+  const identities = spawnSync('security', ['find-identity','-v','-p','codesigning',resolveDefaultKeychainPath()], {encoding:'utf8'});
+  if (identities.status !== 0) throw new Error('Signing identity readback failed');
+  const localCertificates = new Set([...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+"/g)].map(m=>m[1].toLowerCase()));
 
   for (const dir of findProvisioningProfileDirectories()) {
     for (const fileName of fs.readdirSync(dir)) {
@@ -774,6 +777,9 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       if (!profileXml || !isDistributionProvisioningProfile(profileXml)) {
         continue;
       }
+      const certificatesXml = profileXml.match(/<key>DeveloperCertificates<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] || '';
+      const profileCertificates = [...certificatesXml.matchAll(/<data>([\s\S]*?)<\/data>/g)].map(m=>crypto.createHash('sha1').update(Buffer.from(m[1].replace(/\s/g,''),'base64')).digest('hex'));
+      if (!profileCertificates.some(c=>localCertificates.has(c))) continue;
       const name = readProvisioningProfileValue(profileXml, 'Name');
       const expirationRaw = readProvisioningProfileValue(profileXml, 'ExpirationDate');
       const applicationIdentifier = readProvisioningProfileValue(
@@ -1718,6 +1724,47 @@ async function ensureImportedArchiveNfcCapability() {
   const observed = await ascRequest(token,`/bundleIds/${id}/bundleIdCapabilities`);
   if (!(observed.data || []).some(item=>item.attributes?.capabilityType==='NFC_TAG_READING')) throw new Error('NFC provisioning capability was not confirmed');
   log('Existing mobile App ID NFC capability verified; signing keys remain local.');
+}
+
+async function ensureImportedArchiveDistributionProfiles() {
+  await authorizePipelineRelease();
+  const config = resolveAppStoreConnectApiConfig();
+  const token = createAppStoreConnectJwt(config);
+  const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning', resolveDefaultKeychainPath()], {encoding:'utf8'});
+  if (identities.status !== 0) throw new Error('Local distribution identity is unavailable');
+  const fingerprints = [...identities.stdout.matchAll(/([A-F0-9]{40}) "Apple Distribution: [^"]+ \(8DVJD3J343\)"/g)].map(m=>m[1].toLowerCase());
+  const certificates = await ascRequest(token, '/certificates?limit=200');
+  if (certificates.links?.next) throw new Error('Incomplete distribution certificate readback');
+  const matches = (certificates.data || []).filter(c=>['DISTRIBUTION','IOS_DISTRIBUTION'].includes(c.attributes?.certificateType) && Date.parse(c.attributes.expirationDate)>Date.now() && fingerprints.includes(crypto.createHash('sha1').update(Buffer.from(c.attributes.certificateContent,'base64')).digest('hex')));
+  if (matches.length !== 1) throw new Error('One existing local distribution certificate is required');
+  const certificate = matches[0];
+  const bundles = await ascRequest(token, '/bundleIds?filter[identifier]=ai.aglit.mobile&limit=200');
+  const existing = await ascRequest(token, '/profiles?filter[profileType]=IOS_APP_STORE&limit=200');
+  if (bundles.links?.next || existing.links?.next) throw new Error('Incomplete provisioning readback');
+  const directory = path.join(os.homedir(),'Library/MobileDevice/Provisioning Profiles');
+  fs.mkdirSync(directory,{recursive:true,mode:0o700});
+  for (const bundleId of Object.values(resolveIosBundleIds('ai.aglit.mobile'))) {
+    const exact = (bundles.data || []).filter(b=>b.attributes?.identifier===bundleId);
+    if (exact.length !== 1) throw new Error('Exact provisioning bundle is required');
+    const name = `Aglit retained ${getCurrentBuildNumber()} ${certificate.id} ${bundleId}`;
+    const prior = (existing.data || []).filter(p=>p.attributes?.name===name);
+    if (prior.length>1 || prior.some(p=>p.attributes.profileState!=='ACTIVE')) throw new Error('Retained profile requires inspection');
+    await authorizePipelineRelease();
+    const profile = prior[0] || (await ascRequest(token,'/profiles',{method:'POST',body:JSON.stringify({data:{type:'profiles',attributes:{name,profileType:'IOS_APP_STORE'},relationships:{bundleId:{data:{type:'bundleIds',id:exact[0].id}},certificates:{data:[{type:'certificates',id:certificate.id}]}}}})})).data;
+    const certs = await ascRequest(token,`/profiles/${profile.id}/certificates`);
+    const bound = await ascRequest(token,`/profiles/${profile.id}/bundleId`);
+    if (certs.data?.length!==1 || certs.data[0].id!==certificate.id || bound.data?.id!==exact[0].id || !/^[a-f0-9-]{36}$/i.test(profile.attributes?.uuid)) throw new Error('Retained profile identity readback failed');
+    const bytes = Buffer.from(profile.attributes.profileContent || '', 'base64');
+    if (!bytes.length) throw new Error('Retained profile content missing');
+    const file = path.join(directory,`${profile.attributes.uuid}.mobileprovision`);
+    if (fs.existsSync(file)) {
+      if (!fs.readFileSync(file).equals(bytes)) throw new Error('Installed profile differs from Apple receipt');
+    } else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
+    const xml = decodeProvisioningProfile(file);
+    if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`8DVJD3J343.${bundleId}`) throw new Error('Downloaded profile validation failed');
+    if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !/<key>com.apple.developer.nfc.readersession.formats<\/key>\s*<array>\s*<string>TAG<\/string>/.test(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
+  }
+  log('Exact App Store profiles verified against the existing local distribution identity.');
 }
 
 async function listIosAppStoreVersions(token, appId) {
@@ -3144,7 +3191,10 @@ async function main() {
   if (importedArchive) {
     const output = resolveReleaseOutput({args:rawArgs,repoRoot,version:getCurrentVersion(),build:getCurrentBuildNumber()});
     await validateImportedUnsignedArchive(importedArchive,output,getCurrentVersion(),getCurrentBuildNumber());
-    if (!isDryRun) await ensureImportedArchiveNfcCapability();
+    if (!isDryRun) {
+      await ensureImportedArchiveNfcCapability();
+      await ensureImportedArchiveDistributionProfiles();
+    }
   }
   const signingConfig = resolveSigningConfig();
 
