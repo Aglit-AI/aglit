@@ -29,7 +29,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   // New signing tooling may differ, but never label a different native app as
   // containing new code. The native source remains explicit in every receipt.
   execFileSync('git',['diff','--quiet',resume.source,sha,'--','packages/mobile-app',':(exclude)packages/mobile-app/scripts/deploy-ios.js'],{cwd:root});
-  const admitted=require('./pipeline-unsigned-archive.cjs').inspectUnsignedArchive(authorization,resume);
+  const admitted=require('./pipeline-unsigned-archive.cjs').inspectUnsignedArchive(authorization,{...resume,targetJobId:resume.archiveOwnerJobId||resume.targetJobId});
   recipe={source:admitted.proof.source,version:admitted.proof.version,build:admitted.proof.build,prefix:admitted.proof.prefix,files:admitted.proof.files};
   buildId=admitted.cloudBuildId;tarSha=admitted.archiveSha256;
   await authorizePipelineRelease();

@@ -4125,6 +4125,7 @@ components:
       required: [targetJobId, source, archiveSha256, cloudBuildId, version, build, checkedAt]
       properties:
         targetJobId: { type: string }
+        archiveOwnerJobId: { type: string, format: uuid }
         source: { type: string, pattern: '^[a-f0-9]{40}$' }
         archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         cloudBuildId: { type: string, format: uuid }
