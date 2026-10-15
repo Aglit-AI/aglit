@@ -5,7 +5,8 @@ const path = require('node:path');
 const { inspectArchive, MANIFEST, sha } = require('../../packages/desktop-app/api/src/services/deploy/runtime-release.cjs');
 const { gitFeed, git, parseRuntimePointer } = require('../../packages/desktop-app/api/src/services/deploy/runtime-release-git.cjs');
 
-async function stageRuntimeCandidate({ archive, publicKey, feedUrl, directory, publisher }) {
+async function stageRuntimeCandidate({ archive, publicKey, feedUrl, directory, publisher, externalOperator = false, authorize }) {
+  if(typeof externalOperator!=='boolean'||externalOperator&&(publisher||typeof authorize!=='function'))throw Error('External publisher requires the live Pipeline authorization guard');
   const runGit = (args, cwd, options) => git(args, cwd, { ...options, publisher });
   const feed = gitFeed(feedUrl), inspected = await inspectArchive(archive, publicKey), m = inspected.envelope.manifest;
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -29,9 +30,53 @@ async function stageRuntimeCandidate({ archive, publicKey, feedUrl, directory, p
     chunks.push(Buffer.from('\n'));
     // One plumbing process stores all blobs without hooks or checkout filters.
     await runGit(['fast-import', '--quiet'], staging, { input: Buffer.concat(chunks) });
-    const commit = (await runGit(['rev-parse', 'refs/heads/staged'], staging)).toString().trim();
+    let commit = (await runGit(['rev-parse', 'refs/heads/staged'], staging)).toString().trim();
     const ref = 'runtime-candidates/' + sha(inspected.envelopeBytes);
-    await runGit(['push', feed.repository, commit + ':refs/heads/' + ref], staging);
+    if(externalOperator){
+      const tree=(await runGit(['rev-parse','refs/heads/staged^{tree}'],staging)).toString().trim();
+      const defaultHead=(await runGit(['ls-remote',feed.repository,'HEAD'],staging)).toString().trim().split(/\s/)[0]||null;
+      if(defaultHead!==null&&!/^[a-f0-9]{40}$/.test(defaultHead))throw Error('Invalid compiled repository default head');
+      const handoff={version:1,repository:feed.repository,ref,source:m.source,manifestSha256:sha(inspected.envelopeBytes),tree,expectedParent:parent||null,defaultParent:defaultHead,
+        archive,archiveSha256:sha(fs.readFileSync(archive)),platform:m.platform,arch:m.arch,baselineFingerprint:m.baselineFingerprint,
+        keyId:sha(require('node:crypto').createPublicKey(publicKey).export({type:'spki',format:'der'})),
+        files:[{path:MANIFEST,bytes:inspected.envelopeBytes.length,sha256:sha(inspected.envelopeBytes)},...inspected.files.map(f=>({path:f.path,bytes:f.data.length,sha256:sha(f.data)}))]};
+      const receipt=path.join(directory,'runtime-external-publication.json');
+      fs.writeFileSync(receipt,JSON.stringify(handoff)+'\n',{flag:'wx',mode:0o600});
+      console.log(JSON.stringify({runtimePublicationAwaitingOperator:{source:m.source,ref,tree,receipt}}));
+      const deadline=Date.now()+15*60*1000;
+      let published=false;
+      while(Date.now()<deadline){
+        await authorize();
+        const observed=(await runGit(['ls-remote','--heads',feed.repository,'refs/heads/'+ref],staging)).toString().trim();
+        if(observed){
+          const head=observed.split(/\s/)[0];
+          if(!/^[a-f0-9]{40}$/.test(head))throw Error('External publisher returned an invalid candidate');
+          await runGit(['fetch','--no-tags','--depth=2',feed.repository,'refs/heads/'+ref],staging);
+          const fetched=(await runGit(['rev-parse','FETCH_HEAD'],staging)).toString().trim();
+          const actualTree=(await runGit(['rev-parse','FETCH_HEAD^{tree}'],staging)).toString().trim();
+          const parents=(await runGit(['show','-s','--format=%P','FETCH_HEAD'],staging)).toString().trim();
+          if(fetched!==head||actualTree!==tree||parent&&parents!==parent)throw Error('External candidate moved or does not match the signed artifact tree');
+          const files=[{path:MANIFEST,data:inspected.envelopeBytes},...inspected.files];
+          const batch=await runGit(['cat-file','--batch'],staging,{input:files.map(f=>head+':'+f.path).join('\n')+'\n',maxBytes:files.reduce((n,f)=>n+f.data.length+128,0)});
+          let offset=0;
+          for(const file of files){
+            const newline=batch.indexOf(10,offset);
+            const header=/^[a-f0-9]{40} blob (\d+)$/.exec(batch.subarray(offset,newline).toString());
+            if(newline<offset||newline-offset>120||!header||Number(header[1])!==file.data.length)throw Error('External candidate blob identity mismatch');
+            offset=newline+1;
+            if(!batch.subarray(offset,offset+file.data.length).equals(file.data))throw Error('External candidate bytes differ from signed artifact');
+            offset+=file.data.length;
+            if(batch[offset++]!==10)throw Error('External candidate blob framing mismatch');
+          }
+          if(offset!==batch.length)throw Error('Unexpected external candidate bytes');
+          commit=head;published=true;break;
+        }
+        await new Promise(resolve=>setTimeout(resolve,3000));
+      }
+      if(!published)throw Error('External publication was not confirmed; candidate was not admitted');
+    }else{
+      await runGit(['push', feed.repository, commit + ':refs/heads/' + ref], staging);
+    }
     const actual = (await runGit(['ls-remote', '--heads', feed.repository, 'refs/heads/' + ref], staging)).toString().trim().split(/\s/)[0];
     if (actual !== commit) throw Error('GitHub candidate readback mismatch');
     return { version: 1, source: m.source, platform: m.platform, arch: m.arch,
