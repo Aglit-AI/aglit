@@ -162,8 +162,16 @@ function mergeSpecFiles() {
     }
   }
 
-  // Write merged file
-  fs.writeFileSync(mergedSpecPath, merged);
+  // Blank-line indentation in split sources must not dirty an otherwise
+  // identical committed contract during an immutable runtime build.
+  const current = fs.existsSync(mergedSpecPath) ? fs.readFileSync(mergedSpecPath, 'utf-8') : null;
+  const blankLines = value => value.replace(/^[\t ]+$/gm, '');
+  if (current !== null && current !== merged && blankLines(current) === blankLines(merged)) {
+    try {
+      if (require('node:util').isDeepStrictEqual(yaml.parse(current), yaml.parse(merged))) merged = current;
+    } catch { /* Regenerate normally; schema compilation still validates the result. */ }
+  }
+  if (current !== merged) fs.writeFileSync(mergedSpecPath, merged);
   console.log('[sync-api-types] Merged spec written to:', mergedSpecPath);
 
   return true;
