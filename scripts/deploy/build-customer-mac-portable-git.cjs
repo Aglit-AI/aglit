@@ -25,7 +25,9 @@ function systemLibraries(file){const lines=command('/usr/bin/otool',['-L',file],
 function publisher(file,bytes){noEntitlements(bytes);command('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R','anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists',file],metadataEnv());const result=spawnSync('/usr/bin/codesign',['-d','--verbose=4',file],{env:metadataEnv(),encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:65536});need(result.status===0&&!result.error);const detail=result.stderr;const flags=/^CodeDirectory [^\r\n]*flags=0x([a-f0-9]+)[^\r\n]*$/m.exec(detail);need(flags&&(Number.parseInt(flags[1],16)&0x10000)!==0&&/^TeamIdentifier=8DVJD3J343$/m.test(detail)&&/^Timestamp=(?!none$)[^\r\n]+$/m.test(detail));systemLibraries(file);}
 const extract=String.raw`import os,sys,tarfile,pathlib
 root=pathlib.Path(sys.argv[2]);count=total=0;seen=set()
-skip={'t','Documentation','RelNotes','subprojects','contrib','git-gui','gitk-git','gitweb','po','perl','.github','ci'}
+# The upstream top-level Makefile includes gitweb/Makefile even when building
+# only git and git-remote-http. Keep its source; no gitweb target is selected.
+skip={'t','Documentation','RelNotes','subprojects','contrib','git-gui','gitk-git','po','perl','.github','ci'}
 with tarfile.open(sys.argv[1],'r:gz') as archive:
  for member in archive.getmembers():
   count+=1;total+=member.size
