@@ -544,8 +544,12 @@ const syncGeneratedRuntimeArtifacts = (targetDir: string) => {
 };
 
 const copySharedWithJs = (targetDir: string, sourceMode: boolean) => {
-  fs.copyFileSync(nativeAdapterSource, path.join(sharedRoot, 'native-controls.ts'));
+  if (!preserveSourceRuntimes) {
+    fs.copyFileSync(nativeAdapterSource, path.join(sharedRoot, 'native-controls.ts'));
+  }
   copyDir(sharedRoot, targetDir);
+  // Packaging consumes the canonical adapter without rewriting its source mirror.
+  fs.copyFileSync(nativeAdapterSource, path.join(targetDir, 'native-controls.ts'));
   if (sourceMode) {
     const nativeSpecifier = normalizePath(path.relative(targetDir, nativeAdapterSource)).replace(/\.ts$/, '');
     fs.writeFileSync(path.join(targetDir, 'native-controls.ts'), `export { adaptNativeControl } from '${nativeSpecifier}';\n`, 'utf-8');
@@ -1042,7 +1046,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   // Keep source and dist shared runtimes in sync so HMR/dev and packaged execution
   // both use the same shared runtime behavior.
-  syncToolSharedRuntime(path.join(srcToolDir, 'shared'), generatedTypesPath, true);
+  if (!preserveSourceRuntimes) {
+    syncToolSharedRuntime(path.join(srcToolDir, 'shared'), generatedTypesPath, true);
+  }
   syncToolSharedRuntime(path.join(distToolDir, 'shared'), generatedTypesPath, false);
 
   const mainTsPath = path.join(srcToolDir, 'main.ts');
@@ -1095,6 +1101,8 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   return toolId;
 };
 
+// Packaging must leave frozen development source mirrors unchanged.
+const preserveSourceRuntimes = process.argv.includes('--preserve-source-runtimes');
 const selectedTool = process.argv.find(arg => arg.startsWith('--tool='))?.slice('--tool='.length);
 if (selectedTool && !/^[a-zA-Z0-9_-]+$/.test(selectedTool)) throw new Error('Invalid --tool name');
 
