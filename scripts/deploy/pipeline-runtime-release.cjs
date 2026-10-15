@@ -69,12 +69,17 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     const c = await candidate(job);
     fs.mkdirSync(path.join(c.payload, platform), { recursive: true, mode: 0o700 });
     const archive = path.join(c.payload, platform, 'release.runtime.gz');
+    // build:deps also compiles these workspaces; they are not desktop package dependencies.
+    const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
+    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--frozen-lockfile','--ignore-scripts',
+      '--filter','@aglit-ai/desktop-app...','--filter','@aglit-ai/aglit-workspace...',
+      '--filter','@aglit-ai/enterprise-workspace...'],{cwd:c.source,timeout:240000});
     // Finite JS compilation uses the CPU queue, independent of an installer
     // holding its heavyweight signing/notarization lease. All outputs are local
     // to this candidate; device activation still uses the authorized job lease.
     await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', process.execPath, 'packages/desktop-app/scripts/build-runtime-release.cjs',
       '--baseline-root', settings.baselineRoot, '--signing-key', settings.signingKeyPath,
-      '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime'), '--install-dependencies'], {
+      '--output', archive, '--work-directory', path.join(c.workspace.outputs, 'runtime')], {
       cwd: c.source, env: { AGLIT_RUNTIME_RELEASE_PUBLIC_KEY: settings.publicKey,
         AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
     });
