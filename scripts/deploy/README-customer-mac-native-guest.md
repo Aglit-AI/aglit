@@ -113,3 +113,28 @@ release eligible until its payload is audited and that boundary is corrected. Do
 print the metadata values in diagnostics. Public release requires both a corrected
 payload and the owner's renewed explicit approval; changing repository visibility or
 removing a visible file does not itself clear that gate.
+
+
+## Native host compilation and remaining local capacity
+
+The original Agle builder also compiled the separate eight-file host controller
+from `f82f2e5dafbcccd985c7d74bb81b28d2d5c5b958`: 774,806 bytes of application
+code, excluding Electron and Tart. This is an unsigned compilation result; no
+host installer or notarization result exists yet. Host packaging still requires
+the actual qualified factory VM catalog and signed bootstrap helpers.
+
+The October 15 local cleanup removed four inactive task-owned Swift module
+caches after native process/open-file checks, preserving binaries, source and
+compilation receipts. The measured free-byte increase was 980,774,912 bytes.
+The subsequent local sample was 57,190,219,776 bytes free, below the factory
+preparer's 68,719,476,736-byte admission reserve. Do not lower that reserve or
+claim the cached restore image is a finished VM. No fresh local VM was created.
+
+Windows native qualification exposed an atomic heartbeat replacement failure
+before Git packaging. The reviewed queue correction keeps Windows `owner.json`
+immutable and writes continuing heartbeats to a separate `heartbeat.json`.
+Admission still verifies the genuine process ancestors, source bytes, lease
+ownership and protected output paths. Syntax checks passed; a real retry on the
+original Windows builder remains the acceptance gate. Native guest compilation
+source stays `8818669172e4bdce4f4ec0fdc073ae675e514b5f`; build-tool corrections
+must not relabel that compiled source.
