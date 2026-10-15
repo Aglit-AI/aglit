@@ -2321,18 +2321,6 @@ function MarketingHomePage() {
     window.location.assign(getAppEntryUrl());
   }, [isAuthenticated, openMarketingLoginDialog, signOut, user]);
 
-  const openHireEmployeeFlow = useCallback(() => {
-    trackEvent('hire_employee_click', {
-      surface: 'marketing_nav',
-      authenticated: Boolean(user || isAuthenticated),
-    });
-    setDemoModalMode('hire');
-    setDemoEmail(user?.email ?? '');
-    setDemoRequestError(null);
-    setDemoRequestSuccess(null);
-    setIsDemoModalOpen(true);
-  }, [isAuthenticated, user]);
-
   const openRequestDemoFlow = useCallback(() => {
     trackEvent('request_demo_click', {
       surface: 'marketing_try_demo_ineligible',
