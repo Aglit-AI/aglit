@@ -144,45 +144,23 @@ await executeTool({
 
 ### Browser Automation
 
+Use the SDK compatibility adapter for structured browser actions. The adapter executes
+only `p1_codex_browser` registry calls, preserves chat authorization and approvals,
+and returns the exact native tab ID. Page evaluation is read-only; use native
+click/fill actions to change a page.
+
 ```ts
-// Navigate first
-const nav = await executeTool({
-  agentId: 'root-agent',
-  request: {
-    jsonrpc: '2.0',
-    id: 'browser-nav',
-    params: {
-      name: 'p1_browser',
-      arguments: {
-        action: 'navigate',
-        url: 'https://example.com',
-        x_aglit_ai_tool_reason: 'SDK example: warm up page',
-      },
-    },
-    context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
-  },
-});
+import { executeNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 
-const windowId = (nav.data?.result as any)?.windowId as string;
-
-// Inject JavaScript in that session
-await executeTool({
-  agentId: 'root-agent',
-  request: {
-    jsonrpc: '2.0',
-    id: 'browser-js',
-    params: {
-      name: 'p1_browser',
-      arguments: {
-        action: 'execute_javascript',
-        windowId,
-        code: 'document.title',
-        x_aglit_ai_tool_reason: 'SDK example: read page title',
-      },
-    },
-    context: { sessionId: 'sdk-browser', agentId: 'root-agent' },
-  },
+const call = (args: Record<string, unknown>, reason: string) => executeNativeControl({
+  toolName: 'p1_codex_browser', agentId: 'root-agent', sessionId: 'sdk-browser', args, reason,
 });
+const nav = unwrapNativeControlResult(await call(
+  { action: 'navigate', url: 'https://example.com' }, 'Open example.com'
+));
+if (!nav?.tabId) throw new Error('Native browser returned no exact tab ID');
+await call({ action: 'execute_javascript', tabId: nav.tabId, code: 'document.title' },
+  'Read the page title');
 ```
 
 ### Create Chat Sessions

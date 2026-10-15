@@ -241,8 +241,8 @@ export const clickVisibleGoogleSignInControl = async (
           );
           if (!label.includes('google')) continue;
           if (!/(continue|sign in|login|log in|use)/.test(label)) continue;
-          node.click();
-          return { clicked: true };
+          const rect = node.getBoundingClientRect();
+          return { clicked: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
         }
         return { clicked: false };
       })()`,
@@ -251,7 +251,8 @@ export const clickVisibleGoogleSignInControl = async (
     15000
   ).catch(() => ({}) as Record<string, unknown>);
 
-  return parseScriptPayload(payload).clicked === true;
+  const control = parseScriptPayload(payload);
+  return control.clicked === true && clickResolvedGoogleControl(browserCall, target, toTargetArgs, control, `${reasonPrefix}: activate google sign-in`);
 };
 
 export const waitForScriptableTargetPage = async (
@@ -532,7 +533,7 @@ const clickGoogleAccount = async (
         candidates.sort((a, b) => b.score - a.score);
         const chosen = candidates[0];
         if (!chosen) return { clicked: false };
-        chosen.node.scrollIntoView({ block: 'center', inline: 'center' });
+
         const rect = chosen.node.getBoundingClientRect();
         return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, selectedEmail: chosen.email || '' };
       })()`,
@@ -623,23 +624,9 @@ const typeGoogleCredentialField = async (
   ];
 
   for (const attempt of attempts) {
-    await browserCall(
-      'execute_javascript',
-      {
-        ...toTargetArgs(target),
-        code: String.raw`(() => {
-          const input = document.querySelector(${JSON.stringify(selector)});
-          if (!(input instanceof HTMLElement)) return { ok: false };
-          try { input.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-          input.focus?.();
-          input.click?.();
-          input.focus?.();
-          return { ok: document.activeElement === input || input.contains(document.activeElement) };
-        })()`,
-      },
-      `${reasonPrefix}: focus google ${field} before ${attempt.label} type`,
-      15000
-    ).catch(() => ({}) as Record<string, unknown>);
+    await browserCall('click', { ...toTargetArgs(target), selector },
+      `${reasonPrefix}: focus google ${field} before ${attempt.label} type`, 15000
+    ).catch(() => null);
 
     try {
       await browserCall(
@@ -667,54 +654,7 @@ const typeGoogleCredentialField = async (
     }
   }
 
-  if (field === 'password') {
-    return false;
-  }
-
-  const jsSet = await browserCall(
-    'execute_javascript',
-    {
-      ...toTargetArgs(target),
-      code: String.raw`(() => {
-        const selector = ${JSON.stringify(selector)};
-        const value = ${JSON.stringify(text)};
-        const input = document.querySelector(selector);
-        if (!(input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement)) {
-          return { ok: false, reason: 'input_missing' };
-        }
-        try { input.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-        input.focus?.();
-        const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-        const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
-        if (descriptor?.set) {
-          descriptor.set.call(input, value);
-        } else {
-          input.value = value;
-        }
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: value.slice(-1) || 'a' }));
-        input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: value.slice(-1) || 'a' }));
-        return { ok: String(input.value || '') === value, valueLength: String(input.value || '').length };
-      })()`,
-    },
-    `${reasonPrefix}: set google ${field} with javascript fallback`,
-    15000
-  ).catch(() => ({}) as Record<string, unknown>);
-
-  if (parseScriptPayload(jsSet).ok !== true) {
-    return false;
-  }
-
-  return verifyGoogleCredentialField(
-    browserCall,
-    target,
-    toTargetArgs,
-    selector,
-    text,
-    field,
-    reasonPrefix
-  );
+  return false;
 };
 
 const fillGoogleEmail = async (
@@ -731,7 +671,6 @@ const fillGoogleEmail = async (
       code: String.raw`(() => {
         const input = document.querySelector('input#identifierId, input[name="identifier"], input[type="email"]');
         if (!(input instanceof HTMLElement)) return { ok: false };
-        input.focus?.();
         return { ok: true, selector: 'input#identifierId, input[name="identifier"], input[type="email"]' };
       })()`,
     },
@@ -775,8 +714,8 @@ const fillGoogleEmail = async (
           return label.includes('next') || label.includes('continue');
         });
         if (next instanceof HTMLElement) {
-          next.click();
-          return { ok: true };
+          const rect = next.getBoundingClientRect();
+          return { ok: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
         }
         return { ok: false };
       })()`,
@@ -785,7 +724,8 @@ const fillGoogleEmail = async (
     15000
   ).catch(() => ({}) as Record<string, unknown>);
 
-  return parseScriptPayload(click).ok === true;
+  const control = parseScriptPayload(click);
+  return control.ok === true && clickResolvedGoogleControl(browserCall, target, toTargetArgs, control, `${reasonPrefix}: activate google next`);
 };
 
 const fillGooglePassword = async (
@@ -802,7 +742,6 @@ const fillGooglePassword = async (
       code: String.raw`(() => {
         const input = document.querySelector('input[type="password"], input[name="Passwd"], input#password');
         if (!(input instanceof HTMLElement)) return { ok: false };
-        input.focus?.();
         return { ok: true, selector: 'input[type="password"], input[name="Passwd"], input#password' };
       })()`,
     },
@@ -846,8 +785,8 @@ const fillGooglePassword = async (
           return label.includes('next') || label.includes('continue');
         });
         if (next instanceof HTMLElement) {
-          next.click();
-          return { ok: true };
+          const rect = next.getBoundingClientRect();
+          return { ok: true, x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
         }
         return { ok: false };
       })()`,
@@ -856,7 +795,8 @@ const fillGooglePassword = async (
     15000
   ).catch(() => ({}) as Record<string, unknown>);
 
-  return parseScriptPayload(click).ok === true;
+  const control = parseScriptPayload(click);
+  return control.ok === true && clickResolvedGoogleControl(browserCall, target, toTargetArgs, control, `${reasonPrefix}: activate google next`);
 };
 
 const clickGoogleConsentControl = async (
@@ -919,7 +859,7 @@ const clickGoogleConsentControl = async (
           .sort((a, b) => b.score - a.score);
         const chosen = candidates[0];
         if (chosen) {
-          try { chosen.node.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+
           const rect = chosen.node.getBoundingClientRect();
           return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, label: chosen.label };
         }

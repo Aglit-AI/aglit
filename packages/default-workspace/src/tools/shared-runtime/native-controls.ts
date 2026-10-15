@@ -17,8 +17,9 @@ const keyChord = (args: Record<string, any>): string => {
   const key = identifier(args.key);
   if (!key) throw new Error('Native key action requires a key.');
   const modifiers = args.modifiers ?? {};
-  return [...(modifiers.command ? ['CMD'] : []), ...(modifiers.control ? ['CTRL'] : []),
-    ...(modifiers.alt || modifiers.option ? ['ALT'] : []), ...(modifiers.shift ? ['SHIFT'] : []), key].join('+');
+  const nativeKey = key.toLowerCase() === 'enter' ? 'Return' : key;
+  return [...(modifiers.command ? ['super'] : []), ...(modifiers.control ? ['ctrl'] : []),
+    ...(modifiers.alt || modifiers.option ? ['alt'] : []), ...(modifiers.shift ? ['shift'] : []), nativeKey].join('+');
 };
 
 /** Local custom-tool adapter. Only native registry calls cross the authenticated boundary.
@@ -55,8 +56,8 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
       : `await ${target}.typeText(${browser ? 'null,' : ''}${literal(args.text)});`;
   }
   if (['type', 'type_text'].includes(action)) {
-    if (args.clear || args.clear_before_type || args.clearBeforeType) operation = `await ${target}.pressKey(${browser ? 'null,' : ''}cua.computer.target === "mac" ? "CMD+A" : "CTRL+A"); ` + operation;
-    if (args.submit || args.submit_command || args.submitCommand) operation += ` await ${target}.pressKey(${browser ? 'null,' : ''}"ENTER");`;
+    if (!(browser && args.selector) && (args.clear || args.clear_before_type || args.clearBeforeType)) operation = `await ${target}.pressKey(${browser ? 'null,' : ''}cua.computer.target === "mac" ? "super+a" : "ctrl+a"); ` + operation;
+    if (args.submit || args.submit_command || args.submitCommand) operation += ` await ${target}.pressKey(${browser ? 'null,' : ''}"Return");`;
   }
   if (['key', 'press_key'].includes(action)) {
     if (args.event && args.event !== 'press') throw new Error('Native adapter supports complete key presses only.');
@@ -105,7 +106,11 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
     if (!parts.length || parts.some(part => typeof part !== 'string' || !part.trim())) throw new Error('Native menu selection requires an exact menu path.');
     operation = `for(const label of ${literal(parts)}) { const ax = await ${target}.getAXState({emit:false,disableDiffing:true}); const matches = ax.split("\\n").filter(line => /menu/.test(line) && line.endsWith(" " + label)); if(matches.length !== 1) throw new Error("Native menu item is absent or ambiguous"); const index = /^\\s*(\\d+) /.exec(matches[0]); if(!index) throw new Error("Native menu item has no AX index"); await ${target}.click(Number(index[1])); }`;
   }
-  const exec = (code: string) => invoke({ ...request, args: { action: 'execute', code, title: request.reason.slice(0, 160) || 'Native custom-tool control' } });
+  // Preserve approval evidence while translating operations into the native schema.
+  const approvalArgs = Object.fromEntries(['x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image']
+    .filter(key => Object.prototype.hasOwnProperty.call(args, key)).map(key => [key, args[key]]));
+  const nativeInvoke = (native: Request) => invoke({ ...native, args: { ...approvalArgs, ...native.args } });
+  const exec = (code: string) => nativeInvoke({ ...request, args: { ...approvalArgs, action: 'execute', code, title: request.reason.slice(0, 160) || 'Native custom-tool control' } });
   const receipt = `aglit-custom-result:${randomUUID()}:`;
   const readValue = (response: unknown): Record<string, any> => {
     const result = unwrap(response);
@@ -162,7 +167,7 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
     const response = await exec(`{ const value = {success:true,action:${literal(action)},tabId:${target}.id,windowId:${target}.id}; ${operation} ${action === 'close_tab' ? '' : `Object.assign(value, await ${target}.playwright.evaluate(() => ({url:location.href,title:document.title}))); await ${target}.markHandoff();`} nodeRepl.write(${literal(receipt)}+JSON.stringify(value)); }`);
     const value = readValue(response);
     if (['view', 'get_state', 'navigate', 'open_tab'].includes(action)) {
-      const proof = await invoke({ ...request, args: { action: 'capture', target_variable: target } });
+      const proof = await nativeInvoke({ ...request, args: { action: 'capture', target_variable: target } });
       const metadata = unwrap(proof) ?? {};
       const localProof = saveProof(proof) ?? metadata.imageAssetUri;
       return wrap(proof, { ...value, capturePath: localProof, screenshotPath: localProof });
@@ -179,19 +184,22 @@ export async function adaptNativeControl(request: Request, invoke: Invoke, unwra
     const resolved = await exec(`{ const matches = ${inventory}.apps.filter(app => app.windows?.some(w => String(w.id) === ${literal(windowId)})); if(matches.length !== 1) throw new Error("Native window requires one exact application match"); nodeRepl.write(${literal(receipt)}+JSON.stringify({appId:matches[0].id})); }`);
     appId = readValue(resolved).appId;
   }
-  await exec(`var ${target} = await cua.getApp(${literal(appId)});`);
+  if (action === 'open') {
+    await exec(`if(cua.computer.target !== "mac") { await cua.computer.launch_app({app:${literal(appId)}}); ${inventory} = await cua.getState({emit:false}); }`);
+  }
+  await exec(`var ${target} = await cua.getApp(cua.computer.target === "mac" ? ${literal(appId)} : (() => { const matches = ${inventory}.apps.filter(app => app.id === ${literal(appId)}).flatMap(app => app.windows ?? []).filter(window => !${literal(windowId)} || String(window.id) === ${literal(windowId)}); if(matches.length !== 1) throw new Error("Native control requires one exact window; no input was sent"); return {windowId:matches[0].id}; })());`);
   if (windowId) {
     // macOS getApp is app-scoped. Verify the private capture receipt before any input.
-    const bound = unwrap(await invoke({ ...request, args: {action:'capture',target_variable:target} }));
+    const bound = unwrap(await nativeInvoke({ ...request, args: {action:'capture',target_variable:target} }));
     if (String(bound?.windowId) !== windowId) throw new Error('Native app observation does not match the requested window; no input was sent.');
   }
   const response = await exec(`{ const value = {success:true,action:${literal(action)},appId:${literal(appId)}}; ${operation} value.accessibilityTree = await ${target}.getAXState({emit:false,disableDiffing:true}); nodeRepl.write(${literal(receipt)}+JSON.stringify(value)); }`);
   const value = readValue(response);
-  const proof = await invoke({ ...request, args: { action: 'capture', target_variable: target } });
+  const proof = await nativeInvoke({ ...request, args: { action: 'capture', target_variable: target } });
   const metadata = unwrap(proof) ?? {};
   if (action === 'focus') {
     if (typeof metadata.streamId !== 'string') throw new Error('Native focus requires a verified exact stream target.');
-    await invoke({ ...request, args: { action: 'focus', stream_id: metadata.streamId } });
+    await nativeInvoke({ ...request, args: { action: 'focus', stream_id: metadata.streamId } });
   }
   const localProof = saveProof(proof) ?? metadata.imageAssetUri;
   return wrap(proof, { ...value, windowId: metadata.windowId, screenshotPath: localProof, capturePath: localProof,

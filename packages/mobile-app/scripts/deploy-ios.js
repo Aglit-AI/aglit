@@ -1133,7 +1133,9 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
 
 function projectArchiveBuildPaths(output) {
   const derived = path.join(output, 'DerivedData');
-  return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} CONFIGURATION_BUILD_DIR=${quoteShellArg(path.join(derived, 'Build', 'Products', 'Release-iphoneos'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
+  // Pods append their own module directory to CONFIGURATION_BUILD_DIR. A global
+  // override flattens it and breaks Expo's generated module-map search paths.
+  return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
 }
 
 function buildArchive(exportPath, signingConfig) {
@@ -1199,6 +1201,18 @@ function buildArchive(exportPath, signingConfig) {
   return archivePath;
 }
 
+async function validateImportedUnsignedArchive(input, exportPath, version, build) {
+  const archive = path.resolve(input), stat = fs.lstatSync(archive);
+  const expected = path.join(path.dirname(exportPath),'cloud/unpacked/AglitAI.xcarchive');
+  const proof = JSON.parse(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'),'utf8'));
+  const authorization = await authorizePipelineRelease();
+  const nativeSource = authorization?.resume?.source || process.env.AGLIT_DEPLOY_SOURCE_REVISION;
+  if (archive !== expected || proof.source !== nativeSource || proof.version !== version || String(proof.build) !== String(build) || !stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(archive) !== archive || fs.existsSync(path.join(archive,'Products/Applications/AglitAI.app/_CodeSignature'))) {
+    throw new Error('A canonical source-bound unsigned device archive is required');
+  }
+  return archive;
+}
+
 function exportArchive(archivePath, exportPath, signingConfig) {
   log('Exporting IPA for App Store...');
   const manualProfileEntries = signingConfig.hasDistributionProfiles
@@ -1226,6 +1240,7 @@ ${manualProfileEntries}
     </dict>`
     : ''
 }
+
     <key>uploadSymbols</key>
     <true/>
     <key>uploadBitcode</key>
@@ -1283,6 +1298,10 @@ function assertExportedIpaApnsEnvironment(ipaPath) {
       encoding: 'utf8',
     });
     const signedEntitlements = `${codeSignResult.stdout || ''}\n${codeSignResult.stderr || ''}`;
+    const nfcFormats = signedEntitlements.match(/<key>com\.apple\.developer\.nfc\.readersession\.formats<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] || '';
+    if (fs.readFileSync(path.join(IOS_PROJECT_PATH,'AglitAI/AglitAI.entitlements'),'utf8').includes('com.apple.developer.nfc.readersession.formats') && !/<string>TAG<\/string>/.test(nfcFormats)) {
+      throw new Error('Exported IPA is missing the requested NFC tag-reading entitlement');
+    }
     const entitlementEnvironment = signedEntitlements.match(
       /<key>aps-environment<\/key>\s*<string>(development|production)<\/string>/
     )?.[1];
@@ -1680,6 +1699,24 @@ async function ascRequest(token, pathOrUrl, options = {}) {
   }
 
   return payload;
+}
+
+async function ensureImportedArchiveNfcCapability() {
+  await authorizePipelineRelease();
+  const config = resolveAppStoreConnectApiConfig();
+  if (String(config.appId) !== '6754395814') throw new Error('Unexpected mobile signing application');
+  const token = createAppStoreConnectJwt(config);
+  const bundles = await ascRequest(token,'/bundleIds?filter[identifier]=ai.aglit.mobile');
+  const exact = (bundles.data || []).filter(item=>item.attributes?.identifier==='ai.aglit.mobile');
+  if (exact.length !== 1 || !/^[A-Za-z0-9-]+$/.test(exact[0].id)) throw new Error('Exact mobile bundle identity required for NFC provisioning');
+  const id = exact[0].id;
+  const current = await ascRequest(token,`/bundleIds/${id}/bundleIdCapabilities`);
+  if (!(current.data || []).some(item=>item.attributes?.capabilityType==='NFC_TAG_READING')) {
+    await ascRequest(token,'/bundleIdCapabilities',{method:'POST',body:JSON.stringify({data:{type:'bundleIdCapabilities',attributes:{capabilityType:'NFC_TAG_READING'},relationships:{bundleId:{data:{type:'bundleIds',id}}}}})});
+  }
+  const observed = await ascRequest(token,`/bundleIds/${id}/bundleIdCapabilities`);
+  if (!(observed.data || []).some(item=>item.attributes?.capabilityType==='NFC_TAG_READING')) throw new Error('NFC provisioning capability was not confirmed');
+  log('Existing mobile App ID NFC capability verified; signing keys remain local.');
 }
 
 async function listIosAppStoreVersions(token, appId) {
@@ -2996,6 +3033,11 @@ async function main() {
     return;
   }
   const buildOnly = args.includes('--build-only');
+  const importIndex = args.indexOf('--import-unsigned-archive');
+  const importedArchive = importIndex < 0 ? null : args[importIndex + 1];
+  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || !process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID)) {
+    throw new Error('Unsigned archive import requires an authorized frozen Pipeline build-only export');
+  }
   const uploadOnly = args.includes('--upload-only');
   const submitOnly = args.includes('--submit-only');
   const clearSupersededReleasesOnly = args.includes('--clear-superseded-releases');
@@ -3097,6 +3139,11 @@ async function main() {
     return;
   }
 
+  if (importedArchive) {
+    const output = resolveReleaseOutput({args:rawArgs,repoRoot,version:getCurrentVersion(),build:getCurrentBuildNumber()});
+    await validateImportedUnsignedArchive(importedArchive,output,getCurrentVersion(),getCurrentBuildNumber());
+    if (!isDryRun) await ensureImportedArchiveNfcCapability();
+  }
   const signingConfig = resolveSigningConfig();
 
   // Check if we're in the right directory
@@ -3106,7 +3153,7 @@ async function main() {
   }
 
   // Check if iOS project exists
-  if (!fs.existsSync(path.join(IOS_PROJECT_PATH, WORKSPACE))) {
+  if (!importedArchive && !fs.existsSync(path.join(IOS_PROJECT_PATH, WORKSPACE))) {
     error(`iOS workspace not found: ${WORKSPACE}`);
     error('Run "npx expo prebuild" to generate iOS project');
     process.exit(1);
@@ -3204,11 +3251,15 @@ async function main() {
       log(`Durable release output: ${exportPath}`);
 
 
-      syncIosAppIcon();
-      if (!skipClean) {
+      if (!importedArchive) syncIosAppIcon();
+      if (!importedArchive && !skipClean) {
         cleanBuild();
       }
-      const archivePath = buildArchive(exportPath, signingConfig);
+      let archivePath;
+      if (importedArchive) {
+        archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
+        await authorizePipelineRelease();
+      } else archivePath = buildArchive(exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else if (uploadOnly) {
       // Use only the explicitly selected IPA

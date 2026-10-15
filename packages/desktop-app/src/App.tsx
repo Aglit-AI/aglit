@@ -1,10 +1,10 @@
+import { nativeComputerUi } from './utils/native-control-ui';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  P1DesktopInput,
   type RemoteRouteChangedEventDetail,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
@@ -57,7 +57,6 @@ import {
   useRemoteAppBootstrap,
 } from './hooks/useRemoteAppBootstrap';
 import { useToastStore } from './hooks/useToast';
-import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { useUserNotificationAttention } from './hooks/useUserNotificationAttention';
 import { useWebChatAttentionNotifications } from './hooks/useWebChatAttentionNotifications';
@@ -1015,12 +1014,7 @@ function AppShell({
             : Promise.resolve(null);
           const cursorPromise =
             action === 'click'
-              ? executeTool({
-                  toolName: 'p1_desktop',
-                  args: { action: 'get_cursor_position' },
-                  sessionId: 'proactive-learning',
-                  x_aglit_ai_tool_reason: 'UI: Capture cursor position for proactive action',
-                })
+              ? window.electronAPI?.invoke?.('remote-desktop:get-cursor-position')
               : Promise.resolve(null);
 
           const [frontmostResult, cursorResult] = await Promise.all([
@@ -1034,7 +1028,7 @@ function AppShell({
               ? frontmostResult.data
               : null);
           const cursorData =
-            cursorResult && cursorResult.success && cursorResult.data ? cursorResult.data : null;
+            cursorResult?.success ? cursorResult : null;
 
           return {
             frontmost: frontmostData
@@ -1062,17 +1056,11 @@ function AppShell({
           windowId: targetWindowId,
           captureTarget: 'window',
         } as const;
-        const args: P1DesktopInput = {
-          action: 'view',
-          appId: target.appId,
-          windowId: target.windowId,
-        };
-        const capturePromise = executeTool({
-          toolName: 'p1_desktop',
-          args,
-          sessionId: 'proactive-learning',
-          x_aglit_ai_tool_reason: `UI: Capture ${target.captureTarget} view after ${action} action`,
-        });
+        const capturePromise = nativeComputerUi.desktop(
+          { action: 'capture', appId: target.appId, windowId: target.windowId },
+          `UI: Capture ${target.captureTarget} view after ${action} action`,
+          { sessionId: 'proactive-learning' }
+        );
         const timeoutPromise = new Promise<never>((_, reject) => {
           window.setTimeout(() => reject(new Error('Capture timeout')), 15000);
         });

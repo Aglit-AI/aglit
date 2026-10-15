@@ -3965,7 +3965,13 @@ export class TaskSchedulerService {
       (task as Task & { chatSessionId?: string }).chatSessionId
     );
 
+    await this.ensureLiveTaskProcessSessionIdsFresh();
     for (const invocation of getResidentProviderInvocations()) {
+      // Retained context from a released turn is not an execution owner. A pending
+      // approval still owns its occurrence, and the persisted/process guards below remain.
+      if (invocation.status === 'released' && invocation.hasPendingApproval !== true) {
+        continue;
+      }
       if (
         typeof invocation.pid === 'number' &&
         Number.isFinite(invocation.pid) &&
@@ -5263,20 +5269,30 @@ export class TaskSchedulerService {
       };
     }
     await this.assertTaskAgentAvailable(task);
+    const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+    const assertNoActiveOwner = async (phase: 'before_prepare' | 'after_prepare'): Promise<void> => {
+      const hasActiveProvider = await this.hasActiveProviderForTask(task);
+      const hasActiveRun = this.hasActiveRun(task.id);
+      const hasActiveKey = this.hasActiveRunForKey(singleFlightKey);
+      if (hasActiveRun || hasActiveKey || hasActiveProvider) {
+        appendTaskSchedulerDebugLog('task.manual_run.single_flight_rejected', {
+          taskId: task.id,
+          ticketId: task.ticketId,
+          phase,
+          hasActiveRun,
+          hasActiveKey,
+          hasActiveProvider,
+        });
+        throw new Error(`Task ${taskId} is already running`);
+      }
+    };
+    await assertNoActiveOwner('before_prepare');
     if ((options?.triggerSource ?? 'manual') === 'manual') {
-      // A direct Run is explicit continuation authority. Clear stale pause/cancel gates on every
-      // known session before single-flight/admission checks so an app restart cannot create a
-      // `running` task projection whose provider launch is silently rejected as paused.
+      // Reject an existing owner before reopening an occurrence or clearing its stop gates.
       await this.prepareTaskForContinuation(task);
     }
-    const singleFlightKey = this.getTaskSingleFlightKey(task.id);
-    if (
-      this.hasActiveRun(task.id) ||
-      this.hasActiveRunForKey(singleFlightKey) ||
-      (await this.hasActiveProviderForTask(task))
-    ) {
-      throw new Error(`Task ${taskId} is already running`);
-    }
+    // Preparation yields; recheck ownership before reserving capacity and admission.
+    await assertNoActiveOwner('after_prepare');
 
     const triggerEvent = options?.triggerEvent
       ? {

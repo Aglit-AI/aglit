@@ -378,3 +378,32 @@ or launched. Recovery recognizes only an empty output directory or a sole valida
 reserved-output marker; a DerivedData directory, log, archive, IPA or upload marker
 still protects the preparation. CocoaPods-generated source/metadata is retained and
 never reused as the next job's release source.
+
+Keep CocoaPods' per-module CONFIGURATION_BUILD_DIR defaults; share only SYMROOT
+and OBJROOT between the Pods and app project invocations. A global configuration
+product-directory override flattens module maps and breaks Expo dependencies.
+Xcode's actual build settings must resolve ExpoModulesCore to its own subdirectory.
+
+A failed dependency build may retain only its validated reservation and canonical
+DerivedData in place when no app bundle, archive, log, IPA or upload marker exists.
+The inspector checks known app product/install locations, exact frozen source,
+idle processes and Apple absence before releasing that failed preparation. It never
+reuses the retained dependency output for a subsequent release or declares success.
+App products and later archive/export failures remain quarantined.
+
+### Unsigned cloud device compilation
+
+The TestFlight adapter uses the reviewed `fido-unsigned` custom EAS workflow to
+compile a device archive without signing credentials. It records the cloud build
+once, binds its source and public input hashes, and verifies the unsigned app's
+version and binary before local export. A failed or unknown cloud submission is
+retained for inspection, never automatically duplicated. Generated interfaces
+are reconstructed from the frozen raw schemas; the merged generated schema is
+not treated as an unchanged source input.
+
+Only the existing release Mac signs and uploads. The normal shared lease,
+Pipeline authorization, exact App ID, NFC entitlement, APNs environment, final
+IPA scan and Apple duplicate-build checks remain mandatory. Cloud compilation
+releases only its own heavy-work lease while waiting, then reacquires the normal
+lease for export. No simulator installation, launch or automated tests run on
+managed devices. Existing uploaded builds and mobile production holds remain.

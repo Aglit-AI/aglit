@@ -159,7 +159,10 @@ import {
   setPreferredRemoteChatSurface,
 } from '../utils/remoteScopedNavigation';
 import { authenticateRemoteSurface } from '../utils/remoteSurfaceAuthApi';
-import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
+import {
+  beginOptimisticRemoteSessionTurn,
+  markOptimisticRemoteSessionActive,
+} from '../utils/sessionStreaming';
 import {
   isCompactStreamWindow,
   isSelectedStreamExpanded,
@@ -1664,7 +1667,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       const clientMessageId = appendNewChatLaunchMessage(input);
 
-      markOptimisticRemoteSessionActive(input.sessionId, input.agentId);
+      const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.agentId);
 
       const createdAt = Date.now();
       useRemoteNewChatLaunchStore.getState().setPendingLaunch({
@@ -1692,6 +1695,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         markNewChatLaunchMessageSent(input, clientMessageId);
         useRemoteNewChatLaunchStore.getState().clearLaunch(input.sessionId);
       } catch (error) {
+        rollbackTurn();
         // A stop or expiry while the request was in flight must not resurrect it.
         if (!useRemoteNewChatLaunchStore.getState().peekLaunch(input.sessionId)) {
           throw error;
@@ -6239,16 +6243,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setLaunchingText(true);
         try {
           const trimmedDraft = effectiveDraft.trim();
-          const initialAttachments =
+          // Session initialization and local file reads are independent. Start both now.
+          const [resolvedSessionId, initialAttachments] = await Promise.all([
+            draftSessionId ? Promise.resolve(draftSessionId) : createSession(),
             pendingAttachments.length > 0
-              ? await Promise.all(pendingAttachments.map(buildAttachmentPayloadFromPending))
-              : undefined;
+              ? Promise.all(pendingAttachments.map(buildAttachmentPayloadFromPending))
+              : Promise.resolve(undefined),
+          ]);
           console.log('[NewChatPage] handleSubmit:createSession', {
             draftLength: trimmedDraft.length,
             attachmentCount: initialAttachments?.length ?? 0,
             queuedMessageCount: queuedMessages.length,
           });
-          const resolvedSessionId = draftSessionId || (await createSession());
           const launchAgentId =
             getCreatedSessionAgentId(
               resolvedSessionId,

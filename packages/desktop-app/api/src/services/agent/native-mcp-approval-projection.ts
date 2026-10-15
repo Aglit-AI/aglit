@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomUUID } from 'crypto';
+import { AsyncLocalStorage } from 'async_hooks';
 
 const DATABASE = 'native-mcp-approval-projection.sqlite';
 const LOCK = '.native-mcp-approval-write-fence';
@@ -10,6 +11,32 @@ const BATCH = 32;
 const MAX_FILE = 2 * 1024 * 1024;
 const MAX_BATCH = 8 * 1024 * 1024;
 const held = new Set<string>();
+const queued = new Map<string, Promise<void>>();
+const activeScopes = new AsyncLocalStorage<ReadonlyMap<string, { active: boolean }>>();
+
+async function serializeApprovalOperation<T>(sessionPath: string, work: () => Promise<T>): Promise<T> {
+  const key = scope(sessionPath);
+  const inherited = activeScopes.getStore();
+  // Never wait on our own callback. Re-entry still passes through acquire(),
+  // which rejects it before side effects and preserves failed mutation evidence.
+  if (inherited?.get(key)?.active) return work();
+  const previous = queued.get(key);
+  let complete!: () => void;
+  const current = new Promise<void>(resolve => { complete = resolve; });
+  queued.set(key, current);
+  const owner = { active: true };
+  const context = new Map(inherited);
+  context.set(key, owner);
+  try {
+    await previous;
+    return await activeScopes.run(context, work);
+  } finally {
+    owner.active = false;
+    complete();
+    if (queued.get(key) === current) queued.delete(key);
+  }
+}
+
 const sha = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 function scope(sessionPath: string): string {
   const stat = fs.lstatSync(sessionPath);
@@ -218,6 +245,9 @@ function retainPrecoverageFailure(sessionPath: string): void {
   } finally { fs.closeSync(descriptor); }
 }
 export async function withApprovalMutationFence<T>(sessionPath: string, work: () => Promise<T>, file?: string): Promise<T> {
+  return serializeApprovalOperation(sessionPath, () => mutateApprovalUnderFence(sessionPath, work, file));
+}
+async function mutateApprovalUnderFence<T>(sessionPath: string, work: () => Promise<T>, file?: string): Promise<T> {
   let release: () => void;
   try { release = await acquireAsync(sessionPath); }
   catch (error) {
@@ -316,6 +346,9 @@ export function inspectApprovalProjection(sessionPath: string, agentId: string, 
 
 /** One bounded async cursor batch; only the authenticated handler supplies scope. */
 export async function advanceApprovalCoverage(sessionPath: string, agentId: string, expectedEpoch?: string) {
+  return serializeApprovalOperation(sessionPath, () => advanceCoverageUnderFence(sessionPath, agentId, expectedEpoch));
+}
+async function advanceCoverageUnderFence(sessionPath: string, agentId: string, expectedEpoch?: string) {
   const release = await acquireAsync(sessionPath);
   let db: any;
   try {

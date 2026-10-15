@@ -5233,18 +5233,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const sessionToken =
           typeof parsed.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
         if (sessionToken) {
-          await storeRemoteSessionDeviceMapping(
-            getRemoteEnv(c),
-            userId,
-            sessionToken,
-            device.deviceId
-          );
-          await storeDeviceSessionTokenMapping(
-            getRemoteEnv(c),
-            userId,
-            device.deviceId,
-            sessionToken
-          );
+          // Independent hints must both be published before returning the token,
+          // but need not add two sequential KV round trips to authentication.
+          await Promise.all([
+            storeRemoteSessionDeviceMapping(getRemoteEnv(c), userId, sessionToken, device.deviceId),
+            storeDeviceSessionTokenMapping(getRemoteEnv(c), userId, device.deviceId, sessionToken),
+          ]);
         }
       }
       const headers = normalizeProxiedResponseHeaders(response.headers);

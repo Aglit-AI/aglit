@@ -14,11 +14,10 @@ function run(): void {
     'Template should include exactly 4 default root-agent tasks.'
   );
   assert(resources.browserProfiles.length > 0, 'At least one browser profile is required.');
-  assert(resources.containerProfiles.length > 0, 'At least one container profile is required.');
+  assert(resources.containerProfiles.length === 0, 'Native terminals must not export container profiles.');
   assert(resources.desktopAppProfiles.length > 0, 'At least one desktop app profile is required.');
 
   const browserIds = new Set(resources.browserProfiles.map(profile => profile.id));
-  const terminalIds = new Set(resources.containerProfiles.map(profile => profile.id));
   const desktopIds = new Set(resources.desktopAppProfiles.map(profile => profile.id));
 
   const cloudflareAgent = resources.agents.find(
@@ -54,16 +53,12 @@ function run(): void {
   for (const agent of resources.agents) {
     const security = agent.securityConfig;
     assert(security?.browserProfileId, `Agent ${agent.id} missing browserProfileId.`);
-    assert(security?.terminalProfileId, `Agent ${agent.id} missing terminalProfileId.`);
+    assert(!security?.terminalProfileId, `Agent ${agent.id} must use VM-native terminal defaults.`);
     assert(security?.desktopAppProfileId, `Agent ${agent.id} missing desktopAppProfileId.`);
 
     assert(
       browserIds.has(security.browserProfileId),
       `Agent ${agent.id} references unknown browser profile ${security.browserProfileId}.`
-    );
-    assert(
-      terminalIds.has(security.terminalProfileId),
-      `Agent ${agent.id} references unknown terminal profile ${security.terminalProfileId}.`
     );
     assert(
       desktopIds.has(security.desktopAppProfileId),

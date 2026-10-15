@@ -21,7 +21,7 @@ function inspect(config,job){
   if(!path.isAbsolute(config.artifactDirectory))throw Error('Invalid artifact root');
   roots.push(path.join(config.artifactDirectory,'jobs',job.targetJobId),path.join(config.artifactDirectory,'candidates',job.targetJobId));
  }
- let preparationState='absent';
+ let preparationState='absent',unsignedReceipt;
  try{
   const sourceRoots=new Set([workspace.source,path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId),path.join(legacy,'source')]);
   const sourceOnly=root=>{
@@ -43,11 +43,47 @@ function inspect(config,job){
    return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
+  const failedUnsignedCloud=cloud=>{
+   const stat=fs.lstatSync(cloud);
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(cloud)!==cloud||fs.readdirSync(cloud).sort().join(',')!=='build.json,submission-started.json')return false;
+   const record=name=>{const file=path.join(cloud,name),s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.size>2048)throw Error('Unsafe cloud receipt');return JSON.parse(fs.readFileSync(file,'utf8'));};
+   const buildRecord=record('build.json'),submission=record('submission-started.json');
+   if(!/^[a-f0-9-]{36}$/.test(buildRecord.id)||buildRecord.source!==job.sha||buildRecord.version!==version||String(buildRecord.build)!==build||submission.source!==job.sha||submission.jobId!==job.targetJobId||!Number.isSafeInteger(submission.startedAt))return false;
+   const source=[...sourceRoots].find(root=>fs.existsSync(root)&&sourceOnly(root));if(!source)return false;
+   const recipe=JSON.parse(fs.readFileSync(path.join(source,'packages/mobile-app/.eas/unsigned-release.json'),'utf8'));
+   if(recipe.source!==job.sha||recipe.version!==version||String(recipe.build)!==build)return false;
+   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>['HOME','PATH','TMPDIR','TMP','TEMP','LANG','LC_ALL','EXPO_TOKEN'].includes(key)));env.CI='1';env.EXPO_NO_DOTENV='1';
+   const observed=spawnSync('npm',['exec','--yes','--package=eas-cli@24.4.1','--','eas','build:view',buildRecord.id,'--json'],{cwd:path.join(source,'packages/mobile-app'),env,encoding:'utf8',timeout:30000,maxBuffer:1000000});
+   if(observed.status!==0)return false;
+   const b=JSON.parse(observed.stdout),project=app.expo.extra.eas.projectId;
+   // Terminal unsigned compile failure only. Artifacts, unknown submissions and
+   // every local export/upload attempt remain protected and are never retried.
+   return b.id===buildRecord.id&&['ERRORED','CANCELED'].includes(b.status)&&b.platform==='IOS'&&b.buildProfile==='fido-unsigned'&&(b.project?.id||b.app?.id)===project&&b.appIdentifier==='ai.aglit.mobile'&&b.isForIosSimulator===false&&b.gitCommitHash===job.sha&&!b.artifacts?.buildUrl&&!b.artifacts?.applicationArchiveUrl;
+  };
   const unstartedOutputs=root=>{
    if(emptyDirectory(root))return true;
-   const entries=fs.readdirSync(root);if(entries.length!==1||entries[0]!=='ios')return false;
+   const entries=fs.readdirSync(root);
+   if(entries.length===1&&entries[0]==='cloud'){
+    try{
+     const admitted=require('./pipeline-unsigned-archive.cjs').inspectUnsignedArchive(config,{targetJobId:job.targetJobId,source:job.sha,version,build});
+     if(root!==path.join(config.artifactDirectory,'jobs',job.targetJobId,'outputs'))return false;
+     unsignedReceipt={archiveSha256:admitted.archiveSha256,cloudBuildId:admitted.cloudBuildId};return true;
+    }catch{return failedUnsignedCloud(path.join(root,'cloud'));}
+   }
+   if(entries.length!==1||entries[0]!=='ios')return false;
    const ios=path.join(root,'ios'),stat=fs.lstatSync(ios);
-   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios||fs.readdirSync(ios).join(',')!=='.aglit-release-output.json')return false;
+   if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(ios)!==ios)return false;
+   const prepared=fs.readdirSync(ios);
+   if(!prepared.includes('.aglit-release-output.json')||prepared.some(name=>!['.aglit-release-output.json','DerivedData'].includes(name)))return false;
+   if(prepared.includes('DerivedData')){
+    const derived=path.join(ios,'DerivedData'),d=fs.lstatSync(derived);
+    if(!d.isDirectory()||d.isSymbolicLink()||fs.realpathSync(derived)!==derived||fs.readdirSync(derived).some(name=>name!=='Build'))return false;
+    // Retain failed dependency compilation in place. Never release an app,
+    // even a partial one, or an archive/export/upload attempt.
+    for(const relative of ['Build/Products/Release-iphoneos','Build/Intermediates.noindex/UninstalledProducts/iphoneos','Build/Intermediates.noindex/ArchiveIntermediates/AglitAI/InstallationBuildProductsLocation/Applications']){
+     const dir=path.join(derived,relative);if(fs.existsSync(dir)){const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||fs.readdirSync(dir).some(name=>name.endsWith('.app')))return false;}
+    }
+   }
    const marker=path.join(ios,'.aglit-release-output.json'),m=fs.lstatSync(marker);
    if(!m.isFile()||m.isSymbolicLink()||m.size>1024)return false;
    const value=JSON.parse(fs.readFileSync(marker,'utf8'));
@@ -67,6 +103,7 @@ function inspect(config,job){
   const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
   for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
  }catch{preparationState='unknown';}
+ if(preparationState==='absent'&&unsignedReceipt)preparationState='unsigned';
  let runnerState='unknown';
  const processes=()=>execFileSync('/bin/ps',['-axo','pid=,command='],{encoding:'utf8',timeout:5000,maxBuffer:4000000}).split('\n').some(line=>{
   const m=line.match(/^\s*(\d+)\s+(.*)$/);return m&&Number(m[1])!==process.pid&&m[2].includes(job.targetJobId);
@@ -91,7 +128,7 @@ function inspect(config,job){
   storeState=data.data.length||data.meta.paging.total?'present':'absent';
  }catch{}
  try{if(runnerState==='idle'&&processes())runnerState='active';}catch{runnerState='unknown';}
- return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState}};
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{})}};
 }
 module.exports={inspect};
 if(require.main===module){

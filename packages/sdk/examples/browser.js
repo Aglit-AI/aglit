@@ -1,72 +1,26 @@
-const {
-  executeTool,
-  baseUrl,
-  agentId,
-  makeSessionId,
-  enableAutoApproveTools,
-  unwrapResult,
-} = require('./shared');
+const { executeNativeControl, unwrapNativeControlResult } = require('@aglit-ai/sdk');
+const { agentId, makeSessionId } = require('./shared');
 
 async function runBrowserExample() {
   const sessionId = makeSessionId('browser');
-  await enableAutoApproveTools(sessionId);
-
-  const nav = await executeTool({
-    baseUrl,
-    agentId,
-    request: {
-      jsonrpc: '2.0',
-      id: `nav-${sessionId}`,
-      params: {
-        name: 'p1_browser',
-        arguments: {
-          action: 'navigate',
-          url: 'https://example.com',
-          x_aglit_ai_tool_reason: 'SDK example: load example.com',
-        },
-      },
-      context: { sessionId, agentId },
-    },
+  const call = (args, reason) => executeNativeControl({
+    toolName: 'p1_codex_browser', args, reason, agentId, sessionId,
   });
-
-  const navResult = unwrapResult(nav);
-  const windowId = navResult?.windowId;
-  if (!windowId) {
-    throw new Error('Failed to start browser session');
-  }
-
-  const js = await executeTool({
-    baseUrl,
-    agentId,
-    request: {
-      jsonrpc: '2.0',
-      id: `js-${sessionId}`,
-      params: {
-        name: 'p1_browser',
-        arguments: {
-          action: 'execute_javascript',
-          windowId,
-          code: 'document.title',
-          x_aglit_ai_tool_reason: 'SDK example: read page title',
-        },
-      },
-      context: { sessionId, agentId },
-    },
-  });
-
-  const jsResult = unwrapResult(js);
-  return { windowId, title: jsResult?.result ?? navResult?.title ?? null };
+  const nav = unwrapNativeControlResult(await call(
+    { action: 'navigate', url: 'https://example.com', browserType: 'chrome' },
+    'SDK example: load example.com'
+  ));
+  const tabId = nav?.tabId;
+  if (!tabId) throw new Error('Native browser did not return an exact tab ID');
+  const result = unwrapNativeControlResult(await call(
+    { action: 'execute_javascript', tabId, code: 'document.title' },
+    'SDK example: read page title'
+  ));
+  return { tabId, title: result?.returnValue ?? result?.result ?? null };
 }
 
 if (require.main === module) {
-  runBrowserExample()
-    .then(res => {
-      console.log('[browser] success', res);
-    })
-    .catch(err => {
-      console.error('[browser] failed', err);
-      process.exitCode = 1;
-    });
+  runBrowserExample().then(result => console.log('[browser] success', result))
+    .catch(error => { console.error('[browser] failed', error); process.exitCode = 1; });
 }
-
 module.exports = { runBrowserExample };

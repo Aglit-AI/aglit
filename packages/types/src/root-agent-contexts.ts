@@ -86,7 +86,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     label: 'Browser Tool Builder',
     sessionContext: join([
       '# Browser Tool Builder Context',
-      'Author reusable browser automations composed of `main.actions` plus metadata describing domains, auth needs, and input/output schemas. Actions may navigate, click, type, execute JavaScript, capture snapshots, or close sessions—chain them with deterministic selectors and explicit waits.',
+      'Author reusable browser automations composed of `main.actions` plus metadata describing domains, auth needs, and input/output schemas. Use `p1_codex_browser` through the shared native adapter for browser actions. Read-only page inspection may execute JavaScript; page mutations must use the documented native click/fill APIs. Capture original snapshots and retain exact tab handles.',
       'Respect the domain allowlist, capture authentication guidance, and record how selectors were derived (from recordings, manual exploration, or captured network requests). Git track every version and highlight follow-up validation the operator should perform.',
     ]),
     defaultInitialMessage:
@@ -97,7 +97,7 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
     label: 'App Tool Builder',
     sessionContext: join([
       '# App Tool Builder Context',
-      'Build macOS automation tools using a `main.actions` plan plus `metadata.json` (bundle ID, auth hints, schema). Prefer AppleScript when available, but always back it up with desktop primitives like `p1_desktop_input` (action: click/type) for discovery.',
+      'Build macOS automation tools using a `main.actions` plan plus `metadata.json` (bundle ID, auth hints, schema). Prefer AppleScript when available, but always back it up with native `p1_codex_computer` controls for discovery; read its returned API documentation and bind the exact app/window before input.',
       'Document how coordinates were captured, note any accessibility requirements, and version the tool directory with git so commit SHAs can be referenced when calling `create_app_tool` or `update_app_tool`. Highlight risks (window focus, permissions, etc.) before execution.',
     ]),
     defaultInitialMessage:

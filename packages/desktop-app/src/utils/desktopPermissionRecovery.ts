@@ -38,6 +38,12 @@ export const resolveMacOSPermissionRecovery = (
   const normalizedToolName = toolName.trim().toLowerCase();
   const normalizedErrorText = normalizeErrorText(errorText);
 
+  // Native Codex grants belong to the signed native runtime, not Aglit AI.
+  // Opening Aglit's permission settings would direct the user to the wrong app.
+  if (normalizedToolName === 'p1_codex_computer' || normalizedToolName === 'p1_codex_browser') {
+    return null;
+  }
+
   if (!normalizedErrorText) {
     return null;
   }

@@ -3733,6 +3733,8 @@ components:
           required: [action, requestId, sha, flowId, resourceId, channel]
           properties:
             action: { type: string, const: resource-release }
+            resumeFromJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            expectedUpdatedAt: { type: integer, minimum: 1 }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
             flowId: { type: string, enum: [public-api, mobile] }
@@ -3983,7 +3985,9 @@ components:
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
             version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
             build: { type: string, pattern: '^\d+$' }
-            preparationState: { type: string, enum: [absent, present, unknown] }
+            preparationState: { type: string, enum: [absent, unsigned, present, unknown] }
+            archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+            cloudBuildId: { type: string, format: uuid }
             storeState: { type: string, enum: [absent, present, unknown] }
         devices:
           type: array
@@ -4260,12 +4264,25 @@ components:
       additionalProperties: false
       required: [jobId, sha, resourceId, receiptDigest, verifiedAt, evidence]
       properties:
+        nativeSourceSha: { type: string, readOnly: true, pattern: '^[a-f0-9]{40}$' }
         jobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
         sha: { type: string, pattern: '^[a-f0-9]{40}$' }
         resourceId: { type: string, enum: [public-worker, testflight, google-play] }
         receiptDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
         verifiedAt: { type: integer, minimum: 1 }
         evidence: { type: string, minLength: 1, maxLength: 500 }
+    PipelineResourceResume:
+      type: object
+      additionalProperties: false
+      required: [targetJobId, source, archiveSha256, cloudBuildId, version, build, checkedAt]
+      properties:
+        targetJobId: { type: string }
+        source: { type: string, pattern: '^[a-f0-9]{40}$' }
+        archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        cloudBuildId: { type: string, format: uuid }
+        version: { type: string }
+        build: { type: string }
+        checkedAt: { type: integer }
     PipelineJob:
       type: object
       additionalProperties: false
@@ -4282,6 +4299,8 @@ components:
         flowId: { type: string, enum: [public-api, mobile] }
         resourceId: { type: string, enum: [public-worker, testflight, google-play] }
         resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
+        resumeFromJobId: { type: string, readOnly: true }
+        resourceResume: { $ref: '#/components/schemas/PipelineResourceResume' }
         platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
         workflowPolicyRevision: { type: integer, readOnly: true }

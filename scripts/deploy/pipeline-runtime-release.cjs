@@ -8,6 +8,21 @@ const { stageRuntimeCandidate, readRuntimeCandidate } = require('./runtime-relea
 const { sourceChangesSupportRuntimeRelease } = require('../../packages/desktop-app/scripts/utils/runtime-source-compatibility.cjs');
 const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 
+function publisherOptions(config, repository) {
+  if (typeof config.githubExecutable !== 'string' || !path.isAbsolute(config.githubExecutable)) throw Error('Runtime publishing requires the configured absolute GitHub CLI');
+  const repo = new URL(repository).pathname.slice(1).replace(/\.git$/, '');
+  if (!/^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repo)) throw Error('Invalid compiled-release repository');
+  let writable = false;
+  try {
+    writable = execFileSync(config.githubExecutable, ['api', 'repos/' + repo, '--jq', '.permissions.push'], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000, maxBuffer: 65536,
+      env: { ...process.env, GH_PROMPT_DISABLED: '1' },
+    }).trim() === 'true';
+  } catch { /* No credential or API error content enters build logs. */ }
+  if (!writable) throw Error('Configured GitHub publisher cannot write the compiled-release repository');
+  return { askpass: path.join(__dirname, 'runtime-release-askpass.cjs'), githubExecutable: config.githubExecutable };
+}
+
 function runtimeConfig(config) {
   const value = config.runtimeRelease;
   if (value === undefined || value === null) return null;
@@ -31,7 +46,7 @@ function eligibleSource(repo, source, settings) {
   if (!fs.existsSync(file)) return false;
   const baseline = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (baseline.runtimeReleaseKeyId !== settings.keyId || baseline.runtimeReleaseFeedUrl !== settings.feedUrl ||
-      baseline.dirty !== false || !/^[a-f0-9]{40}$/.test(baseline.gitCommit || '')) return false;
+      baseline.runtimeMinified !== true || baseline.dirty !== false || !/^[a-f0-9]{40}$/.test(baseline.gitCommit || '')) return false;
   try {
     execFileSync('git', ['merge-base', '--is-ancestor', baseline.gitCommit, source], { cwd: repo, stdio: 'pipe' });
     const changed = execFileSync('git', ['diff', '--name-only', baseline.gitCommit, source], { cwd: repo, encoding: 'utf8' }).trim().split('\n').filter(Boolean);
@@ -45,6 +60,7 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     if (process.platform === 'win32' || !settings || !eligibleSource(config.repo, job.sha, settings)) return null;
     if (!platform || job.deviceIds.some(id => devicePlatforms[id] !== platform)) throw Error('Runtime build requires its selected native platform');
     await authorize();
+    const publisher = publisherOptions(config, settings.repository);
     const c = await candidate(job);
     fs.mkdirSync(path.join(c.payload, platform), { recursive: true, mode: 0o700 });
     const archive = path.join(c.payload, platform, 'release.runtime.gz');
@@ -58,7 +74,9 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
         AGLIT_RUNTIME_RELEASE_FEED_URL: settings.feedUrl || '', AGLIT_DEPLOY_CONFIG_ROOT: config.operatorConfigRoot || config.repo },
     });
     await authorize();
-    const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs });
+    const publicationStartedAt = Date.now();
+    const pointer = await stageRuntimeCandidate({ archive, publicKey: settings.publicKey, feedUrl: settings.feedUrl, directory: c.workspace.outputs, publisher });
+    console.log(JSON.stringify({runtimeCandidateStaged:{source:job.sha,commit:pointer.commit,elapsedMs:Date.now()-publicationStartedAt}}));
     if (pointer.source !== job.sha) throw Error('Runtime build source mismatch');
     const receipt = { version: 3, sha: job.sha, payloads: { [platform]: { mode: 'runtime', archive: platform + '/release.runtime.gz', pointer } } };
     fs.writeFileSync(c.receipt, JSON.stringify(receipt), { flag: 'wx', mode: 0o444 });
@@ -76,8 +94,10 @@ async function executeRuntimeJob({ config, job, platform, devicePlatforms, candi
     const platform = devicePlatforms[id];
     const release = releases[platform];
     if (!release || release.pointer.url !== settings.repository) throw Error('Runtime candidate target or origin mismatch');
+    const startedAt = Date.now();
     results.push(await deviceInventory(id, { action: 'runtime-update', runtimeRelease: release.pointer, generationId: 'runtime-' + job.id }));
+    console.log(JSON.stringify({runtimeActivation:{deviceId:id,source:release.pointer.source,commit:release.pointer.commit,elapsedMs:Date.now()-startedAt}}));
   }
   return { results };
 }
-module.exports = { runtimeConfig, eligibleSource, executeRuntimeJob };
+module.exports = { runtimeConfig, eligibleSource, executeRuntimeJob, publisherOptions };

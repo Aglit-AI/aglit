@@ -1,0 +1,61 @@
+# EAS resolves ignore rules from the Git repository root in this monorepo.
+# EAS build upload ignore list (applies even if root .gitignore isn't used as build context)
+#
+# Keep this tight: exclude local secrets and credential files that should never
+# be uploaded to EAS or end up in build artifacts.
+
+.env.local
+.env.*.local
+
+google-play-key.json
+**/google-play-key.json
+
+credentials.json
+oauth-tokens.json
+
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.mobileprovision
+*.pem
+*.key
+
+# Exclude task-local outputs when cloud-building a sparse monorepo checkout.
+**/node_modules/**
+**/dist/**
+**/dist-*/**
+**/build/**
+**/build-host-device/**
+**/Pods/**
+**/.build/**
+**/.cache/**
+**/.expo/**
+**/.wrangler/**
+**/.build-logs/**
+**/*.xcresult/**
+**/*.tsbuildinfo
+**/*.log
+**/.env
+**/.env.*
+**/keystore-backups/**
+
+
+# Cloud compilation needs app/shared source, not operations or task records.
+/docs/**
+/codex-skills/**
+/agents/**
+/AGENTS.md
+/scripts/deploy/**
+
+# Unsigned cloud compilation uses this reviewed source recipe and public receipt.
+!/.eas/
+!/.eas/build/
+!/.eas/build/fido-unsigned.yml
+!/.eas/unsigned-release.json
+**/*.p8
+**/unsigned-output/**
+!/packages/mobile-app/.eas/
+!/packages/mobile-app/.eas/build/
+!/packages/mobile-app/.eas/build/fido-unsigned.yml
+!/packages/mobile-app/.eas/unsigned-release.json

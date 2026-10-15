@@ -4439,11 +4439,27 @@ if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.pat
     if not control_token:
         raise RuntimeError("SDK credential unavailable; refusing control request")
     req.add_header("x-aglit-sdk-authorization", control_token)
-with urllib.request.urlopen(req, timeout=30) as response:
-    body = response.read().decode()
-    if response.status != 200:
-        raise RuntimeError(f"status={response.status} body={body[:200]!r}")
-    print(body)
+# Controller adoption can briefly close the stable listener after handoff.
+# Retry only this authenticated read on refusal; never replay promotion or
+# retry a denied response.
+import errno
+import time
+import urllib.error
+status_deadline = time.monotonic() + 10
+while True:
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            body = response.read().decode()
+            if response.status != 200:
+                raise RuntimeError(f"status={response.status} body={body[:200]!r}")
+            print(body)
+            break
+    except urllib.error.URLError as error:
+        if (isinstance(error, urllib.error.HTTPError)
+                or getattr(error.reason, "errno", None) != errno.ECONNREFUSED
+                or time.monotonic() >= status_deadline):
+            raise
+        time.sleep(min(0.5, max(0, status_deadline - time.monotonic())))
 '''.encode('utf-8')
     try:
         result = supervisor_python(
@@ -9796,11 +9812,27 @@ if control_url.hostname in ("127.0.0.1", "localhost", "::1") and control_url.pat
     if not control_token:
         raise RuntimeError("SDK credential unavailable; refusing control request")
     req.add_header("x-aglit-sdk-authorization", control_token)
-with urllib.request.urlopen(req, timeout=5) as response:
-    body = response.read().decode()
-    if response.status != 200:
-        raise RuntimeError(f"status={response.status} body={body[:200]!r}")
-    print(body)
+# Controller adoption can briefly close the stable listener after handoff.
+# Retry only this authenticated read on refusal; never replay promotion or
+# retry a denied response.
+import errno
+import time
+import urllib.error
+status_deadline = time.monotonic() + 10
+while True:
+    try:
+        with urllib.request.urlopen(req, timeout=5) as response:
+            body = response.read().decode()
+            if response.status != 200:
+                raise RuntimeError(f"status={response.status} body={body[:200]!r}")
+            print(body)
+            break
+    except urllib.error.URLError as error:
+        if (isinstance(error, urllib.error.HTTPError)
+                or getattr(error.reason, "errno", None) != errno.ECONNREFUSED
+                or time.monotonic() >= status_deadline):
+            raise
+        time.sleep(min(0.5, max(0, status_deadline - time.monotonic())))
 '''.encode('utf-8')
     try:
         result = supervisor_python(
