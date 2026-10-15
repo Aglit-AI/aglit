@@ -21,6 +21,7 @@ function timeNativeCommand(command) {
 }
 
 async function authorizePipelineRelease() {
+  if (process.env.AGLIT_IOS_CLI_LOCAL_SCOPE) return require('../../../scripts/deploy/ios-cli-local-scope.cjs').authorizeCliLocalIos();
   if (process.env.AGLIT_IOS_CLI_CLOUD_SCOPE) return require('../../../scripts/deploy/ios-cli-cloud-scope.cjs').authorizeCliIos();
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) return require('../../../scripts/deploy/retained-ios-release.cjs').authorizeRetainedIosRelease();
   if (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
@@ -1249,7 +1250,7 @@ async function validateImportedUnsignedArchive(input, exportPath, version, build
     const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
     const app = path.join(archive,'Products/Applications/AglitAI.app');
     const info = JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(app,'Info.plist')],{encoding:'utf8'}));
-    if (receipt.purpose !== 'release' || receipt.compiler !== 'local-xcode' || receipt.runId !== process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || proof.runId !== receipt.runId || receipt.source !== nativeSource || receipt.version !== version || String(receipt.build) !== String(build) || receipt.proofSha256 !== hash(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'))) || typeof info.CFBundleExecutable !== 'string' || path.basename(info.CFBundleExecutable) !== info.CFBundleExecutable || hash(fs.readFileSync(path.join(app,info.CFBundleExecutable))) !== proof.binarySha256) throw Error('Local unsigned archive admission failed');
+    if (receipt.purpose !== 'release' || receipt.compiler !== 'local-xcode' || receipt.runId !== (authorization?.executionKind === 'operator-local' ? authorization.scope.runId : process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID) || proof.runId !== receipt.runId || receipt.source !== nativeSource || receipt.version !== version || String(receipt.build) !== String(build) || receipt.proofSha256 !== hash(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'))) || typeof info.CFBundleExecutable !== 'string' || path.basename(info.CFBundleExecutable) !== info.CFBundleExecutable || hash(fs.readFileSync(path.join(app,info.CFBundleExecutable))) !== proof.binarySha256) throw Error('Local unsigned archive admission failed');
   }
   return archive;
 }
@@ -3176,7 +3177,7 @@ async function main() {
   const buildOnly = args.includes('--build-only');
   const importIndex = args.indexOf('--import-unsigned-archive');
   const importedArchive = importIndex < 0 ? null : args[importIndex + 1];
-  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT && !process.env.AGLIT_IOS_CLI_CLOUD_SCOPE))) {
+  if (importIndex >= 0 && (!importedArchive || !buildOnly || args.includes('--upload-only') || args.includes('--submit-only') || !args.includes('--skip-version-bump') || (!process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID && !process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT && !process.env.AGLIT_IOS_CLI_CLOUD_SCOPE && !process.env.AGLIT_IOS_CLI_LOCAL_SCOPE))) {
     throw new Error('Unsigned archive import requires an authorized frozen build-only export');
   }
   if (process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT) await authorizePipelineRelease();
