@@ -19,7 +19,7 @@ function run(args, stage) {
 function nx(project, target) { run(['exec', 'nx', 'run', project + ':' + target, '--excludeTaskDependencies', '--outputStyle=static'], project === '@aglit-ai/desktop-app' ? target : 'dependency-' + project.split('/')[1]); }
 // Generated source is needed even if remote Nx restores a dependency's dist.
 run(['--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], 'contracts');
-for (const project of ['types', 'crypto', 'public-api-client', 'sdk', 'root-workspace', 'pipeline']) nx('@aglit-ai/' + project, 'build');
+for (const project of ['types', 'crypto', 'public-api-client', 'sdk', 'pipeline']) nx('@aglit-ai/' + project, 'build');
 for (const script of ['install:electron','build:screen-capture-helper','build:camera-capture-helper','build:windows-audio-capture-helper','build:windows-window-enumeration-helper','build:windows-input-helper','build:sdk-xpc-client','build:sdk-xpc-broker','patch:gradient-string','smart-rebuild']) {
   run(['--filter', '@aglit-ai/desktop-app', 'run', script], script.replace(/:/g, '-'));
 }

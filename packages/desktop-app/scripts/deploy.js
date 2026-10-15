@@ -8149,7 +8149,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   }
 
   const packageScript = standardArchiveOnly && process.env.AGLIT_PIPELINE_BUILD_LANE ? 'package:pipeline' : 'package';
-  run(`pnpm run ${packageScript} ${targets.join(' ')}`, { env, stdio: 'inherit' });
+  run(`pnpm run ${packageScript} ${targets.join(' ')}`, { env, cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
 
   if (platform === 'darwin' && version) {
     assertNoBundledEnvFiles({ releaseDir, version });
