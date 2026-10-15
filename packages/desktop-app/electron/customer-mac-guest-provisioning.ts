@@ -146,6 +146,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     throw new Error('Invalid guest install attestation');
   const baseline = nativeBaseline && parseCustomerGuestBaseline(nativeBaseline);
   if (baseline && (baseline.sha256 !== archiveSha256 || baseline.publisherTeamId !== teamId)) throw new Error('Native baseline archive binding differs');
+  const gitBaseline = baseline?.kind === 'aglit-customer-native-guest-baseline-v1' ? baseline : undefined;
   const label = 'ai.aglit.customer-guest.' + vmId;
   return [
     'set -eu',
@@ -178,13 +179,15 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
       'info="$native/dist-electron/desktop-app/build-info.json"',
       'test -f "$info"; test ! -L "$info"',
       ...Object.entries({ gitCommit: baseline.sourceCommit, fingerprint: baseline.baselineFingerprint,
-        runtimeReleaseKeyId: baseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: baseline.runtimeReleaseFeedUrl }).map(([field, value]) =>
+        ...(gitBaseline ? { runtimeReleaseKeyId: gitBaseline.runtimeReleaseKeyId, runtimeReleaseFeedUrl: gitBaseline.runtimeReleaseFeedUrl } : {}) }).map(([field, value]) =>
         'test "$(/usr/bin/plutil -extract ' + field + ' raw -o - "$info")" = ' + shellQuote(value)),
       'test "$(/usr/bin/plutil -extract dirty raw -o - "$info")" = false',
-      'git="$native/dist-electron/runtime/git/bin/git"; test -f "$git"; test ! -L "$git"; test -x "$git"',
-      'test "$(/usr/bin/shasum -a 256 "$git" | /usr/bin/cut -d " " -f 1)" = ' + shellQuote(baseline.portableGitSha256),
-      '/usr/bin/codesign --verify --strict "$git"',
-      'test -f "$native/dist-electron/desktop-app/electron/runtime-supervisor.js"',
+      ...(gitBaseline ? [
+        'git="$native/dist-electron/runtime/git/bin/git"; test -f "$git"; test ! -L "$git"; test -x "$git"',
+        'test "$(/usr/bin/shasum -a 256 "$git" | /usr/bin/cut -d " " -f 1)" = ' + shellQuote(gitBaseline.portableGitSha256),
+        '/usr/bin/codesign --verify --strict "$git"',
+        'test -f "$native/dist-electron/desktop-app/electron/runtime-supervisor.js"',
+      ] : []),
       'test -f "$native/dist-electron/desktop-app/electron/customer-mac-model-admission.js"',
     ] : []),
     'executable="$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$bundle/Contents/Info.plist")"',
@@ -206,7 +209,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
     '/usr/bin/plutil -insert Label -string ' + shellQuote(label) + ' "$plist"',
     '/usr/bin/plutil -insert ProgramArguments -json "[]" "$plist"',
     '/usr/bin/plutil -insert ProgramArguments.0 -string "$installed/Contents/MacOS/$executable" "$plist"',
-    ...(baseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
+    ...(gitBaseline ? ['/usr/bin/plutil -insert ProgramArguments.1 -string --aglit-runtime-supervisor "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables -json "{}" "$plist"',
     ...Object.entries({
       SERVER_PORT: String(apiPort),
@@ -225,7 +228,7 @@ export function customerGuestInstallCommand(vmId: string, teamId: string, archiv
       AGLIT_DEPLOY_GENERATION_ID: '',
       AGLIT_RUNTIME_SUPERVISOR_MAIN_PORT: '',
     }).map(([key, value]) => '/usr/bin/plutil -insert EnvironmentVariables.' + key + ' -string ' + shellQuote(value) + ' "$plist"'),
-    ...(baseline ? ['/usr/bin/plutil -insert EnvironmentVariables.PATH -string "$installed/Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$plist"'] : []),
+    ...(gitBaseline ? ['/usr/bin/plutil -insert EnvironmentVariables.PATH -string "$installed/Contents/Resources/app.asar.unpacked/dist-electron/runtime/git/bin:/usr/bin:/bin:/usr/sbin:/sbin" "$plist"'] : []),
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_USER_DATA_PATH -string "$root/profile" "$plist"',
     '/usr/bin/plutil -insert EnvironmentVariables.AGLIT_ELECTRON_USER_DATA_PATH -string "$root/profile" "$plist"',
     '/usr/bin/plutil -insert RunAtLoad -bool YES "$plist"',
