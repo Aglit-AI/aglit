@@ -20,6 +20,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  // Older installed runner profiles omit this newly tracked root file. Materialize
  // only its frozen bytes in this owned source, without changing runner tooling.
  if(!fs.existsSync(path.join(root,'.easignore')))execFileSync('git',['checkout','--ignore-skip-worktree-bits','--','.easignore'],{cwd:root});
+ if(!fs.existsSync(path.join(root,'scripts/install/ensure-pnpm.js')))execFileSync('git',['sparse-checkout','add','/scripts/install/'],{cwd:root});
  const ignore=fs.readFileSync(path.join(root,'.easignore'));
  if(!ignore.equals(execFileSync('git',['show',sha+':.easignore'],{cwd:root})))throw Error('Cloud ignore policy differs from frozen source');
  const cloud=path.join(output,'cloud');fs.mkdirSync(cloud,{mode:0o700});
@@ -45,7 +46,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   console.log('Exact admitted unsigned archive retained for local signing; no cloud build created');
  }else{
  const files={};
- const names=execFileSync('git',['ls-tree','-rz','--name-only',sha,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','scripts/deploy/build-stage.cjs','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
+ const names=execFileSync('git',['ls-tree','-rz','--name-only',sha,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy/build-stage.cjs','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
  for(const name of names){
   const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())continue;
   if(/(?:^|\/)(?:\.env[^/]*|credentials\.json|secrets)(?:\/|$)|\.(?:p8|p12|keystore|mobileprovision)$/.test(name))throw Error('Private source material cannot enter the cloud compiler');
