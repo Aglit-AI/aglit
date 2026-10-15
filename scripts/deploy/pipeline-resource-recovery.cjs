@@ -5,6 +5,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
+const {pipelineRoot}=require('./pipeline-build-lane.cjs');
 
 function inspectPublicWorker(config,job){
  const workspace=buildWorkspace(config,job.targetJobId);
@@ -14,6 +15,7 @@ function inspectPublicWorker(config,job){
   path.join(workspace.base,'candidates',job.targetJobId)];
  let preparationState='absent',runnerState='unknown';
  const legacy=roots[2];
+ if(workspace.legacySource)roots.push(workspace.legacySource);
  const isSourceOnly=root=>{
   const source=root===legacy?path.join(root,'source'):root;
   const stat=fs.lstatSync(root);
@@ -21,23 +23,44 @@ function inspectPublicWorker(config,job){
   if(root===legacy&&fs.readdirSync(root).join(',')!=='source')return false;
   const ss=fs.lstatSync(source);if(!ss.isDirectory()||ss.isSymbolicLink()||fs.realpathSync(source)!==source)return false;
   if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
-  execFileSync('git',['diff','--quiet','HEAD','--','packages/public-api','packages/web-app','scripts/deploy','packages/types/schema/public-api.openapi.yaml'],{cwd:source,timeout:5000});
+  execFileSync('git',['diff','--quiet','HEAD'],{cwd:source,timeout:5000});
   for(const name of ['payload','outputs','resource-receipt.json','packages/public-api/dist','packages/web-app/dist','packages/web-app/dist-app']){
    try{fs.lstatSync(path.join(source,name));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
   // The frozen publication path requires Worker compilation before any upload.
   if(job.resourceId==='public-worker'){
    const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/public-api/package.json'),'utf8'));
-   return pkg.scripts?.['deploy:production']?.includes('pnpm run build:raw')&&pkg.scripts?.['build:raw']?.includes('tsc');
+   return pkg.scripts?.['deploy:production']?.includes('pnpm run build:raw')&&
+    (pkg.scripts?.['build:raw']?.includes('tsc')||pkg.scripts?.['build:raw']?.includes('pnpm run build:compile')&&pkg.scripts?.['build:compile']?.includes('verify-public-api-release-source.cjs')&&pkg.scripts?.['build:compile:raw']?.includes('tsc && pnpm run build:workers'));
   }
   const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/web-app/package.json'),'utf8'));
   const adapter=fs.readFileSync(path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),'utf8');
   return ['website','web-app'].includes(job.resourceId)&&pkg.scripts?.[job.resourceId==='website'?'build:raw':'build:app:raw']?.includes('tsc')&&adapter.includes("pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app'])")&&adapter.indexOf("pnpm(['--filter','@aglit-ai/web-app'")<adapter.indexOf("'wrangler','pages','deploy'");
  };
+ const persistentJobOnly=()=>{
+  const stat=fs.lstatSync(workspace.root);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(workspace.root)!==workspace.root||(stat.mode&0o077)||stat.uid!==process.getuid())return false;
+  const entries=fs.readdirSync(workspace.root);
+  if(entries.some(name=>!['outputs','release-authorization.json','source-provenance.json'].includes(name))||!entries.includes('source-provenance.json'))return false;
+  for(const name of entries.filter(name=>name!=='outputs')){
+   const s=fs.lstatSync(path.join(workspace.root,name));if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||s.uid!==process.getuid()||s.size>32768)return false;
+  }
+  const output=fs.lstatSync(workspace.outputs);if(!output.isDirectory()||output.isSymbolicLink()||fs.realpathSync(workspace.outputs)!==workspace.outputs||fs.readdirSync(workspace.outputs).length)return false;
+  const value=JSON.parse(fs.readFileSync(path.join(workspace.root,'source-provenance.json'),'utf8'));
+  // The read-only sidecar can run a different Node major from the compiler.
+  // Bind its recorded lane to this target, then verify the exact source/tree.
+  const source=value.sourceRoot,target={'public-worker':'public-api',website:'web/site','web-app':'web/app'}[job.resourceId];
+  if(typeof source!=='string'||!path.isAbsolute(source)||!target)return false;
+  const relative=path.relative(path.join(pipelineRoot(config),target),source).split(path.sep);
+  if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0]))return false;
+  if(Object.keys(value).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||value.version!==1||value.jobId!==job.targetJobId||value.sourceCommit!==job.sha||value.sourceRoot!==source||!isSourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
+  if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==value.sourceTree)return false;
+  roots.push(source);return true;
+ };
  try{for(const root of new Set(roots)){
   try{fs.lstatSync(root);}catch(error){if(error.code==='ENOENT')continue;throw error;}
   const emptyOutputs=root===workspace.root&&fs.lstatSync(root).isDirectory()&&!fs.lstatSync(root).isSymbolicLink()&&fs.realpathSync(root)===root&&fs.readdirSync(root).join(',')==='outputs'&&fs.lstatSync(workspace.outputs).isDirectory()&&!fs.lstatSync(workspace.outputs).isSymbolicLink()&&!fs.readdirSync(workspace.outputs).length;
-  if(emptyOutputs||((root===legacy||root===workspace.source)&&isSourceOnly(root))){
+  if(emptyOutputs||root===workspace.root&&persistentJobOnly()||((root===legacy||root===workspace.source||root===workspace.legacySource)&&isSourceOnly(root))){
    if(preparationState==='absent')preparationState='source-only';
   }else preparationState='present';
  }}catch{preparationState='unknown';}
