@@ -59,3 +59,10 @@ source and fresh Apple internal availability. It ends only that stopped attempt 
 failed and records external completion separately; it preserves every artifact and
 never resubmits a build or infers publication from an upload marker alone. An active
 runner or incomplete/mismatched evidence retains quarantine.
+
+For an authorized unsigned-only cache measurement, the compiler accepts
+`--compile-only` with a separate private `ios-cli-benchmark-v1` scope. That scope
+cannot authorize the iOS signing/upload script and contains no TestFlight groups.
+Source and native archive admission are unchanged; completion returns before local
+export or Store operations. Use a fresh source worktree/output for each intentional
+cold or warm run; never replay an uncertain submission or relabel an accepted IPA.

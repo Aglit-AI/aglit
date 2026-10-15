@@ -5,14 +5,15 @@ const fs=require('node:fs'),path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const root=path.resolve(__dirname,'../..');
 function option(args,key){const i=args.indexOf(key);return i<0?null:args[i+1];}
-function readScope(){
+function readScope(benchmark=false){
  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION||process.env.AGLIT_IOS_RETAINED_RELEASE_RECEIPT)throw Error('CLI scope cannot impersonate a Pipeline or retained release');
  const file=process.env.AGLIT_IOS_CLI_CLOUD_SCOPE;
  if(!file||!path.isAbsolute(file))throw Error('Explicit operator CLI release scope is required');
  const stat=fs.lstatSync(file);
  if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(file)!==file||stat.uid!==process.getuid()||(stat.mode&0o077)!==0||stat.size>8192)throw Error('Unsafe operator CLI release scope');
  const r=JSON.parse(fs.readFileSync(file,'utf8'));
- if(Object.keys(r).sort().join(',')!=='build,createdAt,expiresAt,internalGroupIds,kind,output,runId,source,version'||r.kind!=='ios-cli-cloud-v1'||! /^[a-f0-9-]{36}$/.test(r.runId)||! /^[a-f0-9]{40}$/.test(r.source)||! /^\d+\.\d+\.\d+$/.test(r.version)||! /^\d+$/.test(r.build)||!path.isAbsolute(r.output)||path.join(r.output,'operator-scope.json')!==file||r.output===root||r.output.startsWith(root+path.sep)||!Number.isSafeInteger(r.createdAt)||!Number.isSafeInteger(r.expiresAt)||r.createdAt>Date.now()||r.expiresAt<Date.now()||r.expiresAt-r.createdAt>7200000||!Array.isArray(r.internalGroupIds)||!r.internalGroupIds.length||r.internalGroupIds.some(id=>! /^[a-f0-9-]{36}$/.test(id)))throw Error('Invalid or expired operator CLI release scope');
+ const expectedKeys=benchmark?'build,createdAt,expiresAt,kind,output,runId,source,version':'build,createdAt,expiresAt,internalGroupIds,kind,output,runId,source,version';
+ if(Object.keys(r).sort().join(',')!==expectedKeys||r.kind!==(benchmark?'ios-cli-benchmark-v1':'ios-cli-cloud-v1')||! /^[a-f0-9-]{36}$/.test(r.runId)||! /^[a-f0-9]{40}$/.test(r.source)||! /^\d+\.\d+\.\d+$/.test(r.version)||! /^\d+$/.test(r.build)||!path.isAbsolute(r.output)||path.join(r.output,'operator-scope.json')!==file||r.output===root||r.output.startsWith(root+path.sep)||!Number.isSafeInteger(r.createdAt)||!Number.isSafeInteger(r.expiresAt)||r.createdAt>Date.now()||r.expiresAt<Date.now()||r.expiresAt-r.createdAt>7200000||(!benchmark&&(!Array.isArray(r.internalGroupIds)||!r.internalGroupIds.length||r.internalGroupIds.some(id=>! /^[a-f0-9-]{36}$/.test(id)))))throw Error('Invalid or expired operator CLI release scope');
  if(fs.realpathSync(r.output)!==r.output||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==r.source||process.env.AGLIT_DEPLOY_SOURCE_REVISION!==r.source)throw Error('Operator CLI source changed');
  const app=JSON.parse(fs.readFileSync(path.join(root,'packages/mobile-app/app.json'),'utf8')).expo;
  if(app.ios?.bundleIdentifier!=='ai.aglit.mobile'||app.version!==r.version||String(app.ios.buildNumber)!==r.build)throw Error('Operator CLI native version changed');
@@ -22,6 +23,11 @@ function authorizeCliCloud(output){
  const scope=readScope();
  if(scope.output!==output)throw Error('Cloud compilation exceeds operator CLI output scope');
  return {authorized:true,executionKind:'operator-cli',scope};
+}
+function authorizeCliBenchmark(output){
+ const scope=readScope(true);
+ if(scope.output!==output)throw Error('Unsigned measurement exceeds its output scope');
+ return {authorized:true,executionKind:'operator-cli-benchmark',scope};
 }
 function authorizeCliIos(args=process.argv.slice(2)){
  const r=readScope();
@@ -41,4 +47,4 @@ function authorizeCliIos(args=process.argv.slice(2)){
  }
  return {authorized:true,executionKind:'operator-cli',scope:r,...(receipt.source!==r.source?{resume:{source:receipt.source}}:{})};
 }
-module.exports={authorizeCliCloud,authorizeCliIos};
+module.exports={authorizeCliCloud,authorizeCliIos,authorizeCliBenchmark};
