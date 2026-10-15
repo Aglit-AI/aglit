@@ -1248,7 +1248,7 @@ profile=plistlib.loads(subprocess.check_output(['security','cms','-D','-i',r['pr
 e=plistlib.loads(pathlib.Path(r['source']).read_text().replace('$(AppIdentifierPrefix)',r['prefix']).encode())
 e.update({'application-identifier':r['prefix']+r['bundle'],'com.apple.developer.team-identifier':r['team'],'get-task-allow':False,'beta-reports-active':True})
 def admits(value,rule):
- if isinstance(value,list): return isinstance(rule,list) and all(any(admits(v,a) for a in rule) for v in value)
+ if isinstance(value,list): return all(any(admits(v,a) for a in (rule if isinstance(rule,list) else [rule])) for v in value)
  if isinstance(value,str) and isinstance(rule,str): return fnmatch.fnmatchcase(value,rule)
  return value==rule
 if any(k not in allowed or not admits(v,allowed[k]) for k,v in e.items()): raise ValueError('Source entitlement not allowed by exact profile')
