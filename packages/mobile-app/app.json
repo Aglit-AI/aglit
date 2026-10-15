@@ -69,7 +69,7 @@
       "associatedDomains": [
         "applinks:console.aglit.ai"
       ],
-      "buildNumber": "386",
+      "buildNumber": "387",
       "entitlements": {
         "com.apple.developer.nfc.readersession.formats": [
           "TAG"
