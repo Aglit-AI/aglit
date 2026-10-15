@@ -23,7 +23,7 @@ import { watch } from 'chokidar';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
-const srcDir = path.join(rootDir, 'src');
+const srcDir = path.join(rootDir, '../root-workspace/src');
 const typesDir = path.resolve(rootDir, '../types/src');
 
 // Debounce delay in ms

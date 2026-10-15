@@ -25,7 +25,7 @@ export type ToolSmokeDefinition = {
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const workspaceRoot = path.join(repoRoot, 'packages', 'default-workspace');
-const toolsRoot = path.join(workspaceRoot, 'src', 'tools');
+const toolsRoot = path.join(workspaceRoot, '../root-workspace/src', 'tools');
 const distToolsRoot = path.join(workspaceRoot, 'dist', 'src', 'tools');
 
 const exists = (targetPath: string): boolean => {

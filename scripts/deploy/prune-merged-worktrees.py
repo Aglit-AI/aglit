@@ -69,7 +69,7 @@ def disposable_ignored(path):
         return True
     if parts[1:3] == ("desktop-app", "native") and ".build" in parts[3:]:
         return True
-    if parts[1:4] == ("default-workspace", "src", "tools") and "generated" in parts[4:]:
+    if parts[1:4] == ("root-workspace", "src", "tools") and "generated" in parts[4:]:
         return True
     if len(parts) >= 4 and parts[2:4] == ("src", "generated"):
         return True

@@ -71,7 +71,7 @@ async function run(): Promise<void> {
   const manifestModulePath = await resolveManifestModulePath(distDirName);
   const { DEFAULT_WORKSPACE_PACKAGE } = (await import(
     pathToFileURL(manifestModulePath).href
-  )) as typeof import('../src/manifest.ts');
+  )) as typeof import('../../root-workspace/src/manifest.ts');
 
   const resources = {
     ...DEFAULT_WORKSPACE_PACKAGE.resources,

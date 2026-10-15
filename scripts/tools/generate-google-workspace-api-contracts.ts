@@ -19,7 +19,7 @@ const monorepoRoot = path.resolve(__dirname, '..', '..');
 const toolsRoot = path.join(
   monorepoRoot,
   'packages',
-  'default-workspace',
+  'root-workspace',
   'src',
   'tools'
 );

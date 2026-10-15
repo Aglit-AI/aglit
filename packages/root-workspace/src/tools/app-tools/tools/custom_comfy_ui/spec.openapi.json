@@ -1,0 +1,72 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ComfyUI",
+    "version": "0.1.0",
+    "description": "Lightweight ComfyUI helper. Checks whether a ComfyUI server is running locally and opens the web UI."
+  },
+  "x-tool-id": "custom_comfy_ui",
+  "x-tool-name": "ComfyUI",
+  "x-tool-app-id": "comfyui",
+  "x-tool-categories": ["App", "Image", "Generation"],
+  "x-tool-input-schema": "#/components/schemas/ComfyUiToolInput",
+  "x-tool-output-schema": "#/components/schemas/ComfyUiToolOutput",
+  "x-tool-sample-utterances": [
+    { "utterance": "open comfy ui", "fixedInputs": { "action": "open_ui" } },
+    { "utterance": "is comfy ui running", "fixedInputs": { "action": "status" } }
+  ],
+  "paths": {
+    "/tools/comfy-ui": {
+      "post": {
+        "operationId": "ComfyUiTool",
+        "summary": "Check ComfyUI status and open the local web UI.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ComfyUiToolInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ComfyUI tool result",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ComfyUiToolOutput" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ComfyUiToolInput": {
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["status", "open_ui"]
+          },
+          "port": { "type": "number" },
+          "timeoutMs": { "type": "number" }
+        }
+      },
+      "ComfyUiToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean" },
+          "action": { "type": "string" },
+          "message": { "type": "string" },
+          "error": { "type": "string" },
+          "result": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      }
+    }
+  }
+}

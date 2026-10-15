@@ -1,0 +1,3 @@
+# Generated build shims; authoritative tool contracts stay in their source files.
+src/tools/**/generated/args.ts
+src/tools/**/generated/runtime.ts
