@@ -73,7 +73,13 @@ function refreshContent(options) {
   const target = path.resolve(options.targetRoot);
   const backups = path.resolve(options.backupRoot);
   for (const root of [source, target, backups]) assertRealAncestors(root);
-  const overlaps = (a, b) => a === b || a.startsWith(`${b}${path.sep}`) || b.startsWith(`${a}${path.sep}`);
+  // Native relative() respects Windows case aliases and filesystem roots, while
+  // retaining POSIX case distinctions and sibling separator boundaries.
+  const contains = (a, b) => {
+    const relative = path.relative(a, b);
+    return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+  };
+  const overlaps = (a, b) => contains(a, b) || contains(b, a);
   if (overlaps(source, target) || overlaps(target, backups) || overlaps(source, backups)) {
     throw new Error('Action-tool source, target and backup directories must be separate');
   }

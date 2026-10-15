@@ -168,7 +168,7 @@ const readAuthSignals = async (
           document.querySelectorAll('button, a, [role="button"]')
         ).some((node) => {
           const text = normalize(
-            (node instanceof HTMLElement ? node.innerText : '') ||
+            (node.innerText || '') ||
               node.getAttribute?.('aria-label') ||
               node.textContent ||
               ''

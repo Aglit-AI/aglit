@@ -1676,10 +1676,10 @@ async function ascRequest(token, pathOrUrl, options = {}) {
     },
   });
 
-  const contentType = response.headers.get('content-type') || '';
+  const contentType = (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
   const text = await response.text();
   let payload = text;
-  if (contentType.includes('application/json') && text.trim()) {
+  if ((contentType === 'application/json' || /^application\/[a-z0-9!#$&^_.+-]+\+json$/.test(contentType)) && text.trim()) {
     try {
       payload = JSON.parse(text);
     } catch {
