@@ -6,7 +6,7 @@
   "type": "commonjs",
   "main": "src/main.ts",
   "scripts": {
-    "build": "node ../desktop-app/scripts/build-host-app.cjs",
+    "build": "node scripts/build.cjs",
     "package:mac": "electron-builder --config ../desktop-app/electron-builder.customer.config.cjs --mac --arm64",
     "vm:list": "node scripts/vm-images.mjs list",
     "vm:stage": "node scripts/vm-images.mjs stage",

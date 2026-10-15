@@ -1,0 +1,26 @@
+#!/usr/bin/env node
+'use strict';
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+
+const repo = path.resolve(__dirname, '../../..');
+if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) {
+  console.error('Usage: build [absolute-output-directory] on macOS or Windows');
+  process.exitCode = 1;
+} else {
+  const output = process.argv[2] || path.join(repo, 'packages/desktop-app/.build/customer-controller-' + randomUUID());
+  const result = spawnSync(process.execPath, [
+    path.join(repo, 'scripts/deploy/with-heavy-deploy-lease.js'),
+    '--label', 'host-app-build', '--wait-ms', '1800000', '--',
+    process.execPath, path.join(repo, 'scripts/dev/low-resource-run.js'), '--',
+    process.execPath, path.join(repo, 'packages/desktop-app/scripts/build-host-app.cjs'), output,
+  ], {
+    cwd: repo,
+    stdio: 'inherit',
+    env: { ...process.env, NODE_ENV: 'production', AGLIT_LOW_RESOURCE_SERIALIZE: '1',
+      AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '0', AGLIT_LOW_RESOURCE_NICE: '19' },
+  });
+  if (result.error) console.error('Host build could not start its resource queues');
+  process.exitCode = result.status ?? 1;
+}
