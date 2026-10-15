@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ACTION_TOOLS_ROOT="${AGLIT_ACTION_TOOLS_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+INSTALL_ROOT="${ACTION_TOOLS_ROOT}/vendor/vercel"
+PACKAGE_JSON="${INSTALL_ROOT}/package.json"
+NODE_BIN="${AGLIT_NODE_EXECUTABLE:-node}"
+ENTRYPOINT="${INSTALL_ROOT}/node_modules/vercel/dist/index.js"
+
+if [ ! -f "${ENTRYPOINT}" ]; then
+  mkdir -p "${INSTALL_ROOT}"
+  if [ ! -f "${PACKAGE_JSON}" ]; then
+    cat > "${PACKAGE_JSON}" <<'JSON'
+{
+  "name": "aglit-action-tools-vercel",
+  "private": true
+}
+JSON
+  fi
+
+  if command -v pnpm >/dev/null 2>&1; then
+    pnpm add --dir "${INSTALL_ROOT}" --silent vercel@latest
+  elif command -v npm >/dev/null 2>&1; then
+    npm install --prefix "${INSTALL_ROOT}" --silent --no-audit --no-fund vercel@latest
+  else
+    echo "Bundled vercel bootstrap requires pnpm or npm on PATH." >&2
+    exit 1
+  fi
+fi
+
+exec "${NODE_BIN}" "${ENTRYPOINT}" "$@"

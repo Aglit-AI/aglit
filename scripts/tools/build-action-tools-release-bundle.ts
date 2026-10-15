@@ -57,7 +57,7 @@ const TOOL_PACKAGES = [
 const ACTION_TOOLS_BIN_SOURCE_ROOT = path.join(
   repoRoot,
   'packages',
-  'default-workspace',
+  'root-workspace',
   'src',
   'tools',
   'bin'

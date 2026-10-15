@@ -1,7 +1,7 @@
 {
   "name": "@aglit-ai/default-workspace",
   "version": "1.0.0",
-  "description": "Default workspace agents and bundled resources for Aglit AI",
+  "description": "Compatibility builder and publisher for root-workspace default resources",
   "private": true,
   "type": "module",
   "main": "dist/src/index.js",

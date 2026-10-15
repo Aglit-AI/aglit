@@ -1,0 +1,115 @@
+{
+  "toolId": "custom_xai",
+  "generatedAt": "2026-05-28T00:00:00.000Z",
+  "sourceSpec": "spec.openapi.json",
+  "inputSchemaPointer": "#/components/schemas/XaiToolInput",
+  "outputSchemaPointer": "#/components/schemas/XaiToolOutput",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "required": ["action"],
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "xai_generate_video",
+          "xai_image_to_video",
+          "xai_reference_to_video",
+          "xai_edit_video",
+          "xai_extend_video",
+          "xai_get_video_status"
+        ],
+        "description": "Action to perform with xAI video APIs through Aglit's signed third-party API proxy."
+      },
+      "prompt": {
+        "type": "string",
+        "description": "Text prompt for generation, image-to-video, reference-to-video, editing, or extension."
+      },
+      "model": {
+        "type": "string",
+        "default": "grok-imagine-video",
+        "description": "xAI video model. Defaults to grok-imagine-video."
+      },
+      "duration": {
+        "type": "number",
+        "description": "Requested output duration in seconds where supported."
+      },
+      "resolution": {
+        "type": "string",
+        "description": "Requested video resolution where supported."
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "description": "Requested aspect ratio where supported."
+      },
+      "seed": {
+        "type": "number",
+        "description": "Optional deterministic seed where supported."
+      },
+      "image_url": {
+        "type": "string",
+        "description": "Public image URL for xai_image_to_video."
+      },
+      "image_file_path": {
+        "type": "string",
+        "description": "Absolute local image path for xai_image_to_video. The tool encodes it before calling the xAI proxy."
+      },
+      "reference_image_urls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Public reference image URLs for xai_reference_to_video."
+      },
+      "reference_image_file_paths": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Absolute local reference image paths for xai_reference_to_video."
+      },
+      "video_url": {
+        "type": "string",
+        "description": "Source video URL for xai_edit_video or xai_extend_video."
+      },
+      "request_id": {
+        "type": "string",
+        "description": "xAI video request id for xai_get_video_status."
+      },
+      "respect_moderation": {
+        "type": "boolean",
+        "description": "Forwarded to xAI where supported."
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": true,
+    "properties": {
+      "success": {
+        "type": "boolean"
+      },
+      "action": {
+        "type": "string"
+      },
+      "request_id": {
+        "type": "string"
+      },
+      "status": {
+        "type": "string"
+      },
+      "video": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "data": {
+        "type": "object",
+        "additionalProperties": true
+      },
+      "error": {
+        "type": "string"
+      }
+    },
+    "required": ["success"]
+  }
+}

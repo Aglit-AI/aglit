@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ACTION_TOOLS_ROOT="${AGLIT_ACTION_TOOLS_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
+CACHE_ROOT="${ACTION_TOOLS_ROOT}/vendor/gh"
+VERSION="${AGLIT_GH_VERSION:-2.83.2}"
+VERSION_NO_V="${VERSION#v}"
+
+uname_s="$(uname -s)"
+uname_m="$(uname -m)"
+
+case "${uname_s}" in
+  Darwin)
+    platform_label="macOS"
+    archive_ext="zip"
+    ;;
+  Linux)
+    platform_label="linux"
+    archive_ext="tar.gz"
+    ;;
+  *)
+    echo "Unsupported platform for bundled gh wrapper: ${uname_s}" >&2
+    exit 1
+    ;;
+esac
+
+case "${uname_m}" in
+  arm64|aarch64)
+    arch_label="arm64"
+    ;;
+  x86_64|amd64)
+    if [ "${platform_label}" = "macOS" ]; then
+      arch_label="amd64"
+    else
+      arch_label="amd64"
+    fi
+    ;;
+  *)
+    echo "Unsupported architecture for bundled gh wrapper: ${uname_m}" >&2
+    exit 1
+    ;;
+esac
+
+target_dir="${CACHE_ROOT}/${VERSION_NO_V}/${platform_label}-${arch_label}"
+binary_path="${target_dir}/bin/gh"
+
+if [ ! -x "${binary_path}" ]; then
+  mkdir -p "${target_dir}"
+  tmp_dir="$(mktemp -d "${CACHE_ROOT}/tmp.XXXXXX")"
+  trap 'rm -rf "${tmp_dir}"' EXIT
+
+  file_name="gh_${VERSION_NO_V}_${platform_label}_${arch_label}.${archive_ext}"
+  download_url="https://github.com/cli/cli/releases/download/v${VERSION_NO_V}/${file_name}"
+  archive_path="${tmp_dir}/${file_name}"
+
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "Bundled gh bootstrap requires curl on PATH." >&2
+    exit 1
+  fi
+
+  curl -fsSL "${download_url}" -o "${archive_path}"
+
+  if [ "${archive_ext}" = "zip" ]; then
+    if ! command -v unzip >/dev/null 2>&1; then
+      echo "Bundled gh bootstrap requires unzip on PATH." >&2
+      exit 1
+    fi
+    unzip -q "${archive_path}" -d "${tmp_dir}/extract"
+    extracted_root="${tmp_dir}/extract/gh_${VERSION_NO_V}_${platform_label}_${arch_label}"
+  else
+    tar -xzf "${archive_path}" -C "${tmp_dir}"
+    extracted_root="${tmp_dir}/gh_${VERSION_NO_V}_${platform_label}_${arch_label}"
+  fi
+
+  mkdir -p "${target_dir}/bin"
+  cp "${extracted_root}/bin/gh" "${binary_path}"
+  chmod +x "${binary_path}"
+fi
+
+exec "${binary_path}" "$@"

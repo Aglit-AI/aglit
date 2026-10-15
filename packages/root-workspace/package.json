@@ -2,7 +2,7 @@
   "name": "@aglit-ai/root-workspace",
   "version": "0.0.1",
   "private": true,
-  "description": "Shared general coding, manager and device guidance source base",
+  "description": "Shared default tools, IC/Manager role profiles and agent guidance",
   "main": "./index.cjs",
   "types": "./index.d.ts",
   "exports": {
@@ -44,6 +44,20 @@
     "music-creation.cjs",
     "skills/music-creation/SKILL.md",
     "task-experiments.cjs",
-    "skills/task-experiments/SKILL.md"
-  ]
+    "skills/task-experiments/SKILL.md",
+    "scripts"
+  ],
+  "dependencies": {
+    "@aglit-ai/types": "workspace:*",
+    "@aglit-ai/sdk": "workspace:*",
+    "adm-zip": "^0.6.0",
+    "fast-xml-parser": "^5.11.2"
+  },
+  "scripts": {
+    "build:tools": "node --experimental-strip-types ../../scripts/tools/generate-action-tool-types.ts && node --experimental-strip-types scripts/sync-generated-shared-runtime.ts && node --experimental-strip-types ../../scripts/sync/sync-action-tools.ts",
+    "build:defaults": "pnpm --dir ../default-workspace run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
 }

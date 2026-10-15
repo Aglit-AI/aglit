@@ -80,12 +80,12 @@ function ensureDir(dir: string) {
 }
 
 function resolveToolsDir(): string | undefined {
-  const dir = path.join(projectRoot, 'src', 'tools');
+  const dir = path.join(projectRoot, '../root-workspace/src', 'tools');
   return fs.existsSync(dir) ? dir : undefined;
 }
 
 function resolveScenariosDir(): string | undefined {
-  const dir = path.join(projectRoot, 'src', 'scenarios');
+  const dir = path.join(projectRoot, '../root-workspace/src', 'scenarios');
   return fs.existsSync(dir) ? dir : undefined;
 }
 
@@ -205,7 +205,7 @@ async function main() {
   await ensureBuilt();
   const mod = (await import(
     `../${distDirName}/src/index.js`
-  )) as typeof import('../src/index.ts');
+  )) as typeof import('../../root-workspace/src/index.ts');
   const { DEFAULT_WORKSPACE_AGENTS, buildAgentArchive, extractPublishableInfo } = mod;
 
   ensureDir(archivesRoot);

@@ -5,26 +5,32 @@
     "moduleResolution": "bundler",
     "declaration": true,
     "outDir": "./dist",
-    "rootDir": ".",
+    "rootDir": "../root-workspace",
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
     "isolatedModules": true,
     "types": [],
-    "typeRoots": ["./src/types", "./node_modules/@types", "../../node_modules/@types"]
+    "typeRoots": [
+      "../root-workspace/src/types",
+      "./node_modules/@types",
+      "../../node_modules/@types"
+    ]
   },
-  "include": ["src/**/*"],
+  "include": [
+    "../root-workspace/src/**/*"
+  ],
   "exclude": [
     "node_modules",
     "dist",
     "scripts",
-    "src/**/*.test.ts",
-    "src/**/*.unit.test.ts",
-    "src/**/*.e2e.test.ts",
-    "src/**/*.e2e.ts",
-    "src/**/*.tmp.ts",
-    "src/tools/**/generated/*.d.ts",
-    "src/tools/shared/genai-e2e-helpers.ts"
+    "../root-workspace/src/**/*.test.ts",
+    "../root-workspace/src/**/*.unit.test.ts",
+    "../root-workspace/src/**/*.e2e.test.ts",
+    "../root-workspace/src/**/*.e2e.ts",
+    "../root-workspace/src/**/*.tmp.ts",
+    "../root-workspace/src/tools/**/generated/*.d.ts",
+    "../root-workspace/src/tools/shared/genai-e2e-helpers.ts"
   ]
 }

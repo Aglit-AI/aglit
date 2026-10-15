@@ -1,0 +1,340 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MuseScore",
+    "version": "0.1.0",
+    "description": "Manage and automate MuseScore installation, MCP plugin setup, and basic score generation/export (PDF/audio)."
+  },
+  "x-tool-id": "custom_musescore",
+  "x-tool-name": "MuseScore",
+  "x-tool-website": "musescore.org",
+  "x-tool-app-id": "org.musescore.MuseScore",
+  "x-tool-sample-utterances": [
+    {
+      "utterance": "install musescore",
+      "fixedInputs": {
+        "action": "install_musescore"
+      }
+    },
+    {
+      "utterance": "install musescore plugin",
+      "fixedInputs": {
+        "action": "install_mcp_plugin"
+      }
+    },
+    {
+      "utterance": "check musescore install",
+      "fixedInputs": {
+        "action": "check_install"
+      }
+    },
+    {
+      "utterance": "open musescore",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "view musescore window",
+      "fixedInputs": {
+        "action": "view_app"
+      }
+    },
+    {
+      "utterance": "create a c major scale in musescore",
+      "fixedInputs": {
+        "action": "create_c_major_scale"
+      }
+    },
+    {
+      "utterance": "export musescore score to pdf",
+      "fixedInputs": {
+        "action": "export_pdf"
+      }
+    },
+    {
+      "utterance": "export musescore score to musicxml",
+      "fixedInputs": {
+        "action": "export_musicxml"
+      }
+    },
+    {
+      "utterance": "export musescore score to mp3",
+      "fixedInputs": {
+        "action": "export_audio",
+        "audioFormat": "mp3"
+      }
+    },
+    {
+      "utterance": "render a c major scale as pdf and mp3",
+      "fixedInputs": {
+        "action": "render_c_major_scale",
+        "audioFormat": "mp3"
+      }
+    },
+    {
+      "utterance": "open sheet music in musescore",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "create sheet music from midi",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "export sheet music to pdf",
+      "fixedInputs": {
+        "action": "export_pdf"
+      }
+    },
+    {
+      "utterance": "turn this into piano sheet music",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "piano notation",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "sheetmusic",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "convert audio to sheet music",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "export score as pdf",
+      "fixedInputs": {
+        "action": "export_pdf"
+      }
+    }
+  ],
+  "x-tool-categories": ["App", "Music", "Notation"],
+  "x-tool-input-schema": "#/components/schemas/MuseScoreToolInput",
+  "x-tool-output-schema": "#/components/schemas/MuseScoreToolOutput",
+  "paths": {
+    "/tools/musescore": {
+      "post": {
+        "operationId": "MuseScoreTool",
+        "summary": "Run MuseScore install/setup/open/view and export actions.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MuseScoreToolInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "MuseScore tool result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MuseScoreToolOutput"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MuseScoreToolInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "check_install",
+              "install_musescore",
+              "install_mcp_plugin",
+              "open_app",
+              "view_app",
+              "create_c_major_scale",
+              "export_pdf",
+              "export_audio",
+              "export_musicxml",
+              "render_c_major_scale"
+            ],
+            "description": "Action to perform for MuseScore."
+          },
+          "appId": {
+            "type": "string",
+            "description": "Desktop app identifier override for view_app."
+          },
+          "filePath": {
+            "type": "string",
+            "description": "Optional score file path to open when action=open_app."
+          },
+          "inputPath": {
+            "type": "string",
+            "description": "Input score path (for export_pdf/export_audio/export_musicxml). Supports .mscz/.mscx/.musicxml/.midi/.mid, etc."
+          },
+          "outputDir": {
+            "type": "string",
+            "description": "Directory for generated outputs (create_c_major_scale/render_c_major_scale). Defaults to ~/Desktop if present."
+          },
+          "baseName": {
+            "type": "string",
+            "description": "Base filename (no extension) for generated outputs. Defaults to \"c_major_scale\"."
+          },
+          "scorePath": {
+            "type": "string",
+            "description": "Explicit output path for generated MusicXML (create_c_major_scale)."
+          },
+          "outputPath": {
+            "type": "string",
+            "description": "Explicit output path for export (export_pdf/export_audio/export_musicxml). If omitted, defaults next to inputPath."
+          },
+          "audioFormat": {
+            "type": "string",
+            "description": "Audio format for export_audio/render_c_major_scale (e.g. mp3, wav, ogg). Default: mp3."
+          },
+          "bitrateKbps": {
+            "type": "number",
+            "minimum": 16,
+            "maximum": 320,
+            "description": "MP3 bitrate in kbps when exporting .mp3 (default 192)."
+          },
+          "waitMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Wait time after open/install actions."
+          },
+          "updateLiveStream": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, call view_app after action execution to refresh stream metadata."
+          },
+          "force": {
+            "type": "boolean",
+            "description": "Force reinstall or overwrite behavior when applicable."
+          },
+          "installPlugin": {
+            "type": "boolean",
+            "description": "Also install MCP plugin during install_musescore."
+          },
+          "pluginUrl": {
+            "type": "string",
+            "description": "Remote URL for the MuseScore MCP QML plugin."
+          },
+          "pluginPath": {
+            "type": "string",
+            "description": "Explicit output path for the plugin file."
+          },
+          "localPluginPath": {
+            "type": "string",
+            "description": "Use local QML file instead of downloading pluginUrl."
+          },
+          "overwritePlugin": {
+            "type": "boolean",
+            "description": "Overwrite plugin file if it already exists."
+          }
+        },
+        "required": ["action"]
+      },
+      "MuseScoreToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "scorePath": {
+            "type": "string",
+            "description": "Generated score path (MusicXML)."
+          },
+          "pdfPath": {
+            "type": "string",
+            "description": "Exported PDF path."
+          },
+          "audioPath": {
+            "type": "string",
+            "description": "Exported audio path."
+          },
+          "exported": {
+            "type": "boolean",
+            "description": "Whether the requested export(s) were produced."
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "executablePath": {
+            "type": "string"
+          },
+          "pluginInstalled": {
+            "type": "boolean"
+          },
+          "pluginPath": {
+            "type": "string"
+          },
+          "installMethod": {
+            "type": "string"
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "view": {
+            "type": "object",
+            "properties": {
+              "indexPath": {
+                "type": "string"
+              },
+              "indexUri": {
+                "type": "string"
+              },
+              "windowId": {
+                "type": "string"
+              }
+            }
+          },
+          "streamUpdated": {
+            "type": "boolean",
+            "description": "Whether live stream metadata was refreshed via view_app."
+          },
+          "streamMessage": {
+            "type": "string",
+            "description": "Details from the live stream refresh attempt."
+          },
+          "message": {
+            "type": "string"
+          },
+          "nextSteps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

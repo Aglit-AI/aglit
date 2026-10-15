@@ -1,0 +1,286 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Kdenlive No-Fork Video Tool",
+    "version": "0.1.0",
+    "description": "No-fork Kdenlive workflows for simple editing, clip stitching, audio layering, subtitle insertion, and project render automation."
+  },
+  "x-tool-id": "custom_kdenlive",
+  "x-tool-name": "Kdenlive Video Editor",
+  "x-tool-website": "kdenlive.org",
+  "x-tool-app-id": "org.kde.kdenlive",
+  "x-tool-categories": ["App", "Video", "Editing"],
+  "x-tool-input-schema": "#/components/schemas/KdenliveToolInput",
+  "x-tool-output-schema": "#/components/schemas/KdenliveToolOutput",
+  "x-tool-sample-utterances": [
+    {
+      "utterance": "check if kdenlive is installed",
+      "fixedInputs": {
+        "action": "check_install"
+      }
+    },
+    {
+      "utterance": "open kdenlive",
+      "fixedInputs": {
+        "action": "open_app"
+      }
+    },
+    {
+      "utterance": "stitch these clips together",
+      "fixedInputs": {
+        "action": "stitch_clips"
+      }
+    },
+    {
+      "utterance": "add subtitles to this video",
+      "fixedInputs": {
+        "action": "add_subtitles"
+      }
+    },
+    {
+      "utterance": "mix an audio track onto this video",
+      "fixedInputs": {
+        "action": "add_audio",
+        "audioMode": "mix"
+      }
+    },
+    {
+      "utterance": "render this kdenlive project",
+      "fixedInputs": {
+        "action": "render_project"
+      }
+    }
+  ],
+  "paths": {
+    "/tools/kdenlive": {
+      "post": {
+        "operationId": "KdenliveTool",
+        "summary": "Run no-fork Kdenlive and FFmpeg actions for simple video editing.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KdenliveToolInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Kdenlive tool result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KdenliveToolOutput"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ClipInput": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Path to the source video clip."
+          },
+          "startSec": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Optional clip start time in seconds."
+          },
+          "endSec": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "Optional clip end time in seconds."
+          }
+        },
+        "required": ["path"]
+      },
+      "KdenliveToolInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "check_install",
+              "open_app",
+              "open_project",
+              "render_project",
+              "stitch_clips",
+              "add_audio",
+              "add_subtitles",
+              "simple_edit"
+            ],
+            "description": "Action to perform."
+          },
+          "appId": {
+            "type": "string",
+            "description": "Desktop app ID override."
+          },
+          "waitMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 120000,
+            "description": "Delay after open actions."
+          },
+          "overwrite": {
+            "type": "boolean",
+            "description": "Overwrite existing output files."
+          },
+          "keepIntermediate": {
+            "type": "boolean",
+            "description": "Keep intermediate temp artifacts."
+          },
+          "projectPath": {
+            "type": "string",
+            "description": "Path to a .kdenlive project file."
+          },
+          "outputPath": {
+            "type": "string",
+            "description": "Path for rendered/edited output."
+          },
+          "renderPreset": {
+            "type": "string",
+            "description": "Kdenlive render preset name for render_project."
+          },
+          "renderAsync": {
+            "type": "boolean",
+            "description": "Use detached async rendering for render_project."
+          },
+          "noWelcome": {
+            "type": "boolean",
+            "description": "Suppress Kdenlive welcome screen when launching."
+          },
+          "clips": {
+            "type": "array",
+            "description": "Clip list for stitch_clips/simple_edit. Each item can be a path string or object.",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/components/schemas/ClipInput"
+                }
+              ]
+            }
+          },
+          "videoPath": {
+            "type": "string",
+            "description": "Input video path for add_audio/add_subtitles."
+          },
+          "audioPath": {
+            "type": "string",
+            "description": "Audio track path for add_audio/simple_edit."
+          },
+          "audioMode": {
+            "type": "string",
+            "enum": ["mix", "replace"],
+            "description": "Audio handling mode."
+          },
+          "audioOffsetSec": {
+            "type": "number",
+            "description": "Audio offset in seconds."
+          },
+          "subtitlePath": {
+            "type": "string",
+            "description": "Subtitle file path (e.g. .srt, .ass)."
+          },
+          "subtitleMode": {
+            "type": "string",
+            "enum": ["burn", "soft"],
+            "description": "Subtitle mode: burn into pixels or mux as selectable subtitle track."
+          },
+          "subtitleLanguage": {
+            "type": "string",
+            "description": "Subtitle language code for soft subtitle mode (e.g. eng)."
+          },
+          "timeoutMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 86400000,
+            "description": "Per-command timeout in ms."
+          },
+          "kdenlivePath": {
+            "type": "string",
+            "description": "Explicit path to Kdenlive executable."
+          },
+          "ffmpegPath": {
+            "type": "string",
+            "description": "Explicit path to FFmpeg executable."
+          },
+          "ffprobePath": {
+            "type": "string",
+            "description": "Explicit path to FFprobe executable."
+          }
+        },
+        "required": ["action"]
+      },
+      "KdenliveToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "kdenlivePath": {
+            "type": "string"
+          },
+          "ffmpegPath": {
+            "type": "string"
+          },
+          "ffprobePath": {
+            "type": "string"
+          },
+          "projectPath": {
+            "type": "string"
+          },
+          "outputPath": {
+            "type": "string"
+          },
+          "opened": {
+            "type": "boolean"
+          },
+          "rendered": {
+            "type": "boolean"
+          },
+          "pid": {
+            "type": "number"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "message": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

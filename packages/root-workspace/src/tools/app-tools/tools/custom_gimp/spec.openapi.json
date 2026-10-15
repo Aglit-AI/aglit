@@ -1,0 +1,87 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "GIMP",
+    "version": "0.1.0",
+    "description": "Install and automate GIMP plus gimp-mcp integration for image editing workflows."
+  },
+  "x-tool-id": "custom_gimp",
+  "x-tool-name": "GIMP",
+  "x-tool-app-id": "GIMP.GIMP",
+  "x-tool-categories": ["App", "Image", "Editing"],
+  "x-tool-input-schema": "#/components/schemas/GimpToolInput",
+  "x-tool-output-schema": "#/components/schemas/GimpToolOutput",
+  "x-tool-sample-utterances": [
+    { "utterance": "install gimp", "fixedInputs": { "action": "install" } },
+    { "utterance": "set up gimp mcp", "fixedInputs": { "action": "setup_mcp" } },
+    { "utterance": "open gimp", "fixedInputs": { "action": "open_app" } },
+    { "utterance": "check gimp status", "fixedInputs": { "action": "status" } }
+  ],
+  "paths": {
+    "/tools/gimp": {
+      "post": {
+        "operationId": "GimpTool",
+        "summary": "Run GIMP install/status/open and MCP setup actions.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GimpToolInput" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "GIMP tool result",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/GimpToolOutput" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "GimpToolInput": {
+        "type": "object",
+        "required": ["action"],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["install", "status", "open_app", "setup_mcp"]
+          },
+          "repoPath": { "type": "string" },
+          "repoUrl": { "type": "string" },
+          "installGimp": { "type": "boolean" },
+          "installMcpBundle": { "type": "boolean" },
+          "setupMcp": { "type": "boolean" }
+        }
+      },
+      "GimpToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": { "type": "boolean" },
+          "action": { "type": "string" },
+          "installed": { "type": "boolean" },
+          "executablePath": { "type": "string" },
+          "pluginInstalled": { "type": "boolean" },
+          "pluginPath": { "type": "string" },
+          "providerId": { "type": "string" },
+          "repoPath": { "type": "string" },
+          "message": { "type": "string" },
+          "attempts": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "error": { "type": "string" }
+        }
+      }
+    }
+  }
+}

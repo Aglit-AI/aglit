@@ -785,6 +785,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/default-workspace/',
+  'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
   'packages/desktop-app/api/src/',
@@ -819,6 +820,7 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/sync/',
   'packages/default-workspace/',
+  'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
   'packages/desktop-app/api/',
@@ -5338,25 +5340,8 @@ function syncManagedWorkspaceResources(
 let managedActionToolsBuilt = false;
 function syncManagedActionToolsDist() {
   if (managedActionToolsBuilt) return;
-  // This package is deliberately excluded from pnpm-workspace.yaml. npm runs its
-  // local build script without pnpm trying to resolve it as a workspace project.
-  const workspaceDir = path.join(REPO_ROOT, 'packages', 'default-workspace');
-  if (process.argv.includes('--skip-checks')) {
-    // Standalone tool sync compiles its own complete resource closure from
-    // source and the already-built SDK. The workspace manifest/agent bundle
-    // and its full TypeScript program are not inputs to these resources.
-    run('node --experimental-strip-types scripts/tools/generate-action-tool-types.ts', {
-      cwd: REPO_ROOT,
-    });
-    run('node --experimental-strip-types scripts/sync-generated-shared-runtime.ts', {
-      cwd: workspaceDir,
-    });
-  } else {
-    run('npm run build', { cwd: workspaceDir });
-  }
-  run('node --experimental-strip-types scripts/sync/sync-action-tools.ts', {
-    cwd: REPO_ROOT,
-  });
+  // Root owns shared tool sources; the compiler preserves the installed artifact layout.
+  run('pnpm --filter @aglit-ai/root-workspace run build:tools', { cwd: REPO_ROOT });
   managedActionToolsBuilt = true;
 }
 
@@ -11136,7 +11121,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     // The default exporters and demo specialization need their own workspace links;
     // a root node_modules tree alone does not prove that this build closure is installed.
     if (reusedDependencyTree) {
-      const defaultExporterPackages = ['aglit-workspace', 'enterprise-workspace', 'demo-workspace'];
+      const defaultExporterPackages = ['aglit-workspace', 'enterprise-workspace'];
       reusedDependencyTree = defaultExporterPackages.every(packageDirectory => {
         const packageRoot = path.join(sourceRoot, 'packages', packageDirectory);
         const definition = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));

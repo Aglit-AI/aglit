@@ -1,0 +1,235 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Meridian AI Desktop App Tool",
+    "version": "0.3.0",
+    "description": "Action-based automation for the Meridian AI desktop app. Keep Meridian interactions simple: use `ask_meridian` with a query and optional `windowId`, and return screenshot evidence plus the AI response. Use `view` to capture a Meridian window screenshot, and use the other actions only for lower-level control when necessary."
+  },
+  "x-tool-id": "custom_meridian_app",
+  "x-tool-name": "Meridian AI App",
+  "x-tool-app-id": "com.meridian.desktop",
+  "x-tool-app-icon": "https://www.meridian.ai/favicons/fav-256.png",
+  "x-tool-metadata": {
+    "managedSource": {
+      "workspaceId": "meridian-ai-aglit",
+      "slug": "meridian-ai-aglit",
+      "companyId": "meridian.ai",
+      "companyName": "Meridian AI",
+      "companyLogoUrl": "https://www.meridian.ai/favicons/fav-256.png"
+    }
+  },
+  "x-tool-categories": ["App", "AI", "Chat"],
+  "x-tool-input-schema": "#/components/schemas/MeridianAppToolInput",
+  "x-tool-output-schema": "#/components/schemas/MeridianAppToolOutput",
+  "paths": {
+    "/tools/meridian-app": {
+      "post": {
+        "operationId": "MeridianAppTool",
+        "summary": "View Meridian, ask a question, capture screenshot evidence, and use lower-level controls when necessary.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MeridianAppToolInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Meridian app tool result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeridianAppToolOutput"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "MeridianAppToolInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "view",
+              "open",
+              "new_window",
+              "ask_meridian",
+              "send_message",
+              "click",
+              "type",
+              "export_csv",
+              "get_chat_history"
+            ],
+            "description": "Action to perform on the Meridian AI desktop app. Prefer `ask_meridian` for the primary user flow: send a query, optionally target a `windowId`, and return screenshot evidence plus the AI response. `view` captures a Meridian window screenshot. Use the other actions only for lower-level control when needed.",
+            "x_aglit_ai_action_presentation": {
+              "view": {
+                "actionLabel": "View",
+                "displayName": "Meridian",
+                "appId": "com.meridian.desktop",
+                "appIcon": "https://www.meridian.ai/favicons/fav-256.png"
+              },
+              "ask_meridian": {
+                "actionLabel": "Ask Meridian",
+                "displayName": "Meridian",
+                "appId": "com.meridian.desktop",
+                "appIcon": "https://www.meridian.ai/favicons/fav-256.png"
+              },
+              "new_window": {
+                "actionLabel": "Open Meridian Window",
+                "displayName": "Meridian",
+                "appId": "com.meridian.desktop",
+                "appIcon": "https://www.meridian.ai/favicons/fav-256.png"
+              }
+            }
+          },
+          "message": {
+            "type": "string",
+            "description": "Query or message to send to Meridian (for ask_meridian or send_message actions)."
+          },
+          "waitForReply": {
+            "type": "boolean",
+            "default": true,
+            "description": "Wait for the AI to respond after sending a message. `ask_meridian` always waits for a reply."
+          },
+          "replyTimeoutMs": {
+            "type": "number",
+            "default": 30000,
+            "description": "Maximum time to wait for AI reply in milliseconds."
+          },
+          "includeFormulas": {
+            "type": "boolean",
+            "default": true,
+            "description": "Include formulas in CSV export (for export_csv action)."
+          },
+          "x": {
+            "type": "number",
+            "description": "X coordinate for click."
+          },
+          "y": {
+            "type": "number",
+            "description": "Y coordinate for click."
+          },
+          "text": {
+            "type": "string",
+            "description": "Text to type (for type action)."
+          },
+          "submit": {
+            "type": "boolean",
+            "description": "Press Enter after typing."
+          },
+          "windowId": {
+            "type": "string",
+            "description": "Target a specific window ID."
+          },
+          "waitMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Wait time after action."
+          }
+        },
+        "required": ["action"]
+      },
+      "MeridianAppToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          },
+          "screenshotPath": {
+            "type": "string",
+            "description": "Local screenshot path for the captured Meridian inspection view."
+          },
+          "screenshotSessionAssetUri": {
+            "type": "string",
+            "description": "Session asset URI for the captured Meridian window screenshot."
+          },
+          "inspectionSummary": {
+            "type": "string",
+            "description": "Human-readable summary of what the Meridian view action captured."
+          },
+          "previousWindowId": {
+            "type": "string",
+            "description": "Previously active Meridian window before opening a new one."
+          },
+          "sentMessage": {
+            "type": "string",
+            "description": "The message that was sent."
+          },
+          "aiReply": {
+            "type": "string",
+            "description": "The AI's response to the sent message."
+          },
+          "chatHistory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "description": "Full chat history from the session."
+          },
+          "csvData": {
+            "type": "string",
+            "description": "Exported CSV data content."
+          },
+          "csvPath": {
+            "type": "string",
+            "description": "Path where the CSV file was saved."
+          },
+          "clickedAt": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            }
+          },
+          "typedText": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatMessage": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": ["user", "assistant"],
+            "description": "Who sent this message."
+          },
+          "content": {
+            "type": "string",
+            "description": "The message content."
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "When the message was sent."
+          }
+        },
+        "required": ["role", "content"]
+      }
+    }
+  }
+}

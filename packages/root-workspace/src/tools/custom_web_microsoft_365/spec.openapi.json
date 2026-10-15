@@ -1,0 +1,309 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Microsoft 365 Web Tool",
+    "version": "0.1.0",
+    "description": "Microsoft 365 actions with Microsoft Graph semantics first and browser usage limited to OAuth/proof-page opening."
+  },
+  "x-tool-id": "custom_web_microsoft_365",
+  "x-tool-name": "Microsoft 365",
+  "x-tool-website": "office.com",
+  "x-tool-categories": ["Web", "Microsoft", "Email", "Documents", "Calendar", "Productivity"],
+  "x-tool-requires-auth": true,
+  "x-tool-oauth-provider-id": "microsoft",
+  "x-tool-sample-utterances": [
+    {
+      "utterance": "search microsoft 365 for {query}",
+      "fixedInputs": {
+        "action": "search"
+      },
+      "spokenOverview": "Searching Microsoft 365"
+    },
+    {
+      "utterance": "open this microsoft 365 item",
+      "fixedInputs": {
+        "action": "open_item"
+      },
+      "spokenOverview": "Opening a Microsoft 365 item"
+    },
+    {
+      "utterance": "create a microsoft word document",
+      "fixedInputs": {
+        "action": "create_document"
+      },
+      "spokenOverview": "Creating a Microsoft 365 document"
+    },
+    {
+      "utterance": "send an email in outlook",
+      "fixedInputs": {
+        "action": "send_email"
+      },
+      "spokenOverview": "Sending email through Microsoft 365"
+    },
+    {
+      "utterance": "schedule a microsoft teams meeting",
+      "fixedInputs": {
+        "action": "schedule_meeting"
+      },
+      "spokenOverview": "Scheduling a Microsoft 365 meeting"
+    },
+    {
+      "utterance": "help me sign in to microsoft 365",
+      "fixedInputs": {
+        "action": "microsoft_login_assist"
+      },
+      "spokenOverview": "Opening Microsoft 365 login assist"
+    }
+  ],
+  "x-tool-input-schema": "#/components/schemas/Microsoft365ToolInput",
+  "x-tool-output-schema": "#/components/schemas/Microsoft365ToolOutput",
+  "paths": {
+    "/tools/microsoft-365": {
+      "post": {
+        "operationId": "Microsoft365Tool",
+        "summary": "Run Microsoft 365 actions backed by Microsoft Graph when available.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Microsoft365ToolInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Microsoft 365 tool result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Microsoft365ToolOutput"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Microsoft365ToolInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "search",
+              "open_item",
+              "create_document",
+              "send_email",
+              "schedule_meeting",
+              "microsoft_login_assist"
+            ],
+            "description": "Action to perform in Microsoft 365."
+          },
+          "accessToken": {
+            "type": "string",
+            "description": "Optional Microsoft Graph bearer token. If omitted, the tool falls back to configured env tokens or OAuth guidance."
+          },
+          "graphAccessToken": {
+            "type": "string",
+            "description": "Alias for accessToken."
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for the search action."
+          },
+          "entityTypes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Microsoft Graph search entity types. Defaults to message, driveItem, and event."
+          },
+          "itemId": {
+            "type": "string",
+            "description": "Microsoft Graph item ID for open_item."
+          },
+          "itemType": {
+            "type": "string",
+            "enum": ["message", "event", "driveItem", "document"],
+            "description": "Entity type for open_item."
+          },
+          "name": {
+            "type": "string",
+            "description": "Document name for create_document."
+          },
+          "fileName": {
+            "type": "string",
+            "description": "Alias for document name."
+          },
+          "title": {
+            "type": "string",
+            "description": "Alias for document or meeting title."
+          },
+          "openInBrowser": {
+            "type": "boolean",
+            "description": "When true after create_document, open the created document URL in the browser."
+          },
+          "to": {
+            "type": "string",
+            "description": "Comma/semicolon-separated email recipients for send_email."
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Single email recipient alias for send_email."
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Explicit email recipient list for send_email."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email or meeting subject."
+          },
+          "bodyHtml": {
+            "type": "string",
+            "description": "HTML body for send_email or schedule_meeting."
+          },
+          "bodyText": {
+            "type": "string",
+            "description": "Plain text body for send_email or schedule_meeting."
+          },
+          "body": {
+            "type": "string",
+            "description": "Alias for bodyText."
+          },
+          "start": {
+            "type": "string",
+            "description": "Meeting start timestamp for schedule_meeting, for example 2026-03-15T17:00:00."
+          },
+          "startDateTime": {
+            "type": "string",
+            "description": "Alias for start."
+          },
+          "end": {
+            "type": "string",
+            "description": "Meeting end timestamp for schedule_meeting."
+          },
+          "endDateTime": {
+            "type": "string",
+            "description": "Alias for end."
+          },
+          "attendees": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Meeting attendees for schedule_meeting."
+          },
+          "attendee": {
+            "type": "string",
+            "description": "Single attendee alias for schedule_meeting."
+          },
+          "attendeeEmail": {
+            "type": "string",
+            "description": "Single attendee email alias for schedule_meeting."
+          },
+          "location": {
+            "type": "string",
+            "description": "Meeting location."
+          },
+          "timeZone": {
+            "type": "string",
+            "description": "Time zone for meeting start/end. Defaults to UTC."
+          },
+          "isOnlineMeeting": {
+            "type": "boolean",
+            "description": "When true, request an online meeting."
+          },
+          "tabId": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "Optional browser tab ID for exact tab targeting."
+          },
+          "browserType": {
+            "type": "string",
+            "enum": ["chrome", "safari", "firefox", "edge"],
+            "description": "Browser type override."
+          },
+          "displayNumber": {
+            "type": "number",
+            "description": "Display number to open browser on."
+          },
+          "waitMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Wait time after browser navigation."
+          }
+        },
+        "required": ["action"]
+      },
+      "Microsoft365ToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tabId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "capturePath": {
+            "type": "string"
+          },
+          "screenshotPath": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "debugHint": {
+            "type": "string"
+          },
+          "needsUserAction": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
+          },
+          "browserFallbackHint": {
+            "type": "string"
+          },
+          "nextStepHint": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

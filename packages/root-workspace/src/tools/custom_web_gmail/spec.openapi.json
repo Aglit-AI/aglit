@@ -1,0 +1,527 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Gmail Web Tool",
+    "version": "0.2.0",
+    "description": "Action-based Gmail automation for inbox/search plus compose/send/attachment workflows."
+  },
+  "x-tool-id": "custom_web_gmail",
+  "x-tool-name": "Gmail",
+  "x-tool-website": "mail.google.com",
+  "x-tool-categories": ["Web", "Email", "Google", "Productivity"],
+  "x-tool-sample-utterances": [
+    {
+      "utterance": "open gmail",
+      "fixedInputs": {
+        "action": "view_inbox"
+      },
+      "spokenOverview": "Opening Gmail"
+    },
+    {
+      "utterance": "open gmail inbox",
+      "fixedInputs": {
+        "action": "view_inbox"
+      },
+      "spokenOverview": "Opening Gmail inbox"
+    },
+    {
+      "utterance": "search gmail for {query}",
+      "fixedInputs": {
+        "action": "search_messages"
+      },
+      "spokenOverview": "Searching Gmail"
+    },
+    {
+      "utterance": "compose an email in gmail",
+      "fixedInputs": {
+        "action": "compose_email"
+      },
+      "spokenOverview": "Opening Gmail compose"
+    },
+    {
+      "utterance": "send an email in gmail",
+      "fixedInputs": {
+        "action": "send_email"
+      },
+      "spokenOverview": "Sending email in Gmail"
+    },
+    {
+      "utterance": "attach {filePath} in gmail draft",
+      "fixedInputs": {
+        "action": "attach_file"
+      },
+      "spokenOverview": "Attaching file in Gmail"
+    },
+    {
+      "utterance": "switch gmail account",
+      "fixedInputs": {
+        "action": "switch_account"
+      },
+      "spokenOverview": "Switching Gmail account"
+    }
+  ],
+  "x-tool-input-schema": "#/components/schemas/GmailToolInput",
+  "x-tool-output-schema": "#/components/schemas/GmailToolOutput",
+  "paths": {
+    "/tools/gmail": {
+      "post": {
+        "operationId": "GmailTool",
+        "summary": "Run Gmail actions like listing/searching messages and composing/sending/attaching email.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GmailToolInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Gmail tool result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GmailToolOutput"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "GmailToolInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "view_inbox",
+              "view_sent",
+              "view_drafts",
+              "view_starred",
+              "compose",
+              "compose_email",
+              "send_email",
+              "attach_file",
+              "list_messages",
+              "search",
+              "search_messages",
+              "read_thread",
+              "draft_reply",
+              "switch_account"
+            ],
+            "description": "Action to perform in Gmail."
+          },
+          "query": {
+            "type": "string",
+            "description": "Gmail search query. search/search_messages return up to 10 loaded message summaries with verified/empty/hasMore evidence; URL navigation alone is not history proof. read_thread requires one uniquely matched loaded conversation and returns bounded visible message content. Refine the query if selection is ambiguous; unverified or partial results never prove no prior email."
+          },
+          "to": {
+            "type": "string",
+            "description": "Recipient string. Supports comma/semicolon-separated addresses. Prefer full email addresses for reliability."
+          },
+          "recipient": {
+            "type": "string",
+            "description": "Single recipient alias. Prefer a full email address."
+          },
+          "recipients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Explicit recipient list. Prefer full email addresses."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Email subject for compose/send actions."
+          },
+          "bodyHtml": {
+            "type": "string",
+            "description": "Primary rich email body input. Pass Gmail-ready HTML (for example `<b>`, `<i>`, `<a href=...>`, `<br>`)."
+          },
+          "bodyText": {
+            "type": "string",
+            "description": "Plain text body input. Used when `bodyHtml` and `bodyRuns` are absent."
+          },
+          "bodyRuns": {
+            "type": "array",
+            "description": "Structured rich-text runs. Used when `bodyHtml` is absent.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "description": "Run text content."
+                },
+                "bold": {
+                  "type": "boolean",
+                  "description": "Render this run bold."
+                },
+                "italic": {
+                  "type": "boolean",
+                  "description": "Render this run italic."
+                },
+                "linkUrl": {
+                  "type": "string",
+                  "description": "Wrap this run in a link."
+                },
+                "newline": {
+                  "type": "boolean",
+                  "description": "Append a line break after this run."
+                }
+              }
+            }
+          },
+          "filePath": {
+            "type": "string",
+            "description": "Attachment file path for attach_file/send_email."
+          },
+          "filePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Attachment file paths for attach_file/send_email."
+          },
+          "continueUrl": {
+            "type": "string",
+            "description": "URL to continue to after account selection."
+          },
+          "userEmail": {
+            "type": "string",
+            "format": "email",
+            "description": "Existing connected Google account for API sending. Required when multiple accounts are connected; does not grant access."
+          },
+          "accountIndex": {
+            "type": "number",
+            "description": "Google account index (0 = primary, 1 = secondary)."
+          },
+          "tabId": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "description": "Optional browser tab ID to target a specific tab. When provided with tabId, both are used to preserve exact tab context."
+          },
+          "browserType": {
+            "type": "string",
+            "enum": ["chrome", "safari", "firefox", "edge"],
+            "description": "Browser type override."
+          },
+          "displayNumber": {
+            "type": "number",
+            "description": "Display number to open the browser on (0 = primary)."
+          },
+          "waitMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Wait time after navigation."
+          },
+          "returnView": {
+            "type": "boolean",
+            "description": "Include desktop view index metadata in output."
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Attachment file paths alias for filePaths."
+          },
+          "attachmentPath": {
+            "type": "string",
+            "description": "Single attachment file path alias for filePath."
+          },
+          "imagePaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Image file paths to attach to the email draft."
+          },
+          "imagePath": {
+            "type": "string",
+            "description": "Single image file path to attach to the email draft."
+          },
+          "autoSend": {
+            "type": "boolean",
+            "description": "When true with send_email, send through the Gmail API and verify Sent. Requires existing authorization; template selection does not authorize sending."
+          },
+          "sendNow": {
+            "type": "boolean",
+            "description": "Alias for autoSend."
+          },
+          "email_template": {
+            "description": "Optional email body template. Select the shared Aglit layout, any explicit owning-device template file, or an inline template string. File reads use p1_file with native permissions; incomplete reads fail before token lookup or send. Never combine with other body inputs. Template selection does not authorize delivery.",
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["id", "body_markdown"],
+                "description": "Optional reusable Aglit task-email template for send_email. Uses the same branded layout as email-triggered task replies. Check recent Sent messages and the relevant thread before proactive updates; suppress duplicates and unchanged summaries. Do not combine with body, bodyText, bodyHtml or bodyRuns.",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "enum": ["aglit_task_update"]
+                  },
+                  "body_markdown": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Evidence-backed project/task summary in Markdown."
+                  },
+                  "agent_name": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "audit_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "pattern": "^https://",
+                    "description": "Existing authorized task/chat link. Never invent access tokens or claim the link grants access."
+                  },
+                  "workspace_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "pattern": "^https://"
+                  },
+                  "reply_to_email": {
+                    "type": "string",
+                    "format": "email",
+                    "description": "Existing configured employee reply mailbox used for follow-up suggestion links; does not change the Gmail sender or grant mailbox access."
+                  },
+                  "follow_up_suggestions": {
+                    "type": "array",
+                    "maxItems": 4,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    }
+                  },
+                  "shared_demo_account": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "headline": {
+                    "type": "string",
+                    "maxLength": 160,
+                    "description": "Short factual headline for the progress digest."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file_path"],
+                "properties": {
+                  "file_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Exact absolute file path returned by the owning file tool. Use html, md or txt assets; for other extensions specify format. Never infer a path or cross-device access."
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": ["html", "markdown", "text"],
+                    "description": "File extension supplies the default. Inline strings default to html."
+                  },
+                  "substitutions": {
+                    "type": "object",
+                    "maxProperties": 100,
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+                    },
+                    "additionalProperties": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 65536
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "description": "Optional values for {{name}} placeholders. HTML values are escaped, substitutions are single-pass, missing values fail before sending."
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["template"],
+                "properties": {
+                  "template": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 262144,
+                    "description": "Standard email template string containing optional {{name}} placeholders; no evaluation or recursive includes."
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": ["html", "markdown", "text"],
+                    "description": "File extension supplies the default. Inline strings default to html."
+                  },
+                  "substitutions": {
+                    "type": "object",
+                    "maxProperties": 100,
+                    "propertyNames": {
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+                    },
+                    "additionalProperties": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 65536
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    },
+                    "description": "Optional values for {{name}} placeholders. HTML values are escaped, substitutions are single-pass, missing values fail before sending."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "required": ["action"]
+      },
+      "GmailToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "accountIndex": {
+            "type": "number"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tabId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "capturePath": {
+            "type": "string"
+          },
+          "screenshotPath": {
+            "type": "string"
+          },
+          "view": {
+            "type": "object",
+            "properties": {
+              "indexPath": {
+                "type": "string"
+              },
+              "indexUri": {
+                "type": "string"
+              }
+            }
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "searchEvidence": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["verified", "empty", "hasMore", "messages"],
+                "properties": {
+                  "verified": {
+                    "type": "boolean"
+                  },
+                  "empty": {
+                    "type": "boolean"
+                  },
+                  "hasMore": {
+                    "type": "boolean"
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              },
+              "threadEvidence": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["verified", "hasMore", "messages"],
+                "properties": {
+                  "verified": {
+                    "type": "boolean"
+                  },
+                  "hasMore": {
+                    "type": "boolean"
+                  },
+                  "threadId": {
+                    "type": "string"
+                  },
+                  "subject": {
+                    "type": "string"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "maxItems": 10,
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "debugHint": {
+            "type": "string"
+          },
+          "continuationHint": {
+            "type": "string",
+            "description": "Safe continuation after delivery; an accepted email must be verified, never resent."
+          },
+          "browserFallbackHint": {
+            "type": "string",
+            "description": "Read-only Sent verification instructions after Gmail API acceptance."
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

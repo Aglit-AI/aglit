@@ -27,10 +27,10 @@ const { withWorkspaceDistLock } = require('../build/workspace-dist-lock.cjs');
 const monorepoRoot = path.resolve(__dirname, '..', '..');
 const packagesRoot = path.join(monorepoRoot, 'packages');
 
-const defaultWorkspaceToolsRoot = path.join(packagesRoot, 'default-workspace', 'src', 'tools');
+const defaultWorkspaceToolsRoot = path.join(packagesRoot, 'root-workspace', 'src', 'tools');
 const defaultWorkspaceDistToolsRoot = path.join(packagesRoot, 'default-workspace', 'dist', 'tools');
 
-// Shared utilities and generated types are stored in default-workspace/src/tools
+// Shared utilities and generated types are stored in root-workspace/src/tools
 const sharedRoot = path.join(defaultWorkspaceToolsRoot, 'shared-runtime');
 // One authored native adapter is packaged into dependency-free custom runtimes.
 const nativeAdapterSource = path.join(packagesRoot, 'sdk', 'src', 'native-control-adapter.ts');

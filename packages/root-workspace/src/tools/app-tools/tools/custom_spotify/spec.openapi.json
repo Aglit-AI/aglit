@@ -1,0 +1,255 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Spotify",
+    "version": "0.4.0",
+    "description": "Control Spotify via AppleScript and local cache helpers. Supports open/search/play, playlist search, Discovery Weekly helpers, paginated liked-song listing (including random/recent ordering), and local most-played song ranking."
+  },
+  "x-tool-id": "custom_spotify",
+  "x-tool-name": "Spotify",
+  "x-tool-website": "spotify.com",
+  "x-tool-app-id": "com.spotify.client",
+  "x-tool-sample-utterances": [
+    {
+      "utterance": "play music",
+      "fixedInputs": { "action": "play" },
+      "spokenOverview": "Playing music on Spotify"
+    },
+    {
+      "utterance": "play music on spotify",
+      "fixedInputs": { "action": "play" },
+      "spokenOverview": "Playing music on Spotify"
+    },
+    {
+      "utterance": "play on spotify",
+      "fixedInputs": { "action": "play" },
+      "spokenOverview": "Playing on Spotify"
+    },
+    {
+      "utterance": "play spotify",
+      "fixedInputs": { "action": "play" },
+      "spokenOverview": "Playing Spotify"
+    },
+    {
+      "utterance": "play {query} on spotify",
+      "fixedInputs": { "action": "play" },
+      "spokenOverview": "Playing {query} on Spotify"
+    },
+    {
+      "utterance": "search {query} on spotify",
+      "fixedInputs": { "action": "search" },
+      "spokenOverview": "Searching {query} on Spotify"
+    },
+    {
+      "utterance": "search spotify playlists for {query}",
+      "fixedInputs": { "action": "search_playlists" },
+      "spokenOverview": "Searching Spotify playlists for {query}"
+    },
+    {
+      "utterance": "play my discovery weekly",
+      "fixedInputs": { "action": "play_discovery_weekly" },
+      "spokenOverview": "Playing Discovery Weekly on Spotify"
+    },
+    {
+      "utterance": "list songs from my discovery weekly",
+      "fixedInputs": { "action": "list_discovery_weekly_tracks" },
+      "spokenOverview": "Listing songs from Discovery Weekly"
+    },
+    {
+      "utterance": "list my liked songs on spotify",
+      "fixedInputs": { "action": "list_liked_songs" },
+      "spokenOverview": "Listing your liked songs on Spotify"
+    },
+    {
+      "utterance": "show page {page} of my liked spotify songs",
+      "fixedInputs": { "action": "list_liked_songs" },
+      "spokenOverview": "Listing your liked songs on Spotify"
+    },
+    {
+      "utterance": "show my liked songs in random order on spotify",
+      "fixedInputs": { "action": "list_liked_songs", "sortBy": "random" },
+      "spokenOverview": "Listing your liked songs in random order on Spotify"
+    },
+    {
+      "utterance": "show my recently liked songs on spotify",
+      "fixedInputs": { "action": "list_liked_songs", "sortBy": "recent" },
+      "spokenOverview": "Listing your recently liked songs on Spotify"
+    },
+    {
+      "utterance": "show my most played songs on spotify",
+      "fixedInputs": { "action": "list_most_played_songs" },
+      "spokenOverview": "Listing your most played songs on Spotify"
+    },
+    {
+      "utterance": "show page {page} of my most played spotify songs",
+      "fixedInputs": { "action": "list_most_played_songs" },
+      "spokenOverview": "Listing your most played songs on Spotify"
+    },
+    {
+      "utterance": "open spotify",
+      "fixedInputs": { "action": "open" },
+      "spokenOverview": "Opening Spotify"
+    },
+    {
+      "utterance": "open spotify on {browserType}",
+      "fixedInputs": { "action": "open" },
+      "spokenOverview": "Opening Spotify"
+    }
+  ],
+  "x-tool-categories": ["Web", "Streaming"],
+  "x-tool-input-schema": "#/components/schemas/SpotifyToolInput",
+  "x-tool-output-schema": "#/components/schemas/SpotifyToolOutput",
+  "paths": {
+    "/tools/spotify": {
+      "post": {
+        "operationId": "SpotifyTool",
+        "summary": "Run Spotify actions like search, playlists, or play.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpotifyToolInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Spotify tool result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpotifyToolOutput"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "SpotifyToolInput": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "search",
+              "play",
+              "search_playlists",
+              "play_discovery_weekly",
+              "list_discovery_weekly_tracks",
+              "list_liked_songs",
+              "list_most_played_songs"
+            ],
+            "description": "Action to perform on Spotify."
+          },
+          "query": {
+            "type": "string",
+            "description": "Query string for search/play/search_playlists actions."
+          },
+          "limit": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 25,
+            "description": "Maximum number of playlists or tracks to return for discovery/list actions (also page size for list_liked_songs and list_most_played_songs)."
+          },
+          "page": {
+            "type": "number",
+            "minimum": 1,
+            "description": "1-based page number for paginated actions like list_liked_songs and list_most_played_songs."
+          },
+          "sortBy": {
+            "type": "string",
+            "enum": ["default", "recent", "random"],
+            "description": "Optional ordering for list_liked_songs. Use random for randomized ordering or recent for recency-first ordering. If recent ordering is not inferable from local cache, the tool falls back to default ordering."
+          },
+          "randomSeed": {
+            "type": "number",
+            "description": "Optional deterministic seed used when sortBy=random. If omitted, a day-based seed is used."
+          },
+          "windowId": {
+            "type": "string",
+            "description": "Reuse an existing browser window ID."
+          },
+          "browserType": {
+            "type": "string",
+            "enum": ["chrome", "safari", "firefox", "edge"],
+            "description": "Browser type override."
+          },
+          "displayNumber": {
+            "type": "number",
+            "description": "Display number to open the browser on (0 = primary)."
+          },
+          "waitMs": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 10000,
+            "description": "Wait time after navigation."
+          },
+          "returnView": {
+            "type": "boolean",
+            "description": "Include desktop view index metadata in output."
+          }
+        },
+        "required": ["action"]
+      },
+      "SpotifyToolOutput": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "windowId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "capturePath": {
+            "type": "string"
+          },
+          "screenshotPath": {
+            "type": "string"
+          },
+          "view": {
+            "type": "object",
+            "properties": {
+              "indexPath": {
+                "type": "string"
+              },
+              "indexUri": {
+                "type": "string"
+              },
+              "windowId": {
+                "type": "string"
+              }
+            }
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
