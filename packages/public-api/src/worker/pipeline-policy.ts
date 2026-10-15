@@ -48,7 +48,7 @@ export class PipelinePolicies {
       if(control.action==='configure'){
         policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.autoRollbackEnabled=control.autoRollbackEnabled??false;policy.steps=control.steps;policy.approvals=[];
       }else if(control.action==='complete-step'){
-        if(!release||!(release.action==='build'&&release.state==='succeeded'&&release.build?.receiptDigest||release.action==='resource-release'&&release.flowId===control.flowId&&release.channel===control.channel&&release.state==='queued'))throw new PipelinePolicyConflict('Select an immutable successful release');
+        if(!release||!(release.action==='build'&&release.state==='succeeded'&&release.build?.receiptDigest||release.action==='resource-release'&&release.flowId===control.flowId&&(release.channel===control.channel||release.flowId==='mobile'&&release.pairedMobileRelease)&&release.state==='queued'))throw new PipelinePolicyConflict('Select an immutable successful release');
         if(release.action==='build'&&control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
         const index=policy.steps.findIndex(s=>s.id===control.stepId&&s.type==='manual-qa');
         if(index<0)throw new PipelinePolicyConflict('Manual workflow step not found');
@@ -61,7 +61,7 @@ export class PipelinePolicies {
       return policy;
     });
   }
-  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'|'flowId'|'channel'>):string|null {
+  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'|'flowId'|'channel'|'pairedMobileRelease'>):string|null {
     if(['build','inventory','sanity','maintenance'].includes(job.action)||job.action==='reconcile'&&!job.verifyLegacyController)return null;
     const channel=job.action==='resource-release'?job.channel:job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
     if(channel!=='canary'&&channel!=='production')return 'Unknown transition target';
@@ -69,9 +69,13 @@ export class PipelinePolicies {
     if(job.action==='rollback')return policy.rollbackEnabled?null:'Rollbacks disabled for this transition';
     if(!policy.deployEnabled)return 'Deploys disabled for this transition';
     if(job.action==='permission-reset')return null; // Follow-up belongs to an already verified deployment; still honors its deploy kill switch.
-    for(const step of policy.steps){
+    const policies=job.action==='resource-release'&&job.pairedMobileRelease?[policy,this.read('mobile',channel==='canary'?'production':'canary')]:[policy];
+    for(const targetPolicy of policies){
+    if(!targetPolicy.deployEnabled)return 'Deploys disabled for a mobile release target';
+    for(const step of targetPolicy.steps){
       if(step.type==='not-before'&&Date.now()<step.notBefore)return 'Waiting until '+new Date(step.notBefore).toISOString();
-      if(step.type==='manual-qa'&&!policy.approvals.some(a=>a.stepId===step.id&&a.releaseId===job.releaseId))return 'QA required: '+step.label;
+      if(step.type==='manual-qa'&&!targetPolicy.approvals.some(a=>a.stepId===step.id&&a.releaseId===job.releaseId))return 'QA required: '+step.label;
+    }
     }
     return null;
   }

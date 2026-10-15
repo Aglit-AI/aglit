@@ -16,7 +16,7 @@ async function authorizePipelineRelease() {
   if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
     throw new Error('Pipeline release authorization is required before store changes');
   }
-  await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+  return require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
 }
 
 const os = require('os');
@@ -850,6 +850,10 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     return;
   }
 
+  if(options.includeInternalTrack){
+    if(track!=='production')throw new Error('Paired Android release requires the production track');
+    if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&(await authorizePipelineRelease())?.pairedMobileRelease!==true)throw new Error('Paired Android targets are not authorized');
+  }
   const shouldAutomateConsoleReview =
     sendForReview && isPlayConsoleReviewAutomationEnabled(consoleAutomation);
 
@@ -933,6 +937,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         body: bundleData,
       }
     );
+    if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&uploadResult.sha256!==crypto.createHash('sha256').update(bundleData).digest('hex'))throw new Error('Google Play uploaded bundle digest differs from the admitted artifact');
     versionCode = uploadResult.versionCode;
     if (!versionCode) {
       throw new Error(`Upload response missing versionCode: ${JSON.stringify(uploadResult)}`);
@@ -957,7 +962,7 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
   const releaseTrack = track || process.env.GOOGLE_PLAY_TRACK || 'internal';
 
   log(`Assigning release to ${releaseTrack} track...`);
-  await googlePlayRequest(`${baseUrl}/edits/${editId}/tracks/${releaseTrack}`, accessToken, {
+  await Promise.all((options.includeInternalTrack?['internal',releaseTrack]:[releaseTrack]).map(targetTrack=>googlePlayRequest(`${baseUrl}/edits/${editId}/tracks/${targetTrack}`, accessToken, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -969,7 +974,12 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
         },
       ],
     }),
-  });
+  })));
+
+  for(const targetTrack of options.includeInternalTrack?['internal',releaseTrack]:[releaseTrack]){
+    const observed=await googlePlayRequest(`${baseUrl}/edits/${editId}/tracks/${targetTrack}`,accessToken,{method:'GET'});
+    if(observed.track!==targetTrack||!observed.releases?.some(r=>r.versionCodes?.includes(String(versionCode))))throw new Error('Google Play target did not retain the uploaded version code');
+  }
 
   if (shouldAutomateConsoleReview) {
     runPlayConsoleReviewAutomation('remove-current-review');
@@ -1066,6 +1076,11 @@ async function submitToGooglePlay(artifactPath, track, options = {}) {
     submittedViaConsoleReview = true;
   }
 
+  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID){
+    fs.writeFileSync(path.join(path.dirname(resolvedArtifact),'play-targets.json'),JSON.stringify({jobId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID,source:process.env.AGLIT_DEPLOY_SOURCE_REVISION,versionCode:String(versionCode),sha256:crypto.createHash('sha256').update(bundleData).digest('hex'),tracks:options.includeInternalTrack?['internal',releaseTrack]:[releaseTrack],reviewState:committedPendingConsoleReview?'pending-console-submission':sendForReview?'submitted':'not-requested',checkedAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
+    if(committedPendingConsoleReview)throw new Error('Google Play committed tracks but requires Console review submission; retained bundle must not be uploaded again');
+  }
+
   success(
     submittedViaConsoleReview
       ? `Android app submitted to Google Play review via Play Console automation (${releaseTrack} track)`
@@ -1125,6 +1140,7 @@ Options:
   --skip-clean       - Skip Gradle clean step
   --skip-git         - Skip git commit/tag/push
   --track <name>     - Google Play track (internal, alpha, beta, production)
+  --include-internal-track - Assign the same production bundle to internal testing in one edit
   --artifact <path>  - Override artifact path for submission
   --send-for-review  - Send Play changes for review; uses Play Console automation when API review send is blocked
   --no-console-automation - Disable Play Console UI automation fallback for review send/cancel
@@ -1374,7 +1390,7 @@ async function main() {
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview });
+      await submitToGooglePlay(artifactPath, track, { consoleAutomation, sendForReview, includeInternalTrack: args.includes('--include-internal-track') });
     } else {
       success(`Build complete! Artifact: ${artifactPath}`);
       log(qaDebugSigning ? 'QA artifact: local device installation only; never submit this debug-signed APK to a store.' : 'To submit later, run with --submit-only');

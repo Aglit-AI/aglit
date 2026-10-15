@@ -189,6 +189,7 @@ export class PipelineState {
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const policy=this.policies.read(command.flowId,command.channel);
         if(!policy.deployEnabled)throw new Conflict('Deploys disabled for this transition');
+        if(command.pairedMobileRelease&&!this.policies.read('mobile',command.channel==='canary'?'production':'canary').deployEnabled)throw new Conflict('Deploys disabled for a mobile release target');
         if(this.active().some(j=>j.action==='resource-release'&&j.resourceId===command.resourceId))throw new Conflict('A release already owns this resource');
         if(command.resourceId==='testflight'&&!command.resumeFromJobId&&[...this.ctx.storage.sql.exec<{id:string}>("SELECT id FROM jobs WHERE state='failed' AND json_extract(data, '$.resourceId')='testflight' AND json_extract(data, '$.reconciliation.resource.preparationState')='unsigned' AND NOT EXISTS (SELECT 1 FROM jobs resumed WHERE (json_extract(resumed.data, '$.resourceResume.targetJobId')=jobs.id OR json_extract(resumed.data, '$.resourceResume.archiveOwnerJobId')=jobs.id) AND resumed.state='succeeded') LIMIT 1")].length)throw new Conflict('Resume the retained unsigned artifact before requesting another native build');
         let resourceResume:PipelineJob['resourceResume'];
@@ -418,15 +419,19 @@ export class PipelineState {
           }
         }
         if(command.action==='resource-release'){const source=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');if(!source||Date.now()-source.checkedAt>180000||!source.resourceAdapters?.includes(command.resourceId))throw new Conflict('A fresh managed resource adapter observation is required');}
+        if(command.action==='resource-release'&&command.pairedMobileRelease){
+          const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string;pairedMobileRelease?:boolean}[]}>('github-source');
+          if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha&&c.pairedMobileRelease===true))throw new Conflict('Selected source has no verified paired mobile release adapter');
+        }
         const { job, created } = this.command(command,actor!);
         if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
         return Response.json({ job });
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches']);const source=value as {branch:string;headSha:string;checkedAt:number;runtimeBranches?:{name:string;sha:string}[];resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string}[]};
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches']);const source=value as {branch:string;headSha:string;checkedAt:number;runtimeBranches?:{name:string;sha:string}[];resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string;pairedMobileRelease?:boolean}[]};
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
-        for(const c of source.commits){strictObject(c,['sha','message','committedAt','url']);if(!/^[a-f0-9]{40}$/.test(c.sha)||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
+        for(const c of source.commits){strictObject(c,['sha','message','committedAt','url','pairedMobileRelease']);if(!/^[a-f0-9]{40}$/.test(c.sha)||c.pairedMobileRelease!==undefined&&typeof c.pairedMobileRelease!=='boolean'||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
         if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>5||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app'].includes(id))))throw Error('Invalid resource adapter observation');
         if(source.runtimeBranches!==undefined){
           if(!Array.isArray(source.runtimeBranches)||source.runtimeBranches.length>20||new Set(source.runtimeBranches.map(b=>b?.name)).size!==source.runtimeBranches.length)throw Error('Invalid runtime branch observation');
@@ -539,7 +544,7 @@ export class PipelineState {
       if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
-      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
+      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{pairedMobileRelease:job.pairedMobileRelease===true}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
       if(job.action==='reconcile' && body.success===false){
         if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
         job.state='failed';job.error=body.error;this.save(job);return Response.json({job,ownershipRetained:true});
