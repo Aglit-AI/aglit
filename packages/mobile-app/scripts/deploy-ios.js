@@ -752,6 +752,11 @@ function isXcodeManagedProvisioningProfile(profileXml, name) {
   );
 }
 
+function profileHasNfcTagReading(xml) {
+  const formats = xml.match(/<key>com\.apple\.developer\.nfc\.readersession\.formats<\/key>\s*<array>([\s\S]*?)<\/array>/)?.[1] || '';
+  return /<string>TAG<\/string>/.test(formats);
+}
+
 function findProvisioningProfileDirectories() {
   return [
     path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'UserData', 'Provisioning Profiles'),
@@ -801,7 +806,7 @@ function findDistributionProvisioningProfiles(bundleIds, teamId) {
       if (bundleId === (process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile')) {
         const appEntitlements = fs.readFileSync(path.join(IOS_PROJECT_PATH, 'AglitAI', 'AglitAI.entitlements'), 'utf8');
         if (appEntitlements.includes('<key>com.apple.developer.nfc.readersession.formats</key>') &&
-            !/<key>com.apple.developer.nfc.readersession.formats<\/key>\s*<array>\s*<string>TAG<\/string>/.test(profileXml)) {
+            !profileHasNfcTagReading(profileXml)) {
           log('Ignoring app profile without the requested NFC tag-reading capability.');
           continue;
         }
@@ -1762,7 +1767,7 @@ async function ensureImportedArchiveDistributionProfiles() {
     } else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});
     const xml = decodeProvisioningProfile(file);
     if (!xml || !isDistributionProvisioningProfile(xml) || readProvisioningProfileValue(xml,'application-identifier')!==`8DVJD3J343.${bundleId}`) throw new Error('Downloaded profile validation failed');
-    if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !/<key>com.apple.developer.nfc.readersession.formats<\/key>\s*<array>\s*<string>TAG<\/string>/.test(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
+    if (bundleId==='ai.aglit.mobile' && (!/<key>aps-environment<\/key>\s*<string>production<\/string>/.test(xml) || !profileHasNfcTagReading(xml))) throw new Error('Downloaded app profile lacks production push or NFC');
   }
   log('Exact App Store profiles verified against the existing local distribution identity.');
 }
