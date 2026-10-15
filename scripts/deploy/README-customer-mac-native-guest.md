@@ -74,3 +74,12 @@ quarantine to force launch.
 Native compilation, signing, descriptor production, distribution, fresh VM
 launch/setup, imported-account inference and real browser control remain separate
 acceptance gates. This tooling does not mark any of them ready from source alone.
+
+Artifact inputs distinguish the actual signed App's `sourceCommit` from the clean
+packaging checkout's `toolingSourceCommit`. Only the three native packaging source
+files and this guide may differ between them. Any application, dependency, API schema
+or other source change rejects reuse. The descriptor retains the App's actual
+source; the private archive receipt records both revisions. This permits a
+reviewed validator correction to inspect an unchanged signed App without relabeling
+its compilation or signature. Strict App and complete runtime/UI checks still run
+before and after ZIP creation.
