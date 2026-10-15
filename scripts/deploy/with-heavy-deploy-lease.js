@@ -36,8 +36,14 @@ function leaseFamily() {
 
 const family = leaseFamily(label);
 // Scratch workspaces must not create independent machine build budgets.
-const leaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT ||
+const sharedLeaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT ||
   path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai', '.deploy-locks');
+// Pipeline compilers own isolated source/output lanes. Keep process-tree custody
+// without making independent builds wait for the machine-wide deployment lease.
+// Device activation and non-build operations keep their existing serialization.
+const pipelineBuild = label.match(/^pipeline-(?:build|resource|cleanup)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/);
+const leaseRoot = pipelineBuild && !process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID
+  ? path.join(sharedLeaseRoot, 'pipeline-builds', pipelineBuild[1]) : sharedLeaseRoot;
 if (!path.isAbsolute(leaseRoot)) throw new Error('Heavy deploy lock root must be absolute');
 const leaseDir = path.join(leaseRoot, `${family}.lease`);
 const ownerPath = path.join(leaseDir, 'owner.json');
@@ -376,6 +382,8 @@ async function main() {
       UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || buildMaxProcs,
       AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID:
         process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID || String(process.pid),
+      ...(pipelineBuild ? { AGLIT_HEAVY_DEPLOY_LOCK_ROOT: leaseRoot,
+        AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '1' } : {}),
       ...(ownsLease && releaseSignalPath
         ? { AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH: releaseSignalPath }
         : {}),
