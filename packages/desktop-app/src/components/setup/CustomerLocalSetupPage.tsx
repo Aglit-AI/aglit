@@ -23,30 +23,40 @@ export function CustomerLocalSetupPage() {
   const [instructions, setInstructions] = useState<{ command: string; instructions: string } | null>(null);
   const [sshUser, setSshUser] = useState('');
   const [selectedStep, setSelectedStep] = useState<number | null>(null);
+  const [initializing, setInitializing] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const live = useRef(true);
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
   useEffect(() => setSelectedStep(null), [state?.vm.state]);
 
-  async function readState() {
+  async function readState(shouldApply = () => live.current) {
     if (!bridge) throw new Error('Local setup unavailable');
     const result = await bridge.getState();
     if (result.localSetupAvailable !== true) throw new Error('Local setup unavailable');
-    if (live.current) setState(result);
+    if (shouldApply()) setState(result);
     return result;
   }
 
   useEffect(() => {
     live.current = true;
-    if (!bridge) { setError('Local setup is unavailable. Open the installed Aglit app.'); return; }
+    if (!bridge) { setInitializing(false); setError('Local setup is unavailable. Open the installed Aglit app.'); return; }
     let cancelled = false;
+    setInitializing(true);
+    setError(null);
     void (async () => {
-      const current = await readState();
+      let current: CustomerLocalSetupState;
+      try { current = await readState(() => !cancelled && live.current); }
+      catch {
+        if (!cancelled) setError('Aglit couldn’t load setup. Try again.');
+        return;
+      }
       if (cancelled) return;
+      setInitializing(false);
       if (current.draft) setDraft(current.draft);
       await bridge.detectAccounts();
-      const detected = await readState();
+      const detected = await readState(() => !cancelled && live.current);
       if (cancelled || detected.draft) return;
       const available = detected.detectedAccounts.filter(account => account.status === 'available').map(account => account.provider);
       setDraft(current => {
@@ -55,10 +65,10 @@ export function CustomerLocalSetupPage() {
           model: primaryProvider ? current.model ?? PROVIDER_MODELS[primaryProvider][0]?.id ?? null : null };
       });
     })().catch(() => {
-      if (!cancelled) setError('Account detection could not finish. You can still create your VM and retry detection later.');
-    });
+      if (!cancelled) setError('We couldn’t check your AI accounts. You can still set up your mini computer and check again later.');
+    }).finally(() => { if (!cancelled) setInitializing(false); });
     return () => { cancelled = true; live.current = false; };
-  }, [bridge]);
+  }, [bridge, loadAttempt]);
 
   const factorySetup = state?.platform.os === 'mac' && state.vm.setupMethod === 'factory';
   const factoryPending = factorySetup && state?.vm.state === 'setup' &&
@@ -112,7 +122,7 @@ export function CustomerLocalSetupPage() {
     }
   }
 
-  const busy = Boolean(pending || stopping);
+  const busy = Boolean(pending || stopping || initializing);
   const waitingForWindowsCodex = state?.platform.os === 'windows' && state.vm.configuration?.state === 'waiting-for-codex-installation';
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
@@ -130,6 +140,9 @@ export function CustomerLocalSetupPage() {
         <h1 className="text-3xl font-semibold">Let’s set up Aglit</h1>
         <p className="text-neutral-600">Give your AI its own mini computer, separate from your personal apps and files. No Aglit sign-in needed.</p>
       </header>
+      {!state && initializing && <p role="status">Getting setup ready…</p>}
+      {!state && !initializing && bridge && <button className={primaryButton}
+        onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry setup</button>}
       <nav aria-label="Setup progress">
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {steps.map((label, index) => {
