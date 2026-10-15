@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react-swc';
+import { buildProvenancePlugin } from './scripts/build-provenance-plugin';
 import { defineConfig } from 'vite';
 import type { Plugin, ProxyOptions } from 'vite';
 import { dirname, resolve } from 'node:path';
@@ -74,7 +75,7 @@ function micromarkUtilSymbolAlias(): Plugin {
 export default defineConfig(({ mode, command }) => ({
   ...worktreeViteConfig,
   logLevel: 'warn', // Only show warnings and errors, hide transformation logs
-  plugins: [micromarkUtilSymbolAlias(), react()],
+  plugins: [buildProvenancePlugin('website', __dirname), micromarkUtilSymbolAlias(), react()],
   base: '/',
   server: {
     host: process.env.VITE_WEB_HOST || '127.0.0.1',

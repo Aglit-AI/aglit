@@ -8129,6 +8129,9 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     fs.mkdirSync(releaseDir, { recursive: true });
   }
 
+  // Compiler timing records are written before electron-builder recreates output.
+  fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
+
   const env = { ...process.env };
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
@@ -8148,7 +8151,8 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     assertMacNotarizationCredentials();
   }
 
-  run(`pnpm run package ${targets.join(' ')}`, { env, stdio: 'inherit' });
+  const packageScript = standardArchiveOnly && process.env.AGLIT_PIPELINE_BUILD_LANE ? 'package:pipeline' : 'package';
+  run(`pnpm run ${packageScript} ${targets.join(' ')}`, { env, cwd: DESKTOP_APP_DIR, stdio: 'inherit' });
 
   if (platform === 'darwin' && version) {
     assertNoBundledEnvFiles({ releaseDir, version });
@@ -11316,6 +11320,7 @@ async function deploySharedInstallerArchive(args) {
 
 async function main() {
   const args = process.argv.slice(2);
+  if (await require('../../../scripts/deploy/pipeline-native-cache-adoption.cjs').runCachedNative(args)) return;
 
   // The shared release route is artifact-only. Dispatch before all legacy source
   // build, version bump, signer, public API and registry publication operations.

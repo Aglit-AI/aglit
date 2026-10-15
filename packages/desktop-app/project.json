@@ -48,7 +48,12 @@
       "!{workspaceRoot}/packages/**/dist/**",
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
-      "!{workspaceRoot}/packages/**/.cache/**"
+      "!{workspaceRoot}/packages/**/.cache/**",
+      "sharedGlobals",
+      "{projectRoot}/shared/**/*",
+      "{workspaceRoot}/packages/public-api/src/worker/**/*",
+      "{workspaceRoot}/packages/sdk/src/**/*",
+      "{projectRoot}/scripts/utils/**/*"
     ],
     "electronInputs": [
       "{projectRoot}/electron/**/*",
@@ -74,14 +79,20 @@
       "!{workspaceRoot}/packages/**/dist/**",
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
-      "!{workspaceRoot}/packages/**/.cache/**"
+      "!{workspaceRoot}/packages/**/.cache/**",
+      "{projectRoot}/api/src/**/*",
+      "{workspaceRoot}/packages/sdk/src/**/*",
+      "{workspaceRoot}/packages/types/schema/**/*",
+      "{projectRoot}/scripts/utils/**/*"
     ],
     "interfaceInputs": [
       "{workspaceRoot}/scripts/sync/**/*",
       "{workspaceRoot}/packages/pipeline/workspaces/defaults/src/tools/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
       "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
-      "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*"
+      "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*",
+      "{workspaceRoot}/packages/root-workspace/src/**/*",
+      "{workspaceRoot}/packages/types/schema/**/*"
     ],
     "controlPlaneInputs": [
       "sharedGlobals",
@@ -179,12 +190,18 @@
         ]
       },
       "inputs": [
-        "apiInputs"
+        "apiInputs",
+        "sharedGlobals",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs desktop-app"
+        }
       ],
       "outputs": [
         "{projectRoot}/api/dist",
-        "{projectRoot}/dist-electron/desktop-app/api"
-      ]
+        "{projectRoot}/dist-electron/desktop-app/api",
+        "{projectRoot}/dist-electron/public-api"
+      ],
+      "cache": true
     },
     "build-electron": {
       "executor": "nx:run-commands",
@@ -199,7 +216,11 @@
       },
       "inputs": [
         "electronInputs",
-        "apiInputs"
+        "apiInputs",
+        "sharedGlobals",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs desktop-app"
+        }
       ],
       "outputs": [
         "{projectRoot}/dist-electron/desktop-app/electron",
@@ -208,7 +229,8 @@
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-list-index.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-task-discovery-index.cjs",
         "{projectRoot}/dist-electron/desktop-app/api/src/services/core/sqlite-email-routing-index.cjs"
-      ]
+      ],
+      "cache": true
     },
     "prepare-runtime": {
       "executor": "nx:run-commands",
@@ -222,12 +244,19 @@
         ]
       },
       "inputs": [
-        "runtimeInputs"
+        "runtimeInputs",
+        "sharedGlobals",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs desktop-app"
+        }
       ],
       "outputs": [
         "{projectRoot}/dist-electron/runtime",
-        "{projectRoot}/dist-electron/desktop-app/scripts"
-      ]
+        "{projectRoot}/dist-electron/desktop-app/scripts",
+        "{projectRoot}/dist-electron/desktop-app/standalone",
+        "{projectRoot}/dist-electron/types/schema"
+      ],
+      "cache": true
     },
     "build-control-plane": {
       "executor": "nx:run-commands",

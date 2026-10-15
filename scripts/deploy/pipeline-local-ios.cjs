@@ -16,7 +16,7 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  if(!path.isAbsolute(cacheRoot||''))throw Error('Persistent local compiler cache root is required');
  const cache=require('./pipeline-build-cache.cjs').buildCacheEnvironment(cacheRoot,root,output);
  const files={},hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
- const names=execFileSync('git',['ls-tree','-rz','--name-only',source,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
+ const names=execFileSync('git',['ls-tree','-rz','--name-only',source,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','packages/shared-ui','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy','patches','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
  for(const name of names){
   const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())continue;
   if(/(?:^|\/)(?:\.env[^/]*|credentials\.json|secrets)(?:\/|$)|\.(?:p8|p12|keystore|mobileprovision)$/.test(name))throw Error('Private material is forbidden in compiler inputs');

@@ -40,6 +40,9 @@
       "inputs": [
         "production",
         "^production"
+      ],
+      "outputs": [
+        "{projectRoot}/dist"
       ]
     },
     "type-check": {

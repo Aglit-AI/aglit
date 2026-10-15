@@ -81,6 +81,7 @@ function iosArtifactMetadata(file){
  return {...metadata,version,build,bundleId:native.CFBundleIdentifier};
 }
 (async()=>{
+ if(await require('./pipeline-selected-source-cache.cjs').runCachedResource({resource,output,sha,jobId}))return;
  const configRoot=process.env.AGLIT_DEPLOY_CONFIG_ROOT;if(!configRoot||!path.isAbsolute(configRoot))throw Error('Operator configuration unavailable');
  loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'.env.local'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
  // Keep private keys in the existing operator store; source worktrees never
@@ -93,7 +94,7 @@ function iosArtifactMetadata(file){
  }
  let evidence,artifacts=[],testFlightGroups;
  if(resource==='public-worker'){
-  run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup']);
+  run(process.execPath,['packages/pipeline/scripts/deploy.cjs']);
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
  }else if(['website','web-app'].includes(resource)){
   const webRoot=path.join(root,'packages/web-app');
@@ -106,6 +107,9 @@ function iosArtifactMetadata(file){
   pnpm(['--filter','@aglit-ai/crypto','run','build']);
   pnpm(['--filter','@aglit-ai/public-api-client','run','build']);
   pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app']);
+  // Nx can correctly restore unchanged assets across source revisions. Stamp
+  // delivery provenance after restoration so the public revision cannot be stale.
+  fs.writeFileSync(path.join(webRoot,bundle,'release.json'),JSON.stringify({version:1,entry:resource==='website'?'website':'app',revision:sha})+'\n');
   run(process.execPath,['scripts/deploy/security-scan-web.js','--dirs',path.join(webRoot,bundle)]);
   await authorizePipelineRelease();
   // Frozen built files are the exact upload input; Wrangler does not rebuild Pages.

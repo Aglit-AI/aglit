@@ -564,23 +564,20 @@ function unlockCodeSignKeychain(keychainPath) {
     return;
   }
 
-  const unlocked = run(
-    `security unlock-keychain -p ${quoteShellArg(password)} ${quoteShellArg(keychainPath)}`,
-    { silent: true, allowFail: true }
-  );
-  if (unlocked === null) {
-    throw new Error(`Could not unlock iOS signing keychain: ${keychainPath}`);
+  const unlocked = spawnSync('python3', [
+    path.join(repoRoot, 'scripts/deploy/managed-macos-unlock-keychains.py'),
+  ], {
+    input: JSON.stringify([{ path: keychainPath, password }]),
+    encoding: 'utf8',
+    timeout: 65000,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  if (unlocked.error || unlocked.status !== 0) {
+    throw new Error('Could not unlock existing iOS signing keychain in its runtime GUI session.');
   }
-
-  run(
-    [
-      'security set-key-partition-list -S apple-tool:,apple:,codesign: -s',
-      `-k ${quoteShellArg(password)}`,
-      quoteShellArg(keychainPath),
-    ].join(' '),
-    { silent: true, allowFail: true }
-  );
-  log(`Signing keychain unlocked: ${keychainPath}`);
+  // The existing helper uses a private stdin/FIFO channel and removes its GUI
+  // job afterward. Preserve key-item ACLs and never put credentials in argv.
+  log(`Existing signing keychain unlocked in runtime GUI session: ${keychainPath}`);
 }
 
 function resolveXcodeCodeSignArgs() {

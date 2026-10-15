@@ -117,9 +117,8 @@ export class PipelineState {
   }
   private workflowBlocking(job:PipelineJob):string|null {
     if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
-    // Signed runtime activation verifies identity, compatibility and readiness in the guest.
-    // It does not require an AI cleanup task or a second pre-deploy sanity job.
-    if(!['canary','promote'].includes(job.action)||this.isRuntimeUpdate(job))return null;
+    if(this.isRuntimeUpdate(job))return 'GitHub runtime updates are retired; build and deploy a native installer';
+    if(!['canary','promote'].includes(job.action))return null;
     const required=this.workflows(job);
     if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
     for(const step of required){
@@ -405,6 +404,8 @@ export class PipelineState {
       }
       if (operation === 'command') {
         const command = body as PipelineCommand;
+        if(command.action==='build'&&command.sourceBranch)throw new Conflict('GitHub code-only builds are retired');
+        if(['canary','promote'].includes(command.action)&&command.releaseId&&Object.values(this.read(command.releaseId)?.build?.modes??{}).includes('runtime'))throw new Conflict('GitHub runtime candidates are retired; select a native installer');
         if (!['build','resource-release'].includes(command.action) && !(command.action==='reconcile'&&this.read(command.targetJobId)?.action==='resource-release') && !this.env.PIPELINE_RUNNER_TOKEN) throw new Conflict('Device runner credential is not configured');
         if (command.action === 'build'||command.action==='resource-release') {
           if (!this.env.PIPELINE_BUILD_TOKEN) throw new Conflict('Runner credential is not configured');
@@ -413,13 +414,8 @@ export class PipelineState {
             if (commit.sha !== command.sha) throw new Conflict('GitHub revision mismatch');
           }else{
             const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string}[];runtimeBranches?:{name:string;sha:string}[]}>('github-source');
-            if(!source||Date.now()-source.checkedAt>180000||!(source.commits.some(c=>c.sha===command.sha)||command.action==='build'&&command.sourceBranch&&source.runtimeBranches?.some(b=>b.name===command.sourceBranch&&b.sha===command.sha)))throw new Conflict('Select a fresh observed GitHub master revision');
+            if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha))throw new Conflict('Select a fresh observed GitHub master revision');
           }
-        }
-        if(command.action==='build'&&command.sourceBranch){
-          const source=await this.ctx.storage.get<{checkedAt:number;runtimeBranches?:{name:string;sha:string}[]}>('github-source');
-          if(!source||Date.now()-source.checkedAt>180000||!source.runtimeBranches?.some(b=>b.name===command.sourceBranch&&b.sha===command.sha))throw new Conflict('Select a fresh observed runtime branch head');
-          if(!await this.runnerSockets.hasBuildRunner())throw new Conflict('Runtime branch builds require the connected native build runner');
         }
         if(command.action==='resource-release'){const source=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');if(!source||Date.now()-source.checkedAt>180000||!source.resourceAdapters?.includes(command.resourceId))throw new Conflict('A fresh managed resource adapter observation is required');}
         const { job, created } = this.command(command,actor!);

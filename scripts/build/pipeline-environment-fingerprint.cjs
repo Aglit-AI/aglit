@@ -16,7 +16,10 @@ function fingerprint(surface, { root = path.resolve(__dirname, '../..'), env = p
       ['NODE_ENV', 'SERVER_PORT', 'PUBLIC_API_URL', 'PUBLIC_API_PORT',
         'AGLIT_LOCAL_DEV_BUILD', 'AGLIT_DEV_SERVER_PORT', 'AGLIT_DEV_WITH_PUBLIC_API',
         'AGLIT_LOCAL_PUBLIC_API_ORIGIN', 'AGLIT_LOCAL_PUBLIC_API_PORT',
-        'AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN'].includes(key)).sort();
+        'AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN', 'AGLIT_BUILD_RUNTIME_RELEASE',
+        'AGLIT_RUNTIME_RELEASE_PUBLIC_KEY', 'AGLIT_ELECTRON_SOURCEMAP',
+        'AGLIT_SKIP_ELECTRON_TYPE_CHECK', 'AGLIT_SKIP_API_DECLARATIONS',
+        'AGLIT_BUILD_API_DIRECT_TO_DIST_ELECTRON'].includes(key)).sort();
     hash.update(JSON.stringify(keys.map(key => [key, env[key]])));
     for (const relative of ['.env.production', ...['.env', '.env.local', '.env.production',
       '.env.production.local'].map(name => `packages/${surface}/${name}`)]) {

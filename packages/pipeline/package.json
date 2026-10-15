@@ -50,7 +50,9 @@
     "workspaces:aglit:validate:configs": "node --experimental-strip-types workspaces/aglit/scripts/validate-configs.ts",
     "workspaces:aglit:import:user-data": "node --experimental-strip-types workspaces/aglit/scripts/import-user-data.ts",
     "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
-    "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts"
+    "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts",
+    "deploy": "node scripts/deploy.cjs",
+    "deploy:plan": "node scripts/deploy.cjs --plan"
   },
   "exports": {
     "./presets/demo": {
