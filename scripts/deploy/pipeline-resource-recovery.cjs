@@ -21,17 +21,23 @@ function inspectPublicWorker(config,job){
   if(root===legacy&&fs.readdirSync(root).join(',')!=='source')return false;
   const ss=fs.lstatSync(source);if(!ss.isDirectory()||ss.isSymbolicLink()||fs.realpathSync(source)!==source)return false;
   if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
-  execFileSync('git',['diff','--quiet','HEAD','--','packages/public-api','scripts/deploy','packages/types/schema/public-api.openapi.yaml'],{cwd:source,timeout:5000});
+  execFileSync('git',['diff','--quiet','HEAD','--','packages/public-api','packages/web-app','scripts/deploy','packages/types/schema/public-api.openapi.yaml'],{cwd:source,timeout:5000});
   for(const name of ['payload','outputs','resource-receipt.json','packages/public-api/dist','packages/web-app/dist','packages/web-app/dist-app']){
    try{fs.lstatSync(path.join(source,name));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
   // The frozen publication path requires Worker compilation before any upload.
-  const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/public-api/package.json'),'utf8'));
-  return job.resourceId==='public-worker'&&pkg.scripts?.['deploy:production']?.includes('pnpm run build:raw')&&pkg.scripts?.['build:raw']?.includes('tsc');
+  if(job.resourceId==='public-worker'){
+   const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/public-api/package.json'),'utf8'));
+   return pkg.scripts?.['deploy:production']?.includes('pnpm run build:raw')&&pkg.scripts?.['build:raw']?.includes('tsc');
+  }
+  const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/web-app/package.json'),'utf8'));
+  const adapter=fs.readFileSync(path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),'utf8');
+  return ['website','web-app'].includes(job.resourceId)&&pkg.scripts?.[job.resourceId==='website'?'build:raw':'build:app:raw']?.includes('tsc')&&adapter.includes("pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app'])")&&adapter.indexOf("pnpm(['--filter','@aglit-ai/web-app'")<adapter.indexOf("'wrangler','pages','deploy'");
  };
  try{for(const root of new Set(roots)){
   try{fs.lstatSync(root);}catch(error){if(error.code==='ENOENT')continue;throw error;}
-  if((root===legacy||root===workspace.source)&&isSourceOnly(root)){
+  const emptyOutputs=root===workspace.root&&fs.lstatSync(root).isDirectory()&&!fs.lstatSync(root).isSymbolicLink()&&fs.realpathSync(root)===root&&fs.readdirSync(root).join(',')==='outputs'&&fs.lstatSync(workspace.outputs).isDirectory()&&!fs.lstatSync(workspace.outputs).isSymbolicLink()&&!fs.readdirSync(workspace.outputs).length;
+  if(emptyOutputs||((root===legacy||root===workspace.source)&&isSourceOnly(root))){
    if(preparationState==='absent')preparationState='source-only';
   }else preparationState='present';
  }}catch{preparationState='unknown';}
