@@ -28,11 +28,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
-import { runtimeReleasePublicKey, runtimeReleaseFeedUrl } from './runtime-release-key';
+import { runtimeReleasePublicKey } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
 const { loadHeldCustomerGuestWorker, holdCustomerGuestWorkerFile } = require('./customer-guest-worker-loader.cjs');
-const { startRuntimePull } = require('./runtime-release-pull.cjs');
-const { fetchRuntimeGit, gitFeed, parseRuntimePointer, reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
+const { reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
 import { coalescePublisherInput, publisherInputCoalesceKey } from './publisher-input-coalescing';
 import { protectUpgradeSocket } from './upgrade-socket-lifecycle';
@@ -2172,7 +2171,6 @@ export class RuntimeGenerationSupervisor {
     lastAt: number;
   } | null = null;
   private reapTimer: NodeJS.Timeout | null = null;
-  private runtimePull: { close: () => void } | null = null;
   private activeHealthMonitorTimer: NodeJS.Timeout | null = null;
   private activeHealthMonitorInFlight = false;
   private reapPromise: Promise<void> | null = null;
@@ -2691,34 +2689,6 @@ export class RuntimeGenerationSupervisor {
       await this.close();
       throw error;
     }
-    if (process.platform !== 'win32' && runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
-      this.runtimePull = startRuntimePull({ profileRoot: PathManager.getUserDataPath(), feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
-        directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
-        nativeRoot: resolveRuntimeRootForAppPath(this.appPath),
-        reclaim: () => this.reclaimUnusedRuntimeCode(),
-        current: () => {
-          const active = this.getActiveGeneration();
-          return { generationId: active?.id ?? null,
-            transitioning: Boolean(this.isClosing || this.promotionInFlightGenerationId || this.activeRecoveryPromise),
-            baseline: readBuildInfoForAppPath(this.appPath),
-            buildInfo: active ? readGenerationBuildInfo(active) : readBuildInfoForAppPath(this.appPath) };
-        },
-        promote: async (runtimeReleasePath: string, expectedActiveGenerationId: string | null, source: string) => {
-          const response = await fetch(`http://127.0.0.1:${this.stableRemotePort}${CONTROL_PREFIX}/promote`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
-            body: JSON.stringify({ appPath: this.appPath, runtimeReleasePath,
-              expectedActiveGenerationId, generationId: `runtime-${source.slice(0, 12)}-${Date.now().toString(36)}`, completion: 'serving' }),
-            signal: AbortSignal.timeout(PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS + MCP_CANARY_VERIFY_TIMEOUT_MS + 60_000),
-          });
-          const result = await response.json() as { success?: boolean; deployServing?: { gitCommit?: string } };
-          if (!response.ok || result.success !== true || result.deployServing?.gitCommit !== source) {
-            throw Error('Runtime pull did not obtain serving proof');
-          }
-        },
-        report: (status: { state: string; source?: string; reason?: string }) =>
-          console.info('[RuntimePull]', JSON.stringify(status)),
-      });
-    }
     // Do not kill existing Cloudflare connectors during supervisor startup. They may be
     // the only live origin for the named tunnel while this replacement supervisor is
     // recovering state. ensureCloudflareTunnel() will preserve a healthy orphaned
@@ -3072,8 +3042,6 @@ export class RuntimeGenerationSupervisor {
 
   async close(): Promise<void> {
     this.isClosing = true;
-    this.runtimePull?.close();
-    this.runtimePull = null;
     if (this.mainServer) {
       this.mainServer.close();
       this.mainServer.closeAllConnections?.();
@@ -6337,7 +6305,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         supervisor: {
           ...clonePublicState(this.state),
           capabilities: {
-            runtimeReleaseVersion: runtimeReleasePublicKey && process.platform !== 'win32' ? 1 : 0,
+            runtimeReleaseVersion: 0,
             twoRuntimeGenerationLimitVersion: 1,
             preservesUnpromotedCandidates: true,
             protectsInFlightPromotionFromReaping: true,
@@ -6469,7 +6437,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const body = await readRequestBody(req);
       const prepareOnly = url.pathname === `${CONTROL_PREFIX}/prepare`;
       if (
-        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'runtimeGitRelease', 'expectedActiveGenerationId'].includes(key)) ||
+        Object.keys(body).some(key => !['appPath', 'generationId', 'phase', 'completion', 'runtimeReleasePath', 'runtimeArchivePath', 'expectedActiveGenerationId'].includes(key)) ||
         (body.expectedActiveGenerationId !== undefined && body.expectedActiveGenerationId !== null &&
           (typeof body.expectedActiveGenerationId !== 'string' || !body.expectedActiveGenerationId)) ||
         (body.runtimeArchivePath !== undefined &&
@@ -6493,12 +6461,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         });
         return;
       }
-      if (body.runtimeGitRelease !== undefined) {
-        try {
-          if (!runtimeReleasePublicKey || !runtimeReleaseFeedUrl || body.runtimeArchivePath !== undefined || body.runtimeReleasePath !== undefined || body.phase !== undefined) throw Error('Runtime Git enrollment required');
-          parseRuntimePointer(body.runtimeGitRelease, gitFeed(runtimeReleaseFeedUrl).repository);
-        } catch { jsonResponse(res, 400, { success: false, error: 'invalid_runtime_git_release' }); return; }
-      }
       let runtimeReleasePath = typeof body.runtimeReleasePath === 'string' ? path.resolve(body.runtimeReleasePath) : undefined;
       if (body.expectedActiveGenerationId !== undefined && this.state.activeGenerationId !== body.expectedActiveGenerationId) {
         jsonResponse(res, 409, { success: false, error: 'runtime_owner_changed' });
@@ -6510,7 +6472,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string'
           ? this.state.generations[body.generationId.trim()]
           : undefined;
-      if (retryGeneration && (body.runtimeGitRelease !== undefined || body.runtimeArchivePath !== undefined)) {
+      if (retryGeneration && body.runtimeArchivePath !== undefined) {
         jsonResponse(res, 409, { success: false, error: 'runtime_generation_already_exists' }); return;
       }
       if (retryGeneration && runtimeReleasePath && retryGeneration.runtimeReleasePath !== runtimeReleasePath) {
@@ -6611,18 +6573,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         typeof body.generationId === 'string' && body.generationId.trim()
           ? body.generationId.trim()
           : `gen-${Date.now().toString(36)}`;
-      if (body.runtimeGitRelease !== undefined) {
-        try {
-          const staged = await fetchRuntimeGit({ profileRoot: PathManager.getUserDataPath(), pointer: body.runtimeGitRelease, feedUrl: runtimeReleaseFeedUrl,
-            directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
-            publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(appPath),
-            reclaim: () => this.reclaimUnusedRuntimeCode(),
-            nativeRoot: resolveRuntimeRootForAppPath(appPath) });
-          runtimeReleasePath = staged.root;
-        } catch (error) {
-          jsonResponse(res, 409, { success: false, error: 'runtime_git_release_unverified' }); return;
-        }
-      }
       if (body.runtimeArchivePath !== undefined) {
         try {
           const staged = await stageRuntimeRelease({ profileRoot: PathManager.getUserDataPath(), archive: String(body.runtimeArchivePath),

@@ -21,14 +21,11 @@ if (fs.existsSync(portableGitManifestPath)) {
   portable.verifyPortableGit(portableGitRoot, runtimeGitManifestSha256);
 }
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
-const runtimeReleaseFeed = (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL || '').trim();
+const runtimeReleaseFeed = ''; // GitHub runtime pulls are retired.
 if (runtimeReleaseKey) {
   require('../api/src/services/deploy/runtime-release.cjs').publicKey(runtimeReleaseKey);
 }
-if (runtimeReleaseFeed) {
-  if (!runtimeReleaseKey) throw new Error('Runtime release feed requires an enrolled verification key');
-  require('../api/src/services/deploy/runtime-release-git.cjs').gitFeed(runtimeReleaseFeed);
-}
+
 
 // These are process identities, so derive them from the exact packaged bytes that execute.
 // Hand-maintained source allowlists are unsafe here: a transitive input dependency can change

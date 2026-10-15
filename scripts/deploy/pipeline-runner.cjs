@@ -9,7 +9,6 @@ const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace,artifactRoot}=require('./pipeline-build-workspace.cjs');
 const {saveManifest,pinRelease}=require('./pipeline-artifact-retention.cjs');
 const {boundedLog}=require('./pipeline-bounded-log.cjs');
-const {executeRuntimeJob,runtimeConfig}=require('./pipeline-runtime-release.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 if(!configPath)throw Error('Set AGLIT_PIPELINE_RUNNER_CONFIG to the operator-owned runner config');
 const config=JSON.parse(fs.readFileSync(configPath,'utf8'));
@@ -89,10 +88,10 @@ function trustedDevices(){
 }
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
- const input={action:job?.action==='runtime-update'?'runtime-update':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ if(job?.action==='runtime-update')throw Error('GitHub runtime updates are retired; deploy an admitted native installer');
+ const input={action:job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(config.repo)}:{}),
-  ...(job?.action==='runtime-update'?{runtimeRelease:job.runtimeRelease,generationId:job.generationId,managedData:require(path.join(config.repo,'packages/pipeline/runtime-device-data.cjs')).runtimeDeviceData(id)}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const safeGuestErrors=['Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
@@ -154,7 +153,7 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:input.action==='runtime-update'?1260000:['rollback','maintenance'].includes(input.action)?240000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
  if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
@@ -424,29 +423,7 @@ async function execute(job){
    pinRelease(config,job.releaseId,job.id,process.pid);
    useMarker=path.join(artifacts,'uses',job.id+'.json');
   }
-  if(job.action==='build'&&job.sourceBranch){
-   if(!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(job.sourceBranch)||!/^([a-f0-9]{40})$/.test(job.sha))throw Error('Invalid runtime branch build');
-   await authorize();
-   const fetchedRef='refs/pipeline/runtime-build/'+job.id;
-   if(!/^[A-Za-z0-9._-]{1,128}$/.test(job.id))throw Error('Invalid build reference');
-   await run('git',['fetch','--no-tags','origin','refs/heads/'+job.sourceBranch+':'+fetchedRef]);
-   if(git(['rev-parse',fetchedRef])!==job.sha)throw Error('Runtime branch moved; refresh and queue its new head');
-  }
-  const runtime = await executeRuntimeJob({ config, job, log: value=>logger.log(value), platform: buildPlatform,
-    devicePlatforms: Object.fromEntries(Object.entries(registered).map(([id, value]) => [id, value.platform])),
-    candidate, run, authorize, deviceInventory });
-  if (runtime) {
-    await authorize();
-    if(runtime.build){
-     if(job.action!=='build'||!activeBuild)throw Error('Runtime candidate lost build custody');
-     const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
-     if(manifest.jobId!==job.id||manifest.source!==job.sha||manifest.ownerPid!==process.pid||manifest.state!=='preparing')throw Error('Runtime build manifest changed');
-     saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now()});
-    }
-    await api({ action:'complete', jobId:job.id, lease:job.lease, success:true,
-      results:runtime.results, ...(runtime.build?{build:runtime.build}:{}) });
-    return;
-  }
+  if(job.action==='build'&&job.sourceBranch)throw Error('GitHub code-only builds are retired; select an integrated native installer revision');
   if(job.action==='reconcile'){
    await authorize();
    const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
@@ -505,18 +482,6 @@ async function execute(job){
     env.AGLIT_RELEASE_DIR=c.workspace.outputs;
     env.AGLIT_DEPLOY_WORK_DIR=pipelineLane.cache;
     // The common executor prepares dependencies under the existing heavy build lease.
-    const runtimeSettings = runtimeConfig(config);
-    if (runtimeSettings) {
-      // One ordinary native bootstrap enrolls the runtime key. Later compatible
-      // jobs take the application-only branch above.
-      env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY = runtimeSettings.publicKey;
-      env.AGLIT_RUNTIME_RELEASE_FEED_URL = runtimeSettings.feedUrl || '';
-      env.AGLIT_BUILD_RUNTIME_RELEASE = '1';
-      // Enrollment changes compile-time controller trust and minification even
-      // when the source SHA is unchanged. Do not reuse a pre-enrollment bundle.
-      args.push('--force-rebuild-managed');
-      env.AGLIT_DEPLOY_ALLOW_PREPARED_REUSE='0';
-    }
     const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
     if(capacityGrant){
      env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
@@ -600,8 +565,7 @@ async function execute(job){
   const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   const refs=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/git/matching-refs/heads/codex/runtime-'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));
-   const runtimeBranches=refs.filter(r=>/^refs\/heads\/codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(r.ref)&&r.object?.type==='commit'&&/^[a-f0-9]{40}$/.test(r.object.sha)).slice(0,20).map(r=>({name:r.ref.slice('refs/heads/'.length),sha:r.object.sha}));
+   const runtimeBranches=[];
    await api({action:'source',source:{branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]}});
   };
   let sourceTimer,retentionTimer;

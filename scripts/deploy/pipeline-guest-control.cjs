@@ -1,17 +1,9 @@
 'use strict';
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
-  if(!input||typeof input!=='object'||Array.isArray(input)||!['runtime-update','inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='runtime-update'?['runtimeRelease','generationId','managedData']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
+  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
+  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
-  if(input.action==='runtime-update') {
-    const value=input.runtimeRelease;
-    if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='arch,baselineFingerprint,commit,platform,ref,sha256,source,url,version'||
-      value.version!==1||!/^([a-f0-9]{40})$/.test(value.commit)||!/^runtime-candidates\/[a-f0-9]{64}$/.test(value.ref)||!/^([a-f0-9]{40})$/.test(value.source)||!/^([a-f0-9]{64})$/.test(value.sha256)||!/^([a-f0-9]{64})$/.test(value.baselineFingerprint)||
-      value.platform!==process.platform||value.arch!==process.arch||typeof input.generationId!=='string'||!/^runtime-[A-Za-z0-9._-]{1,128}$/.test(input.generationId))throw Error('Invalid runtime update input');
-    const url=new URL(value.url);
-    if(url.protocol!=='https:'||url.hostname!=='github.com'||url.port||url.username||url.password||url.search||url.hash||!/^\/[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+\.git$/.test(url.pathname))throw Error('Invalid runtime artifact URL');
-  }
   if(input.buildsOnly!==undefined&&typeof input.buildsOnly!=='boolean')throw Error('Invalid build cleanup scope');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
   let cleanupFiles;
@@ -86,29 +78,9 @@ async function control(input) {
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
   if(!['127.0.0.1','localhost','[::1]'].includes(origin.hostname)||origin.protocol!=='http:')throw Error('SDK control must remain loopback');
   const call=async(action,body)=>{
-    const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(input.action==='runtime-update'?1200000:body?180000:15000)});
+    const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
-  if(input.action==='runtime-update') {
-    // The authenticated Pipeline runner supplies private setup metadata separately
-    // from the GitHub code tree. Bind it to this original guest's installed key.
-    const data=input.managedData;
-    if(!data||Object.keys(data).sort().join(',')!=='catalog,deviceId,registry,version,workspaces'||data.version!==1||data.deviceId!==input.deviceId||!Array.isArray(data.registry)||data.registry.length>50||!Array.isArray(data.workspaces?.workspaces)||!Array.isArray(data.catalog?.devices))throw Error('Invalid managed setup data');
-    const own=data.registry.filter(entry=>entry.deviceId===input.deviceId);
-    if(own.length!==1||!own[0].deviceIdentity?.publicKey||!crypto.createPublicKey(own[0].deviceIdentity.publicKey).export({type:'spki',format:'der'}).equals(der))throw Error('Managed setup identity mismatch');
-    const bytes=Buffer.from(JSON.stringify(data));if(bytes.length>128000)throw Error('Managed setup data exceeds budget');
-    const target=path.join(userData,'managed-device-data.json'),temp=target+'.'+process.pid;
-    if(fs.existsSync(target)&&(!fs.lstatSync(target).isFile()||fs.lstatSync(target).isSymbolicLink()))throw Error('Unsafe managed setup data');
-    fs.writeFileSync(temp,bytes,{flag:'wx',mode:0o600});fs.renameSync(temp,target);
-    const initial=await call('inventory'),status=await call('status');
-    if(initial.deviceId!==input.deviceId||status.supervisor?.capabilities?.runtimeReleaseVersion!==1)throw Error('Runtime native bootstrap is required');
-    const receipt=await call('promote',{runtimeGitRelease:input.runtimeRelease,generationId:input.generationId,
-      expectedActiveGenerationId:initial.activeGenerationId,completion:'serving'});
-    if(receipt.success!==true||receipt.deployServing?.gitCommit!==input.runtimeRelease.source)throw Error('Runtime serving proof failed');
-    const observed=await call('inventory');
-    if(observed.deviceId!==input.deviceId||observed.activeGenerationId!==receipt.activeGenerationId)throw Error('Runtime serving owner changed');
-    return observed;
-  }
   if(input.action==='maintenance-status'){
     if(typeof input.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId))throw Error('Invalid maintenance identity');
     const root=path.join(userData,'pipeline-maintenance'),journal=path.join(root,input.jobId+'.json');

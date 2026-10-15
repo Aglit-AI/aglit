@@ -16,3 +16,9 @@ New operator secret stores default to ignored `packages/pipeline/secrets`. Exist
 Pipeline build performance improvements are tracked separately in `docs/architecture/pipeline-build-performance-todo.md`.
 
 Release builds share the persistent area/cache convention documented in `docs/architecture/pipeline-persistent-build-areas.md`; packages do not implement their own worktree cache copying.
+
+## Deploy the Pipeline UI and configuration
+
+`pnpm --filter @aglit-ai/pipeline deploy:plan` describes the target without publishing. `pnpm --filter @aglit-ai/pipeline deploy` is the package-owned release entry point, called by the authorized Public API Pipeline adapter after common cached dependency preparation. Queue **Public API → Build and deploy** for the reviewed master revision in Pipeline.
+
+The UI, policies and release catalog currently share the existing `aglit-public-api` Worker, authentication boundary and durable state. This command updates that existing deployment; it does not create a second Worker or reset operator policies, enroll devices, rotate secrets, publish private workspace data to the UI, or make the release repository public. The current Worker quarantine must be reconciled through Pipeline before another release can run. Per-job receipts, source revision and production verification remain owned by the existing adapter.
