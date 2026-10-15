@@ -35,7 +35,7 @@ Measure native action time, proof projection, frame publication, and viewer deli
 - `custom_web_linkedin`: prefer OAuth API reads when token exists; keep browser fallback for unsupported paths.
 - `custom_web_datadog`:
   - Run browser actions in background mode.
-  - Non-mutating smoke validation path: `packages/default-workspace/src/tools/custom_web_datadog/custom_web_datadog.e2e.test.ts` with `RUN_DATADOG_KEYS_ONLY=1`.
+  - Non-mutating smoke validation path: `packages/root-workspace/src/tools/custom_web_datadog/custom_web_datadog.e2e.test.ts` with `RUN_DATADOG_KEYS_ONLY=1`.
   - `create_error_rate_dashboard_api` must run 1h provider-error query and return validation metadata.
   - `create_api_key` and `create_application_key` must persist keys into shell env files with redacted output.
 

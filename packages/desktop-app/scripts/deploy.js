@@ -785,6 +785,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/default-workspace/',
+  'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
   'packages/desktop-app/api/src/',
@@ -819,6 +820,7 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/sync/',
   'packages/default-workspace/',
+  'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
   'packages/desktop-app/api/',
@@ -11119,7 +11121,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     // The default exporters and demo specialization need their own workspace links;
     // a root node_modules tree alone does not prove that this build closure is installed.
     if (reusedDependencyTree) {
-      const defaultExporterPackages = ['aglit-workspace', 'enterprise-workspace', 'demo-workspace'];
+      const defaultExporterPackages = ['aglit-workspace', 'enterprise-workspace'];
       reusedDependencyTree = defaultExporterPackages.every(packageDirectory => {
         const packageRoot = path.join(sourceRoot, 'packages', packageDirectory);
         const definition = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
