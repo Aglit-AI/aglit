@@ -94,10 +94,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     append(sourceRoot,element('small','SOURCE'),element('h3','GitHub · source'));
     const select=element('select') as HTMLSelectElement;select.setAttribute('aria-label','GitHub source revision');
     for(const commit of source?.commits||[]){const option=element('option',commit.sha.slice(0,12)+' · '+commit.message) as HTMLOptionElement;option.value=commit.sha;append(select,option);}
-    for(const branch of location.hash==='#desktop'?source?.runtimeBranches||[]:[]){const option=element('option',branch.sha.slice(0,12)+' · '+branch.name+' · code only') as HTMLOptionElement;option.value=branch.name+'@'+branch.sha;option.dataset.sha=branch.sha;option.dataset.sourceBranch=branch.name;append(select,option);}
     if(selectedSha&&Array.from(select.options).some(o=>o.value===selectedSha))select.value=selectedSha;
     append(sourceRoot,element('p',source?.headSha?'Latest on master · '+source.headSha.slice(0,12):'GitHub is not connected. No revision or deployment status is assumed.'),select);
-    const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded');
+    const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded'&&!Object.values(j.build?.modes||{}).includes('runtime'));
     const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
     const releaseLabel=(release:Job)=>(release.sha?.slice(0,12)||release.id)+' · '+Object.keys(release.build?.modes||{}).map(p=>p==='mac'?'macOS':p==='win'?'Windows':p).join(' + ');
     const canaryVerified=(releaseId:string)=>{const release=releases.find(r=>r.id===releaseId);const platforms=Object.keys(release?.build?.modes||{});const devices=data.teams.find(t=>t.channel==='canary')!.devices.filter(d=>platforms.includes(d.platform));return !!release&&devices.length>0&&devices.every(d=>{
@@ -149,7 +148,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               const placeholder=element('option','Select a build target') as HTMLOptionElement;placeholder.value='';append(buildTarget,placeholder);
               for(const device of team.devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows')) as HTMLOptionElement;option.value=device.deviceId;append(buildTarget,option);}
               restoreSelection(buildTarget);
-              const build=button('Build selected revision',async()=>command({action:'build',sha:select.selectedOptions[0]?.dataset.sha||select.value,deviceId:buildTarget.value,...(select.selectedOptions[0]?.dataset.sourceBranch?{sourceBranch:select.selectedOptions[0].dataset.sourceBranch}:{})}));
+              const build=button('Build selected revision',async()=>command({action:'build',sha:select.selectedOptions[0]?.dataset.sha||select.value,deviceId:buildTarget.value}));
               const updateBuild=()=>{build.disabled=!source?.commits.length||!buildTarget.value;};buildTarget.addEventListener('change',updateBuild);updateBuild();build.className='primary';
               append(sourceRoot,buildTarget,element('small','Builds the selected platform without deploying. Requires its native builder.'),build);
             }
@@ -226,7 +225,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const children=workflowSteps(deployment?.state==='cancelled'?undefined:deployment);
         const candidate=data.jobs.find(j=>j.id===deployment?.releaseId),modes=Object.values(candidate?.build?.modes??{});
         const runtimeUpdate=modes.length>0&&modes.every(mode=>mode==='runtime');
-        if(flow.id==='desktop')append(workflowHeading,element('small',runtimeUpdate?'GitHub code update · Pull, verify and restart; maintenance is optional':deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
+        if(flow.id==='desktop')append(workflowHeading,element('small',runtimeUpdate?'Retired code-only candidate · Build a native installer':deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
         const showGate=(description:HTMLElement,action:string)=>{
           const group=children.filter(j=>j.action===action);const bypassed=(j:Job)=>deployment?.workflowBypasses?.some(b=>b.workflowId===j.id);
           const failed=group.some(j=>!bypassed(j)&&workflowFailed(j));

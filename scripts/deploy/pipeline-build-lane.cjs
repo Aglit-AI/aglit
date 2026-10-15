@@ -1,0 +1,117 @@
+'use strict';
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto'), os = require('node:os');
+const { execFileSync } = require('node:child_process');
+const { nativePackageManager } = require('./native-package-manager.cjs');
+const { buildCacheEnvironment } = require('./pipeline-build-cache.cjs');
+const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app' };
+function pipelineRoot(config) {
+  const root = config.releasePipelineDirectory || path.join(os.homedir(), 'Projects', 'aglit-ai-release-pipeline');
+  if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(config.repo)) throw Error('Invalid Pipeline release root');
+  return path.resolve(root);
+}
+function lanePaths(config, job) {
+  const id = job.resourceId;
+  const target = id ? resources[id] || (/^[a-z][a-z0-9-]{0,63}$/.test(id) ? id : null) : 'desktop';
+  if (!target) throw Error('Unknown Pipeline build target');
+  const root = pipelineRoot(config);
+  const lane = path.join(root, target, `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
+  return { root, lane, source: path.join(lane, 'source'), cache: path.join(lane, 'cache'), store: path.join(root, 'shared', 'package-store') };
+}
+function directory(dir) {
+  for (let p = dir; ; p = path.dirname(p)) {
+    if (fs.existsSync(p)) { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink()) throw Error('Pipeline directory must not contain links'); }
+    if (p === path.dirname(p)) break;
+  }
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+}
+function git(repo, args) {
+  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 }).trim();
+}
+async function checkout(config, source, sha, run) {
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
+  const marker = path.join(path.dirname(source), 'source-owner.json');
+  const repository = fs.realpathSync(config.repo);
+  const commonDirectory = fs.realpathSync(git(config.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
+  directory(path.dirname(source));
+  if (!fs.existsSync(source)) {
+    // A regular local clone owns its index/config; no Git worktree registration.
+    await run('git', ['clone', '--local', '--no-checkout', '--', config.repo, source], { capture: true });
+    fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
+    git(source, ['config', 'core.hooksPath', '/dev/null']);
+    const profile = JSON.parse(git(config.repo, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
+    const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
+    execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
+  } else {
+    directory(source);
+    const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
+    if (owner.version !== 1 || (owner.commonDirectory ? owner.commonDirectory !== commonDirectory : owner.repository !== repository) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
+    // Preserve manually edited tracked files; never reset or stash another owner's work.
+    if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
+  }
+  await run('git', ['fetch', '--no-tags', '--', config.repo, sha], { cwd: source, capture: true });
+  if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
+  await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, capture: true });
+  if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
+}
+async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {
+  const paths = lanePaths(config, job); directory(paths.root);
+  const rootStat = fs.lstatSync(paths.root);
+  if (process.getuid && (rootStat.uid !== process.getuid() || (rootStat.mode & 0o077))) throw Error('Pipeline build root must be owner-private');
+  directory(paths.lane); directory(paths.store); directory(outputs);
+  const lock = path.join(paths.lane, '.build-lock');
+  const start = Date.now();
+  for (;;) {
+    await authorize();
+    try { fs.mkdirSync(lock, { mode: 0o700 }); break; }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      if (!wait) throw Error('Pipeline build area is occupied; retry after its current job finishes');
+      const ownerPath = path.join(lock, 'owner.json');
+      if (fs.existsSync(ownerPath)) {
+        const previous = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));
+        try { process.kill(previous.pid, 0); } catch (failure) { if (failure.code === 'ESRCH') throw Error('Interrupted Pipeline build lock preserved; reconcile its children before retry'); }
+      }
+      if (Date.now() - start > 7200000) throw Error('Pipeline build area is occupied');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  const owner = path.join(lock, 'owner.json');
+  fs.writeFileSync(owner, JSON.stringify({ jobId: job.id, source: job.sha, pid: process.pid }), { flag: 'wx', mode: 0o600 });
+  let closed = false;
+  const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
+  try {
+    await checkout(config, paths.source, job.sha, run);
+    const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
+      AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
+      pnpm_config_store_dir: paths.store, npm_config_store_dir: paths.store,
+      pnpm_config_cache_dir: path.join(paths.root, 'shared', 'package-metadata'),
+      NX_CACHE_DIRECTORY: path.join(paths.cache, 'nx'), NX_WORKSPACE_DATA_DIRECTORY: path.join(paths.cache, 'nx-workspace'),
+      NODE_COMPILE_CACHE: path.join(paths.cache, 'node'), NX_SKIP_NX_CACHE: 'false' };
+    return { ...paths, env, close };
+  } catch (e) { close(); throw e; }
+}
+async function installDependencies({ lane, job, run, log = console.log, runtime = false }) {
+  const started = Date.now();
+  const packages = { testflight: 'mobile-app', 'google-play': 'mobile-app', website: 'web-app', 'web-app': 'web-app' };
+  const packageName = packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
+  if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
+  // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
+  const filters = packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
+  const pm = nativePackageManager('pnpm');
+  const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 4096 }).trim();
+  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion }));
+  const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'];
+  for (const entry of fs.readdirSync(path.join(lane.source, 'packages'), { withFileTypes: true })) if (entry.isDirectory()) files.push('packages/' + entry.name + '/package.json');
+  for (const file of files.sort()) if (fs.existsSync(path.join(lane.source, file))) hash.update(file).update(fs.readFileSync(path.join(lane.source, file)));
+  const fingerprint = hash.digest('hex'), receipt = path.join(lane.lane, 'dependencies.json');
+  let previous; try { previous = JSON.parse(fs.readFileSync(receipt, 'utf8')); } catch {}
+  const modules = path.join(lane.source, 'node_modules/.modules.yaml');
+  if (previous?.fingerprint === fingerprint && fs.existsSync(modules)) {
+    log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: true, elapsedMs: Date.now() - started } })); return;
+  }
+  await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...filters.flatMap(filter => ['--filter', filter])], { cwd: lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+  const temporary = receipt + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify({ version: 1, fingerprint, source: job.sha, completedAt: Date.now() }), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, receipt);
+  log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: false, elapsedMs: Date.now() - started } }));
+}
+module.exports = { pipelineRoot, lanePaths, acquireLane, installDependencies, checkout };

@@ -1,0 +1,43 @@
+'use strict';
+// A running older listener still invokes the selected revision's release adapter.
+// Adopt its persistent build area inside that same authorized Pipeline job.
+const fs = require('node:fs'), path = require('node:path');
+const { spawn, execFileSync } = require('node:child_process');
+const { authorizePipelineRelease } = require('./pipeline-release-authorize.cjs');
+const { acquireLane } = require('./pipeline-build-lane.cjs');
+async function runCachedResource({ resource, output, sha, jobId }) {
+  if (process.env.AGLIT_PIPELINE_BUILD_LANE) return false;
+  const config = await authorizePipelineRelease();
+  if (!config || config.authorized !== true) throw Error('Pipeline authorization required for persistent build adoption');
+  return runCachedBuild({config,resource,output,sha,jobId,authorize:authorizePipelineRelease,command:[process.execPath,'scripts/deploy/pipeline-resource-release.cjs',resource,output]});
+}
+async function runCachedBuild({config,resource,output,sha,jobId,authorize,command,env={}}) {
+  let child, stopping = false;
+  const forward = signal => { stopping = true; child?.kill(signal); };
+  const interrupt = () => forward('SIGINT'), terminate = () => forward('SIGTERM');
+  process.on('SIGINT', interrupt); process.on('SIGTERM', terminate);
+  function run(executable, args, options = {}) {
+    if (stopping) return Promise.reject(Error('Pipeline release stopped'));
+    return new Promise((resolve, reject) => {
+      child = spawn(executable, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: options.capture ? ['ignore', 'ignore', 'ignore'] : 'inherit' });
+      child.once('error', reject);
+      child.once('exit', code => { child = undefined; code === 0 ? resolve() : reject(Error('Pipeline cached release command failed')); });
+    });
+  }
+  let lane;
+  try {
+    // The legacy caller already holds the heavy lease. Never wait for a lane
+    // while holding it: newer listeners acquire these locks in the other order.
+    lane = await acquireLane({ config, job: { id: jobId, sha, resourceId: resource }, run, authorize, outputs: output, wait: false });
+    const provenance = path.join(path.dirname(output), 'source-provenance.json');
+    const tree = execFileSync('git', ['rev-parse', sha + '^{tree}'], { cwd: lane.source, encoding: 'utf8' }).trim();
+    fs.writeFileSync(provenance, JSON.stringify({ version: 1, jobId, sourceRoot: lane.source, sourceCommit: sha, sourceTree: tree }) + '\n', { flag: 'wx', mode: 0o600 });
+    await run(process.execPath, ['scripts/deploy/pipeline-build-and-run.cjs', resource, ...command], {
+      cwd: lane.source, env: { ...lane.env, ...env, AGLIT_DEPLOY_WORK_DIR: lane.cache, AGLIT_DEPLOY_COMMITTED_SOURCE: '1', AGLIT_DEPLOY_SOURCE_COMMIT: sha, AGLIT_DEPLOY_SOURCE_GIT_ROOT: config.repo, AGLIT_DEPLOY_SOURCE_MANIFEST: provenance, AGLIT_DEPLOY_SOURCE_BRANCH: 'master', AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: '1' },
+    });
+    return true;
+  } finally {
+    lane?.close(); process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', terminate);
+  }
+}
+module.exports = { runCachedResource, runCachedBuild };

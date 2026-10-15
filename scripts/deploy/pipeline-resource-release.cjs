@@ -19,14 +19,17 @@ function preserveAndroidSigner(configRoot){
  const target=path.join(root,'packages/mobile-app/android/app/release.keystore');
  if(!['ANDROID_KEYSTORE_PASSWORD','ANDROID_KEY_ALIAS','ANDROID_KEY_PASSWORD'].every(key=>typeof process.env[key]==='string'&&process.env[key].trim()))throw Error('Existing Android signing credentials are required');
  const stat=fs.lstatSync(source);
- if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(source)!==source||stat.size===0||stat.size>1024*1024||fs.existsSync(target))throw Error('Existing private Android signer is unavailable or job signer already exists');
+ if(!stat.isFile()||stat.isSymbolicLink()||fs.realpathSync(source)!==source||stat.size===0||stat.size>1024*1024)throw Error('Existing private Android signer is unavailable or job signer already exists');
  const fd=fs.openSync(source,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{
   const opened=fs.fstatSync(fd);
   if(opened.ino!==stat.ino||opened.dev!==stat.dev)throw Error('Android signer changed before admission');
   const bytes=fs.readFileSync(fd),after=fs.fstatSync(fd);
   if(after.ino!==stat.ino||after.dev!==stat.dev||after.size!==stat.size||after.mtimeMs!==stat.mtimeMs)throw Error('Android signer changed during admission');
-  fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
+  if(fs.existsSync(target)){
+   const existing=fs.lstatSync(target);
+   if(!existing.isFile()||existing.isSymbolicLink()||fs.realpathSync(target)!==target||process.platform!=='win32'&&(existing.mode&0o077))throw Error('Cached Android signer is not private');
+  }else fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});
   const digest=value=>crypto.createHash('sha256').update(value).digest('hex');
   if(digest(fs.readFileSync(target))!==digest(bytes))throw Error('Job Android signer differs from admitted operator signer');
  }finally{fs.closeSync(fd);}
@@ -78,6 +81,7 @@ function iosArtifactMetadata(file){
  return {...metadata,version,build,bundleId:native.CFBundleIdentifier};
 }
 (async()=>{
+ if(await require('./pipeline-selected-source-cache.cjs').runCachedResource({resource,output,sha,jobId}))return;
  const configRoot=process.env.AGLIT_DEPLOY_CONFIG_ROOT;if(!configRoot||!path.isAbsolute(configRoot))throw Error('Operator configuration unavailable');
  loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'.env.local'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
  // Keep private keys in the existing operator store; source worktrees never
@@ -90,19 +94,22 @@ function iosArtifactMetadata(file){
  }
  let evidence,artifacts=[],testFlightGroups;
  if(resource==='public-worker'){
-  run(process.execPath,['packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump','--skip-checks','--skip-startup-cleanup']);
+  run(process.execPath,['packages/pipeline/scripts/deploy.cjs']);
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
  }else if(['website','web-app'].includes(resource)){
   const webRoot=path.join(root,'packages/web-app');
   const bundle=resource==='website'?'dist':'dist-app';
   const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
   const pnpm=(args,cwd=root)=>run(pm.executable,[...pm.args,...args],cwd);
-  pnpm(['install','--frozen-lockfile','--prefer-offline','--os',process.platform,'--cpu',process.arch,'--filter','@aglit-ai/web-app...']);
+  if(process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Pipeline dependency preparation is required');
   pnpm(['--filter','@aglit-ai/types','run','generate:interfaces']);
   pnpm(['--filter','@aglit-ai/types','exec','tsc']);
   pnpm(['--filter','@aglit-ai/crypto','run','build']);
   pnpm(['--filter','@aglit-ai/public-api-client','run','build']);
   pnpm(['--filter','@aglit-ai/web-app','run',resource==='website'?'build':'build:app']);
+  // Nx can correctly restore unchanged assets across source revisions. Stamp
+  // delivery provenance after restoration so the public revision cannot be stale.
+  fs.writeFileSync(path.join(webRoot,bundle,'release.json'),JSON.stringify({version:1,entry:resource==='website'?'website':'app',revision:sha})+'\n');
   run(process.execPath,['scripts/deploy/security-scan-web.js','--dirs',path.join(webRoot,bundle)]);
   await authorizePipelineRelease();
   // Frozen built files are the exact upload input; Wrangler does not rebuild Pages.
@@ -116,7 +123,7 @@ function iosArtifactMetadata(file){
    run('xcodebuild',['-version']);run('pod',['--version']);
    requireUnusedIosBuild();testFlightGroups=internalIosTestFlightGroups();
   }else preserveAndroidSigner(configRoot);
-  run('pnpm',['install','--frozen-lockfile','--prefer-offline','--os',process.platform,'--cpu',process.arch,'--filter','@aglit-ai/mobile-app...']);
+  if(process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Pipeline dependency preparation is required');
   run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);
   verifySharedGeneratedImports();
   await authorizePipelineRelease();
@@ -135,7 +142,7 @@ function iosArtifactMetadata(file){
    if(artifactMetadata(artifact).sha256!==metadata.sha256)throw Error('Uploaded IPA changed after admission');
    artifacts=[metadata];evidence='Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
   }else{
-   run(process.execPath,[script,'--build-only','--no-bump','--skip-git']);
+   run(process.execPath,[script,'--build-only','--no-bump','--skip-git','--skip-clean']);
    const artifact=path.join(root,'packages/mobile-app/android/app/build/outputs/bundle/release/app-release.aab');
    const retained=path.join(output,'app-release.aab');fs.copyFileSync(artifact,retained,fs.constants.COPYFILE_EXCL);artifacts=[artifactMetadata(retained)];
    await authorizePipelineRelease();
