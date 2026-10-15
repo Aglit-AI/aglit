@@ -75,7 +75,9 @@ function run(exe,args,options={}){
  });
 }
 function trustedDevices(){
- const configurationRoot=config.operatorConfigRoot||path.resolve(__dirname,'../..');
+ // Signing/environment settings may remain in an older private operator root.
+ // Managed metadata belongs to the reviewed Pipeline package independently.
+ const configurationRoot=config.managedConfigurationRoot||path.resolve(__dirname,'../..');
  if(!path.isAbsolute(configurationRoot))throw Error('Invalid Pipeline configuration root');
  const registry=JSON.parse(fs.readFileSync(path.join(configurationRoot,'packages/pipeline/data/managed-device-registry.json'),'utf8'));
  const workspaces=JSON.parse(fs.readFileSync(path.join(configurationRoot,'packages/pipeline/data/generated-enterprise-workspaces.json'),'utf8'));
