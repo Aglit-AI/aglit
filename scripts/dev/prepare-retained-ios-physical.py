@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import plistlib
 import posixpath
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -32,6 +33,20 @@ def admits(value, rule):
     if isinstance(value, str) and isinstance(rule, str):
         return fnmatch.fnmatchcase(value, rule)
     return value == rule
+
+
+def assert_build_lease():
+    owner_pid = int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID', '0'))
+    lock_root = Path(os.environ.get('AGLIT_HEAVY_DEPLOY_LOCK_ROOT', str(Path.home() / '.aglit-ai/deploy/aglit-ai/.deploy-locks')))
+    owner = json.loads((lock_root / 'build.lease/owner.json').read_text())
+    pid = os.getpid()
+    for _ in range(20):
+        if pid == owner_pid and owner.get('pid') == owner_pid and owner.get('hostname') == socket.gethostname():
+            return
+        if pid <= 1:
+            break
+        pid = int(run(['ps', '-p', str(pid), '-o', 'ppid=']).strip())
+    raise ValueError('Actual shared build lease required for phone preparation')
 
 
 def main():
@@ -58,6 +73,7 @@ def main():
     device = next(d for d in registry if d['deviceId'] == config['deviceId'])
     if device['rolloutHostDns'] != config['originalHost'] or not any(p['udid'] == phone and p['bridgeUrl'] == config['bridgeUrl'] for p in device.get('iosDevices', [])):
         raise ValueError('Original phone host assignment changed')
+    assert_build_lease()
     output.mkdir(mode=0o700)
     native = output / 'native'
     native.mkdir(mode=0o700)
