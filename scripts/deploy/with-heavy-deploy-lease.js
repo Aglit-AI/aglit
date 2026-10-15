@@ -41,6 +41,10 @@ const leaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT ||
 if (!path.isAbsolute(leaseRoot)) throw new Error('Heavy deploy lock root must be absolute');
 const leaseDir = path.join(leaseRoot, `${family}.lease`);
 const ownerPath = path.join(leaseDir, 'owner.json');
+// Native Windows admission holds and verifies owner.json across its inspection.
+// Keep that ownership record immutable; liveness updates use a separate file.
+const heartbeatPath = process.platform === 'win32'
+  ? path.join(leaseDir, 'heartbeat.json') : ownerPath;
 let ownsLease = false;
 let child;
 let heartbeat;
@@ -69,10 +73,28 @@ function readOwner() {
   }
 }
 
-function writeOwner(owner) {
-  const temporary = `${ownerPath}.${process.pid}.tmp`;
+function writeOwner(owner, destination = ownerPath) {
+  const temporary = `${destination}.${process.pid}.tmp`;
   fs.writeFileSync(temporary, `${JSON.stringify(owner, null, 2)}\n`);
-  fs.renameSync(temporary, ownerPath);
+  const deadline = Date.now() + 2000;
+  let retries = 0;
+  for (;;) {
+    try {
+      fs.renameSync(temporary, destination);
+      if (retries) console.warn('[HeavyDeployLease] Retried transient Windows heartbeat replacement.');
+      return;
+    } catch (error) {
+      // Keep atomic replacement and bounded retry for transient Windows sharing errors.
+      // A heartbeat may never continue after this exact ownership record changes.
+      if (process.platform !== 'win32' || !ownsLease ||
+          !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || Date.now() >= deadline) throw error;
+      const current = readOwner();
+      if (current?.pid !== process.pid || current.family !== family ||
+          current.startedAt !== owner.startedAt) throw error;
+      retries += 1;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
 }
 
 function release() {
@@ -152,7 +174,7 @@ async function acquire() {
         const owner = readOwner();
         if (ownsLease && owner?.pid === process.pid) {
           try {
-            writeOwner({ ...owner, heartbeatAt: new Date().toISOString() });
+            writeOwner({ ...owner, heartbeatAt: new Date().toISOString() }, heartbeatPath);
           } catch (error) {
             console.error(`[HeavyDeployLease] Heartbeat failed (${error.code || 'write error'}); stopping owned work before releasing its lease.`);
             terminate('SIGTERM', 1);

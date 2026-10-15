@@ -13,7 +13,7 @@ function startRuntimePull(options) {
       if (!current || current.transitioning) return;
       const started = Date.now();
       const staged = await fetchRuntimeGit({ feedUrl: options.feedUrl, publicKey: options.publicKey,
-        profileRoot: options.profileRoot, baseline: current.baseline, currentSource: current.buildInfo?.gitCommit, nativeRoot: options.nativeRoot, directory: options.directory, reclaim: options.reclaim, signal: abort.signal });
+        profileRoot: options.profileRoot, baseline: current.baseline, currentSource: current.buildInfo?.gitCommit, nativeRoot: options.nativeRoot, directory: options.directory, reclaim: options.reclaim, signal: abort.signal, deferMaintenance: true });
       const source = staged.manifest.source;
       if (source === current.buildInfo?.gitCommit) return;
       const created = Date.parse(staged.manifest.buildInfo.createdAt), previous = Date.parse(current.buildInfo?.createdAt || '');
@@ -22,6 +22,15 @@ function startRuntimePull(options) {
       await options.promote(staged.root, current.generationId, source);
       options.report?.({ state: 'serving', source, elapsedMs: Date.now() - started,
         applicationBytes: staged.applicationBytes, gitCacheBytes: staged.cacheBytes });
+      // Repacking is footprint maintenance, not serving readiness. Keep this
+      // pull busy until it finishes, but do not defer a verified update for it.
+      if (!closed && staged.maintainCache) {
+        try { await staged.maintainCache(); }
+        catch (error) {
+          if (!closed) options.report?.({ state: 'maintenance-deferred', source,
+            reason: String(error.message).slice(0, 300) });
+        }
+      }
     } catch (error) {
       retryAfter = Date.now() + 120000;
       if (!closed) options.report?.({ state: 'deferred', reason: String(error.message).slice(0, 300) });

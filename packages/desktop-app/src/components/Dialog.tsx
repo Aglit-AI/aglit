@@ -402,18 +402,17 @@ export const ConfirmDialog = memo(function ConfirmDialog({
   };
 
   const confirmButtonClass =
-    variant === 'danger'
-      ? 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-red-600 via-red-500 to-rose-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(220,38,38,0.4)] hover:shadow-[0_0_60px_rgba(220,38,38,0.8)] hover:scale-105 transition-all duration-300 border border-red-400/40'
-      : 'group relative inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-6 py-3 font-bold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] hover:shadow-[0_0_60px_rgba(59,130,246,0.8)] hover:scale-105 transition-all duration-300 border border-cyan-400/40';
+    'group inline-flex items-center justify-center gap-2 rounded-lg px-6 py-3 text-sm font-semibold text-white transition-colors ' +
+    (variant === 'danger' ? 'bg-red-600 hover:bg-red-700' : 'bg-neutral-950 hover:bg-neutral-800');
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={title} showCloseButton={true}>
-      <p className="text-sm text-blue-100/80 mb-6 leading-relaxed">{message}</p>
-      <div className="flex gap-3 justify-end pt-4 border-t border-blue-400/20">
+      <p className="text-sm text-neutral-600 mb-6 leading-relaxed">{message}</p>
+      <div className="flex gap-3 justify-end pt-4 border-t border-neutral-200">
         <button
           type="button"
           onClick={onClose}
-          className="px-6 py-3 rounded-lg border border-slate-600/60 text-slate-300 hover:bg-slate-800/50 transition-colors duration-300"
+          className="px-6 py-3 rounded-lg border border-neutral-200 bg-white text-sm font-medium text-neutral-950 hover:bg-neutral-50 transition-colors"
         >
           {resolvedCancelText}
         </button>

@@ -1,0 +1,11 @@
+images/
+*.img
+*.qcow2
+*.vhdx
+*.raw
+*.iso
+*.tart
+*.tar
+*.tar.gz
+*.tgz
+*.zip

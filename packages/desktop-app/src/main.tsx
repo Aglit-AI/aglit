@@ -36,6 +36,9 @@ import { useThemeStore } from './stores/themeStore';
 // even though that branch never renders App, which can get the host killed
 // before it answers a viewer offer on constrained managed VMs.
 const App = lazy(() => import('./App'));
+const CustomerSetupEntry = lazy(() => import('./components/setup/CustomerSetupEntry').then(module => ({
+  default: module.CustomerSetupEntry,
+})));
 const RemoteDesktopWebRtcHostProvider = lazy(() =>
   import('./components/chat/RemoteDesktopWebRtcHost').then(module => ({
     default: module.RemoteDesktopWebRtcHostProvider,
@@ -259,6 +262,11 @@ root.render(
           <RemoteDesktopWebRtcHostProvider sessionId={null}>
             <div data-testid="remote-desktop-webrtc-host-surface" />
           </RemoteDesktopWebRtcHostProvider>
+        </Suspense>
+      ) : !isRemotePageMode && window.location.pathname === '/setup/local-employee' &&
+        Boolean((window as unknown as { electronAPI?: { customerSetup?: unknown } }).electronAPI?.customerSetup) ? (
+        <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>
+          <CustomerSetupEntry />
         </Suspense>
       ) : isTwoFactorMode ? (
         <BrowserRouter>

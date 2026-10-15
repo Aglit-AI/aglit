@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import sharp from 'sharp';
+import { observeCustomerGuestNativeReadiness } from '../user/customer-guest-native-readiness-authority';
 import type { LiveStream } from '@aglit-ai/types';
 import {
   CodexBrowserExtensionService, nativeRecord, nativeString,
@@ -324,6 +325,9 @@ export class CodexNativeControlService {
       },
     };
     if (record) await this.ports.record(context, projection);
+    // Both live Codex MCP and approved Claude registry calls reach this point
+    // only after original target/frame projection. No endpoint accepts receipts.
+    await observeCustomerGuestNativeReadiness(context, projection, observation.image, Boolean(meta.nativeApprovalDenied)).catch(() => {});
     return projection;
   }
 }

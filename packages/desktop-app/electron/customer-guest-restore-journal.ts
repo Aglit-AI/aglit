@@ -1,18 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import type { FileStorageManager } from '../api/src/services/core/file-storage-manager';
-import type { CustomerHostPrincipal } from '../api/src/services/user/customer-host-session-service';
+import { customerLocalOsPrincipalSchema, parseCustomerLocalOsPrincipal, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 
 /** Internal persisted contract. This is an operation receipt, never an activation attestation. */
 export const customerRestoreRecordSchema = {
   type: 'object', additionalProperties: false,
   required: ['kind', 'restoreId', 'vmId', 'owner', 'hostBinding', 'ipswSha256', 'state', 'startedAt', 'updatedAt'],
   properties: {
-    kind: { const: 'customer-guest-restore-v1' },
+    kind: { const: 'customer-local-guest-restore-v2' },
     restoreId: { type: 'string', pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$' },
     vmId: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' },
-    owner: { type: 'object', additionalProperties: false,
-      required: ['ownerId', 'ownerEmail', 'oauthSessionId'],
-      properties: { ownerId: { type: 'string', minLength: 1 }, ownerEmail: { type: 'string', minLength: 1 }, oauthSessionId: { type: 'string', minLength: 1 } } },
+    owner: customerLocalOsPrincipalSchema,
     hostBinding: { type: 'string', pattern: '^customer-mac:[a-f0-9]{64}$' },
     ipswSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' },
     state: { enum: ['pending', 'created', 'interrupted'] },
@@ -21,17 +19,17 @@ export const customerRestoreRecordSchema = {
 } as const;
 
 export interface CustomerRestoreRecord {
-  kind: 'customer-guest-restore-v1';
+  kind: 'customer-local-guest-restore-v2';
   restoreId: string;
   vmId: string;
-  owner: Readonly<CustomerHostPrincipal>;
+  owner: Readonly<CustomerLocalOsPrincipal>;
   hostBinding: string;
   ipswSha256: string;
   state: 'pending' | 'created' | 'interrupted';
   startedAt: number;
   updatedAt: number;
 }
-const namespace = 'customer-native-restores';
+const namespace = 'customer-local-native-restores-v2';
 const uuid = new RegExp(customerRestoreRecordSchema.properties.restoreId.pattern);
 const object = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0 && !value.includes('\0');
@@ -47,31 +45,33 @@ export function parseCustomerRestoreRecord(value: unknown): CustomerRestoreRecor
       !props.state.enum.some(state => state === value.state) ||
       !Number.isSafeInteger(value.startedAt) || (value.startedAt as number) < 1 ||
       !Number.isSafeInteger(value.updatedAt) || (value.updatedAt as number) < (value.startedAt as number) ||
-      !object(value.owner) || Object.keys(value.owner).sort().join(',') !== 'oauthSessionId,ownerEmail,ownerId' ||
-      ![value.owner.ownerId, value.owner.ownerEmail, value.owner.oauthSessionId].every(text))
+      !object(value.owner))
     throw new Error('Invalid native customer restore record');
-  return Object.freeze({ ...value, owner: Object.freeze({ ...value.owner }) }) as unknown as CustomerRestoreRecord;
+  return Object.freeze({ ...value, owner: parseCustomerLocalOsPrincipal(value.owner) }) as unknown as CustomerRestoreRecord;
 }
 
 /** A single native restore owner writes exact-key receipts through the existing SQLite worker.
- * Scope must be resolved from persisted OAuth/native host custody, never renderer arguments.
+ * Scope must be resolved from native local OS/physical-host custody, never renderer arguments.
  * Pending records survive process loss; this class never resumes, deletes or adopts their VMs.
  */
 export class CustomerGuestRestoreJournal {
   private readonly owned = new WeakSet<CustomerRestoreRecord>();
   private readonly finishing = new WeakSet<CustomerRestoreRecord>();
-  private readonly owner: Readonly<CustomerHostPrincipal>;
+  private readonly owner: Readonly<CustomerLocalOsPrincipal>;
   constructor(
     private readonly storage: Pick<FileStorageManager, 'get' | 'put'>,
-    owner: Readonly<CustomerHostPrincipal>,
+    owner: Readonly<CustomerLocalOsPrincipal>,
     private readonly hostBinding: string,
     private readonly assertLive: () => Promise<void>,
     private readonly clock = Date.now,
-  ) { this.owner = Object.freeze({ ...owner }); }
+  ) {
+    this.owner = parseCustomerLocalOsPrincipal(owner);
+    if (this.owner.hostBinding !== hostBinding) throw new Error('Native restore physical host differs from local owner');
+  }
 
   async begin(vmId: string, ipswSha256: string): Promise<CustomerRestoreRecord> {
     const now = this.clock();
-    const record = parseCustomerRestoreRecord({ kind: 'customer-guest-restore-v1', restoreId: randomUUID(),
+    const record = parseCustomerRestoreRecord({ kind: 'customer-local-guest-restore-v2', restoreId: randomUUID(),
       vmId, owner: this.owner, hostBinding: this.hostBinding, ipswSha256, state: 'pending', startedAt: now, updatedAt: now });
     await this.assertLive();
     await this.storage.put(namespace, record.restoreId, record);
@@ -89,8 +89,7 @@ export class CustomerGuestRestoreJournal {
     if (stored === null) return null;
     const record = parseCustomerRestoreRecord(stored);
     if (record.restoreId !== restoreId || record.hostBinding !== this.hostBinding ||
-        record.owner.ownerId !== this.owner.ownerId || record.owner.ownerEmail !== this.owner.ownerEmail ||
-        record.owner.oauthSessionId !== this.owner.oauthSessionId)
+        !sameLocalOsSession(record.owner, this.owner))
       throw new Error('Customer restore receipt is outside native owner scope');
     return record;
   }

@@ -12,11 +12,21 @@ const distDesktopDir = path.join(resolveElectronDistDir({ packageDir }), 'deskto
 const distUiDir = process.env.AGLIT_VITE_BUILD_OUT_DIR
   ? path.resolve(process.env.AGLIT_VITE_BUILD_OUT_DIR) : path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
+const portableGitRoot = path.join(path.dirname(distDesktopDir), 'runtime', 'git');
+const portableGitManifestPath = path.join(portableGitRoot, 'portable-git.json');
+let runtimeGitManifestSha256;
+if (fs.existsSync(portableGitManifestPath)) {
+  const portable = require('../api/src/services/deploy/portable-runtime-git.cjs');
+  runtimeGitManifestSha256 = portable.sha(portable.heldBytes(portableGitManifestPath, 512 * 1024));
+  portable.verifyPortableGit(portableGitRoot, runtimeGitManifestSha256);
+}
+const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
 const runtimeReleaseFeed = (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL || '').trim();
+if (runtimeReleaseKey) {
+  require('../api/src/services/deploy/runtime-release.cjs').publicKey(runtimeReleaseKey);
+}
 if (runtimeReleaseFeed) {
-  if (!(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim()) {
-    throw new Error('Runtime release feed requires an enrolled verification key');
-  }
+  if (!runtimeReleaseKey) throw new Error('Runtime release feed requires an enrolled verification key');
   require('../api/src/services/deploy/runtime-release-git.cjs').gitFeed(runtimeReleaseFeed);
 }
 
@@ -282,11 +292,12 @@ const info = {
   createdAt: new Date().toISOString(),
   gitCommit,
   dirty,
-  ...(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY ? {
-    runtimeReleaseKeyId: sha256(require('node:crypto').createPublicKey(process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY)
+  ...(runtimeReleaseKey ? {
+    runtimeReleaseKeyId: sha256(crypto.createPublicKey(runtimeReleaseKey)
       .export({ type: 'spki', format: 'der' })),
   } : {}),
   ...(runtimeReleaseFeed ? { runtimeReleaseFeedUrl: runtimeReleaseFeed } : {}),
+  ...(runtimeGitManifestSha256 ? { runtimeGitManifestSha256 } : {}),
   ...(process.env.AGLIT_BUILD_RUNTIME_RELEASE === '1' ? { runtimeMinified: true } : {}),
   files: buildFiles,
   uiBuild,

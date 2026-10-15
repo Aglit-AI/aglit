@@ -1,3 +1,5 @@
+import { CustomerGuestSupervisorLifecycle, type CustomerGuestSupervisorFactory, type CustomerGuestRuntimeWorkerLease, type CustomerGuestRuntimeJobObservation } from './customer-guest-supervisor-lifecycle';
+import { observeCustomerRuntimeJob } from './customer-guest-runtime-job';
 import { resolveCodexNativeCommand } from '../provider/codex-native-command';
 import { selectRuntimeRecoverySeed } from './runtime-recovery-seed';
 import { createGenerationProxyAgent } from './generation-proxy-agent';
@@ -28,6 +30,7 @@ import { execFile, spawn, spawnSync, type ChildProcess } from 'child_process';
 import { pipeline } from 'stream';
 import { runtimeReleasePublicKey, runtimeReleaseFeedUrl } from './runtime-release-key';
 const { verifyRuntimeDirectory, stageRuntimeRelease, holdRuntimeCustody } = require('./runtime-release.cjs');
+const { loadHeldCustomerGuestWorker, holdCustomerGuestWorkerFile } = require('./customer-guest-worker-loader.cjs');
 const { startRuntimePull } = require('./runtime-release-pull.cjs');
 const { fetchRuntimeGit, gitFeed, parseRuntimePointer, reclaimRuntimeDirectories } = require('./runtime-release-git.cjs');
 
@@ -201,6 +204,8 @@ export type SupervisorOptions = {
   developmentEntryPath?: string;
   /** Acknowledged controller build, retained independently of runtime selection. */
   developmentControllerEntryPath?: string;
+  /** Native-only factory; validates sealed OS owner and locally registered agent. */
+  customerGuestServiceFactory?: CustomerGuestSupervisorFactory;
   startTunnel?: boolean;
   stableMainPort?: number;
   standby?: boolean;
@@ -2209,6 +2214,138 @@ export class RuntimeGenerationSupervisor {
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
   private readonly inFlightVolatileInputKeys = new Set<string>();
+  private getCustomerGuestService(): CustomerGuestSupervisorLifecycle | undefined {
+    if (!this.options.customerGuestServiceFactory || this.isStandby) return undefined;
+    // Preserve one owner through guarded in-process controller adoption. Standby spreads
+    // must not acquire the service or duplicate its model/browser endpoints.
+    const key = Symbol.for('aglit.customer-guest-supervisor-service');
+    const options = this.options as SupervisorOptions & { [key: symbol]: CustomerGuestSupervisorLifecycle };
+    if (!options[key]) Object.defineProperty(options, key, {
+      value: new CustomerGuestSupervisorLifecycle(this.options.customerGuestServiceFactory, {
+        observeRuntimeJob: sessionId => this.observeCustomerRuntimeSessionJob(sessionId),
+        getSelectedRuntime: () => {
+          const generation = this.getActiveGeneration();
+          if (this.isClosing || !generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) return null;
+          const source = generation.runtimeReleasePath ? generation.runtimeBuildInfo?.gitCommit : getDesktopBuildInfo()?.gitCommit;
+          return source && /^[a-f0-9]{40}$/.test(source) ? Object.freeze({ generationId: generation.id, source }) : null;
+        },
+        acquireRuntimeWorker: () => this.acquireCustomerRuntimeWorker(),
+      }),
+    });
+    return options[key];
+  }
+
+  private async observeCustomerRuntimeSessionJob(sessionId: string): Promise<CustomerGuestRuntimeJobObservation> {
+    // This capability observes registered native work; it never admits a model request.
+    // The factory's sealed receipt and private SDK session remain independent authority.
+    if (this.isClosing || this.isStandby || !/^[A-Za-z0-9._-]{1,128}$/.test(sessionId)) return { state: 'unknown' };
+    const service = this.getCustomerGuestService();
+    if (!service) return { state: 'unknown' };
+    try {
+      const agentId = await service.resolveCanaryAgent();
+      const sdkPort = this.options.stableMainPort;
+      if (!sdkPort) return { state: 'unknown' };
+      const response = await fetch(`http://127.0.0.1:${sdkPort}/customer-guest/session-job-state`, {
+        method: 'POST', redirect: 'error',
+        headers: { 'Content-Type': 'application/json', ...getLocalSdkAuthorizationHeaders() },
+        body: JSON.stringify({ sessionId }), signal: AbortSignal.timeout(8000),
+      });
+      // Only a positive closed state response proves terminal/cancelled work.
+      // A generic 403/transport failure remains unknown and retains affinity.
+      if (!response.ok || !response.body) { await response.body?.cancel(); return { state: 'unknown' }; }
+      const reader = response.body.getReader();
+      let body = '', size = 0;
+      try {
+        for (;;) { const chunk = await reader.read(); if (chunk.done) break;
+          size += chunk.value.length; if (size > 4096) throw new Error('Private SDK observation exceeded its bound');
+          body += Buffer.from(chunk.value).toString('utf8'); }
+      } finally { await reader.cancel().catch(() => undefined); }
+      const scope = JSON.parse(body);
+      if (!scope || Object.keys(scope).sort().join(',') !== 'kind,local_installation_id,sessionId,state' ||
+          scope.kind !== 'customer-local-session-job-state-v1' || scope.sessionId !== sessionId ||
+          !['active', 'held', 'completed', 'cancelled'].includes(scope.state) ||
+          typeof scope.local_installation_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(scope.local_installation_id)) return { state: 'unknown' };
+      if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      if (scope.state === 'completed') return { state: 'inactive' };
+      if (scope.state === 'cancelled') return { state: 'revoked' };
+      const records = await readProviderInvocationRegistry(PathManager.getActiveProviderInvocationsDir());
+      const generations = await Promise.all(Object.values(this.state.generations)
+        .filter(generation => generation.pid && isPidAlive(generation.pid))
+        .map(async generation => ({ generationId: generation.id, ownerPids: new Set(await listProcessTreePids(generation.pid!)) })));
+      if (this.isClosing || await service.resolveCanaryAgent() !== agentId) return { state: 'unknown' };
+      return observeCustomerRuntimeJob(records, agentId, sessionId, generations, isPidAlive);
+    } catch { return { state: 'unknown' }; }
+  }
+
+  private getCustomerWorkerLeases(): Map<object, { generationId: string; root?: string }> {
+    const key = Symbol.for('aglit.customer-guest-runtime-worker-leases');
+    const options = this.options as SupervisorOptions & { [key: symbol]: Map<object, { generationId: string; root?: string }> };
+    if (!options[key]) Object.defineProperty(options, key, { value: new Map() });
+    return options[key];
+  }
+
+  private async acquireCustomerRuntimeWorker(): Promise<CustomerGuestRuntimeWorkerLease> {
+    if (this.isClosing || this.isStandby || !this.options.customerGuestServiceFactory) throw new Error('Customer runtime owner unavailable');
+    const generation = this.getActiveGeneration();
+    if (!generation || generation.status !== 'ready' || !this.isGenerationRoutable(generation) || !isRuntimeExecutionReady(generation.lastHealth)) throw new Error('Customer runtime not selected or ready');
+    if (!['darwin', 'win32'].includes(process.platform)) throw new Error('Unsupported customer guest platform');
+    const relative = `electron/customer-${process.platform === 'darwin' ? 'mac' : 'windows'}-guest-worker.js`;
+    const childRelative = 'electron/customer-gemini-worker.js';
+    const nativeRoot = resolveRuntimeRootForAppPath(this.appPath);
+    let root: string;
+    let source: string | undefined;
+    let record: { sha256: string; bytes: number } | undefined;
+    let childRecord: { sha256: string; bytes: number } | undefined;
+    let rootCustody: { assertCurrent(): void; close(): void } | undefined;
+    let assertRootCurrent: () => void;
+    if (generation.runtimeReleasePath) {
+      const verified = verifyRuntimeDirectory(generation.runtimeReleasePath, runtimeReleasePublicKey,
+        readBuildInfoForAppPath(this.appPath), nativeRoot, PathManager.getUserDataPath());
+      root = verified.root;
+      source = verified.manifest.source;
+      record = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${relative}`);
+      childRecord = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${childRelative}`);
+      rootCustody = holdRuntimeCustody(root, PathManager.getUserDataPath());
+      assertRootCurrent = () => rootCustody!.assertCurrent();
+    } else {
+      // The first worker is admitted by the immutable manifest of this executing
+      // native controller. Do not trust a later named app's mutable manifest.
+      if (generation.appPath !== this.appPath || generation.developmentEntryPath) throw new Error('Customer worker requires its native baseline');
+      const baseline = getDesktopBuildInfo();
+      if (!baseline || baseline.dirty !== false) throw new Error('Clean native worker baseline required');
+      root = nativeRoot;
+      source = baseline.gitCommit ?? undefined;
+      record = baseline.files?.find(file => file.path === relative);
+      childRecord = baseline.files?.find(file => file.path === childRelative);
+      const nativeStat = fs.lstatSync(root);
+      if (!nativeStat.isDirectory() || nativeStat.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Native worker root custody denied');
+      assertRootCurrent = () => {
+        const current = fs.lstatSync(root);
+        if (current.dev !== nativeStat.dev || current.ino !== nativeStat.ino || current.isSymbolicLink() || fs.realpathSync(root) !== root) throw new Error('Native worker root changed');
+      };
+    }
+    let heldChild: { file: string; assertCurrent(): void; close(): void } | undefined;
+    let held: { workerExports: Record<string, unknown>; assertCurrent(): void; close(): void } | undefined;
+    try {
+      if (!source || !/^[a-f0-9]{40}$/.test(source) || !record || !childRecord) throw new Error('Selected release has no admitted customer worker');
+      heldChild = holdCustomerGuestWorkerFile({ file: path.join(root, 'dist-electron/desktop-app', childRelative), record: childRecord, assertRootCurrent });
+      held = loadHeldCustomerGuestWorker({ file: path.join(root, 'dist-electron/desktop-app', relative), record, assertRootCurrent });
+      const exportName = process.platform === 'darwin' ? 'createCustomerMacGuestModelWorker' : 'createCustomerWindowsGuestModelWorker';
+      if (typeof held!.workerExports[exportName] !== 'function') throw new Error('Customer runtime worker ABI missing');
+      if (this.isClosing || this.getActiveGeneration() !== generation) throw new Error('Selected worker changed during admission');
+      const heldWorker = held!;
+      const childWorker = heldChild!;
+      const leaseKey = {};
+      const leases = this.getCustomerWorkerLeases();
+      leases.set(leaseKey, { generationId: generation.id, root: generation.runtimeReleasePath });
+      let released = false;
+      return Object.freeze({ generationId: generation.id, source, geminiWorkerPath: childWorker.file, workerExports: Object.freeze({ ...heldWorker.workerExports }),
+        assertCurrent: () => { if (released || this.isClosing) throw new Error('Customer worker lease unavailable'); heldWorker.assertCurrent(); childWorker.assertCurrent(); },
+        release: () => { if (!released) { released = true; leases.delete(leaseKey); heldWorker.close(); childWorker.close(); rootCustody?.close(); } },
+      });
+    } catch (error) { held?.close(); heldChild?.close(); rootCustody?.close(); throw error; }
+  }
+
   private getGenerationConnections(): Map<string, number> {
     // Keep the owner layout unchanged for preserving service adoption. A stable
     // symbol on the existing options object survives module/prototype replacement;
@@ -2548,6 +2685,12 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
+    try {
+      await this.getCustomerGuestService()?.start();
+    } catch (error) {
+      await this.close();
+      throw error;
+    }
     if (process.platform !== 'win32' && runtimeReleasePublicKey && runtimeReleaseFeedUrl && !this.options.developmentEntryPath) {
       this.runtimePull = startRuntimePull({ profileRoot: PathManager.getUserDataPath(), feedUrl: runtimeReleaseFeedUrl, publicKey: runtimeReleasePublicKey,
         directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
@@ -2627,7 +2770,7 @@ export class RuntimeGenerationSupervisor {
       }, 2500);
     }
 
-    if (this.options.startTunnel !== false) {
+    if (this.options.startTunnel !== false && (!this.options.customerGuestServiceFactory || this.options.startTunnel === true)) {
       void this.ensureCloudflareTunnel('startup').catch(error => {
         console.warn(
           '[DeploySupervisor] Tunnel ownership inspection failed; retrying on monitor:',
@@ -2874,6 +3017,7 @@ export class RuntimeGenerationSupervisor {
         stableRemotePort: 0,
         stableMainPort: undefined,
         persistentPublisherLifecycle: undefined,
+        customerGuestServiceFactory: undefined,
       });
       try {
         await standby.start();
@@ -2952,6 +3096,7 @@ export class RuntimeGenerationSupervisor {
       return;
     }
     if (!this.preserveGenerationsOnClose) {
+      await this.getCustomerGuestService()?.close();
       await this.options.persistentPublisherLifecycle?.close();
     }
     if (this.preserveGenerationsOnClose) {
@@ -3529,11 +3674,13 @@ export class RuntimeGenerationSupervisor {
     const runtimeCustody = productionRuntime ? holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
     let child: ChildProcess;
     try {
+      const customerEnvironment = await this.getCustomerGuestService()?.environment();
       runtimeCustody?.assertCurrent();
       child = spawn(launchCommand.command, launchCommand.args, {
       cwd: path.dirname(executablePath),
       env: {
         ...process.env,
+        ...customerEnvironment,
         // Bootstrap runs before main installs its logger. Keep its bounded require trace
         // with this generation so pre-API failures are observable on macOS as well.
         AGLIT_BOOTSTRAP_LOG_PATH:
@@ -5119,6 +5266,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         throw error instanceof Error ? error : new Error(lastReadyError);
       }
 
+      const customerGuest = this.getCustomerGuestService();
+      if (customerGuest) {
+        const selectedAgent = await customerGuest.resolveCanaryAgent();
+        if (agentId && agentId !== selectedAgent) throw new Error('Customer canary agent differs from sealed installation selection');
+        agentId = selectedAgent;
+      }
       if (!agentId) {
         await assertTargetGeneration();
         // Code-owned workspace resources are authoritative. The canary is launched below with
@@ -5298,6 +5451,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           );
         }
         await assertTargetGeneration();
+        if (customerGuest && await customerGuest.resolveCanaryAgent() !== agentId) {
+          throw new Error('Customer canary installation selection changed during verification');
+        }
         console.log(`[DeploySupervisor] MCP verified for ${id} (${phase}, agent=${agentId})`);
       } catch (error) {
         const detail = stderr.trim().split('\n').slice(-8).join(' | ');
@@ -5536,7 +5692,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async monitorCloudflareTunnel(): Promise<void> {
-    if (this.isClosing || this.options.startTunnel === false || this.tunnelMonitorInFlight) {
+    if (this.isClosing || this.options.startTunnel === false || (this.options.customerGuestServiceFactory && this.options.startTunnel !== true) || this.tunnelMonitorInFlight) {
       return;
     }
     this.tunnelMonitorInFlight = true;
@@ -7519,6 +7675,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && liveProviderSessionCount === 0) {
         this.closeReconnectableGenerationListStreams(generation);
       }
+      if ([...this.getCustomerWorkerLeases().values()].some(lease => lease.generationId === generation.id)) continue;
       if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
 
       // The fresh process inventory yields; promotion/rollback may have selected
@@ -7660,6 +7817,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       g.runtimeReleasePath && (g.id === this.state.activeGenerationId || g.id === this.state.rollbackGenerationId ||
         isPidAlive(g.pid) || g.status !== 'stopped' || !g.retirementVerifiedAt))
       .map(g => g.runtimeReleasePath!);
+    retainedPaths.push(...[...this.getCustomerWorkerLeases().values()].flatMap(lease => lease.root ? [lease.root] : []));
     reclaimRuntimeDirectories({ profileRoot: PathManager.getUserDataPath(), directory: path.join(PathManager.getUserDataPath(), 'deploy', 'runtime-github'),
       publicKey: runtimeReleasePublicKey, baseline: readBuildInfoForAppPath(this.appPath),
       nativeRoot: resolveRuntimeRootForAppPath(this.appPath), retainedPaths,

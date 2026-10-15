@@ -4,7 +4,7 @@ import { DEFAULT_AGLIT_MODEL, PROVIDER_MODELS, type Provider } from '@aglit-ai/t
 
 export type UnmanagedProviderAccount = {
   id: string;
-  provider: 'codex' | 'grok';
+  provider: 'codex' | 'grok' | 'gemini' | 'claude';
   models: string[];
   label: string;
   ownerEmail: string;
@@ -38,6 +38,9 @@ export type UnmanagedEmployeeSetupProps = {
   onConnectExistingDevices?: () => Promise<void>;
   onChooseSharedFolders?: () => Promise<string[]>;
   submitting?: boolean;
+  configurationOnly?: boolean;
+  maxProviderAccounts?: number;
+  skillImportAvailable?: boolean;
 };
 
 export function UnmanagedEmployeeSetup({
@@ -53,6 +56,9 @@ export function UnmanagedEmployeeSetup({
   onConnectExistingDevices,
   onChooseSharedFolders,
   submitting = false,
+  configurationOnly = false,
+  maxProviderAccounts = Number.POSITIVE_INFINITY,
+  skillImportAvailable = true,
 }: UnmanagedEmployeeSetupProps) {
   const [executionTarget, setExecutionTarget] =
     useState<UnmanagedEmployeeDeviceChoice>(initialExecutionTarget);
@@ -111,6 +117,14 @@ export function UnmanagedEmployeeSetup({
     }
     if (!configurationAvailable || !selectedAccounts.length || !chosenModel) {
       setError('Owner-bound provider accounts and local configuration must be ready before setup.');
+      return;
+    }
+    if (selectedAccounts.length > maxProviderAccounts) {
+      setError(`Select no more than ${maxProviderAccounts} model account(s) for this setup.`);
+      return;
+    }
+    if (skillFiles.length && !skillImportAvailable) {
+      setError('Skill import is not supported during configuration. Remove the files to continue.');
       return;
     }
     const emails = invitedEmails
@@ -199,6 +213,7 @@ export function UnmanagedEmployeeSetup({
                 type="radio"
                 name="executionTarget"
                 value="host"
+                disabled={!onDeviceAvailable}
                 checked={executionTarget === 'host'}
                 onChange={() => setExecutionTarget('host')}
                 className="mt-1 accent-black"
@@ -355,6 +370,7 @@ export function UnmanagedEmployeeSetup({
                   <div className="flex flex-wrap gap-2">
                     <select
                       aria-label="Owner vault account"
+                      disabled={selectedAccounts.length >= maxProviderAccounts}
                       value={accountToAdd}
                       onChange={event => setAccountToAdd(event.target.value)}
                       className="min-w-0 flex-1 rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm"
@@ -370,9 +386,9 @@ export function UnmanagedEmployeeSetup({
                     </select>
                     <button
                       type="button"
-                      disabled={!accountToAdd || !configurationAvailable}
+                      disabled={!accountToAdd || !configurationAvailable || selectedAccounts.length >= maxProviderAccounts}
                       onClick={() => {
-                        if (ownerAccounts.some(account => account.id === accountToAdd)) {
+                        if (selectedAccounts.length < maxProviderAccounts && ownerAccounts.some(account => account.id === accountToAdd)) {
                           setProviderAccountIds(ids => [...ids, accountToAdd]);
                           setAccountToAdd('');
                           setModelOverride('');
@@ -434,13 +450,14 @@ export function UnmanagedEmployeeSetup({
                   Import skills <span className="font-normal text-neutral-500">(optional)</span>
                   <input
                     type="file"
+                    disabled={!skillImportAvailable}
                     multiple
                     accept=".md,.zip"
                     onChange={event => setSkillFiles(Array.from(event.target.files ?? []))}
                     className="mt-2 block w-full rounded-lg border border-black/15 focus:border-black/35 focus:outline-none focus:ring-2 focus:ring-black/10 px-3 py-2.5 text-sm file:mr-3 file:border-0 file:bg-transparent file:font-medium"
                   />
                   <span className="mt-1 block text-xs font-normal text-neutral-500">
-                    Choose skill files to import during local setup.
+                    {skillImportAvailable ? 'Choose skill files to import during local setup.' : 'Skill import is unavailable during configuration.'}
                   </span>
                 </label>
                 <fieldset
@@ -486,8 +503,9 @@ export function UnmanagedEmployeeSetup({
               </section>
               <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">
                 <p className="max-w-md text-xs text-neutral-600">
-                  This creates a local employee only. Remote access and publishing require a
-                  separate, explicit action.
+                  {configurationOnly
+                    ? 'Saving configuration does not create or start a VM. VM setup and activation are separate steps.'
+                    : 'This creates a local employee only. Remote access and publishing require a separate, explicit action.'}
                 </p>
                 <button
                   type="submit"
@@ -500,7 +518,7 @@ export function UnmanagedEmployeeSetup({
                   }
                   className="rounded-lg bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 disabled:opacity-50"
                 >
-                  {submitting ? 'Setting up…' : 'Set up locally'}
+                  {submitting ? (configurationOnly ? 'Saving…' : 'Setting up…') : (configurationOnly ? 'Save configuration' : 'Set up locally')}
                 </button>
               </footer>
               {error && (

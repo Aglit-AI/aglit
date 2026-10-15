@@ -1,0 +1,48 @@
+{
+  "name": "@aglit-ai/host-app",
+  "version": "5.0.84",
+  "private": true,
+  "description": "Native VM setup and authenticated local guest display; no host AI/runtime",
+  "type": "commonjs",
+  "main": "src/main.ts",
+  "scripts": {
+    "build": "node ../desktop-app/scripts/build-host-app.cjs",
+    "package:mac": "electron-builder --config ../desktop-app/electron-builder.customer.config.cjs --mac --arm64",
+    "vm:list": "node scripts/vm-images.mjs list",
+    "vm:stage": "node scripts/vm-images.mjs stage",
+    "vm:upload": "node scripts/vm-images.mjs upload",
+    "vm:download": "node scripts/vm-images.mjs download",
+    "vm:restore": "node scripts/vm-images.mjs restore",
+    "vm:stage:mac": "node scripts/vm-images.mjs stage --device mac",
+    "vm:stage:windows": "node scripts/vm-images.mjs stage --device windows",
+    "vm:stage:linux": "node scripts/vm-images.mjs stage --device linux",
+    "vm:upload:mac": "node scripts/vm-images.mjs upload --device mac",
+    "vm:upload:windows": "node scripts/vm-images.mjs upload --device windows",
+    "vm:upload:linux": "node scripts/vm-images.mjs upload --device linux",
+    "vm:download:mac": "node scripts/vm-images.mjs download --device mac",
+    "vm:download:windows": "node scripts/vm-images.mjs download --device windows",
+    "vm:download:linux": "node scripts/vm-images.mjs download --device linux",
+    "vm:restore:mac": "node scripts/vm-images.mjs restore --device mac",
+    "vm:restore:windows": "node scripts/vm-images.mjs restore --device windows",
+    "vm:ensure-bucket": "node scripts/vm-images.mjs ensure-bucket",
+    "vm:backup": "node scripts/vm-images.mjs stage",
+    "vm:backup:mac": "node scripts/vm-images.mjs stage --device mac",
+    "vm:backup:windows": "node scripts/vm-images.mjs stage --device windows",
+    "vm:clear": "bash scripts/clear-managed-vm.sh"
+  },
+  "dependencies": {
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@electron/asar": "^4.3.0",
+    "@electron/notarize": "^3.1.1",
+    "electron": "^43.4.1",
+    "electron-builder": "^26.15.3",
+    "esbuild": "^0.23.0",
+    "postcss": "8.5.18",
+    "protobufjs": "7.6.1",
+    "tailwindcss": "^3.4.10",
+    "wrangler": "^4.123.0"
+  }
+}

@@ -106,8 +106,10 @@ function holdRuntimeCustody(root, profileRoot) {
 }
 function publicKey(value) {
   if (typeof value !== 'string' || !value.trim()) throw Error('Runtime updates require a compiled release verification key');
+  if (!value.trim().startsWith('-----BEGIN PUBLIC KEY-----')) throw Error('Runtime verification key must be public SPKI PEM');
   const key = crypto.createPublicKey(value);
   if (key.asymmetricKeyType !== 'ed25519') throw Error('Runtime releases require an Ed25519 key');
+  if (key.export({ type: 'spki', format: 'pem' }).trim() !== value.trim()) throw Error('Runtime verification key must be canonical public SPKI PEM');
   return key;
 }
 function readEnvelope(bytes, key) {

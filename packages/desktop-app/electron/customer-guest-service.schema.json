@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "aglit:customer-native-guest-service-v1",
+  "$defs": {
+    "connection": {
+      "type": "object", "additionalProperties": false,
+      "required": ["version", "purpose", "baseUrl", "token", "connectionId"],
+      "properties": {
+        "version": {"const": 2}, "purpose": {"enum": ["inference", "browser-only"]},
+        "baseUrl": {"const": "http://127.0.0.1:49281"},
+        "token": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "connectionId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"}
+      }
+    },
+    "readyHealth": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "connectionId", "brokerReady", "ok", "authMode", "nativeBrowser", "installationId", "vmId", "enrollmentRevision", "provider", "accountId", "model"],
+      "properties": {
+        "kind": {"enum": ["customer-mac-guest-model-service-v1", "customer-windows-guest-model-service-v1"]},
+        "connectionId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "brokerReady": {"const": true}, "ok": {"const": true},
+        "authMode": {"const": "customer-local-owner"}, "nativeBrowser": {"type": "boolean"},
+        "installationId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "vmId": {"type": "string", "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "enrollmentRevision": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "provider": {"enum": ["codex", "grok", "gemini", "claude"]},
+        "accountId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "model": {"type": "string", "pattern": "^[A-Za-z0-9._:/-]{1,128}$"}
+      }
+    },
+    "setupUnavailableHealth": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "connectionId", "brokerReady", "ok", "authMode", "nativeBrowser"],
+      "properties": {
+        "kind": {"enum": ["customer-mac-guest-model-service-v1", "customer-windows-guest-model-service-v1"]},
+        "connectionId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"},
+        "brokerReady": {"const": true}, "ok": {"const": false},
+        "authMode": {"const": "customer-local-owner"}, "nativeBrowser": {"const": false}
+      }
+    }
+  }
+}

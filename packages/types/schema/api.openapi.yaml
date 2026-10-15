@@ -3987,7 +3987,7 @@ components:
       properties:
         executionTarget:
           type: string
-          enum: [vm, host]
+          enum: [vm]
         vmId:
           type: string
         employeeName:
@@ -4002,7 +4002,7 @@ components:
             format: email
         provider:
           type: string
-          enum: [codex, grok]
+          enum: [codex, grok, gemini, claude]
         providerAccountIds:
           type: array
           minItems: 1
@@ -4190,6 +4190,10 @@ components:
       type: object
       required: [streamId, appId, appName, windowId, windowName, timestamp, sessionId, agentId]
       properties:
+        captureTransport:
+          type: string
+          enum: [native-screenshot-frames]
+          description: Native image-frame delivery. Do not request legacy WebRTC or route input using its tab/app identifiers.
         streamId:
           type: string
         registeredDeviceId:
