@@ -20,7 +20,7 @@ async function authorizePipelineRelease() {
   if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
     throw new Error('Pipeline release authorization is required before store changes');
   }
-  await require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
+  return require('../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
 }
 
 const explicitCodeSignKeychain = (process.env.AGLIT_IOS_CODE_SIGN_KEYCHAIN || '').trim();
