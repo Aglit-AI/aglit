@@ -134,7 +134,10 @@ Windows native qualification exposed an atomic heartbeat replacement failure
 before Git packaging. The reviewed queue correction keeps Windows `owner.json`
 immutable and writes continuing heartbeats to a separate `heartbeat.json`.
 Admission still verifies the genuine process ancestors, source bytes, lease
-ownership and protected output paths. Syntax checks passed; a real retry on the
-original Windows builder remains the acceptance gate. Native guest compilation
+ownership and protected output paths. Syntax checks passed. The actual source-bound retry on the original Windows
+builder kept the ownership record unchanged while the separate heartbeat advanced,
+then exited without a heartbeat error. It failed at native output admission before
+Git packaging; bounded custody-stage diagnostics are now required to identify that
+next failure. Windows packaging remains unverified. Native guest compilation
 source stays `8818669172e4bdce4f4ec0fdc073ae675e514b5f`; build-tool corrections
 must not relabel that compiled source.
