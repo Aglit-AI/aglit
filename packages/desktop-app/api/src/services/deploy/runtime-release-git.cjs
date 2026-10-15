@@ -24,12 +24,18 @@ function parseRuntimePointer(value, repository) {
   if (feed.repository !== repository) throw Error('Runtime repository differs from enrolled GitHub source');
   return value;
 }
-function git(args, cwd, { signal, input, quotaRoot, maxBytes = 2 * 1024 * 1024 } = {}) {
+function git(args, cwd, { signal, input, quotaRoot, publisher, maxBytes = 2 * 1024 * 1024 } = {}) {
+  if (publisher && (Object.keys(publisher).sort().join(',') !== 'askpass,githubExecutable' ||
+      !['askpass', 'githubExecutable'].every(key => typeof publisher[key] === 'string' && path.isAbsolute(publisher[key])))) {
+    throw Error('Closed CI publisher executable paths required');
+  }
   return new Promise((resolve, reject) => {
     // No repository hooks, credential prompts, submodules, LFS or checkout filters.
     const child = spawn('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'gc.auto=0', '-c', 'pack.threads=1',
       '-c', 'http.lowSpeedLimit=1024', '-c', 'http.lowSpeedTime=30', '-c', 'credential.helper=', '-c', 'protocol.file.allow=never', ...args], {
-      cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' },
+      cwd, env: { ...process.env, ...(publisher ? { GIT_ASKPASS: publisher.askpass,
+        AGLIT_RUNTIME_GITHUB_EXECUTABLE: publisher.githubExecutable } : {}),
+        GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null' },
       stdio: [input ? 'pipe' : 'ignore', 'pipe', 'pipe'], signal,
     });
     if (input) { child.stdin.on('error', () => {}); child.stdin.end(input); }
