@@ -478,6 +478,12 @@ async function execute(job){
     useMarker=path.join(artifacts,'uses',job.id+'.json');
    }
    const c=await candidate(job);await authorize();
+   if(job.action!=='build'){
+    // Retention may have reclaimed the completed build's dependency links. Restore
+    // the frozen deploy-tool closure without compiling or signing the installer again.
+    const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
+    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts','--os',process.platform,'--cpu',process.arch,'--network-concurrency','4','--filter','@aglit-ai/desktop-app...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+   }
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
    const env={AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
    if(job.action==='build'){
