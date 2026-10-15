@@ -11,6 +11,8 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  if(authorization.resume)throw Error('Retained cloud releases must use their original admitted recovery path');
  const runId=benchmark?authorization.scope.runId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  if(process.platform!=='darwin'||!/^[a-f0-9-]{36}$/.test(runId||'')||!/^[a-f0-9]{40}$/.test(source||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==source)throw Error('Local compiler source is not bound');
+ const shared=path.join(root,'packages/desktop-app/shared');
+ if(!fs.existsSync(shared)||!fs.lstatSync(shared).isDirectory()||fs.lstatSync(shared).isSymbolicLink())throw Error('Required Metro shared source is missing from selected checkout');
  const native=path.join(output,'native');fs.mkdirSync(native,{mode:0o700});
  const cacheRoot=process.env.AGLIT_DEPLOY_WORK_DIR;
  if(!path.isAbsolute(cacheRoot||''))throw Error('Persistent local compiler cache root is required');
@@ -18,7 +20,7 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  const files={},hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
  const names=execFileSync('git',['ls-tree','-rz','--name-only',source,'--','packages/mobile-app','packages/types','packages/public-api-client','packages/crypto','packages/shared-ui','packages/desktop-app/shared','scripts/sync','scripts/dev','scripts/music','scripts/install','scripts/deploy','patches','package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc'],{cwd:root,maxBuffer:4000000}).toString().split('\0').filter(name=>name&&!/(?:^|\/)(?:build|dist|generated|node_modules|Pods)(?:\/|$)/.test(name)&&!name.endsWith('.easignore')&&name!=='packages/types/schema/api.openapi.yaml');
  for(const name of names){
-  const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile())continue;
+  const file=path.join(root,name);if(!fs.existsSync(file)||!fs.lstatSync(file).isFile()){if(name.startsWith('packages/desktop-app/shared/'))throw Error('Required Metro shared input missing: '+name);continue;}
   if(/(?:^|\/)(?:\.env[^/]*|credentials\.json|secrets)(?:\/|$)|\.(?:p8|p12|keystore|mobileprovision)$/.test(name))throw Error('Private material is forbidden in compiler inputs');
   const bytes=fs.readFileSync(file);
   if(!bytes.equals(execFileSync('git',['show',source+':'+name],{cwd:root,maxBuffer:16000000})))throw Error('Local compiler input changed: '+name);
