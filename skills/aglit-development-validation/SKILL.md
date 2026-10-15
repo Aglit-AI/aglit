@@ -55,6 +55,9 @@ For offline factory disks, query the attached main physical store with
 Current macOS container lists omit volume-group IDs; verify System/Data UUIDs
 and their common group through each volume's native info instead. Agle's build
 VM reproduced both failures and passed the corrected read-only admission.
+For the mounted Data volume, require native `GlobalPermissionsEnabled:true`;
+`OwnersEnabled` was absent in Agle's actual diskutil plist. Keep exact device,
+mountpoint, UUID and pristine-data checks; do not infer ownership from mount success.
 File custody stamps must exclude access time: a read or execution can update it
 without changing bytes, inode, ownership, modification time or change time.
 Before diagnosing an Apple restore-catalog failure, verify the helper's actual

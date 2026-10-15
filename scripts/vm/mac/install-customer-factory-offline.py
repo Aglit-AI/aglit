@@ -501,6 +501,15 @@ def pristine_data(custody, mount, device):
     custody.stable()
 
 
+def owned_data_mount(info, mount, device, data):
+    # diskutil's native plist uses GlobalPermissionsEnabled for "Owners:
+    # Enabled". Missing, false or contradictory ownership metadata still denies.
+    require(info.get("DeviceIdentifier") == device and info.get("MountPoint") == str(mount) and
+            guid(info.get("VolumeUUID")) == guid(data.get("APFSVolumeUUID")) and
+            info.get("GlobalPermissionsEnabled") is True and
+            ("OwnersEnabled" not in info or info["OwnersEnabled"] is True), "volume")
+
+
 def write_data(custody, mount, relative, data, mode):
     # All writes are dirfd-relative beneath the held Data volume; no absolute
     # guest symlink, firmlink, mounted System volume or host path is followed.
@@ -781,8 +790,7 @@ def run(argv):
         mounted = mount
         require(os.path.ismount(mount), "volume")
         info = plistlib.loads(command(["/usr/sbin/diskutil", "info", "-plist", device]))
-        require(info.get("DeviceIdentifier") == device and info.get("MountPoint") == str(mount) and
-                guid(info.get("VolumeUUID")) == guid(data.get("APFSVolumeUUID")) and info.get("OwnersEnabled") is True, "volume")
+        owned_data_mount(info, mount, device, data)
         custody.hold(mount, directory=True)
         pristine_data(custody, mount, device)
         public_files = {"usr/local/libexec/aglit-customer/" + name: (data, 0o755) for name, data in binaries.items()}
@@ -852,7 +860,12 @@ if __name__ == "__main__":
     try:
         value = run(sys.argv[1:])
         print(json.dumps(value, sort_keys=True))
-    except Exception:
+    except Exception as error:
+        categories = {"guard", "schema", "custody", "platform", "queue", "source", "artifact", "compiler",
+                      "attach", "volume", "pristine", "crypto", "write", "cleanup", "deadline", "supervision",
+                      "native-exit", "output-limit", "output"}
+        category = str(error) if type(error) is RuntimeError and str(error) in categories else "internal"
         print(json.dumps({"kind": "aglit-customer-mac-offline-bootstrap-failure-v2", "status": "rejected",
-                          "installed": False, "distributionEligible": False, "requiresOwnedRecovery": True}))
+                          "installed": False, "distributionEligible": False, "requiresOwnedRecovery": True,
+                          "category": category}))
         sys.exit(2)
