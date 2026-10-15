@@ -48,9 +48,24 @@ class SharedKeychainModule: NSObject {
     }
 
     private static func notificationDenyMarker(_ denied: Bool) -> Bool {
-        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else { return false }
-        defaults.set(denied, forKey: "notificationTrustDenied")
-        return defaults.synchronize()
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile") else { return false }
+        let marker = container.appendingPathComponent("notification-trust-state-v1")
+        let state = Data([denied ? 1 : 0])
+        do {
+            // Commit the deny state before changing Keychain trust. App and extension
+            // read the same atomic file; missing or unreadable state always denies.
+            try state.write(to: marker, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return try Data(contentsOf: marker) == state
+        } catch { return false }
+    }
+
+    fileprivate static func notificationTrustIsEnabled() -> Bool {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile"),
+              let state = try? Data(contentsOf: container.appendingPathComponent("notification-trust-state-v1"))
+        else { return false }
+        return state == Data([0])
     }
 
     private static let notificationTrustService = "ai.aglit.mobile.notificationTrust"
@@ -236,7 +251,7 @@ private final class NativeNotificationVerifier {
         return payload
     }
     private func verifyNotificationSender(_ encrypted: [String: Any], recordReplay: Bool) -> Bool {
-        guard UserDefaults(suiteName: "group.ai.aglit.mobile")?.object(forKey: "notificationTrustDenied") as? Bool == false else { return false }
+        guard SharedKeychainModule.notificationTrustIsEnabled() else { return false }
         guard let auth = encrypted["authentication"] as? [String: Any],
               (auth["version"] as? NSNumber)?.intValue == 1,
               let source = auth["sourceDeviceId"] as? String,

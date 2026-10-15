@@ -228,8 +228,16 @@ class NotificationService: UNNotificationServiceExtension {
         return nil
     }
 
+    private func notificationTrustIsEnabled() -> Bool {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: "group.ai.aglit.mobile"),
+              let state = try? Data(contentsOf: container.appendingPathComponent("notification-trust-state-v1"))
+        else { return false }
+        return state == Data([0])
+    }
+
     private func notificationAccountIsCurrent(_ account: String) -> Bool {
-        guard UserDefaults(suiteName: "group.ai.aglit.mobile")?.object(forKey: "notificationTrustDenied") as? Bool == false else { return false }
+        guard notificationTrustIsEnabled() else { return false }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
             kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
@@ -242,7 +250,7 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     private func verifyNotificationSender(_ encrypted: [String: Any], recordReplay: Bool) -> Bool {
-        guard UserDefaults(suiteName: "group.ai.aglit.mobile")?.object(forKey: "notificationTrustDenied") as? Bool == false else { return false }
+        guard notificationTrustIsEnabled() else { return false }
         guard let auth = encrypted["authentication"] as? [String: Any],
               (auth["version"] as? NSNumber)?.intValue == 1,
               let source = auth["sourceDeviceId"] as? String,
