@@ -5,7 +5,7 @@ const fs=require('node:fs'),path=require('node:path');
 const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
-const {lanePaths}=require('./pipeline-build-lane.cjs');
+const {pipelineRoot}=require('./pipeline-build-lane.cjs');
 
 function inspectPublicWorker(config,job){
  const workspace=buildWorkspace(config,job.targetJobId);
@@ -47,7 +47,12 @@ function inspectPublicWorker(config,job){
   }
   const output=fs.lstatSync(workspace.outputs);if(!output.isDirectory()||output.isSymbolicLink()||fs.realpathSync(workspace.outputs)!==workspace.outputs||fs.readdirSync(workspace.outputs).length)return false;
   const value=JSON.parse(fs.readFileSync(path.join(workspace.root,'source-provenance.json'),'utf8'));
-  const source=lanePaths(config,{resourceId:job.resourceId}).source;
+  // The read-only sidecar can run a different Node major from the compiler.
+  // Bind its recorded lane to this target, then verify the exact source/tree.
+  const source=value.sourceRoot,target={'public-worker':'public-api',website:'web/site','web-app':'web/app'}[job.resourceId];
+  if(typeof source!=='string'||!path.isAbsolute(source)||!target)return false;
+  const relative=path.relative(path.join(pipelineRoot(config),target),source).split(path.sep);
+  if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0]))return false;
   if(Object.keys(value).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||value.version!==1||value.jobId!==job.targetJobId||value.sourceCommit!==job.sha||value.sourceRoot!==source||!isSourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
   if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==value.sourceTree)return false;
   roots.push(source);return true;
