@@ -1,0 +1,34 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "@aglit-ai/public-api",
+  "implicitDependencies": [
+    "@aglit-ai/types",
+    "@aglit-ai/crypto",
+    "@aglit-ai/public-api-client",
+    "@aglit-ai/aglit-workspace",
+    "@aglit-ai/enterprise-workspace"
+  ],
+  "targets": {
+    "build-compile": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "production",
+        "^production",
+        "{workspaceRoot}/scripts/deploy/**/*",
+        "{workspaceRoot}/scripts/dev/**/*",
+        {
+          "runtime": "node scripts/build/pipeline-environment-fingerprint.cjs public-api"
+        }
+      ],
+      "outputs": [
+        "{projectRoot}/dist"
+      ],
+      "options": {
+        "cwd": "packages/public-api",
+        "command": "pnpm run build:compile:raw",
+        "forwardAllArgs": false
+      }
+    }
+  }
+}

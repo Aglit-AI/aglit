@@ -11222,6 +11222,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       : sourceArgs;
     const childEnv = {
       ...process.env,
+      NX_CACHE_DIRECTORY: process.env.NX_CACHE_DIRECTORY || path.join(committedSourceRoot, 'nx-cache', process.platform + '-' + process.arch),
       AGLIT_DEPLOY_COMMITTED_SOURCE: '1',
       AGLIT_DEPLOY_CONFIG_ROOT: process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT,
       // Internal cold-build fallback may add --force-rebuild-managed, but only

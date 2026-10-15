@@ -23,3 +23,30 @@ Ask the original owner to release a stale stack through its supported lifecycle;
 do not launch a second stack or stop unrelated services. Inspect the selection
 without starting anything with
 `node scripts/dev/dev.js --preset=lean --print-command-selection`.
+
+## Pipeline compilation caches
+
+Pipeline build and public-worker jobs keep the local Nx artifact cache under
+`<pipeline artifact root>/cache/nx/<platform>-<arch>`, outside disposable job/source
+checkouts. Committed-source deployments select a persistent cache below their
+committed-source root when the caller has not supplied `NX_CACHE_DIRECTORY`.
+Sparse task checkouts include `nx.json`; keep `scripts/build` available when using
+Nx targets because the toolchain fingerprint is a shared input.
+
+Web landing/app builds and public API compilation use explicit Nx targets. Public
+API workspace generation and remote UI preparation still run before compilation.
+Remote UI builds use a separate `desktop-app:build-remote-ui` target and
+`dist-remote-access` output, then copy the result into the existing private staging
+area. They cannot restore over a live desktop development bundle. Desktop named
+inputs exclude dependency build outputs and caches to avoid invalidating themselves
+when outputs are restored. Source, generated contracts, configuration, lockfile,
+Node version, OS/architecture and relevant build environment values remain inputs.
+Environment-file contents contribute only a digest; values are never logged.
+
+Caching covers compilation only. Source freshness, release authorization, security
+scans, signing and publication still execute through their existing boundaries.
+Landing-page SEO generation runs after cache restoration so date-dependent metadata
+stays current. The first build for new inputs remains cold; later jobs can restore
+matching outputs. Local caches remain runner-owned and are not shared with untrusted
+runners. To diagnose a cache issue, bypass Nx with `NX_SKIP_NX_CACHE=true` for the
+specific authorized job rather than deleting all dependency/build state.
