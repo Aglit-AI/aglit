@@ -187,3 +187,14 @@ The latest original Windows builder retry successfully created the protected
 native output directories with the volume-root correction. Its subsequent Git
 producer exited unsuccessfully; there is no qualified Windows artifact. Keep
 that separate from the host setup work and do not claim packaging completion.
+
+
+The host-only setup recovery correction compiled natively on the local Mac under
+both genuine build queues from `6b5542f2b6ed2d4dcdeeabe3a31974d9dea71a09`.
+The actual host closure is eight files totaling 776,000 bytes, excluding Electron
+and VM resources. A failed first state load now offers Retry setup instead of
+being mislabeled as optional account-discovery failure. Account discovery no
+longer keeps initial setup loading after native state is available, and a
+cancelled load cannot publish its stale state into a retry. This proves focused
+TSX syntax and full host compilation, not an installed UI, native cold launch,
+VM creation, account import or browser acceptance.
