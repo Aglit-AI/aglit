@@ -27,12 +27,12 @@ export const isLocalWebDevHost = (hostname: string): boolean =>
   matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
-  hostname === 'console.aglit.ai' || hostname.startsWith('console.') || isLocalWebDevHost(hostname);
+  hostname === 'app.aglit.ai' || hostname === 'console.aglit.ai' || hostname.startsWith('console.') || isLocalWebDevHost(hostname);
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
   return (
-    (normalized.endsWith('.aglit.ai') && normalized !== 'console.aglit.ai') ||
+    (normalized.endsWith('.aglit.ai') && normalized !== 'console.aglit.ai' && normalized !== 'app.aglit.ai') ||
     (normalized.endsWith('.aglit.test') && normalized !== 'console.aglit.test') ||
     (normalized.endsWith('.aglit.app') && normalized !== 'console.aglit.app')
   );
