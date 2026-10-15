@@ -49,6 +49,12 @@ browser credential-file guard.
 For native Mac bootstrap helpers, compare every request key with the frozen
 schema, including digits in names such as `bindingSha256`. Compare fixed SSH
 public-key paths with the actual frozen enrollment worker before compilation.
+For offline factory disks, query the attached main physical store with
+`diskutil info -plist`, then follow its `APFSContainerReference` for the scoped
+`diskutil apfs list` call. Require the container's sole physical store to match.
+Current macOS container lists omit volume-group IDs; verify System/Data UUIDs
+and their common group through each volume's native info instead. Agle's build
+VM reproduced both failures and passed the corrected read-only admission.
 File custody stamps must exclude access time: a read or execution can update it
 without changing bytes, inode, ownership, modification time or change time.
 Before diagnosing an Apple restore-catalog failure, verify the helper's actual
