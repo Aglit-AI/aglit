@@ -121,14 +121,18 @@ const normalizeHttpBaseUrl = (raw: string): string | null => {
   }
 };
 
-const resolveHttpBaseUrls = (configPath: string): string[] => {
-  const config = loadIpcConfig(configPath);
+const resolveHttpBaseUrls = (
+  configPath: string,
+  config: LocalSdkIpcConfig = loadIpcConfig(configPath)
+): string[] => {
   const supervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim();
   const remoteAccessPort = process.env.REMOTE_ACCESS_SERVER_PORT?.trim();
   const explicitPort = (process.env.SERVER_PORT || process.env.PORT || '').trim();
-  const configured = process.env.AGLIT_SDK_HTTP_BASE_URL ||
+  // The published endpoint and token belong to one runtime generation. An
+  // inherited supervisor port must not redirect that credential elsewhere.
+  const configured = config.httpBaseUrl ||
+    process.env.AGLIT_SDK_HTTP_BASE_URL ||
     (supervisorPort && /^\d+$/.test(supervisorPort) ? `http://127.0.0.1:${supervisorPort}` : undefined) ||
-    config.httpBaseUrl ||
     (remoteAccessPort && /^\d+$/.test(remoteAccessPort) ? `http://127.0.0.1:${remoteAccessPort}` : undefined) ||
     (explicitPort && /^\d+$/.test(explicitPort) ? `http://127.0.0.1:${explicitPort}` : undefined) ||
     'http://127.0.0.1:49118';
@@ -138,24 +142,17 @@ const resolveHttpBaseUrls = (configPath: string): string[] => {
   return [normalized];
 };
 
-const resolveHttpAuthToken = (configPath: string): string | null => {
-  try {
-    return loadIpcConfig(configPath).token?.trim() || null;
-  } catch {
-    return null;
-  }
-};
-
 const callLocalHttp = async (
   request: IpcEnvelope['request'],
   timeoutMs: number,
   configPath: string
 ): Promise<unknown> => {
-  const baseUrls = resolveHttpBaseUrls(configPath);
+  const config = loadIpcConfig(configPath);
+  const baseUrls = resolveHttpBaseUrls(configPath, config);
   if (baseUrls.length === 0) {
     throw new Error('Local SDK HTTP transport has no candidate base URLs.');
   }
-  const authToken = resolveHttpAuthToken(configPath);
+  const authToken = config.token.trim();
   let lastError: unknown;
   for (const baseUrl of baseUrls) {
     const controller = new AbortController();
