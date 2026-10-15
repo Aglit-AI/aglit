@@ -1,7 +1,0 @@
-{
-  "name": "Submit Aglit team inquiry",
-  "description": "Submit a customer-requested team inquiry with the authenticated chat email.",
-  "categories": ["Aglit", "Demo", "Inquiry"],
-  "type": "script",
-  "entryPoint": "main.mjs"
-}

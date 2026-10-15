@@ -114,7 +114,7 @@ const readJson = <T,>(filePath: string): T => JSON.parse(fs.readFileSync(filePat
 const loadEnterpriseTargets = (): WorkspaceTarget[] => {
   const workspaceDefaultsRoot = path.join(
     repoRoot,
-    'packages/enterprise-workspace/dist/defaults/workspaces'
+    'packages/pipeline/workspaces/enterprise/dist/defaults/workspaces'
   );
   const metadataPath = path.join(path.dirname(workspaceDefaultsRoot), 'metadata.json');
   const parsed = readJson<{ workspacePackages?: WorkspaceMetadataEntry[] }>(metadataPath);
@@ -182,7 +182,7 @@ const loadStandaloneTarget = (
 };
 
 const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
-  loadStandaloneTarget('aglit-workspace', 'aglit-workspace', ['aglit', 'aglit-workspace']),
+  loadStandaloneTarget('pipeline/workspaces/aglit', 'aglit-workspace', ['aglit', 'aglit-workspace']),
   ...loadEnterpriseTargets(),
 ];
 
@@ -484,7 +484,7 @@ async function run(): Promise<void> {
     const normalizedSourcePath = typeof reference.sourcePath === 'string' ? reference.sourcePath : '';
     return (
       reference.slug === 'enterprise-workspaces' ||
-      path.resolve(normalizedSourcePath || '') === path.resolve(repoRoot, 'packages/enterprise-workspace')
+      path.resolve(normalizedSourcePath || '') === path.resolve(repoRoot, 'packages/pipeline/workspaces/enterprise')
     );
   });
 

@@ -15,8 +15,8 @@
 - Never `git stash` (including `stash push`, `stash -u`, or `stash --keep-index`) to hide in-progress or other agents' working-tree files before a deploy, commit, rebase, or type-check. Leave concurrent edits in place. Commit or deploy only the files you own. If a dirty tree blocks a command, stop and coordinate; do not sweep the tree into `wip-unrelated-*` stashes.
 - When the user explicitly directs an agent to commit the shared dirty worktree blindly, treat every tracked and untracked change currently present as intended shared work: stage and commit all of it together without filtering by ownership or reverting another agent's edits. This explicit instruction overrides the normal file-ownership restriction for that commit only; report the included paths and still resolve rebase conflicts without discarding either side.
 - User-shared UUIDs are chat session IDs. Resolve from `agents/<agentId>/sessions/<sessionId>/` under userData.
-- `packages/enterprise-workspace/src/workspaces/<workspace>/` is the source of truth for each enterprise workspace, including assets and branding. `scripts/export-defaults.ts` exports from that source tree into `packages/enterprise-workspace/dist/defaults/...`.
-- Enterprise workspace imports must use only the individual exported workspace packages under `packages/enterprise-workspace/dist/defaults/workspaces/<workspace-slug>`.
+- `packages/pipeline/workspaces/enterprise/src/workspaces/<workspace>/` is the source of truth for each enterprise workspace, including assets and branding. `scripts/export-defaults.ts` exports from that source tree into `packages/pipeline/workspaces/enterprise/dist/defaults/...`.
+- Enterprise workspace imports must use only the individual exported workspace packages under `packages/pipeline/workspaces/enterprise/dist/defaults/workspaces/<workspace-slug>`.
 - Never import the umbrella `enterprise-workspaces` package into runtime state; if it exists, remove it and re-import the specific workspace packages instead.
 - Do not point runtime package references at standalone company workspace repos/packages; `enterprise-workspace` is the single runtime source of truth.
 - Workspace references are code based by default. Bundled/exported workspace resources are the source of truth for workspace ids, agents, tasks, icons, descriptions, and counts; stored/server workspace records may carry operational metadata such as enablement, access rules, and sync timestamps, but must not override code resource contents when the code workspace exists.
@@ -100,10 +100,10 @@ For example, a workspace-only preparation can use:
 python3 scripts/dev/create-task-worktree.py /private/tmp/task-workspace-build \
   --branch fix/task-workspace-build --base <reviewed-commit> \
   --include packages/types --include packages/root-workspace \
-  --include packages/demo-workspace --include packages/aglit-workspace \
-  --include packages/enterprise-workspace \
-  --workspace-package packages/aglit-workspace \
-  --workspace-package packages/enterprise-workspace
+  --include packages/demo-workspace --include packages/pipeline/workspaces/aglit \
+  --include packages/pipeline/workspaces/enterprise \
+  --workspace-package packages/pipeline/workspaces/aglit \
+  --workspace-package packages/pipeline/workspaces/enterprise
 ```
 
 If an older parent checkout lacks the helper, read the helper and its sibling profile

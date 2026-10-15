@@ -35,7 +35,7 @@ Options:
   --registry <path>         Managed device registry path.
 
 Defaults:
-  local accounts: ${path.join('packages', 'managed-devices', 'secrets', 'accounts', '<deviceId>', 'accounts.json')}
+  local accounts: ${path.join(resolveAccountRoot(), '<deviceId>', 'accounts.json')}
   GCP project: ${resolveSecretProjectId()}
   secret prefix: ${process.env.AGLIT_MANAGED_DEVICE_ACCOUNT_SECRET_PREFIX?.trim() || DEFAULT_SECRET_PREFIX}`;
 

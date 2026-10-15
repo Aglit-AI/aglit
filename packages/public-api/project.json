@@ -5,8 +5,7 @@
     "@aglit-ai/types",
     "@aglit-ai/crypto",
     "@aglit-ai/public-api-client",
-    "@aglit-ai/aglit-workspace",
-    "@aglit-ai/enterprise-workspace"
+    "@aglit-ai/pipeline"
   ],
   "targets": {
     "build-compile": {
