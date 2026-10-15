@@ -30,11 +30,13 @@ function git(repo, args) {
 async function checkout(config, source, sha, run) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
+  const repository = fs.realpathSync(config.repo);
+  const commonDirectory = fs.realpathSync(git(config.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   directory(path.dirname(source));
   if (!fs.existsSync(source)) {
     // A regular local clone owns its index/config; no Git worktree registration.
     await run('git', ['clone', '--local', '--no-checkout', '--', config.repo, source], { capture: true });
-    fs.writeFileSync(marker, JSON.stringify({ version: 1, repository: fs.realpathSync(config.repo) }), { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
     git(source, ['config', 'core.hooksPath', '/dev/null']);
     const profile = JSON.parse(git(config.repo, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
     const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
@@ -42,7 +44,7 @@ async function checkout(config, source, sha, run) {
   } else {
     directory(source);
     const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
-    if (owner.version !== 1 || owner.repository !== fs.realpathSync(config.repo) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
+    if (owner.version !== 1 || (owner.commonDirectory ? owner.commonDirectory !== commonDirectory : owner.repository !== repository) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
     // Preserve manually edited tracked files; never reset or stash another owner's work.
     if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
   }
@@ -51,7 +53,7 @@ async function checkout(config, source, sha, run) {
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
-async function acquireLane({ config, job, run, authorize, outputs }) {
+async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {
   const paths = lanePaths(config, job); directory(paths.root);
   const rootStat = fs.lstatSync(paths.root);
   if (process.getuid && (rootStat.uid !== process.getuid() || (rootStat.mode & 0o077))) throw Error('Pipeline build root must be owner-private');
@@ -63,6 +65,7 @@ async function acquireLane({ config, job, run, authorize, outputs }) {
     try { fs.mkdirSync(lock, { mode: 0o700 }); break; }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
+      if (!wait) throw Error('Pipeline build area is occupied; retry after its current job finishes');
       const ownerPath = path.join(lock, 'owner.json');
       if (fs.existsSync(ownerPath)) {
         const previous = JSON.parse(fs.readFileSync(ownerPath, 'utf8'));

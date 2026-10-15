@@ -66,14 +66,11 @@ const sqliteStorageWorkerEntry = path.join(
 
 const isProd = process.env.NODE_ENV === 'production';
 const runtimeReleaseKey = (process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY || '').trim();
-const runtimeReleaseFeed = (process.env.AGLIT_RUNTIME_RELEASE_FEED_URL || '').trim();
+const runtimeReleaseFeed = ''; // GitHub runtime pulls are retired.
 if (runtimeReleaseKey) {
   require('../api/src/services/deploy/runtime-release.cjs').publicKey(runtimeReleaseKey);
 }
-if (runtimeReleaseFeed) {
-  if (!runtimeReleaseKey) throw Error('Automatic runtime updates require an enrolled release key');
-  require('../api/src/services/deploy/runtime-release-git.cjs').gitFeed(runtimeReleaseFeed);
-}
+
 const enableSourceMaps = process.env.AGLIT_ELECTRON_SOURCEMAP === '1';
 
 const externalModules = [

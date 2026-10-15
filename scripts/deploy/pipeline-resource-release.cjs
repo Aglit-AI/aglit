@@ -81,6 +81,7 @@ function iosArtifactMetadata(file){
  return {...metadata,version,build,bundleId:native.CFBundleIdentifier};
 }
 (async()=>{
+ if(await require('./pipeline-selected-source-cache.cjs').runCachedResource({resource,output,sha,jobId}))return;
  const configRoot=process.env.AGLIT_DEPLOY_CONFIG_ROOT;if(!configRoot||!path.isAbsolute(configRoot))throw Error('Operator configuration unavailable');
  loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'.env.local'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
  // Keep private keys in the existing operator store; source worktrees never
