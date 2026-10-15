@@ -1,3 +1,4 @@
+import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
 import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
@@ -3246,7 +3247,7 @@ function ResolvedRemoteChatPage({
         const receivedHtmlDocument = isHtmlDocumentPayload(trimmedBody);
         syncRecoveredWorkspaceDeviceId(payload);
 
-        if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
+        if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string' && !shouldEnrollMissingRemoteIdentityProof(payload)) {
           await runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteChat]',
           });
@@ -3471,7 +3472,7 @@ function ResolvedRemoteChatPage({
           return;
         }
 
-        if (response.ok && payload?.requiresKeyEnrollment === true && !payload?.authenticated) {
+        if (response.ok && ((payload?.requiresKeyEnrollment === true && !payload?.authenticated) || shouldEnrollMissingRemoteIdentityProof(payload))) {
           // Account access does not imply an encrypted runtime session. Enroll the client
           // keys and verify the returned device identity before accepting authentication.
           if (isMobileEmbed) {
