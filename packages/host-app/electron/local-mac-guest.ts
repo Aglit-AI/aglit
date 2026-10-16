@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
-import { managedViewerRequestHeaders } from './customer-managed-viewer-authorization';
+import { customerViewerRequestHeaders, openCustomerViewerAuthorization, closeManagedViewerAuthorization, assertCustomerViewerAuthorizationLive } from './customer-managed-viewer-authorization';
 import { isManagedMacGuestActivation } from './customer-managed-mac-adoption';
 
 export type LocalMacGuestStatus = {
@@ -180,6 +180,7 @@ export class LocalMacGuestController {
   private unsubscribe: (() => void) | null = null;
   private authorizationTimer: NodeJS.Timeout | null = null;
   private checkingAuthorization = false;
+  private viewerAuthorized = false;
   private cancellation: AbortController | null = null;
   private stopping: Promise<LocalMacGuestStatus> | null = null;
   private tartExecutable = '';
@@ -194,14 +195,16 @@ export class LocalMacGuestController {
     if (generation !== this.generation || !this.activation)
       throw new Error('Customer guest activation revoked');
     await this.activation.assertLive();
+    if(this.viewerAuthorized)assertCustomerViewerAuthorizationLive(this.activation);
     if (generation !== this.generation || !this.activation)
       throw new Error('Customer guest activation revoked');
   }
 
   private revoke(): void {
+    if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
-    this.token = null;
+    this.token?.fill(0); this.token = null;
     for (const connection of this.connections) connection.destroy();
     this.tunnel?.kill();
     void this.stop().catch(() => undefined);
@@ -397,7 +400,8 @@ export class LocalMacGuestController {
     });
     this.tunnel.on('exit', () => {
       if (generation === this.generation && this.status.state === 'ready') {
-        this.token = null;
+        if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
+        this.token?.fill(0); this.token = null;
         for (const connection of this.connections) connection.destroy();
         this.setStatus({
           mode: 'local',
@@ -450,6 +454,9 @@ export class LocalMacGuestController {
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
     await this.assertActivation(generation);
+    if(!managed)await openCustomerViewerAuthorization(this.activation!,sshOptions,`${options.sshUser}@${guestIp}`,this.cancellation!.signal);
+    this.viewerAuthorized=true;
+    await this.assertActivation(generation);
     this.token = randomBytes(32);
     const token = this.token.toString('hex');
     const authorized = (request: http.IncomingMessage): boolean => {
@@ -460,14 +467,13 @@ export class LocalMacGuestController {
           : Buffer.alloc(32);
       return Boolean(generation === this.generation && this.token && timingSafeEqual(candidate, this.token));
     };
-    this.proxy = http.createServer((request, response) => {
+    this.proxy = http.createServer(async (request, response) => {
+      try{await this.assertActivation(generation);}catch{response.writeHead(401).end();if(generation===this.generation)this.revoke();return;}
       if (!authorized(request)) {
         response.writeHead(401).end();
         return;
       }
-      const headers = managed
-        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
-        : { ...request.headers };
+      const headers = customerViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers);
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request(
         { socketPath, path: request.url, method: request.method, headers },
@@ -476,21 +482,21 @@ export class LocalMacGuestController {
           guestResponse.pipe(response);
         }
       );
-      upstream.on('error', () => response.writeHead(502).end());
+      upstream.on('error', () => {if(!response.headersSent)response.writeHead(502);response.end();});
+      response.once('close',()=>upstream.destroy());
       request.pipe(upstream);
     });
     this.proxy.on('connection', socket => {
       this.connections.add(socket);
       socket.on('close', () => this.connections.delete(socket));
     });
-    this.proxy.on('upgrade', (request, socket, head) => {
+    this.proxy.on('upgrade', async (request, socket, head) => {
+      try{await this.assertActivation(generation);}catch{socket.destroy();if(generation===this.generation)this.revoke();return;}
       if (!authorized(request)) {
         socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         return;
       }
-      const headers = managed
-        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
-        : { ...request.headers };
+      const headers = customerViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers);
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request({
         socketPath,
@@ -567,9 +573,10 @@ export class LocalMacGuestController {
   }
 
   private async stopActive(activeVmId?: string): Promise<LocalMacGuestStatus> {
+    if(this.activation)closeManagedViewerAuthorization(this.activation);this.viewerAuthorized=false;
     this.generation += 1;
     this.cancellation?.abort();
-    this.token = null;
+    this.token?.fill(0); this.token = null;
     if (this.pending) await this.pending.catch(() => undefined);
     let cleanupError: unknown;
     try { await this.cleanup(); } catch (error) { cleanupError = error; }
@@ -588,12 +595,13 @@ export class LocalMacGuestController {
   }
 
   private async cleanup(): Promise<void> {
-    this.token = null;
+    this.token?.fill(0); this.token = null;
     if (this.authorizationTimer) clearInterval(this.authorizationTimer);
     this.authorizationTimer = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     const activation = this.activation;
+    if(activation)closeManagedViewerAuthorization(activation);this.viewerAuthorized=false;
     this.activation = null;
     this.cancellation?.abort();
     this.cancellation = null;
@@ -608,7 +616,7 @@ export class LocalMacGuestController {
     this.tunnel = null;
     if (this.socketDirectory) fs.rmSync(this.socketDirectory, { recursive: true, force: true });
     this.socketDirectory = null;
-    this.token = null;
+    this.token?.fill(0); this.token = null;
     await activation?.close();
   }
 }
