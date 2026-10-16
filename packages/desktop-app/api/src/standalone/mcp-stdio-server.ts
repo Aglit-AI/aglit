@@ -19,6 +19,7 @@ import type { AgentToolContext, ExtendedJSONSchema, P1Agent_GetOutput } from '@a
 import { getToolSchema } from '@aglit-ai/types';
 import { exactActionSchema } from './mcp-exact-action-schema';
 import { executeWithMcpTransportDeadline, resolveMcpTransportDeadline } from './mcp-tool-transport';
+import { formatMcpTransportError } from './mcp-transport-error';
 import { getRoleToolActions, resolveOrgRole } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS } from '@aglit-ai/types/tool-types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -1510,7 +1511,7 @@ function setupMCPHandlers(server: Server) {
         }
         return materializeLocalImageResourceLinks(limitedResult);
       } catch (error) {
-        const errorMsg = error instanceof Error ? error.message : String(error);
+        const errorMsg = formatMcpTransportError(error);
         process.stderr.write(`❌ [MCP Stdio] Tool execution failed: ${errorMsg}\n`);
 
         // Return error in MCP format

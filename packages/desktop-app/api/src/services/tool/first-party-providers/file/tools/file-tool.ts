@@ -34,6 +34,8 @@ const INTERNAL_ARGUMENTS = new Set([
   '__userInitiated',
   'x_aglit_ai_tool_reason',
   'x_aglit_ai_risk_score',
+  'x_aglit_ai_approval_request',
+  'x_aglit_ai_tool_approval_image',
   'x_aglit_ai_set_chat_title',
 ]);
 
@@ -342,6 +344,12 @@ export class FileTool implements FileToolInterface {
     context?: ToolExecutionContext
   ): Record<string, any> {
     const normalized = { ...args };
+
+    if (action === 'search_paths' || action === 'search_content') {
+      // Framework metadata has already passed the outer audit/approval boundary.
+      // Keep the original args/context intact; delegate only search-domain inputs.
+      for (const key of INTERNAL_ARGUMENTS) delete normalized[key];
+    }
 
     if (!ACTION_ARGUMENTS[action].has('open_in_ide')) return normalized;
 

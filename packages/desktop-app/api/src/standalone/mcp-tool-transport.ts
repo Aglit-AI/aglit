@@ -26,12 +26,16 @@ export function resolveMcpTransportDeadline(
   return Number.isFinite(deadlineMs) && deadlineMs >= 1_000 ? deadlineMs : 60_000;
 }
 
-const isUnknownTransportFailure = (error: unknown, depth = 0): boolean => {
-  if (depth > 4) return false;
+// The stdio boundary serializes only Error.message. Keep recognized transport causes there,
+// without copying nested messages, request headers, URLs, or arbitrary error properties.
+const describeUnknownTransportFailure = (error: unknown, depth = 0): string | undefined => {
+  if (depth > 4) return undefined;
   if (error instanceof LocalSdkHttpResponseError)
-    return error.httpStatus >= 502 && error.httpStatus <= 504;
-  if (!(error instanceof Error)) return false;
-  if (error.name === 'AbortError' || error.name === 'TimeoutError') return true;
+    return error.httpStatus >= 502 && error.httpStatus <= 504
+      ? `HTTP ${error.httpStatus}`
+      : undefined;
+  if (!(error instanceof Error)) return undefined;
+  if (error.name === 'AbortError' || error.name === 'TimeoutError') return error.name;
   const code = (error as NodeJS.ErrnoException).code;
   if (
     [
@@ -42,9 +46,11 @@ const isUnknownTransportFailure = (error: unknown, depth = 0): boolean => {
       'UND_ERR_BODY_TIMEOUT',
     ].includes(code ?? '')
   )
-    return true;
+    return code;
   const cause: unknown = 'cause' in error ? error.cause : undefined;
-  return cause !== undefined && cause !== error && isUnknownTransportFailure(cause, depth + 1);
+  return cause !== undefined && cause !== error
+    ? describeUnknownTransportFailure(cause, depth + 1)
+    : undefined;
 };
 
 const unknownOutcomeMessage = (executionId: string): string =>
@@ -76,10 +82,11 @@ export async function executeWithMcpTransportDeadline<T>(
     return await invoke(controller.signal);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
-    if (isUnknownTransportFailure(error)) {
+    const transportFailure = describeUnknownTransportFailure(error);
+    if (transportFailure) {
       throw Object.assign(
         new Error(
-          `Local tool transport failed: ${error instanceof Error ? error.message : String(error)}. ` +
+          `Local tool transport failed (${transportFailure}): ${error instanceof Error ? error.message : String(error)}. ` +
             unknownOutcomeMessage(executionId)
         ),
         { cause: error }

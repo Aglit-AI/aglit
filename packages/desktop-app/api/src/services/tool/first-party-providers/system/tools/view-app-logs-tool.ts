@@ -136,6 +136,13 @@ function parseLogLine(line: string): LogEntry {
     };
   }
 
+  // MCP stdio places emoji/source text after its bracketed ISO timestamp.
+  // Preserve that timestamp so incident-window queries cannot include newer lines.
+  const mcpTimestamp = line.match(/^\[(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2}))\]\s*(.*)$/);
+  if (mcpTimestamp) {
+    return { timestamp: mcpTimestamp[1], message: mcpTimestamp[2] };
+  }
+
   // Try electron-log format: [date] [level] message
   const electronLogMatch = line.match(
     /^\[(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\]\s*\[(\w+)\]\s*(.*)$/
