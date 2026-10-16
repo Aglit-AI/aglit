@@ -44,6 +44,13 @@ flow. No account access or device/registry key rotation is granted by this shim.
 
 ## Employee connection recovery
 
+Bootstrap initialization and errors belong to the explicit employee/chat route.
+When the route changes, render it as pending before the auth effect begins; do
+not reuse a settled error or runtime-ready flag from the previous target.
+Completion of an asynchronous auth read must still match the current device,
+chat session and view. Settled current-target failures retain their existing
+login, two-factor and unavailable recovery behavior.
+
 The employee-unavailable fallback uses `RemoteWorkspaceHeader` inside the standard
 `aglit-new-chat-main-shell` spacing. Keep its employee selector, new-chat action,
 recent-chat menu, Tasks link and Account dialog available without mounting the

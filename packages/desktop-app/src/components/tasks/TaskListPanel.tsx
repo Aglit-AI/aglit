@@ -241,8 +241,14 @@ export function TaskListPanel({
             const issueKey = issueKeyBySummaryId.get(summary.id) ?? summary.id;
             const context = summary.sessionContext as Record<string, unknown> | undefined;
             const task = context?.task as Record<string, unknown> | undefined;
-            const parentId = pickString(task?.parentTaskId, context?.parentTaskId);
-            const project = parentId ? projectLabels?.get(parentId) : undefined;
+            const reference = task?.projectReference as
+              | { status?: string; projectId?: string }
+              | undefined;
+            const projectId =
+              reference?.status === 'project' && typeof reference.projectId === 'string'
+                ? reference.projectId
+                : undefined;
+            const project = projectId ? projectLabels?.get(projectId) : undefined;
             const blockedByTaskIds = getTaskDependencyIds(summary).map(
               taskId => issueKeyBySummaryId.get(taskId) ?? taskId
             );
