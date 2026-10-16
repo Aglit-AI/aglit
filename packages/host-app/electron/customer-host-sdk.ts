@@ -1,3 +1,4 @@
+import { createCustomerHostVoiceSocket } from './customer-host-voice-socket';
 import http from 'node:http';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
 import { customerHostOperation } from '../src/managed-viewer-route-policy';
@@ -29,6 +30,9 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     await deps.assertOwner();
     if(closed||event.senderFrame!==event.sender.mainFrame||new URL(event.senderFrame.url).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN||new URL(event.sender.getURL()).origin!==CUSTOMER_HOST_CONSOLE_ORIGIN)throw new Error('Native Console changed');
   };
+  let voiceOwner:IpcMainInvokeEvent|undefined;
+  const voice=createCustomerHostVoiceSocket({connection:deps.connection,assertCurrent:async()=>{if(!voiceOwner)throw new Error('Original voice frame required');await assertSender(voiceOwner);},
+    send:(id,event)=>{const owner=voiceOwner;if(owner?.senderFrame===owner?.sender.mainFrame&&!owner?.sender.isDestroyed())owner?.sender.send('customer-host-sdk-voice-v1',{id,...event});}});
   const stop=(id:string)=>{const live=streams.get(id);if(!live)return;streams.delete(id);clearInterval(live.timer);live.request.destroy();pending.delete(live.request);};
   const prepare=async(event:IpcMainInvokeEvent,input:unknown)=>{
     await assertSender(event);const value=parse(input),operation=customerHostOperation(value.operationId,value.pathParams),connection=await deps.connection();await assertSender(event);
@@ -44,8 +48,15 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
   ipcMain.handle(channel,async(event,input:unknown)=>{
     if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Closed native action required');
     const action=input as Record<string,unknown>;
-    if(Object.keys(action).some(key=>!['action','request','id'].includes(key)))throw new Error('Closed native action required');
+    if(Object.keys(action).some(key=>!['action','request','id','query','frame'].includes(key)))throw new Error('Closed native action required');
     await assertSender(event);
+    if(['open-voice','send-voice','close-voice'].includes(action.action as string)){
+      if(typeof action.id!=='string'||!/^[A-Za-z0-9-]{16,64}$/.test(action.id)||Object.keys(action).length!==(action.action==='close-voice'?2:3))throw new Error('Closed native voice action required');
+      if(voiceOwner && voiceOwner.senderFrame!==event.senderFrame)throw new Error('Original voice frame required');
+      if(action.action==='open-voice'){if(!('query'in action)||!action.query||typeof action.query!=='object'||Array.isArray(action.query)||typeof (action.query as Record<string,unknown>).agentId!=='string'||'frame'in action||'request'in action)throw new Error('Closed voice query required');voiceOwner=event;await voice.open(action.id,action.query);return;}
+      if(action.action==='send-voice'){if(!('frame'in action)||'query'in action||'request'in action)throw new Error('Closed voice frame required');await voice.send(action.id,action.frame);return;}
+      voice.close(action.id);return;
+    }
     if(action.action==='state'&&Object.keys(action).length===1)return{version:1,state:deps.state()};
     if(action.action==='close-stream'&&Object.keys(action).length===2&&typeof action.id==='string'&&/^[a-zA-Z0-9-]{16,64}$/.test(action.id)){const stream=streams.get(action.id);if(stream&&stream.frame!==event.senderFrame)throw new Error('Original stream frame required');stop(action.id);return;}
     if(!['request','open-stream'].includes(action.action as string)||Object.keys(action).length!==(action.action==='request'?2:3))throw new Error('Closed native action required');
@@ -86,7 +97,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
     });
   });
-  const revoke=()=>{for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();};
+  const revoke=()=>{voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
-  return {revoke,dispose:()=>{closed=true;revoke();ipcMain.removeHandler(channel);}};
+  return {revoke,dispose:()=>{closed=true;revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }

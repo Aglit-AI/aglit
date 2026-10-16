@@ -1,7 +1,7 @@
 import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
 
-import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
-type HostBridge={getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
+import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
+type HostBridge={openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
 /** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
 export const isCustomerHostGuestView=()=>localView&&Boolean(customerHostBridge());

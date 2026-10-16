@@ -1,3 +1,4 @@
+import { createCustomerHostVoiceSocket } from '../api/customer-host-voice';
 import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { requestMobileMicrophonePermission } from '../utils/mobileMicrophonePermission';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -827,7 +828,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
   // Get WebSocket URL based on context
   const getWebSocketUrl = useCallback(async (): Promise<string> => {
-  if(isCustomerHostGuestView())throw new Error('Voice is not available in this host app yet. You can still type messages and control your mini computer.');
+  if(isCustomerHostGuestView())return 'native-guest-voice:';
     // Build the WebSocket path based on context
     const wsPath = '/voice/ws';
 
@@ -933,7 +934,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         const connectWithRetry = async (attempt: number): Promise<WebSocket> => {
           return new Promise((resolve, reject) => {
-            const ws = new WebSocket(wsUrl);
+            const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl);
             ws.binaryType = 'arraybuffer';
 
             let settled = false;

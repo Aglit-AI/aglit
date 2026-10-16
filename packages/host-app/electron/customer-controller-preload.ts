@@ -1,4 +1,4 @@
-import type { CustomerHostRequest, CustomerHostStreamEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
+import type { CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
 const request = (action: string, input?: unknown) => ipcRenderer.invoke('customer-first-party-setup',
   input === undefined ? { action } : { action, input });
@@ -8,6 +8,14 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   customerHost: Object.freeze({
     getConnectionState: () => ipcRenderer.invoke('customer-host-sdk-v1', { action:'state' }),
     request: (request:CustomerHostRequest) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'request', request }),
+    openVoice: async (query:CustomerHostVoiceQuery, listener:(event:CustomerHostVoiceEvent)=>void) => {
+      const id=globalThis.crypto.randomUUID();
+      const receive=(_event:unknown,value:CustomerHostVoiceEvent&{id:string})=>{if(value?.id===id){const {id:_id,...event}=value;listener(event as CustomerHostVoiceEvent);}};
+      ipcRenderer.on('customer-host-sdk-voice-v1',receive);
+      let closed=false;
+      const close=()=>{if(closed)return;closed=true;ipcRenderer.removeListener('customer-host-sdk-voice-v1',receive);void ipcRenderer.invoke('customer-host-sdk-v1',{action:'close-voice',id}).catch(()=>undefined);};
+      try{await ipcRenderer.invoke('customer-host-sdk-v1',{action:'open-voice',id,query});return Object.freeze({send:(frame:CustomerHostVoiceFrame)=>{if(closed)return Promise.reject(new Error('Voice connection closed'));return ipcRenderer.invoke('customer-host-sdk-v1',{action:'send-voice',id,frame});},close});}catch{close();throw new Error('Native voice unavailable');}
+    },
     openStream: async (request:CustomerHostRequest, listener:(event:CustomerHostStreamEvent)=>void) => {
       const id=globalThis.crypto.randomUUID();
       const receive=(_event:unknown,value:CustomerHostStreamEvent&{id:string})=>{if(value?.id===id){const {id:_id,...event}=value;listener(event as CustomerHostStreamEvent);}};
