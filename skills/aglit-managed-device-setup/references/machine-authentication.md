@@ -58,3 +58,21 @@ must not appear in process arguments, logs or saved files. A successful SSH
 unlock alone does not establish GUI-session unlock. Preserve existing key-item
 ACLs and partition lists, and verify the subsequent signing operation before
 reporting recovery. The temporary GUI unlock job must be removed afterward.
+
+## Notarization profile diagnosis
+
+A missing `APPLE_NOTARY_PROFILE` setting does not prove the existing Keychain
+profile is absent. Inspect notarization item attributes without requesting secret
+data: the observed notarytool record uses service `appSpecificPassword`, label
+`com.apple.gke.notary.tool`, and an account identifier beginning with
+`com.apple.gke.notary.tool.saved-creds.`. Print only the public profile identifier;
+never dump password data or unrelated account metadata.
+
+Check the actual builder context. An SSH `notarytool history` call reported
+`keychainLocked` while a bounded read-only check in the runtime user's existing
+GUI LaunchAgent session succeeded for the same profile. That case needed only
+the public `APPLE_NOTARY_PROFILE` setting on the existing build service; no
+keychain reset, credential replacement or ACL change. Preserve the service's
+other settings, restart it only when authorized and idle, remove the temporary
+check job, and verify the subsequent real notarization operation. A successful
+history lookup establishes profile access, not app notarization or deployment.
