@@ -39,6 +39,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
   const sessionRef = useRef<DesktopWebAuthnViewerSession | null>(null);
   const peerCleanupRef = useRef<(() => void) | null>(null);
   const consentRef = useRef<{ scope: string; auth: string } | null>(null);
+  const capabilityStartupRef = useRef({ scope: scopeKey, deadline: Date.now() + 60_000 });
   const currentScopeRef = useRef(scopeKey);
   currentScopeRef.current = scopeKey;
   const unavailableReason = getDesktopWebAuthnUnavailableReason();
@@ -66,7 +67,10 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
       setState({ ...OFF, message: reason });
       return;
     }
-    consentRef.current = { scope: currentScopeRef.current, auth: readDesktopCredentialAuthFingerprint() };
+    const auth = readDesktopCredentialAuthFingerprint();
+    const consent = consentRef.current;
+    if (consent?.scope === currentScopeRef.current && consent.auth === auth) return;
+    consentRef.current = { scope: currentScopeRef.current, auth };
     setGeneration(value => value + 1);
     setEnabled(true);
     setState({ phase: 'connecting', request: null, message: null });
@@ -83,6 +87,8 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
     }
     let session: DesktopWebAuthnViewerSession | null = null;
     let retired = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retries = 0;
     const connect = (): void => {
       if (retired || !consentIsCurrent() ||
           ['closed', 'failed'].includes(peer.connectionState) ||
@@ -105,9 +111,13 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
               setEnabled(false);
               return;
             }
-            // A credential-channel failure must not tear down video/input.
-            // Keep stream activation scoped to its existing authenticated peer;
-            // normal media recovery or an explicit stream reconnect can reattach.
+            // The host releases the closed channel slot. Recover on this same
+            // authenticated peer without renewing video or replaying a ceremony.
+            const delay = [1000, 3000, 10000][retries++];
+            if (!retired && delay !== undefined &&
+                !['closed', 'failed', 'disconnected'].includes(peer.connectionState)) {
+              retryTimer = setTimeout(() => { retryTimer = null; connect(); }, delay);
+            }
             console.info('[security-key] private-channel-unavailable');
           },
         });
@@ -121,6 +131,8 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
     const cleanup = () => {
       if (peerCleanupRef.current === cleanup) peerCleanupRef.current = null;
       retired = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      retryTimer = null;
       const current = session;
       session = null;
       if (sessionRef.current === current) sessionRef.current = null;
@@ -131,16 +143,43 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
   }, [consentIsCurrent, revoke]);
 
   useEffect(() => {
-    revoke();
-    if (availableForStream && hasNativeWebAuthnProvider()) enable();
-    return () => {
-      consentRef.current = null;
-      peerCleanupRef.current?.();
-      const session = sessionRef.current;
-      sessionRef.current = null;
-      session?.dispose();
+    if (!availableForStream || !hasNativeWebAuthnProvider()) {
+      revoke();
+      return;
+    }
+    // A capability response may arrive before native authentication adoption.
+    // Recheck local readiness for a bounded startup window; do not recreate a
+    // ready channel when an unchanged capability notification arrives.
+    let timer: ReturnType<typeof setInterval> | null = null;
+    if (capabilityStartupRef.current.scope !== scopeKey) {
+      capabilityStartupRef.current = { scope: scopeKey, deadline: Date.now() + 60_000 };
+    }
+    const deadline = capabilityStartupRef.current.deadline;
+    const activate = () => {
+      if (!getDesktopWebAuthnUnavailableReason()) {
+        if (!consentIsCurrent()) { revoke(); enable(); }
+        if (timer !== null) clearInterval(timer);
+        timer = null;
+        return;
+      }
+      if (consentRef.current) revoke();
+      if (Date.now() >= deadline && timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
     };
-  }, [scopeKey, availableForStream, capabilityRevision, enable, revoke]);
+    timer = setInterval(activate, 1000);
+    activate();
+    return () => { if (timer !== null) clearInterval(timer); };
+  }, [scopeKey, availableForStream, capabilityRevision, consentIsCurrent, enable, revoke]);
+
+  useEffect(() => () => {
+    consentRef.current = null;
+    peerCleanupRef.current?.();
+    const session = sessionRef.current;
+    sessionRef.current = null;
+    session?.dispose();
+  }, []);
 
   useEffect(() => {
     if (!enabled) return;
