@@ -23,7 +23,7 @@ import {
 } from './local-mac-guest';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { matchRoute as matchTerminalControlRoute, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
-import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
+import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
@@ -4326,6 +4326,21 @@ if (runtimeMode === 'bundled') {
 
 // Global variables
 let mainWindow: any = null;
+/** The product's native operator is bound to an owned, original local-app main frame. */
+const isOwnedLocalProductFrame = (contents: any, frame: any): boolean => {
+  try {
+    if (!contents || contents.isDestroyed() || !frame || frame.detached || frame !== contents.mainFrame) return false;
+    if (!(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents) &&
+        !isSessionOverlayVoiceWebContents(contents)) return false;
+    const port = Number(process.env.SERVER_PORT || 49117);
+    const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
+    const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`,
+      ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
+    const current = new URL(frame.url);
+    return origins.has(current.origin) && current.href === contents.getURL() &&
+      !current.username && !current.password && !current.searchParams.has('aglitRemoteDesktopHost');
+  } catch { return false; }
+};
 let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
 let managedDesktopHostWindow: any = null;
@@ -9684,6 +9699,9 @@ async function initializeServices() {
                   autoApproveTools?: boolean;
                 }
               ) => {
+                if (!isOwnedLocalProductFrame(ipcEvent.sender, ipcEvent.senderFrame)) {
+                  throw new Error('Native chat requires the original owned product frame');
+                }
                 const {
                   agentId,
                   query,
@@ -9749,7 +9767,7 @@ async function initializeServices() {
                     return false;
                   }
 
-                  if (webContents?.isDestroyed?.()) {
+                  if (!isOwnedLocalProductFrame(webContents, rendererFrame)) {
                     terminateStream();
                     return false;
                   }
@@ -9941,6 +9959,16 @@ async function initializeServices() {
                 });
 
                 try {
+                  // The renderer never receives or selects this credential. Mark only this
+                  // original code-owned request after the existing private SDK verifier accepts it.
+                  if (!isOwnedLocalProductFrame(webContents, rendererFrame)) {
+                    throw new Error('Native chat product frame changed');
+                  }
+                  req.headers = getLocalSdkAuthorizationHeaders();
+                  if (!hasValidLocalSdkHttpAuthorization(req.headers)) {
+                    throw new Error('Native chat SDK authorization unavailable');
+                  }
+                  markAuthenticatedLocalSdkRequest(req);
                   await route.handler(req, res);
 
                   if (route.streaming) {
@@ -11611,17 +11639,7 @@ if (shouldRunRuntimeSupervisor) {
             }
             const contents = require('electron').webContents.fromId(details.webContentsId);
             const frame = details.frame;
-            const owned = contents && !contents.isDestroyed() && (
-              mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents ||
-              isSessionOverlayVoiceWebContents(contents)
-            );
-            const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
-            const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`,
-              ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
-            const current = frame ? new URL(frame.url) : null;
-            if (owned && details.method === 'GET' && frame === contents.mainFrame && current &&
-                origins.has(current.origin) && current.href === contents.getURL() &&
-                !current.username && !current.password && !current.searchParams.has('aglitRemoteDesktopHost') &&
+            if (details.method === 'GET' && isOwnedLocalProductFrame(contents, frame) &&
                 !target.username && !target.password && !target.hash) {
               Object.assign(details.requestHeaders, getLocalSdkAuthorizationHeaders());
             }
