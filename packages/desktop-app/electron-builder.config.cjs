@@ -331,6 +331,18 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   );
 }
 
+// These native payloads cannot execute on macOS. Match both direct and nested
+// dependency layouts, including prebuild .node files (not only directories).
+if (process.platform === 'darwin') {
+  config.files.push(
+    '!**/node_modules/gl/deps/linux{,-arm64}/**',
+    '!**/node_modules/**/prebuilds/{linux,win32}-*.node',
+    '!**/node_modules/**/vendor/ripgrep/*-linux/**',
+    '!**/node_modules/@img/sharp-{linux,linuxmusl,win32}-*/**',
+    '!**/node_modules/@img/sharp-libvips-{linux,linuxmusl,win32}-*/**'
+  );
+}
+
 // PNPM's dependency collector can omit the beforePack-installed binary from
 // the dependency archive. Carry it explicitly in every standard Windows build.
 if (process.platform === 'win32') {
