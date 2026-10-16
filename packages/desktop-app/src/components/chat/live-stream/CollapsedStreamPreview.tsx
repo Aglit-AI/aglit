@@ -35,6 +35,7 @@ import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import { isRenderableVisualFrameSrc } from './frameSrcSelection';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import { useTerminalStream } from './useTerminalStream';
 import {
   type SessionFileActivityItem,
   getSessionFileActivityItems,
@@ -204,6 +205,23 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const cachedStableFrame = getCachedStablePreviewFrame(stableCacheKey);
   const previewFrame = previewEntry ? getLatestRenderableVisualFrame(previewEntry) : null;
   const terminalFrame = previewEntry ? getLatestRenderableTerminalFrame(previewEntry) : null;
+  const terminalEntry = liveEntry && isTerminalStream(liveEntry) ? liveEntry : null;
+  const liveTerminalSessionId = terminalEntry?.sessionId ?? sessionId;
+  const liveTerminalWindowId = terminalEntry?.windowId ?? null;
+  const liveTerminalAgentId = terminalEntry?.agentId ?? null;
+  const liveTerminal = useTerminalStream({
+    sessionId: liveTerminalSessionId,
+    streamId,
+    terminalSessionId: liveTerminalWindowId,
+    agentId: liveTerminalAgentId,
+    metadata: { deviceId },
+    enabled: Boolean(
+      terminalEntry?.status === 'running' &&
+        liveTerminalWindowId &&
+        liveTerminalAgentId &&
+        liveTerminalSessionId
+    ),
+  });
   const [stablePreviewFramePath, setStablePreviewFramePath] = useState<string | null>(
     cachedStableFrame?.path ?? null
   );
@@ -379,6 +397,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
   const shouldRenderTerminalPreview = Boolean(displayTerminalEntry);
+  const displayTerminalContent = hasVisibleTerminalText(liveTerminal.content)
+    ? liveTerminal.content
+    : terminalContent || '';
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) {
     return null;
   }
@@ -495,7 +516,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         >
           {shouldRenderTerminalPreview ? (
             <TerminalStreamView
-              content={terminalContent || ''}
+              content={displayTerminalContent}
               className="h-full w-full"
               variant="compact"
               title={previewDisplayName ?? 'Terminal'}

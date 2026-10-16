@@ -3735,6 +3735,20 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   border-color: rgb(212 212 212 / 0.9) !important;
 }
 
+/* Chat code blocks keep their dark canvas inside the light remote shell. The
+   generic slate text normalization above must not turn their ink dark too. */
+.aglit-new-chat-embedded-panel .markdown-content pre,
+.aglit-remote-chat-light-theme .markdown-content pre,
+.aglit-new-chat-embedded-panel .markdown-content pre code,
+.aglit-remote-chat-light-theme .markdown-content pre code {
+  color: #f5f5f5 !important;
+}
+
+.aglit-new-chat-embedded-panel .markdown-content :not(pre) > code,
+.aglit-remote-chat-light-theme .markdown-content :not(pre) > code {
+  color: #f5f5f5 !important;
+}
+
 .aglit-new-chat-drawer {
   background: #ffffff;
   color: #111827;

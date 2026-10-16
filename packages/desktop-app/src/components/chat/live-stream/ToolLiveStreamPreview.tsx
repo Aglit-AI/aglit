@@ -22,6 +22,7 @@ import { isTerminalTranscriptPath } from './terminalAssetPath';
 import { capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, resolveTerminalPreviewContent } from './terminalPreviewState';
 import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
+import { useTerminalStream } from './useTerminalStream';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -388,25 +389,41 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     normalizeTerminalIdentifier(liveStreamEntry?.windowId) ??
     null;
   const sharedTerminalPreviewEvent = useMemo(() => {
-    if (!liveStreamEntry || !isTerminalStream(liveStreamEntry)) {
+    const entry =
+      liveStreamEntry ?? (streamId && resolveStreamById ? resolveStreamById(streamId) : null);
+    if (!entry || !isTerminalStream(entry)) {
       return null;
     }
 
     const normalizedSessionId =
-      normalizeTerminalIdentifier(liveStreamEntry.sessionId) ??
+      normalizeTerminalIdentifier(entry.sessionId) ??
       normalizeTerminalIdentifier(preferredSessionId);
     const normalizedWindowId =
-      normalizeTerminalIdentifier(liveStreamEntry.windowId) ??
-      explicitTerminalSessionId ??
-      normalizeTerminalIdentifier(streamId);
+      explicitTerminalSessionId ?? normalizeTerminalIdentifier(entry.windowId);
 
     return {
-      ...liveStreamEntry,
+      ...entry,
       ...(normalizedSessionId ? { sessionId: normalizedSessionId } : {}),
       ...(normalizedWindowId ? { windowId: normalizedWindowId } : {}),
-      ...(liveStreamEntry.agentId ? { agentId: liveStreamEntry.agentId } : {}),
+      ...(entry.agentId ? { agentId: entry.agentId } : {}),
     };
-  }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, streamId]);
+  }, [explicitTerminalSessionId, liveStreamEntry, preferredSessionId, resolveStreamById, streamId]);
+
+  const liveTerminalSessionId = sharedTerminalPreviewEvent?.sessionId ?? preferredSessionId;
+  const liveTerminalWindowId = sharedTerminalPreviewEvent?.windowId ?? null;
+  const liveTerminalAgentId = sharedTerminalPreviewEvent?.agentId ?? null;
+  const liveTerminal = useTerminalStream({
+    sessionId: liveTerminalSessionId ?? '',
+    streamId: streamId ?? '',
+    terminalSessionId: liveTerminalWindowId,
+    agentId: liveTerminalAgentId,
+    enabled: Boolean(
+      sharedTerminalPreviewEvent?.status === 'running' &&
+        liveTerminalSessionId &&
+        liveTerminalWindowId &&
+        liveTerminalAgentId
+    ),
+  });
 
   const terminalUrl = displayTerminalFramePath
     ? resolveAssetUrl
@@ -532,8 +549,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       archivedTerminalContent !== null && archivedTerminalContent.length > 0
         ? archivedTerminalContent
         : null,
-    directContent:
-      typeof terminalContent === 'string' && terminalContent.trim().length > 0
+    directContent: hasVisibleTerminalText(liveTerminal.content)
+      ? capTerminalContentForVariant(liveTerminal.content, 'compact')
+      : typeof terminalContent === 'string' && hasVisibleTerminalText(terminalContent)
         ? capTerminalContentForVariant(terminalContent, 'compact')
         : null,
     liveChunk: liveTerminalChunk,
