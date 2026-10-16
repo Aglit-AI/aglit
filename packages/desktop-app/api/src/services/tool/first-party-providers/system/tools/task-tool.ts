@@ -1111,8 +1111,11 @@ export class TaskTool extends BaseTool {
           inferredAgentWorkspaceId !== workspaceScope.defaultWorkspaceId)
           ? inferredAgentWorkspaceId
           : workspaceScope.workspaceId;
+      // Only the authenticated request context may provide delegation authority.
+      const publicInputArgs = { ...inputArgs };
+      delete publicInputArgs._employeeTaskDelegation;
       const scopedArgs: TaskToolArgs = {
-        ...inputArgs,
+        ...publicInputArgs,
         ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(workspaceScope.defaultWorkspaceId
           ? { default_workspace_id: workspaceScope.defaultWorkspaceId }
@@ -3401,6 +3404,11 @@ export class TaskTool extends BaseTool {
         ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
           ? {
               runtime: {
+                // The signed delegation request is the exact launch identity;
+                // model-supplied task inputs cannot select a run ID.
+                ...(args._employeeTaskDelegation
+                  ? { runId: args._employeeTaskDelegation.requestId }
+                  : {}),
                 ...(hasToolArguments ? { toolArguments } : {}),
                 ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
                 ...(hasRuntimeContext
