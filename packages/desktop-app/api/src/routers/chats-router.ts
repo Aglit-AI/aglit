@@ -1688,10 +1688,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       res.json({
         success: true,
         summaries:localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)):summaries,
-        totalCount: result.totalCount,
+        totalCount: localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)).length:result.totalCount,
         defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
         lastScanTime: result.lastScanTime?.toISOString(),
-        hasMore: result.hasMore,
+        hasMore: localScope?false:result.hasMore,
       });
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to list chats:', error);

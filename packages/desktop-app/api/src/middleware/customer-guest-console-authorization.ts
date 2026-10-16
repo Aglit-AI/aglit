@@ -6,6 +6,7 @@ import { hasValidLocalSdkHttpAuthorization, isAuthenticatedLocalSdkRequest } fro
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
+import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
@@ -16,7 +17,7 @@ const operations = new Set([
   'sessionEventsStream','getChatViewedUpdate','updateChatViewedUpdate',
   'getSessionProactiveExamplePhrases','listEmployeeStreamDevices',
   'startDesktopLiveStream','stopDesktopLiveStream','createRemoteDesktopWebRtcSession',
-  'listRemoteDesktopWebRtcSessions','getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame',
+  'getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame',
   'submitRemoteDesktopWebRtcInput','getRemoteDesktopWebRtcClipboard','setRemoteDesktopWebRtcOffer',
   'setRemoteDesktopWebRtcAnswer','addRemoteDesktopWebRtcIceCandidate','getRemoteDesktopWebRtcEvents',
   'getRemoteDesktopWebRtcSession','deleteRemoteDesktopWebRtcSession','getLiveStreamState',
@@ -53,6 +54,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(req.body.target!==undefined){
       if(!req.body.target || typeof req.body.target!=='object' || Array.isArray(req.body.target))throw Error('Exact stream target required');
       const target=req.body.target as Record<string,unknown>;
+      sources.push(target);
       if(target.chatSessionId!==undefined && target.chatSessionId!==params.sessionId)throw Error('Original stream chat required');
       if(target.registeredDeviceId!==undefined && target.registeredDeviceId!==deviceId)throw Error('Original guest stream required');
     }
@@ -62,6 +64,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(source.deviceId!==undefined && source.deviceId!==getLocalSessionDeviceId())throw Error('Guest device scope denied');
     if(source.workspaceId!==undefined && (!managed || source.workspaceId!==managed.workspaceId))throw Error('Guest workspace scope denied');
     if(['ownerId','local_installation_id'].some(key=>source[key]!==undefined))throw Error('Guest owner scope cannot be selected');
+    if(source.chatSessionId!==undefined && source.chatSessionId!==params.sessionId)throw Error('Original chat selector required');
+    if(source.registeredDeviceId!==undefined && source.registeredDeviceId!==deviceId)throw Error('Original guest device required');
+    if(source.primaryLaptopDeviceId!==undefined && source.primaryLaptopDeviceId!==deviceId)throw Error('Original guest host required');
     for(const key of ['sessionId','forkSessionId'])if(source[key]!==undefined){
       if(typeof source[key]!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(source[key] as string))throw Error('Stored guest chat required');
       sessions.add(source[key] as string);
@@ -77,6 +82,18 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(JSON.stringify(current)!==snapshot || JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest authority changed');
     for(const sessionId of sessions)assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
       authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
+    const selectedRtcId=params.webrtcSessionId ?? (req.body?.target && req.body.target.webrtcSessionId);
+    if(selectedRtcId!==undefined){
+      if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');
+      const rtc=container.resolve(RemoteDesktopWebRtcService).getSession(selectedRtcId);
+      if(!rtc || rtc.chatSessionId!==params.sessionId || rtc.agentId!==receipt.agentId ||
+          rtc.target?.registeredDeviceId && rtc.target.registeredDeviceId!==deviceId ||
+          rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId!==deviceId ||
+          rtc.target?.workspaceId && rtc.target.workspaceId!==managed?.workspaceId)throw Error('Stored signaling scope denied');
+      const target=req.body?.target;
+      if(target && (target.streamId!==rtc.streamId || target.streamType!==rtc.target?.streamType ||
+          target.registeredDeviceId!==rtc.target?.registeredDeviceId))throw Error('Original stream tuple required');
+    }
     if(JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest owner changed');
   };
   await check();

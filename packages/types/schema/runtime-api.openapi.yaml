@@ -3758,7 +3758,6 @@ paths:
                 type: object
     get:
       operationId: listRemoteDesktopWebRtcSessions
-      security: [{ localSdk: [] }]
       summary: List remote desktop WebRTC signaling sessions
       tags: [Session]
       parameters:
