@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync,execFileSync}=require('node:child_process');
 const {control}=require('./pipeline-guest-control.cjs');
+const {collectFeatureAcceptance,classifyFeatureFailure}=require('./pipeline-feature-acceptance.cjs');
 const {maintenanceBundle}=require('./pipeline-maintenance-bundle.cjs');
 const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
@@ -111,14 +112,16 @@ function managedWindowsCredential(id){
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
  if(job?.action==='runtime-update')throw Error('GitHub runtime updates are retired; deploy an admitted native installer');
- const input={action:job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='feature-check'?'feature-check':job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(job?.action==='feature-check'?{check:job.check,context:config.featureAcceptanceContexts?.[id]??null,step:job.step??null,packageSha256:job.packageSha256,physicalHost:device.rolloutHostDns||device.dns}:{}),
   ...(job?.action==='managed-runtime'?{jobId:job.id,source:job.sha,archiveSha256:job.runtimeArtifact.sha256,baselineFingerprint:job.runtimeArtifact.baseline.fingerprint}:{}),
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(path.resolve(__dirname,'../..'))}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
- const safeGuestErrors=['Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
- const script='('+control.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const safeGuestErrors=['Original SDK transport unavailable','Original SDK endpoint unavailable','Original SDK authentication denied','Original serving generation changed','Device identity mismatch','Explicit bounded original source fixture required','Canonical bounded search fixture required','Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
+ const collector=input.action==='feature-check'?collectFeatureAcceptance:control;
+ const script=input.action==='feature-check'?'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
@@ -142,7 +145,7 @@ async function deviceInventory(id,job){
    ['inventory','metrics'].includes(input.action);
   if(!localAgle&&!localEglitBuild)throw Error('Local control is restricted to registered native builder scope');
   if(input.action==='managed-runtime')input.localArchive=job.runtimeArtifact.archive;
-  const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
+  const result=await collector(input);if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return input.action==='feature-check'?result:verifyPublicAlias(id,result);
  }
  if(device.connection.transport==='hyper-v'){
   const probe=fs.readFileSync(path.join(__dirname,'probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
@@ -187,10 +190,10 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,runtimeTransfer:input.action==='managed-runtime'&&device.connection.transport==='hyper-v',...(input.action==='managed-runtime'&&device.connection.transport==='tart'?{inputFile:job.runtimeArtifact.archive}:{}),timeout:['managed-runtime','rollback','maintenance'].includes(input.action)?240000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,runtimeTransfer:input.action==='managed-runtime'&&device.connection.transport==='hyper-v',...(input.action==='managed-runtime'&&device.connection.transport==='tart'?{inputFile:job.runtimeArtifact.archive}:{}),timeout:input.action==='feature-check'?180000:['managed-runtime','rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
- if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
+ if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return input.action==='feature-check'?result:verifyPublicAlias(id,result);
 }
 async function verifyPublicAlias(deviceId,result){
  const source=result?.health;if(!source||typeof source!=='object')return result;
@@ -247,6 +250,42 @@ async function observeDevice(id){
  await api({action:'observe',results:inventory?[inventory]:[],observations:[observation]});
  if(!inventory)logger.error('Inventory '+observation.status+' for '+id+' — '+reason);
  return inventory;
+}
+const ownedFeatureChecks=new Map();
+async function observeFeatureAcceptance(){
+ const {checks}=await api({action:'feature-pending'});
+ if(!Array.isArray(checks)||checks.length>20)throw Error('Invalid pending feature workflow list');
+ const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close'];
+ for(const proposed of checks.slice(0,4)){
+  if(stopping)break;
+  const device=devices[proposed.deviceId];
+  if(!device?.connection||proposed.physicalHost!==(device.rolloutHostDns||device.dns)||proposed.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint)throw Error('Original feature device route changed');
+  // Claim is durable before dispatch; an unconfirmed claim is never replayed.
+  let check;
+  const key=proposed.deploymentId+':'+proposed.deviceId,cached=ownedFeatureChecks.get(key);
+  try{
+   const claimed=cached&&cached.revision===proposed.revision&&cached.leaseExpiresAt>Date.now()?{check:cached}:await api({action:'feature-claim',deploymentId:proposed.deploymentId,deviceId:proposed.deviceId,expectedRevision:proposed.revision});
+   check=claimed.check;
+   const receipt=await readAdmittedRelease({stateDirectory:releaseState(check.releaseId),releaseId:check.releaseId,platform:device.platform,source:check.sourceCommit,parentReceiptDigest:check.releaseReceiptDigest,allowUnsignedWindows:device.platform==='win'&&config.allowUnsignedWindows===true,allowUnnotarizedManagedMac:device.platform==='mac'&&check.buildMode==='managed-shell'});
+   const inspect=await deviceInventory(check.deviceId,{action:'feature-check',check,packageSha256:receipt.sha256});
+   const unresolved=inspect.records?.some(r=>r.approvalPending||r.state==='pending');
+   const missingAttempt=steps.some(step=>check.steps[step].phase!=='prepared'&&inspect.records?.find(r=>r.executionId===check.steps[step].executionId)?.state==='absent');
+   const step=!unresolved&&!missingAttempt&&inspect.scopeState==='ready'?steps.find(step=>check.steps[step].phase==='prepared'):undefined;
+   let observation=inspect;
+   if(step){
+    const admitted=await api({action:'feature-attempt',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,step});check=admitted.check;
+    observation=await deviceInventory(check.deviceId,{action:'feature-check',check,step,packageSha256:receipt.sha256});
+   }
+   const observed=await api({action:'feature-observe',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,observation});
+   if(observed.check.lease)ownedFeatureChecks.set(key,observed.check);else ownedFeatureChecks.delete(key);
+  }catch(error){
+   ownedFeatureChecks.delete(key);
+   if(!check){logger.error('Original feature owner busy or changed for '+proposed.deviceId);continue;}
+   const reason=error.featureReason??classifyFeatureFailure(String(error.message));
+   try{await api({action:'feature-block',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,reason});}catch{/* Original lease/revision is authoritative; no replay. */}
+   logger.error('Feature workflow blocked or outcome unconfirmed; original execution IDs retained for '+proposed.deviceId);
+  }
+ }
 }
 async function observeMaintenance(probe=deviceInventory){
  const {jobs}=await api({action:'maintenance-pending'});
@@ -694,8 +733,9 @@ async function execute(job){
    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
   };
   const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
-  let sourceTimer,retentionTimer;
+  let sourceTimer,retentionTimer,featureTimer;
   let runnerBusy=false;const buildWorkers=new Set();
+  if(!listeningBuilds&&!watching&&runnerConnection)featureTimer=setInterval(()=>runnerConnection.wake(),30000);
   if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}
   try{
   while(!stopping){
@@ -711,8 +751,9 @@ async function execute(job){
     else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){logger.error(String(error.message).slice(0,500));}
+   if(!listeningBuilds&&!stopping){runnerBusy=true;try{await observeFeatureAcceptance();}catch{logger.error('Feature workflow inspection unavailable; original attempts preserved');}finally{runnerBusy=false;}}
    if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
+  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
  }finally{runnerConnection?.close();try{closeTooling();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});

@@ -300,6 +300,32 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             await control({action:'bypass-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:job.id,reason:reason.trim()});
           }));
         }};
+        if(flow.id==='desktop'){
+          const verifiedDeploymentFor=(deviceId:string)=>data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote')&&j.state==='succeeded'&&j.deploymentTarget!=='host-controller'&&j.buildMode!=='managed-runtime'&&j.deviceIds.includes(deviceId));
+          const featureTarget=document.createElement('select');featureTarget.setAttribute('aria-label',stageLabel+' feature verification device');
+          for(const device of data.teams.find(t=>t.channel===channel)!.devices){const option=element('option',device.name) as HTMLOptionElement;option.value=device.deviceId;append(featureTarget,option);}
+          restoreSelection(featureTarget);
+          const verify=button('Verify features',async()=>{const verifiedDeployment=verifiedDeploymentFor(featureTarget.value);if(!verifiedDeployment)return;const check=verifiedDeployment.featureAcceptance?.[featureTarget.value];await control({action:'verify-features',deploymentId:verifiedDeployment.id,deviceId:featureTarget.value,expectedRevision:check?.revision??0});});
+          const featureDescription=addRow('Feature acceptance','Native installer deployments: checks the original device through its audited tools. Other release types and missing visual reviews remain unverified.',verify);append(featureDescription,featureTarget);
+          const featureResult=element('div');append(featureDescription,featureResult);
+          const renderFeatures=()=>{
+            featureResult.replaceChildren();const verifiedDeployment=verifiedDeploymentFor(featureTarget.value);verify.disabled=!verifiedDeployment||verifiedDeployment.featureAcceptance?.[featureTarget.value]?.workerActive===true;
+            if(!verifiedDeployment){append(featureResult,element('p','Waiting for a successful native deployment.','muted'));return;}
+            append(featureResult,element('p','Source '+verifiedDeployment.sha+' · Deployment '+verifiedDeployment.id,'mono'));
+            const check=verifiedDeployment.featureAcceptance?.[featureTarget.value];
+            if(!check){append(featureResult,element('p','Not run for this original device.','muted'));return;}
+            append(featureResult,element('p','Original host '+check.physicalHost+' · Generation '+check.generationId,'mono'));
+            if(check.ownershipHeld)append(featureResult,element('p','Original audited execution or diagnostic terminal still owns this device. Resolve its existing outcome before deployment.','device-issue'));
+            for(const [feature,gate]of Object.entries(check.gates)){
+              const row=element('details'),summary=element('summary',feature.replace(/-/g,' ')+' · '+gate.state+' · '+gate.reason.replace(/-/g,' '));append(row,summary);
+              if(gate.executionIds.length)append(row,element('p','Audited executions: '+gate.executionIds.join(', '),'mono'));
+              if(gate.output)append(row,element('pre',gate.output,'mono'));
+              if(gate.exitCode!==null)append(row,element('p','Exit status: '+gate.exitCode,'mono'));
+              append(featureResult,row);
+            }
+          };
+          featureTarget.addEventListener('change',renderFeatures);renderFeatures();
+        }
         const latest=data.jobs.find(j=>j.action==='sanity'&&j.channel===channel);
         const run=button('Run',async()=>{const failed=children.filter(j=>j.action==='sanity'&&j.state==='failed'&&!deployment?.workflowBypasses?.some(b=>b.workflowId===j.id));if(deployment?.state==='queued'&&failed.length){for(const step of failed)await control({action:'retry-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:step.id,reason:'Retry requested from Pipeline'});}else await command({action:'sanity',channel});});run.disabled=flow.id!=='desktop'||deployment?.state==='queued'&&children.some(j=>j.action==='sanity')&&!children.some(j=>j.action==='sanity'&&j.state==='failed');
         const sanityDescription=addRow('Runtime sanity check',flow.id==='desktop'?'Identity, serving revision & runtime health · '+(latest?latest.state+' · '+new Date(latest.updatedAt).toLocaleString():'Not run'):'Resource health check · Adapter not connected',run);showGate(sanityDescription,'sanity');
