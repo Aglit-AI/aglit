@@ -13,6 +13,7 @@ import { hasValidLocalSdkHttpAuthorization, isAuthenticatedLocalSdkRequest } fro
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/workspace-service';
+import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
 import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
@@ -111,6 +112,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         (managed ? !Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name) : !['p1_task','p1_chat','p1_approvals'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     const toolAction=payload.params.arguments.action;
+    if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
     // Metrics disclose this authenticated device only; synthetic MCP readiness has no chat.
     // Other managed tools still require canonical persisted session/task scope below.
     managedDeviceMetrics=!!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
@@ -121,9 +123,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(!sender||!recipient)throw Error('Authenticated teammate task target required');
       if(recipient.primaryLaptopDeviceId!==deviceId)delegatedTeamSnapshot=JSON.stringify(team);
     }
-    if(payload.params.name==='p1_task' && !['create','update','delete','clone','list','get','run','pause_until','resume','cancel','continue','list_runs','get_run','get_active_count','list_pending_approvals','approve_pending_tool','reject_pending_tool','create_ephemeral_browser_link_task','create_ephemeral_native_link_task','create_ephemeral_play_music_task','create_ephemeral_play_video_task'].includes(toolAction))throw Error('This task action needs additional native scope implementation');
-    if(payload.params.name==='p1_chat' && (!['send_message','queue_message','view','set_agent_mode','set_voice_mode','set_provider_settings','get','rename','delete'].includes(toolAction) || payload.params.arguments.agent_id!==receipt.agentId))throw Error('Original scoped chat action required');
-    if(payload.params.name==='p1_approvals' && typeof payload.params.arguments.sessionId!=='string')throw Error('Original approval chat required');
+    if(!managed&&payload.params.name==='p1_task' && !['create','update','delete','clone','list','get','run','pause_until','resume','cancel','continue','list_runs','get_run','get_active_count','list_pending_approvals','approve_pending_tool','reject_pending_tool','create_ephemeral_browser_link_task','create_ephemeral_native_link_task','create_ephemeral_play_music_task','create_ephemeral_play_video_task'].includes(toolAction))throw Error('This task action needs additional native scope implementation');
+    if(!managed&&payload.params.name==='p1_chat' && (!['send_message','queue_message','view','set_agent_mode','set_voice_mode','set_provider_settings','get','rename','delete'].includes(toolAction) || payload.params.arguments.agent_id!==receipt.agentId))throw Error('Original scoped chat action required');
+    if(!managed&&payload.params.name==='p1_approvals' && typeof payload.params.arguments.sessionId!=='string')throw Error('Original approval chat required');
     for(const [name,allowed]of Object.entries({context:['sessionId','agentId','userHidden'],_meta:['sessionId','conversationSessionId','stream','source','persistExecution','terminalSessionId',...(managed?['userId','sessionPath','conversationSessionPath','useDesktopApprovals','requestedToolExecutionId']:[])]})){
       const value=payload[name];if(value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).some(key=>!allowed.includes(key))))throw Error('Closed native tool context required');
     }
