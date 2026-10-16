@@ -152,10 +152,10 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // space reserve merely because dependency installation can be skipped.
   assertFreeSpace(lane.store);
   const packages = { testflight: 'mobile-app', 'google-play': 'mobile-app', website: 'web-app', 'web-app': 'web-app' };
-  const packageName = deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
+  const packageName = job.deploymentTarget === 'host-controller' ? 'host-app' : deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
-  const filters = deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
+  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...'] : deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
   const pm = nativePackageManager('pnpm');
   const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 4096 }).trim();
   const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion }));

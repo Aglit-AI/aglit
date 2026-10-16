@@ -1,0 +1,77 @@
+'use strict';
+// Pipeline invokes the ordinary customer compiler/builders. No alternate installer
+// or inferred qualification receipt, and no installation/publication here.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {createRequire}=require('node:module');
+const schema=require('./pipeline-host-producer.schema.json');
+const inputs={
+ mac:['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST'],
+ win:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'],
+};
+const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==keys.slice().sort().join(','))throw Error('Unknown or missing host producer inputs');}
+function parse(value){
+ if(!value||!inputs[value.platform])throw Error('Native host producer platform required');
+ closed(value,[...schema.required,...(value.platform==='mac'?['publisherIdentity','notaryProfile']:[])]);
+ if(value.kind!==schema.properties.kind.const||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||!Array.isArray(value.deviceIds)||!value.deviceIds.length||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Explicit host producer source/targets required');
+ closed(value.inputs,inputs[value.platform]);
+ for(const input of Object.values(value.inputs)){
+  closed(input,['path','sha256']);
+  if(typeof input.path!=='string'||!path.isAbsolute(input.path)||path.resolve(input.path)!==input.path||/[\r\n]/.test(input.path)||typeof input.sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256))throw Error('Pinned canonical public host producer input required');
+ }
+ if(value.platform==='mac'&&(typeof value.publisherIdentity!=='string'||!/^Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)$/.test(value.publisherIdentity)||typeof value.notaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.notaryProfile)))throw Error('Existing publisher and Keychain profile required');
+ return value;
+}
+function select(config,job,registered,platform){
+ if(!Array.isArray(config.hostControllerProducers)||config.hostControllerProducers.length>100)throw Error('Ordinary host producer inputs are not configured');
+ const candidates=config.hostControllerProducers.map(parse);
+ const matches=candidates.filter(v=>v.sourceCommit===job.sha&&v.platform===platform&&Array.isArray(job.deviceIds)&&job.deviceIds.length&&job.deviceIds.every(id=>v.deviceIds.includes(id)&&registered[id]?.connection&&registered[id].platform===platform));
+ if(matches.length!==1||job.action!=='build'||job.deploymentTarget!=='host-controller'||job.resetPermissions===true)throw Error('One native host producer bound to the exact source and original targets required');
+ if(platform==='win'&&config.allowUnsignedWindows!==true)throw Error('Existing explicit unsigned Windows policy required');
+ return matches[0];
+}
+async function admitInputs(producer){
+ for(const [name,input]of Object.entries(producer.inputs)){
+  const before=fs.lstatSync(input.path),maximum=name.endsWith('_ARCHIVE')?32*1024**3:3*1024**2;
+  if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>maximum||fs.realpathSync(input.path)!==input.path||(process.getuid&&(before.uid!==process.getuid()||(before.mode&0o022))))throw Error('Protected regular public producer input required');
+  const fd=fs.openSync(input.path,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+   const digest=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(input.path,{fd,autoClose:false}))digest.update(bytes);
+   const stamp=s=>[s.dev,s.ino,s.size,s.mode,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
+   if(digest.digest('hex')!==input.sha256||stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(input.path)))throw Error('Pinned public host producer input changed');
+  }finally{fs.closeSync(fd);}
+ }
+}
+async function produce({producer,job,source,workspace,run,authorize,log}){
+ parse(producer);await admitInputs(producer);await authorize();
+ if(producer.sourceCommit!==job.sha||producer.platform!==(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null))throw Error('Native frozen host producer required');
+ const startedAt=Date.now(),controller=path.join(source,'packages/desktop-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
+ const entrySchema=require('./customer-controller-entry.schema.json'),version=JSON.parse(fs.readFileSync(path.join(source,'packages/desktop-app/package.json'))).version;
+ const entry=Object.fromEntries(Object.entries(entrySchema.properties).map(([key,rule])=>[key,key==='sourceCommit'?job.sha:key==='version'?version:rule.const]));
+ require('./package-customer-mac.cjs').validate(entrySchema,entry);
+ const entryPath=path.join(workspace.root,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
+ const env={NODE_ENV:'production',AGLIT_LOW_RESOURCE_SERIALIZE:'1',AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT:'0',AGLIT_LOW_RESOURCE_NICE:'19',AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,...Object.fromEntries(Object.entries(producer.inputs).map(([key,value])=>[key,value.path]))};
+ // The ordinary builder itself rejects signing bypasses inherited by a runner.
+ if(producer.platform==='mac'){env.CSC_NAME=producer.publisherIdentity.slice('Developer ID Application: '.length);env.APPLE_NOTARY_PROFILE=producer.notaryProfile;}
+ else env.CSC_IDENTITY_AUTO_DISCOVERY='false';
+ const queued=async args=>{
+  await authorize();
+  await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
+ };
+ await queued(['packages/desktop-app/scripts/build-host-app.cjs',controller]);
+ const compiledAt=Date.now();await admitInputs(producer);
+ const own=createRequire(path.join(source,'packages/host-app/package.json'));
+ const builder=own.resolve('electron-builder/cli.js');
+ await queued([builder,'--config',path.join(source,'packages/desktop-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
+ const packagedAt=Date.now();
+ if(producer.platform==='mac'){
+  await queued(['scripts/deploy/package-customer-mac.cjs','--app',path.join(output,'mac-arm64/Aglit AI.app'),'--output',path.join(workspace.outputs,'customer-mac'),'--version',version,'--source',job.sha,'--identity',producer.publisherIdentity,'--notary-profile',producer.notaryProfile]);
+ }
+ await admitInputs(producer);await authorize();
+ const directory=producer.platform==='mac'?path.join(workspace.outputs,'customer-mac'):output;
+ const manifestPath=path.join(directory,producer.platform==='mac'?'customer-installer.json':'customer-installer-windows.json'),bytes=fs.readFileSync(manifestPath),manifest=JSON.parse(bytes);
+ if(typeof manifest.fileName!=='string'||path.basename(manifest.fileName)!==manifest.fileName||manifest.sourceCommit!==job.sha)throw Error('Ordinary host producer output differs from job');
+ log(JSON.stringify({hostProducerTiming:{jobId:job.id,startedAt,compiledAt,packagedAt,finishedAt:Date.now(),installerBytes:manifest.size}}));
+ return {kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName)}}};
+}
+module.exports={parse,select,admitInputs,produce};
