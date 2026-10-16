@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentFact, AgentSecurityConfig } from '@aglit-ai/types';
 import {
@@ -29,6 +29,7 @@ import {
 
 import { getApiUrl } from '../../../config/api';
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { useTaskQueryIdentity } from '../../../hooks/useTaskQueryIdentity';
 import { useRemoteWorkspaceSelection } from '../../../hooks/useRemoteWorkspaceSelection';
 import { useRemoteBootstrapStore } from '../../../stores/remoteBootstrapStore';
 import { Dialog } from '../../Dialog';
@@ -207,6 +208,9 @@ interface AgentSkillSummary {
   kind: 'website' | 'app' | 'general';
   website?: string;
   appId?: string;
+  content?: string;
+  readOnly?: boolean;
+  actions?: Array<{ id: string; name: string; description?: string; content?: string }>;
 }
 
 interface ProjectValidationSkillSummary {
@@ -296,10 +300,25 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     state.remoteHeaderDevices.find(device => device.deviceId === deviceId)?.employeeTeam?.id
   );
   const teamId = selectedWorkspace.teamId?.trim() || deviceTeamId;
+  const settingsIdentity = useTaskQueryIdentity();
+  const skillsScope = JSON.stringify([agentId, deviceId, selectedWorkspace.id, settingsIdentity.key, settingsIdentity.ready]);
+  const scopeGeneration = useRef({ key: skillsScope, generation: 0 });
+  if (scopeGeneration.current.key !== skillsScope) {
+    scopeGeneration.current = { key: skillsScope, generation: scopeGeneration.current.generation + 1 };
+  }
+  const renderGeneration = scopeGeneration.current.generation;
+  const isSettingsScopeCurrent = useCallback(
+    () => settingsIdentity.ready && scopeGeneration.current.generation === renderGeneration,
+    [renderGeneration, settingsIdentity.ready]
+  );
+  const [loadedSettings, setLoadedSettings] = useState<{ key: string; generation: number } | null>(null);
+  const settingsReady = settingsIdentity.ready && loadedSettings?.key === skillsScope && loadedSettings.generation === renderGeneration;
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('overview');
   const [agentConfig, setAgentConfig] = useState<AgentConfigData | null>(initialAgentConfig);
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [skills, setSkills] = useState<AgentSkillsOverview | null>(null);
+  const [loadedSkillsScope, setLoadedSkillsScope] = useState<string | null>(null);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -371,12 +390,43 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   } | null>(null);
   const [memoryEditContent, setMemoryEditContent] = useState('');
 
+  useEffect(() => {
+    setLoadedSettings(null);
+    setAgentConfig(null);
+    setMemories(null);
+    setFacts([]);
+    setLearningProposals(null);
+    setSttCorrections({});
+    setEditingSttCorrections([]);
+    setNewMisheard('');
+    setNewCorrected('');
+    setEditingFactId(null);
+    setEditContent('');
+    setEditCategory('');
+    setNewFactContent('');
+    setNewFactCategory('');
+    setEditingOverall(false);
+    setOverallEditText('');
+    setEditingMemory(null);
+    setMemoryEditContent('');
+    setSaving(false);
+    setLoadingProposals(false);
+    setProposalsError(null);
+  }, [skillsScope, renderGeneration]);
+
   // Fetch memories when dialog opens (use tools API)
   useEffect(() => {
-    if (!isOpen || !agentId) return;
+    if (!isOpen || !agentId || !settingsIdentity.ready) return;
+    let cancelled = false;
+    const generation = scopeGeneration.current.generation;
+    const isCurrent = () => !cancelled && scopeGeneration.current.generation === generation;
 
     const fetchMemories = async () => {
       setLoading(true);
+      setLoadedSettings(null);
+      setSkills(null);
+      setLoadedSkillsScope(null);
+      setSkillsError(null);
       setError(null);
       setTeamEnergy(null);
       setTeamEnergyError(null);
@@ -435,6 +485,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           ),
         ]);
 
+        if (!isCurrent()) return;
         const loadErrors: string[] = [];
         const readSettledToolResult = (
           result: PromiseSettledResult<{ success: boolean; data?: unknown; error?: string }>,
@@ -486,8 +537,11 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           skills?: Partial<AgentSkillsOverview>;
         } | null;
 
+        setLoadedSkillsScope(skillsScope);
+        setSkillsError(skillsData?.skills ? null : 'Skills are unavailable. Close and reopen settings to retry.');
         const agentPayload = agentData?.agent ?? null;
         if (agentPayload) {
+          setLoadedSettings({ key: skillsScope, generation });
           setAgentConfig(agentPayload);
           setFacts(((agentPayload as any).facts as AgentFact[]) ?? []);
         } else if (initialAgentConfig) {
@@ -528,13 +582,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           setError(loadErrors[0] ?? 'Some agent settings failed to load');
         }
       } catch (err) {
+        if (!isCurrent()) return;
+        setLoadedSkillsScope(skillsScope);
+        setSkillsError(err instanceof Error ? err.message : 'Failed to load skills');
         setError(err instanceof Error ? err.message : 'Failed to load memories');
         if (initialAgentConfig) {
           setAgentConfig(previous => previous ?? initialAgentConfig);
           setMemories(previous => previous ?? { overall: null, apps: {}, websites: {} });
         }
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     };
 
@@ -544,6 +601,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           `${getApiUrl()}/system/voice/stt/corrections?agentId=${encodeURIComponent(agentId)}`
         );
         const data = await response.json();
+        if (!isCurrent()) return;
         if (data.success && data.corrections) {
           setSttCorrections(data.corrections);
         }
@@ -570,12 +628,13 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           }),
         ]);
         const data = result.success ? (result.data as { teamEnergy?: TeamEnergySummary }) : null;
+        if (!isCurrent()) return;
         if (!data?.teamEnergy) {
           throw new Error(result.error || 'no live energy data returned');
         }
         setTeamEnergy(data.teamEnergy);
       } catch {
-        setTeamEnergyError('Team Energy is temporarily unavailable.');
+        if (isCurrent()) setTeamEnergyError('Team Energy is temporarily unavailable.');
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -584,9 +643,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     void fetchMemories();
     void fetchTeamEnergy();
     void fetchSttCorrections();
-  }, [isOpen, agentId, initialAgentConfig, executeTool]);
+    return () => { cancelled = true; };
+  }, [isOpen, agentId, initialAgentConfig, skillsScope, settingsIdentity.ready]);
 
   const fetchLearningProposals = useCallback(async () => {
+    const isCurrent = isSettingsScopeCurrent;
+    if (!isCurrent()) return;
     setLoadingProposals(true);
     setProposalsError(null);
     try {
@@ -596,6 +658,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         args: { action: 'get_learning_proposals' },
         x_aglit_ai_tool_reason: 'UI: Fetch learning proposals',
       });
+      if (!isCurrent()) return;
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to load learning proposals');
       }
@@ -611,11 +674,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           : { agents: [], tools: [], updatedAt: undefined }
       );
     } catch (err) {
+      if (!isCurrent()) return;
       setProposalsError(err instanceof Error ? err.message : 'Failed to load learning proposals');
     } finally {
-      setLoadingProposals(false);
+      if (isCurrent()) setLoadingProposals(false);
     }
-  }, []);
+  }, [isSettingsScopeCurrent]);
 
   useEffect(() => {
     if (!isOpen || activeTab !== 'proposals') return;
@@ -647,6 +711,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   // Save facts
   const handleSaveFacts = useCallback(
     async (updatedFacts: AgentFact[]) => {
+      const isCurrent = isSettingsScopeCurrent;
+      if (!settingsReady || !isCurrent()) return;
       setSaving(true);
       setError(null);
       try {
@@ -660,18 +726,20 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           } as any,
           x_aglit_ai_tool_reason: 'UI: Update agent facts',
         });
+        if (!isCurrent()) return;
         if (!result.success || !result.data) {
           throw new Error(result.error || 'Failed to save facts');
         }
         const payload = result.data as { config?: { facts?: AgentFact[] } };
         setFacts(payload.config?.facts || updatedFacts);
       } catch (err) {
+        if (!isCurrent()) return;
         setError(err instanceof Error ? err.message : 'Failed to save facts');
       } finally {
-        setSaving(false);
+        if (isCurrent()) setSaving(false);
       }
     },
-    [agentId, executeTool]
+    [agentId, executeTool, isSettingsScopeCurrent, settingsReady]
   );
 
   // Add new fact
@@ -745,6 +813,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   // Save overall memories
   const handleSaveOverall = useCallback(async () => {
+    const isCurrent = isSettingsScopeCurrent;
+    if (!settingsReady || !isCurrent()) return;
     setSaving(true);
     setError(null);
     try {
@@ -758,6 +828,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         },
         x_aglit_ai_tool_reason: 'UI: Update agent memories',
       });
+      if (!isCurrent()) return;
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to update overall memories');
       }
@@ -781,14 +852,17 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setEditingOverall(false);
       setOverallEditText('');
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : 'Failed to update overall memories');
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
-  }, [agentId, overallEditText, executeTool]);
+  }, [agentId, overallEditText, executeTool, isSettingsScopeCurrent, settingsReady]);
 
   // Delete overall memories
   const handleDeleteOverall = useCallback(async () => {
+    const isCurrent = isSettingsScopeCurrent;
+    if (!settingsReady || !isCurrent()) return;
     setSaving(true);
     setError(null);
     try {
@@ -798,16 +872,18 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         args: { action: 'clear_memories', agentId },
         x_aglit_ai_tool_reason: 'UI: Clear agent memories',
       });
+      if (!isCurrent()) return;
       if (!result.success) {
         throw new Error(result.error || 'Failed to delete overall memories');
       }
       setMemories(prev => (prev ? { ...prev, overall: null } : prev));
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : 'Failed to delete overall memories');
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
-  }, [agentId, executeTool]);
+  }, [agentId, executeTool, isSettingsScopeCurrent, settingsReady]);
 
   // Cancel editing overall
   const handleCancelEditOverall = useCallback(() => {
@@ -826,6 +902,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   // Save an edited memory
   const handleSaveMemory = useCallback(async () => {
+    const isCurrent = isSettingsScopeCurrent;
+    if (!settingsReady || !isCurrent()) return;
     if (!editingMemory) return;
     setSaving(true);
     setError(null);
@@ -844,6 +922,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         },
         x_aglit_ai_tool_reason: 'UI: Update memory',
       });
+      if (!isCurrent()) return;
       if (!result.success || !result.data) {
         throw new Error(result.error || 'Failed to update memory');
       }
@@ -878,15 +957,18 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setEditingMemory(null);
       setMemoryEditContent('');
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : 'Failed to update memory');
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
-  }, [agentId, editingMemory, memoryEditContent, executeTool]);
+  }, [agentId, editingMemory, memoryEditContent, executeTool, isSettingsScopeCurrent, settingsReady]);
 
   // Delete a memory
   const handleDeleteMemory = useCallback(
     async (type: 'app' | 'website', key: string, memoryId: string) => {
+      const isCurrent = isSettingsScopeCurrent;
+      if (!settingsReady || !isCurrent()) return;
       setSaving(true);
       setError(null);
       try {
@@ -902,6 +984,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           },
           x_aglit_ai_tool_reason: 'UI: Delete memory',
         });
+        if (!isCurrent()) return;
         if (!result.success) {
           throw new Error(result.error || 'Failed to delete memory');
         }
@@ -930,12 +1013,13 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           }
         });
       } catch (err) {
+        if (!isCurrent()) return;
         setError(err instanceof Error ? err.message : 'Failed to delete memory');
       } finally {
-        setSaving(false);
+        if (isCurrent()) setSaving(false);
       }
     },
-    [agentId, executeTool]
+    [agentId, executeTool, isSettingsScopeCurrent, settingsReady]
   );
 
   // Cancel editing memory
@@ -970,6 +1054,8 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   );
 
   const handleSaveSttCorrections = useCallback(async () => {
+    const isCurrent = isSettingsScopeCurrent;
+    if (!settingsReady || !isCurrent()) return;
     setSaving(true);
     setError(null);
     try {
@@ -990,15 +1076,17 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         }),
       });
 
+      if (!isCurrent()) return;
       setSttCorrections(correctionsObj);
     } catch (err) {
+      if (!isCurrent()) return;
       setError(err instanceof Error ? err.message : 'Failed to save speech corrections');
     } finally {
-      setSaving(false);
+      if (isCurrent()) setSaving(false);
     }
-  }, [agentId, editingSttCorrections]);
+  }, [agentId, editingSttCorrections, isSettingsScopeCurrent, settingsReady]);
 
-  const agentDisplayName = agentConfig?.name?.trim() || agentName?.trim() || 'Agent';
+  const agentDisplayName = (settingsReady ? agentConfig?.name?.trim() : null) || agentName?.trim() || 'Agent';
   const systemInstructions = agentConfig?.systemPrompt?.trim() || '';
   const riskInstructions = agentConfig?.riskInstructions?.trim() || '';
   const toolIds = useMemo(() => {
@@ -1418,6 +1506,23 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   };
 
   const renderSkillsTab = () => {
+    if (!settingsIdentity.ready || loadedSkillsScope !== skillsScope) {
+      return (
+        <p role="status" className="py-8 text-center text-xs text-neutral-600">
+          Loading skills...
+        </p>
+      );
+    }
+    if (skillsError) {
+      return (
+        <p
+          role="alert"
+          className="rounded-lg border border-neutral-200 p-3 text-xs text-neutral-700"
+        >
+          {skillsError}
+        </p>
+      );
+    }
     const validationSkills = skills?.validationSkills ?? [];
     const globalSkills = skills?.globalSkills ?? [];
     const kindLabel: Record<ProjectValidationSkillSummary['kind'], string> = {
@@ -1507,27 +1612,57 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           {globalSkills.length > 0 ? (
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {globalSkills.map(skill => (
-                <div
+                <details
                   key={skill.id}
                   className="rounded-lg border border-neutral-200/80 bg-neutral-50/55 p-2.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-neutral-900">{skill.name}</span>
-                    <span className="rounded-full border border-neutral-200 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">
-                      {skill.kind}
+                  <summary className="cursor-pointer text-[11px]">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-neutral-900">
+                        {skill.name}
+                      </span>
+                      <span className="rounded-full border border-neutral-200 px-1.5 py-0.5 text-[9px] capitalize text-neutral-600">
+                        {skill.kind}
+                      </span>
+                    </div>
+                    {skill.description ? (
+                      <p className="mt-1 text-[10px] leading-4 text-neutral-500">
+                        {skill.description}
+                      </p>
+                    ) : null}
+                    {skill.website || skill.appId ? (
+                      <p className="mt-1 truncate font-mono text-[9px] text-neutral-500">
+                        {skill.website || skill.appId}
+                      </p>
+                    ) : null}
+                    <span className="mt-2 block text-[10px] font-medium text-sky-700">
+                      View skill details
                     </span>
+                  </summary>
+                  <div className="mt-2 border-t border-neutral-200 pt-2">
+                    {skill.readOnly ? (
+                      <p className="text-[10px] text-neutral-500">Managed skill · read only</p>
+                    ) : null}
+                    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-neutral-700">
+                      {skill.content || 'No skill instructions provided.'}
+                    </pre>
+                    {skill.actions?.map(action => (
+                      <section key={action.id} className="mt-3">
+                        <h4 className="text-[11px] font-semibold text-neutral-900">
+                          {action.name}
+                        </h4>
+                        {action.description ? (
+                          <p className="mt-1 text-[10px] text-neutral-600">{action.description}</p>
+                        ) : null}
+                        {action.content ? (
+                          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-5 text-neutral-700">
+                            {action.content}
+                          </pre>
+                        ) : null}
+                      </section>
+                    ))}
                   </div>
-                  {skill.description ? (
-                    <p className="mt-1 text-[10px] leading-4 text-neutral-500">
-                      {skill.description}
-                    </p>
-                  ) : null}
-                  {skill.website || skill.appId ? (
-                    <p className="mt-1 truncate font-mono text-[9px] text-neutral-500">
-                      {skill.website || skill.appId}
-                    </p>
-                  ) : null}
-                </div>
+                </details>
               ))}
             </div>
           ) : (
@@ -2515,13 +2650,15 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         </div>
 
         <div className="min-w-0 space-y-2">
-          {error && (
+          {settingsReady && error && (
             <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
               {error}
             </div>
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
+            {settingsReady ? (
+              <>
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'memory' && renderLearningsTab()}
             {activeTab === 'skills' && renderSkillsTab()}
@@ -2531,6 +2668,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
             {activeTab === 'facts' && renderFactsTab()}
             {activeTab === 'security' && renderSecurityTabV2()}
             {activeTab === 'access' && <TeamAccessSettings teamId={teamId} />}
+              </>
+            ) : (
+              <p role="status" className="py-8 text-center text-xs text-neutral-600">
+                {!settingsIdentity.ready ? 'Sign in to load agent settings.' : loading ? 'Loading agent settings...' : 'Agent settings are unavailable. Close and reopen to retry.'}
+              </p>
+            )}
           </div>
         </div>
       </div>
