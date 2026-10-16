@@ -2,7 +2,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 
-function verifyReleaseSource(repoRoot, env = process.env) {
+async function verifyReleaseSource(repoRoot, env = process.env) {
   let gitRoot = repoRoot;
   let releaseRevision = 'HEAD';
   let manifest;
@@ -40,10 +40,24 @@ function verifyReleaseSource(repoRoot, env = process.env) {
       'Public API release blocked: committed source tree provenance does not match Git.'
     );
   }
+  let frozenPipeline = false;
+  if (manifest && env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+    const authorization = await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
+    const binding = JSON.parse(fs.readFileSync(env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'utf8'));
+    if (authorization?.authorized !== true || binding.jobId !== manifest.jobId ||
+        manifest.jobId !== env.AGLIT_PIPELINE_RESOURCE_JOB_ID ||
+        manifest.sourceCommit !== env.AGLIT_DEPLOY_SOURCE_REVISION ||
+        execFileSync('git', ['rev-parse', 'HEAD'], {cwd:repoRoot,encoding:'utf8'}).trim() !== manifest.sourceCommit) {
+      throw new Error('Public API release blocked: frozen Pipeline job binding differs.');
+    }
+    frozenPipeline = true;
+  }
   git(['fetch', '--quiet', 'origin', 'master']);
   const integrated = git(['rev-parse', 'origin/master']);
   try {
-    git(['merge-base', '--is-ancestor', integrated, releaseRevision]);
+    // A reviewed Pipeline revision stays frozen while new changes land on master.
+    // It must still belong to integrated history; ordinary releases include latest.
+    git(['merge-base', '--is-ancestor', ...(frozenPipeline ? [releaseRevision, integrated] : [integrated, releaseRevision])]);
   } catch {
     throw new Error(
       'Public API release blocked: this checkout is missing merged master changes. Integrate origin/master in an isolated task branch before building or deploying.'
@@ -53,12 +67,12 @@ function verifyReleaseSource(repoRoot, env = process.env) {
 }
 
 if (require.main === module) {
-  try {
-    const revision = verifyReleaseSource(path.resolve(__dirname, '../..'));
-    console.log('[release-source] Includes integrated master ' + revision.slice(0, 12));
+  (async () => { try {
+    const revision = await verifyReleaseSource(path.resolve(__dirname, '../..'));
+    console.log('[release-source] Verified against integrated master ' + revision.slice(0, 12));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
-  }
+  } })();
 }
 module.exports = { verifyReleaseSource };
