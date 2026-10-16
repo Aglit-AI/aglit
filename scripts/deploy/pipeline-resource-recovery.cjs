@@ -178,8 +178,7 @@ function inspect(config,job){
    if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==provenance.sourceTree)return false;
    const ownerPath=path.join(path.dirname(source),'source-owner.json');if(!privateEntry(ownerPath))return false;
    const owner=JSON.parse(fs.readFileSync(ownerPath,'utf8'));
-   const common=fs.realpathSync(execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:config.repo,encoding:'utf8',timeout:5000}).trim());
-   if(owner.version!==1||(owner.commonDirectory?owner.commonDirectory!==common:owner.repository!==fs.realpathSync(config.repo))||fs.existsSync(path.join(path.dirname(source),'.build-lock')))return false;
+   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||fs.existsSync(path.join(path.dirname(source),'.build-lock')))return false;
    sourceRoots.add(source);roots.push(source);persistentSourceOnly=true;return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
