@@ -8,6 +8,16 @@ const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv,isDeepStrictEqual}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
 const {pipelineRoot}=require('./pipeline-build-lane.cjs');
+function recordInspectionFailure(config,job,stage,error){
+ try{
+  const root=path.join(config.stateDirectory,'resource-inspection-receipts');
+  fs.mkdirSync(root,{recursive:true,mode:0o700});const stat=fs.lstatSync(root);
+  if(!stat.isDirectory()||stat.isSymbolicLink()||(stat.mode&0o077)||stat.uid!==process.getuid())return;
+  const token=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(value)?value:undefined;
+  const value={targetJobId:job.targetJobId,stage,checkedAt:Date.now(),code:token(error?.code),signal:token(error?.signal),name:token(error?.name),status:Number.isInteger(error?.status)?error.status:undefined};
+  fs.writeFileSync(path.join(root,job.targetJobId+'-'+stage+'-'+Date.now()+'-'+process.pid+'.json'),JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});
+ }catch{} // Diagnostics never change ownership or turn uncertainty into success.
+}
 
 function inspectPublicWorker(config,job){
  const workspace=buildWorkspace(config,job.targetJobId);
@@ -254,7 +264,7 @@ function inspect(config,job){
   }
   const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
   for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
- }catch{preparationState='unknown';}
+ }catch(error){preparationState='unknown';recordInspectionFailure(config,job,'native-preparation',error);}
  if(preparationState==='absent'&&unsignedReceipt)preparationState='unsigned';
  else if(preparationState==='absent'&&persistentSourceOnly)preparationState='source-only';
  let runnerState='unknown';
