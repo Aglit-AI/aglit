@@ -1,10 +1,12 @@
-import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useLayoutEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
+import { getMessageIdentityKeys } from '../../../stores/dedupeSessionMessages';
+import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import {
   mergeSessionContext,
   useSessionConversationStore,
@@ -70,6 +72,22 @@ export const useSessionHistory = ({
   setCurrentSession,
   olderSessionHistoryPageSize,
 }: UseSessionHistoryParams) => {
+  const historyAgentId = currentSession?.agentId ?? agentId ?? resolvedAgentId ?? null;
+  const historySessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+  const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const historyScopeKey = JSON.stringify([accountScopeKey, deviceId ?? null, historyAgentId]);
+  const historyIdentity = JSON.stringify([
+    accountScopeKey, deviceId ?? null, historyAgentId, historySessionId,
+  ]);
+  const latestHistoryIdentity = useRef({ key: historyIdentity, generation: 0 });
+  if (latestHistoryIdentity.current.key !== historyIdentity) {
+    latestHistoryIdentity.current = {
+      key: historyIdentity,
+      generation: latestHistoryIdentity.current.generation + 1,
+    };
+  }
+  const paginationScopeRef = useRef(historyScopeKey);
+
   const deriveHistoryPaginationState = useCallback(
     (
       conversation: SessionConversation,
@@ -131,6 +149,31 @@ export const useSessionHistory = ({
     []
   );
 
+  useLayoutEffect(() => {
+    const scopeChanged = paginationScopeRef.current !== historyScopeKey;
+    paginationScopeRef.current = historyScopeKey;
+    setHistoryPaginationBySession(previous => {
+      if (scopeChanged) {
+        // Session IDs can repeat across accounts/devices. Seed only the new
+        // owner's cache; the previous owner's offsets must never carry over.
+        const cached = historySessionId && historyAgentId
+          ? useSessionConversationStore.getState().getConversation(
+              historySessionId,
+              deviceId ? { deviceId, agentId: historyAgentId } : undefined
+            )
+          : null;
+        return cached ? { [cached.id]: deriveHistoryPaginationState(cached) } : {};
+      }
+      if (!Object.values(previous).some(page => page.loadingOlder)) return previous;
+      // A request left behind by navigation no longer owns the visible page.
+      // Clear its busy flag so navigating back can request the next older page.
+      return Object.fromEntries(Object.entries(previous).map(([id, page]) => [
+        id, { ...page, loadingOlder: false },
+      ]));
+    });
+  }, [historyIdentity, historyScopeKey, historySessionId, historyAgentId, deviceId,
+    deriveHistoryPaginationState, setHistoryPaginationBySession]);
+
   const markOlderHistoryRequestFinished = useCallback(
     (targetSessionId: string, exhausted: { messages?: boolean; toolExecutions?: boolean } = {}) => {
       setHistoryPaginationBySession(prev => {
@@ -157,6 +200,17 @@ export const useSessionHistory = ({
     if (!targetSessionId || !targetAgentId) {
       return;
     }
+
+    const accountScopeKey = useWebChatDockStore.getState().accountScopeKey;
+    const requestIdentity = JSON.stringify([
+      accountScopeKey, deviceId ?? null, targetAgentId, targetSessionId,
+    ]);
+    const requestGeneration = latestHistoryIdentity.current.generation;
+    const isCurrentRequest = () =>
+      useWebChatDockStore.getState().accountScopeKey === accountScopeKey &&
+      latestHistoryIdentity.current.key === requestIdentity &&
+      latestHistoryIdentity.current.generation === requestGeneration;
+    if (!isCurrentRequest()) return;
 
     const currentPaging =
       historyPaginationBySession[targetSessionId] ?? defaultHistoryPaginationState();
@@ -240,31 +294,48 @@ export const useSessionHistory = ({
           }
         );
         if (!result.success) {
-          markOlderHistoryRequestFinished(targetSessionId, {
-            messages: shouldLoadMessages,
-            toolExecutions: shouldLoadTools,
-          });
+          if (isCurrentRequest()) markOlderHistoryRequestFinished(targetSessionId);
           return;
         }
         olderChunk = (result.data as any)?.conversation as SessionConversation | undefined;
       }
+      if (!isCurrentRequest()) return;
       if (!olderChunk) {
-        markOlderHistoryRequestFinished(targetSessionId, {
-          messages: shouldLoadMessages,
-          toolExecutions: shouldLoadTools,
-        });
+        markOlderHistoryRequestFinished(targetSessionId);
         return;
+      }
+      if (
+        olderChunk.id !== targetSessionId || olderChunk.agentId !== targetAgentId ||
+        (deviceId && olderChunk.sessionContext?.deviceId &&
+          olderChunk.sessionContext.deviceId !== deviceId)
+      ) {
+        throw new Error('Older history identity does not match the requested chat.');
+      }
+      if (deviceId) {
+        olderChunk = {
+          ...olderChunk,
+          sessionContext: { ...olderChunk.sessionContext, deviceId },
+        };
       }
 
       const storeState = useSessionConversationStore.getState();
       const existingConversation = (
-        sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId
-          ? currentSession
-          : storeState.getConversation(targetSessionId)
+        storeState.getConversation(
+          targetSessionId,
+          deviceId ? { deviceId, agentId: targetAgentId } : undefined
+        ) ?? (
+          sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId &&
+          currentSession.agentId === targetAgentId &&
+          (!deviceId || currentSession.sessionContext?.deviceId === deviceId)
+            ? currentSession
+            : null
+        )
       ) as SessionConversation | null;
       const baseConversation = existingConversation ?? olderChunk;
 
-      const buildMessageKey = (message: SessionMessage): string => {
+      const buildMessageKeys = (message: SessionMessage): string[] => {
+        const identityKeys = getMessageIdentityKeys(message);
+        if (identityKeys.length > 0) return identityKeys;
         const timestamp = ensureDate(message.timestamp).getTime();
         const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
         const content =
@@ -273,7 +344,7 @@ export const useSessionHistory = ({
           typeof (message as { id?: string }).id === 'string'
             ? ((message as { id?: string }).id as string)
             : '';
-        return `${message.role}:${timestamp}:${toolUseId}:${explicitId}:${content}`;
+        return [`${message.role}:${timestamp}:${toolUseId}:${explicitId}:${content}`];
       };
       const buildToolKey = (tool: ToolExecutionRecord): string => {
         if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
@@ -283,13 +354,13 @@ export const useSessionHistory = ({
       };
 
       const existingMessages = existingConversation?.messages ?? [];
-      const seenMessageKeys = new Set(existingMessages.map(buildMessageKey));
+      const seenMessageKeys = new Set(existingMessages.flatMap(buildMessageKeys));
       const olderMessages = (olderChunk.messages ?? []).filter(message => {
-        const key = buildMessageKey(message);
-        if (seenMessageKeys.has(key)) {
+        const keys = buildMessageKeys(message);
+        if (keys.some(key => seenMessageKeys.has(key))) {
           return false;
         }
-        seenMessageKeys.add(key);
+        keys.forEach(key => seenMessageKeys.add(key));
         return true;
       });
 
@@ -307,8 +378,14 @@ export const useSessionHistory = ({
         seenToolKeys.add(key);
         return true;
       });
-      const exhaustedMessages = shouldLoadMessages && olderMessages.length === 0;
-      const exhaustedToolExecutions = shouldLoadTools && olderTools.length === 0;
+      // Overlap is normal when new rows shift a latest-first offset. A duplicate
+      // page still advances its backend cursor and must not hide older pages.
+      const exhaustedMessages = shouldLoadMessages &&
+        (olderChunk.messages?.length ?? 0) === 0 &&
+        olderChunk.sessionContext?.hasOlderMessages !== true;
+      const exhaustedToolExecutions = shouldLoadTools &&
+        (olderChunk.toolExecutions?.length ?? 0) === 0 &&
+        olderChunk.sessionContext?.hasOlderToolExecutions !== true;
 
       const mergedMessages = [...olderMessages, ...existingMessages];
       const mergedTools = dedupeToolExecutions(
@@ -335,7 +412,7 @@ export const useSessionHistory = ({
           lastActivity: mergedLastActivity,
           messages: mergedMessages,
           toolExecutions: mergedTools,
-          pausedAction: null,
+          pausedAction: baseConversation.pausedAction,
           sessionContext: mergedContext,
           followUpSuggestions:
             baseConversation.followUpSuggestions ?? olderChunk.followUpSuggestions,
@@ -350,7 +427,7 @@ export const useSessionHistory = ({
       const seenEventMessages = new Set(
         existingEvents
           .filter(event => event.kind === 'message')
-          .map(event => buildMessageKey(event.message))
+          .flatMap(event => buildMessageKeys(event.message))
       );
       const seenEventTools = new Set(
         existingEvents
@@ -360,11 +437,11 @@ export const useSessionHistory = ({
       let mergedEvents = existingEvents;
       olderEvents.forEach(event => {
         if (event.kind === 'message') {
-          const key = buildMessageKey(event.message);
-          if (seenEventMessages.has(key)) {
+          const keys = buildMessageKeys(event.message);
+          if (keys.some(key => seenEventMessages.has(key))) {
             return;
           }
-          seenEventMessages.add(key);
+          keys.forEach(key => seenEventMessages.add(key));
           mergedEvents = insertSessionEventByTimestamp(mergedEvents, event);
           return;
         }
@@ -426,7 +503,7 @@ export const useSessionHistory = ({
     } catch (error) {
       console.warn('⚠️ Failed to load older session history:', error);
     } finally {
-      setHistoryPaginationBySession(prev => ({
+      if (isCurrentRequest()) setHistoryPaginationBySession(prev => ({
         ...prev,
         [targetSessionId]: {
           ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
