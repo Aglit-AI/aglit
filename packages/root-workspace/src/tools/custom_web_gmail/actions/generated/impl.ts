@@ -43,6 +43,7 @@ import type { GeneratedActionContext, GeneratedActionResult } from './types';
 
 const APP_ID = 'gmail';
 const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
+const GMAIL_SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic';
 const GMAIL_UI_PROOF_HOST = 'mail.google.com';
 const DEFAULT_GMAIL_API_TIMEOUT_MS = 30_000;
 
@@ -160,15 +161,27 @@ const readApiAttachments = (
 
 export const buildGmailApiRawMessageForTest = (params: {
   to: string;
+  fromEmail?: string;
+  senderName?: string;
   subject?: string;
   textBody: string;
   htmlBody: string;
   attachments?: GmailApiAttachment[];
 }): string => {
   const boundary = `aglit-gmail-${Math.random().toString(36).slice(2, 10)}`;
+  const sender = readGmailSender({
+    ...(params.fromEmail !== undefined ? { from_email: params.fromEmail } : {}),
+    ...(params.senderName !== undefined ? { sender_name: params.senderName } : {}),
+  });
   const alternativeBoundary = `aglit-gmail-alt-${Math.random().toString(36).slice(2, 10)}`;
   const hasAttachments = Array.isArray(params.attachments) && params.attachments.length > 0;
   const mimeLines = [
+    ...(sender.fromEmail
+      ? [
+          `From: ${sender.senderName ? `=?UTF-8?B?${Buffer.from(sender.senderName).toString('base64')}?= ` : ''}<${sender.fromEmail}>`,
+          `Reply-To: ${sender.fromEmail}`,
+        ]
+      : []),
     `To: ${params.to}`,
     `Subject: ${params.subject || ''}`,
     'MIME-Version: 1.0',
@@ -228,6 +241,60 @@ export const buildGmailApiRawMessageForTest = (params: {
   mimeLines.push(`--${boundary}--`, '');
   return mimeLines.join('\r\n');
 };
+
+export function readGmailSender(input: Record<string, unknown>): {
+  fromEmail?: string;
+  senderName?: string;
+} {
+  if (input.from_email === undefined && input.sender_name === undefined) return {};
+  if (
+    typeof input.from_email !== 'string' ||
+    /[\r\n\x00]/.test(input.from_email) ||
+    !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$/.test(
+      input.from_email
+    )
+  )
+    throw new Error('from_email must be a valid single email address.');
+  if (
+    input.sender_name !== undefined &&
+    (typeof input.sender_name !== 'string' ||
+      !input.sender_name.trim() ||
+      input.sender_name.length > 120 ||
+      /[\r\n\x00]/.test(input.sender_name))
+  )
+    throw new Error('sender_name must be a nonempty display name without line breaks.');
+  return {
+    fromEmail: input.from_email.toLowerCase(),
+    ...(typeof input.sender_name === 'string' ? { senderName: input.sender_name.trim() } : {}),
+  };
+}
+
+export async function verifyGmailSenderAlias(
+  accessToken: string,
+  fromEmail: string,
+  request: typeof fetch = fetch
+): Promise<void> {
+  const response = await request(
+    `https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs/${encodeURIComponent(fromEmail)}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(DEFAULT_GMAIL_API_TIMEOUT_MS),
+    }
+  );
+  const alias = (await response.json().catch(() => null)) as {
+    sendAsEmail?: string;
+    verificationStatus?: string;
+    isPrimary?: boolean;
+  } | null;
+  if (
+    !response.ok ||
+    alias?.sendAsEmail?.toLowerCase() !== fromEmail.toLowerCase() ||
+    (alias.isPrimary !== true && alias.verificationStatus !== 'accepted')
+  )
+    throw new Error(
+      `Gmail Send-as address ${fromEmail} is not verified. Verify this alias in the connected Gmail account; a group alias is not a login account. No email was sent.`
+    );
+}
 
 const listMessagesFromDom = async (
   runtime: { runTool: any; sleep: any; unwrapToolResult: any },
@@ -683,6 +750,27 @@ const runToolActionWithoutProof = async (
   const runtime = { runTool, sleep, unwrapToolResult };
   let target = resolveTargetFromInput(context.input);
   let templateBody: { html: string; text: string } | null;
+  let sender: ReturnType<typeof readGmailSender>;
+  try {
+    sender = readGmailSender(context.input);
+    if (
+      sender.fromEmail &&
+      (context.action !== 'send_email' ||
+        (context.input.autoSend !== true && context.input.sendNow !== true))
+    ) {
+      throw new Error(
+        'from_email requires send_email with autoSend=true so the verified API sender is used.'
+      );
+    }
+  } catch (error) {
+    return buildFailureResult(
+      context,
+      APP_ID,
+      target,
+      error instanceof Error ? error.message : 'Invalid sender.',
+      { reason: 'invalid_sender' }
+    );
+  }
   try {
     const requestedTemplate = context.input.email_template;
     templateBody =
@@ -841,7 +929,7 @@ const runToolActionWithoutProof = async (
     ) {
       const { token, failure } = await resolveGoogleAccessTokenWithRecovery({
         input: context.input,
-        requiredScopes: [GMAIL_SEND_SCOPE],
+        requiredScopes: [GMAIL_SEND_SCOPE, ...(sender.fromEmail ? [GMAIL_SETTINGS_SCOPE] : [])],
         runtime,
         target,
         navOverrides,
@@ -867,6 +955,20 @@ const runToolActionWithoutProof = async (
           target,
           'to or recipients is required for send_email action.'
         );
+      }
+
+      if (sender.fromEmail) {
+        try {
+          await verifyGmailSenderAlias(token.accessToken, sender.fromEmail);
+        } catch (error) {
+          return buildFailureResult(
+            context,
+            APP_ID,
+            target,
+            error instanceof Error ? error.message : 'Gmail sender verification failed.',
+            { reason: 'gmail_sender_alias_not_verified', needsUserAction: true }
+          );
+        }
       }
 
       const { attachments, missing } = readApiAttachments(allFiles);
@@ -896,6 +998,7 @@ const runToolActionWithoutProof = async (
         '';
       const rawMime = buildGmailApiRawMessageForTest({
         to,
+        ...sender,
         subject,
         textBody,
         htmlBody,
@@ -1012,6 +1115,13 @@ const runToolActionWithoutProof = async (
           ...(proofStep.result.data || {}),
           executionMode: 'gmail_api',
           ...(templateBody ? { emailTemplate: 'aglit_task_update' } : {}),
+          ...(sender.fromEmail
+            ? {
+                fromEmail: sender.fromEmail,
+                replyToEmail: sender.fromEmail,
+                senderName: sender.senderName,
+              }
+            : {}),
           to,
           subject: subject || '',
           bodyPresent: Boolean(textBody || htmlBody),
