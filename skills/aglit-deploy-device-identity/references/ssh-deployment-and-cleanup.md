@@ -87,6 +87,12 @@ stopping that task too.
 
 ## Prove rollout separately from cleanup
 
+A persisted approval banner can outlive its native request. If Review opens no
+request, inspect only the original authenticated conversation's authoritative
+`pausedAction` and `pendingApprovals` before retrying. An empty live approval list
+does not complete cleanup. Continue the exact existing workflow through Pipeline
+without changing its session approval policy; never force `all` to recover it.
+
 Require verified installer success, then independently read the active generation's
 immutable app `build-info.json`, controller selection, main/remote health and capture
 readiness. A healthy old alias or host PowerShell exit zero is not release success.
