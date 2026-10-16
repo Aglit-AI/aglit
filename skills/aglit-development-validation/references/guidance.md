@@ -141,6 +141,12 @@ As a location hint only, Allen generally performs requested builds and deploymen
 
 ## Build resource limits
 
+Preserve the invocation path from `xcrun --find swiftc` while verifying its
+resolved binary. Agle selects Xcode's compiler, whose resolved executable is
+`swift-frontend`; invoking that resolved name directly changes driver behavior.
+Do not require Command Line Tools when an existing Apple-signed Xcode toolchain
+is selected. Keep new compiler module caches in the owned build namespace.
+
 For strictly allowlisted native Mac worker environments, account for Darwin's
 injected `__CF_USER_TEXT_ENCODING`: validate its bounded hexadecimal format and
 native UID, while continuing to reject unrelated aliases. An explicitly supplied
@@ -156,10 +162,18 @@ revision before copying it from an older seed. The task-worktree profile can
 change while the queue wrappers and worktree helper remain unchanged. Preserve
 an interrupted transfer, verify its existing payload hashes, and exclusively add
 the missing reviewed leaf instead of replacing the seed or weakening its pins.
-Read the pinned package manager's actual executable layout before invocation.
-pnpm 12.6.0 ships `bin/pnpm.mjs` and a native-binary launcher; the older
-`bin/pnpm.cjs` path is absent. Keep its downloads and dependency installation in
-the task's isolated home/config/cache with lifecycle scripts initially disabled.
+Read the pinned package manager's declared `bin` and actual file kind before
+invocation; never assume a JavaScript entry or run a native launcher through Node.
+The observed pnpm 12.6.0 package declares `pnpm`, initially a placeholder that
+its selected `node install.js` step replaces with the native executable. Verify
+`--version` in both tooling and source contexts after that bounded setup, keeping
+other dependency lifecycle scripts disabled and downloads/config/cache task-local.
+Use distinct user/global npm config files; npm rejects double-loading one file.
+A projected dependency manifest must not add package-manager self-management
+when its frozen source lock has no matching `packageManagerDependencies`.
+Preserve the source's single-project YAML layout: a leading `---` denotes an
+environment document to pnpm. A serializer-added marker can hide the project
+lockfile. See the [official lockfile layout](https://github.com/pnpm/pnpm/blob/main/pnpm/docs/lockfile.md).
 
 Finite build/check work uses the shared low-resource queue with CPU-based concurrency. Available memory and kernel pressure do not reject new jobs or impose a pre-start memory wait. Deploys retain their shared heavy-work lease, startup cleanup, lower scheduling priority and build worker caps. The low-resource runner lowers priority without suspending process groups.
 
