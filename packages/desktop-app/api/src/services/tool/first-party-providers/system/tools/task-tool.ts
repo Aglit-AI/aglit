@@ -1126,6 +1126,7 @@ export class TaskTool extends BaseTool {
           ? { _publicApiAccessToken: context.publicApiAccessToken }
           : {}),
       };
+      await inputArgs._nativeConsoleAuthority?.assertCurrent();
       const typedAction = action as TaskAction | 'summarize_workspace';
 
       // Exhaustive switch ensures all actions are handled
@@ -1237,6 +1238,7 @@ export class TaskTool extends BaseTool {
     args: TaskToolArgs,
     options?: { requireExecutable?: boolean }
   ): Promise<Task | null> {
+    await args._nativeConsoleAuthority?.assertCurrent();
     const normalizedIdentifier = parseOptionalNonEmptyString(identifier);
     if (!normalizedIdentifier) {
       return null;
@@ -1275,6 +1277,7 @@ export class TaskTool extends BaseTool {
       return null;
     }
 
+    await args._nativeConsoleAuthority?.assertCurrent();
     return task;
   }
 
