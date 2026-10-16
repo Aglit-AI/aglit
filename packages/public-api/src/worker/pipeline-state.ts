@@ -410,6 +410,10 @@ export class PipelineState {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
       if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if (operation === 'snapshot') {
+        // Alarm delivery may be delayed. Preserve expired command ownership as
+        // uncertain before presenting it; a current runner lease remains live.
+        this.expireRunnerLeases();
+        await this.scheduleRunnerWake();
         const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(r=>JSON.parse(r.data) as PipelineJob);
         const active=this.active();
         const resourceChecks=active.filter(j=>j.action==='resource-release'&&j.resourceId==='testflight'&&j.state==='uncertain').flatMap(j=>
