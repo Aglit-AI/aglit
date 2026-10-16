@@ -81,6 +81,26 @@ export function inspectApprovalRecordStatus(record: unknown): 'pending' | 'runni
   const settled = new Set(['approved', 'rejected', 'completed', 'expired', 'cancelled', 'failed', 'not_required']);
   const statuses: string[] = [];
   if (!record || typeof record !== 'object' || Array.isArray(record)) return 'unknown';
+  // logToolStart writes this exact root envelope before a response exists.
+  // This establishes running lifecycle only; it grants no approval authority.
+  const initial = record as Record<string, any>;
+  const initialRequest = initial.request;
+  const initialMetadata = initial.metadata;
+  const initialNullResponse = initial.response === null && initial.isError === false &&
+    typeof initial.timestamp === 'string' && Number.isFinite(Date.parse(initial.timestamp)) &&
+    initialRequest && typeof initialRequest === 'object' && !Array.isArray(initialRequest) &&
+    typeof initialRequest.toolName === 'string' && initialRequest.toolName.length > 0 &&
+    initialRequest.arguments && typeof initialRequest.arguments === 'object' &&
+    !Array.isArray(initialRequest.arguments) &&
+    initialMetadata && typeof initialMetadata === 'object' && !Array.isArray(initialMetadata) &&
+    initialMetadata.provider === 'mcp' && initialMetadata.mode === 'one-shot' &&
+    initialMetadata.isExecuting === true && initialMetadata.status === 'executing' &&
+    initialMetadata.approvalStatus === undefined &&
+    typeof initialMetadata.agentId === 'string' && initialMetadata.agentId.length > 0 &&
+    typeof initialMetadata.toolUseFileName === 'string' &&
+    typeof initialMetadata.toolUseFilePath === 'string' &&
+    path.basename(initialMetadata.toolUseFilePath) === initialMetadata.toolUseFileName &&
+    initialMetadata.toolUseFileName.endsWith('.json');
   const stack: Array<{ value: unknown; depth: number }> = [{ value: record, depth: 0 }];
   let objects = 0;
   while (stack.length) {
@@ -107,6 +127,7 @@ export function inspectApprovalRecordStatus(record: unknown): 'pending' | 'runni
     for (const key of ['response', 'metadata', '_meta', 'result']) {
       const child = node[key];
       if (child === undefined) continue;
+      if (node === record && key === 'response' && initialNullResponse) continue;
       if (!child || typeof child !== 'object' || Array.isArray(child)) return 'unknown';
       stack.push({ value: child, depth: depth + 1 });
     }

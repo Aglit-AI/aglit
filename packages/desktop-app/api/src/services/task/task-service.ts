@@ -3911,10 +3911,9 @@ export class TaskService {
     const resolution = toOptionalTaskResolution(payloadRecord.resolution);
     const resolutionNote = toOptionalResolutionNote(payloadRecord.resolutionNote);
     const parentAudience = participantParent ? await this.resolveTaskAudience(participantParent) : undefined;
-    const requestedByEmail = parentAudience
-      ? parentAudience.requesterEmail
-      : toTrimmedString(sourceParticipants?.requesterEmail)?.toLowerCase() ??
-        toTrimmedString(payloadRecord.requestedByEmail)?.toLowerCase();
+    const requestedByEmail = parentAudience?.requesterEmail ??
+      toTrimmedString(sourceParticipants?.requesterEmail)?.toLowerCase() ??
+      toTrimmedString(payloadRecord.requestedByEmail)?.toLowerCase();
     const inheritedParticipants = parentAudience?.participantEmails ??
       normalizeNotificationRecipientEmails(sourceParticipants?.participantEmails);
     const allowedNotificationRecipientEmails = participantParent || sourceParticipants

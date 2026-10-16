@@ -143,6 +143,7 @@ const markToolExecutionOrphaned = async (
       ? ({ ...(current.metadata as Record<string, unknown>) } as Record<string, unknown>)
       : {};
   metadata.isExecuting = false;
+  metadata.status = 'failed';
   metadata.orphanedExecution = true;
   metadata.completedAt = new Date().toISOString();
   const nextRecord = {
