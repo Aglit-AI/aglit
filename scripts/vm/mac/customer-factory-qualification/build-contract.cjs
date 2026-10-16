@@ -83,9 +83,9 @@ function buildInput(raw) { const value = parse(raw); validate(value, buildSchema
 function materialInput(raw) {
   const value = parse(raw); validate(value, materialSchema);
   need(value.manifest.workerSourceCommit === value.factorySourceCommit && value.manifest.workerSchemaSha256 === value.workerProtocolSchemaSha256);
-  // This source adds closed admission diagnostics without changing the launch protocol.
+  // This source proves Tart's native configuration PIDLock against the owned child.
   // Claimed fields grant nothing: signed bytes are independently admitted below.
-  need(value.lifetimeHelper.sourceCommit === 'f95da117605e616f0c6f83f2940c903c38ef0356' &&
+  need(value.lifetimeHelper.sourceCommit === 'c490f59fd567142521139ca924c79d10cf6fdaf6' &&
     value.lifetimeHelper.schemaSha256 === '0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf');
   return value;
 }
