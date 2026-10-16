@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 const path = require('node:path');
+const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
@@ -9,6 +10,14 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
   console.error('Usage: build [absolute-output-directory] on macOS or Windows');
   process.exitCode = 1;
 } else {
+  const buildRoot = path.join(repo, 'packages/host-app/.build');
+  try { fs.mkdirSync(buildRoot, { mode: 0o700 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const directory = fs.lstatSync(buildRoot);
+  if (!directory.isDirectory() || directory.isSymbolicLink() ||
+      fs.realpathSync(buildRoot) !== buildRoot ||
+      (process.platform === 'darwin' && (directory.uid !== process.getuid() ||
+        (directory.mode & 0o022)))) throw new Error('Owned canonical host build directory required');
   const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
   const result = spawnSync(process.execPath, [
     path.join(repo, 'scripts/deploy/with-heavy-deploy-lease.js'),
