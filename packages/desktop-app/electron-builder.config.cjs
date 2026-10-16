@@ -173,6 +173,8 @@ if (!Array.isArray(config.files)) {
 for (const pattern of [
   '!**/node_modules/@aglit-ai/*/src/**',
   '!**/node_modules/@aglit-ai/sdk/{model-spi,provider-spi}/typescript/src/**',
+  // Build-time generator is published beside runtime scripts, outside src/.
+  '!**/node_modules/@aglit-ai/root-workspace/scripts/sync-generated-shared-runtime.ts',
 ]) {
   if (!config.files.includes(pattern)) config.files.push(pattern);
 }
