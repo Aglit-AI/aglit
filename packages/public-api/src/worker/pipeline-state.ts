@@ -23,9 +23,10 @@ export async function github(env: PipelineEnv, path: string, init: RequestInit =
 class Conflict extends Error {}
 // An uploaded TestFlight build can leave its original job uncertain when App
 // Store review fails. Keep that job and its artifacts quarantined, but allow a
-// distinct source to start after a fresh read-only check proves the runner is
-// idle and the old build number exists at Apple. The new job still has to
-// pass its own unused-build preflight before it can upload anything.
+// distinct source after a fresh read-only check proves the runner is idle and
+// either Apple has the old build or local preparation remains without an
+// observed Apple build.
+// The new job still has to pass its own unused-build preflight before upload.
 function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
   const proof=check?.reconciliation, resource=proof?.resource;
   return job.action==='resource-release' && job.resourceId==='testflight' &&
@@ -35,8 +36,9 @@ function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, c
     proof.outcome==='unknown' && proof.runnerState==='idle' &&
     Number.isSafeInteger(proof.checkedAt) && Date.now()-proof.checkedAt>=0 &&
     Date.now()-proof.checkedAt<120000 && resource?.resourceId==='testflight' &&
-    resource.sha===job.sha && resource.storeState==='present' &&
-    ['present','unknown'].includes(resource.preparationState);
+    resource.sha===job.sha && (
+      resource.storeState==='present' && ['present','unknown'].includes(resource.preparationState) ||
+      resource.storeState==='absent' && resource.preparationState==='present');
 }
 export class PipelineState {
   private policies:PipelinePolicies;
