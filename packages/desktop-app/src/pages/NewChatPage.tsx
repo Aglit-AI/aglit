@@ -3941,29 +3941,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
         // by the backend deep-link flow and avatar overlay APIs.
         if (canUseWindowedOverlay && !forceInApp) {
           return;
-        } else if (typeof window !== 'undefined') {
-          try {
-            const nextUrl = new URL(
-              `/chats/${encodeURIComponent(trimmedSessionId)}`,
-              window.location.origin
-            );
-            nextUrl.searchParams.set('mode', mode === 'voice' ? 'voice' : 'chat');
-            window.history.replaceState({}, '', nextUrl);
-            window.dispatchEvent(
-              new CustomEvent('aglit:remote-url-changed', {
-                detail: {
-                  href: window.location.href,
-                  replace: true,
-                },
-              })
-            );
-          } catch (error) {
-            console.warn(
-              '[NewChatPage] Failed to update URL while opening personalization chat:',
-              error
-            );
-          }
         }
+        // Keep the mounted New Chat surface on the canonical route store.
+        pushRemoteRoute({
+          view: 'chat',
+          sessionId: trimmedSessionId,
+          mode,
+          agentId: targetAgentId,
+          deviceId: effectiveRemoteDeviceId,
+        });
+        setCurrentView('new-chat');
+        return;
       }
       setCurrentView(canUseWindowedOverlay && !forceInApp ? 'new-chat' : 'chat');
     },
@@ -3974,6 +3962,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       isCompactStreamViewport,
+      pushRemoteRoute,
       setCurrentView,
     ]
   );
@@ -7382,7 +7371,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             >
               {activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? (
                 <div
-                  className="absolute inset-0 z-40 flex h-full min-h-0 bg-white/90"
+                  className="pointer-events-none absolute inset-0 z-40 flex h-full min-h-0 bg-transparent"
                   role="status"
                   aria-live="polite"
                 >
@@ -7555,7 +7544,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
               <aside
                 ref={chatDrawerElementRef}
-                className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none transition-all duration-300 ease-out sm:rounded-[20px] ${
+                className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none sm:rounded-[20px] ${
+                  rightChatPanelOpen ? 'transition-all duration-300 ease-out' : ''
+                } ${
                   rightChatPanelOpen
                     ? 'translate-x-0 opacity-100'
                     : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
