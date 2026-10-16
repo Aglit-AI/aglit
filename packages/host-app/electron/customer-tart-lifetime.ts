@@ -3,9 +3,15 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import type { Readable } from 'node:stream';
 import schema from './customer-tart-lifetime.schema.json';
+import diagnosticSchema from './customer-tart-lifetime-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 
-const unavailable = () => new Error('Original mini computer lifetime owner unavailable; its setup is preserved');
+type LifetimeDiagnostic={kind:'aglit-customer-tart-lifetime-diagnostic-v1';phase:typeof diagnosticSchema.properties.phase.enum[number];errorClass:'guard'};
+const unavailable = (diagnostic?:LifetimeDiagnostic) => {
+  const error=new Error('Original mini computer lifetime owner unavailable; its setup is preserved');
+  if(diagnostic)Object.defineProperty(error,'nativeLifetimeDiagnostic',{value:diagnostic,enumerable:false});
+  return error;
+};
 const admitted = new WeakSet<CustomerTartLifetime>();
 // Exact authored schema bytes in this source closure; refresh only with reviewed schema changes.
 export const customerTartLifetimeSchemaSha256 = '0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf';
@@ -40,10 +46,30 @@ export class CustomerTartLifetime {
       cloneDirectory: options.cloneDirectory, configurationSha256: options.configurationSha256, vmId: options.vmId };
     validateCustomerMacFactorySourceValue(input, schema.$defs.launch);
     if (options.signal.aborted) throw unavailable();
-    const child = spawn(options.helper, ['--launch-private'], { cwd: '/', detached: true, stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
+    const child = spawn(options.helper, ['--launch-private'], { cwd: '/', detached: true, stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: os.homedir(), USER: os.userInfo().username,
         LOGNAME: os.userInfo().username, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } });
     const lifetime = new CustomerTartLifetime(child, options, nonce);
+    let diagnostic:LifetimeDiagnostic|undefined,diagnosticBytes=Buffer.alloc(0),diagnosticClosed=false;
+    // Signed-helper stderr is not a log transport. Admit one complete closed
+    // enum frame only; malformed, oversized and native text are never forwarded.
+    const readDiagnostic=(bytes:Buffer)=>{
+      try{
+        if(diagnosticClosed)return;
+        if(diagnosticBytes.length+bytes.length>1024){diagnosticClosed=true;return;}
+        const next=Buffer.concat([diagnosticBytes,bytes]);diagnosticBytes.fill(0);diagnosticBytes=next;
+        const end=next.indexOf(10);if(end<0)return;
+        diagnosticClosed=true;if(end!==next.length-1)return;
+        const value=parseFactoryJson(next.subarray(0,end).toString('utf8'));
+        validateCustomerMacFactorySourceValue(value,diagnosticSchema);
+        const input=value as LifetimeDiagnostic;
+        diagnostic=Object.freeze({kind:input.kind,phase:input.phase,errorClass:input.errorClass});
+        process.stderr.write(JSON.stringify(diagnostic)+'\n');
+      }catch{/* No native/error text is eligible for diagnostics. */}
+      finally{bytes.fill(0);if(diagnosticClosed){diagnosticBytes.fill(0);diagnosticBytes=Buffer.alloc(0);}}
+    };
+    child.stderr?.on('data',readDiagnostic);
+    child.once('close',()=>{child.stderr?.removeListener('data',readDiagnostic);diagnosticBytes.fill(0);diagnosticBytes=Buffer.alloc(0);});
     // Registration is synchronous with spawn. Stop cannot miss this owner while
     // native publisher/child/config admission is still pending on its private FD.
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -85,7 +111,7 @@ export class CustomerTartLifetime {
         }).catch(lifetime.abort).finally(() => { lifetime.checking = false; });
       }, 2000);
       lifetime.lease.unref(); return lifetime;
-    } catch { await lifetime.stop(); throw unavailable(); }
+    } catch { try{await lifetime.stop();}catch{throw unavailable(diagnostic);}throw unavailable(diagnostic); }
     finally { clearTimeout(timer); buffer.fill(0); }
   }
   get tartPid(): number { if (!admitted.has(this) || !this.value) throw unavailable(); return this.value.tartPid; }
