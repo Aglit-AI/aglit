@@ -5,4 +5,4 @@ description: Locate Aglit runtime state, adjust voice STT defaults, inspect lear
 
 Use this skill for work in the aglit-ai repository. Read [the task guidance](references/guidance.md) when this topic applies. Repository paths in that reference resolve from the aglit-ai repository root, not the skill directory. Keep universal shared-workspace rules in AGENTS.md in force.
 
-On the managed VM, the repository is /Users/admin/Projects/aglit-ai (SSH: agle.tailnet.ts.net). Resolve current device registration when targeting other devices; this host is a source checkout, not a universal rollout target.
+Resolve the owning device and actual repository path before running commands. Known source checkouts include `/Users/admin/Projects/aglit-ai` on Agle’s managed macOS VM and `C:/Users/User/Projects/aglit-ai` on Eglit’s original Windows VM. Verify the current device registration and original physical host; neither checkout is a universal rollout target. Use the owning runtime’s audited tools and preserve account boundaries.
