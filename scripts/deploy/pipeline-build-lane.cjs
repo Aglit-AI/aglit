@@ -44,7 +44,14 @@ async function checkout(config, source, sha, run) {
     fs.writeFileSync(path.join(source, '.git', 'objects', 'info', 'alternates'), path.join(commonDirectory, 'objects') + '\n', { flag: 'wx', mode: 0o600 });
     const shallow = path.join(commonDirectory, 'shallow');
     if (fs.existsSync(shallow)) fs.copyFileSync(shallow, path.join(source, '.git', 'shallow'), fs.constants.COPYFILE_EXCL);
-    git(source, ['remote', 'add', 'origin', repository]);
+    // Missing promised blobs must come from GitHub: upload-pack on a local
+    // shallow checkout cannot serve an unmaterialized blob by object ID.
+    git(source, ['remote', 'add', 'origin', 'https://github.com/Aglit-AI/monorepo.git']);
+    const github = (config.githubExecutable || 'gh').split(String.fromCharCode(92)).join('/');
+    const quote = String.fromCharCode(39);
+    const escapedQuote = quote + '"' + quote + '"' + quote;
+    const helper = '!' + quote + github.split(quote).join(escapedQuote) + quote + ' auth git-credential';
+    git(source, ['config', 'credential.https://github.com.helper', helper]);
     git(source, ['config', 'remote.origin.promisor', 'true']);
     git(source, ['config', 'remote.origin.partialclonefilter', 'blob:none']);
     git(source, ['update-ref', 'refs/pipeline/source', sha]);
@@ -72,7 +79,7 @@ async function checkout(config, source, sha, run) {
       const s=fs.lstatSync(credentialPath);
       if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||!fs.readFileSync(credentialPath).equals(credentialCode))throw Error('Unsafe Pipeline credential helper');
     }
-    const helper = '!AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE='+quote(shellPath(config.githubExecutable))+' '+quote(shellPath(process.execPath))+' '+quote(shellPath(credentialPath));
+    const helper = "!\"" + github.replace(/"/g, "\\\"") + "\" auth git-credential";
     // The operator checkout is a partial clone. Preserve promisor semantics in
     // its independent build clone, or thin packs can reference absent blobs.
     // Only helper code/paths are persisted; credentials remain pipe-only.
