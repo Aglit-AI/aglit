@@ -87,6 +87,16 @@ stopping that task too.
 
 ## Prove rollout separately from cleanup
 
+For a macOS candidate that stays `starting` with closed main/remote listeners, inspect
+its exact `~/Library/Logs/Aglit AI/deploy-generations/<generation>.out.log` and
+`.err.log`, then the controller's configured `AGLIT_BOOTSTRAP_LOG_PATH` (normally
+`~/Library/Logs/Aglit AI/managed-controller-bootstrap.log`). A final `require failed`
+identifies a fatal entrypoint error; individual `require_error` entries can be caught
+optional dependency probes. After console logging is redirected, initialization
+errors are written to `~/Library/Logs/@aglit-ai/desktop-app/main.log` instead. Match
+timestamps and generation paths before attributing shared-log errors. Inspect these
+logs before asking the user to open a viewer or dismiss a native error dialog.
+
 A persisted approval banner can outlive its native request. If Review opens no
 request, inspect only the original authenticated conversation's authoritative
 `pausedAction` and `pendingApprovals` before retrying. An empty live approval list
