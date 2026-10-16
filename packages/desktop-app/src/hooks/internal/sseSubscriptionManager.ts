@@ -1,3 +1,4 @@
+import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 /* eslint-disable max-lines */
 import {
   ActiveSessionSnapshot,
@@ -915,7 +916,7 @@ class SSESubscriptionManager {
       try {
         const url = runtimeAPI.getActiveSessionsStreamUrl();
         const response =
-          runtimeAPI.getContext() === 'remote'
+          (runtimeAPI.getContext() === 'remote'||isCustomerHostGuestView())
             ? await runtimeAPI.fetchRaw(
                 'GET',
                 `${new URL(url, window.location.origin).pathname}${

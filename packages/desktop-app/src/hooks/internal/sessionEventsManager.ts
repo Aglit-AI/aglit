@@ -1,3 +1,4 @@
+import {isCustomerHostGuestView} from '../../api/customer-host-transport';
 import {
   runtimeAPI,
   getRuntimeAPI,
@@ -869,7 +870,7 @@ class SessionEventsManager {
         sessionEventsDebugLog(`🔌 [SessionEventsManager] Connecting to: ${url}`);
 
         const requestStream = async (): Promise<Response> => {
-          const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote';
+          const shouldUseRuntimeRawStream = runtimeAPI.getContext() === 'remote'||isCustomerHostGuestView();
           if (shouldUseRuntimeRawStream) {
             const parsedUrl = new URL(
               url,

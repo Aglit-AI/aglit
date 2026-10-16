@@ -50,6 +50,26 @@ x-aglit-public-api-client:
     - /api/users/auth/email/request-code
     - /api/users/auth/email/verify-code
 paths:
+  /setup/local-employee:
+    get:
+      operationId: get_customer_host_setup_shell
+      summary: Metadata-free native host setup document
+      description: Static shared setup UI only. Native VM actions require the owner-bound host bridge; cloud/device APIs retain authentication. No bootstrap metadata, device identities or credentials are embedded.
+      security: []
+      responses:
+        '200':
+          description: Static setup shell
+          content:
+            text/html:
+              schema: { type: string }
+        '503': { description: Static setup assets unavailable }
+    head:
+      operationId: head_customer_host_setup_shell
+      summary: Metadata-free native host setup document headers
+      security: []
+      responses:
+        '200': { description: Static setup shell headers }
+        '503': { description: Static setup assets unavailable }
   /api/downloads/customer/mac:
     get:
       operationId: get_api_downloads_customer_mac

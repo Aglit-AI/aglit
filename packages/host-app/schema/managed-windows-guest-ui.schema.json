@@ -1,0 +1,20 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema","$id":"aglit-managed-windows-guest-ui-v1",
+ "description":"Private native transport only. Public metadata and IDs never grant access. Require protected original-host enrollment, existing authenticated transport and registered-device RSA challenge proof before injecting SDK credentials.",
+ "$defs":{
+  "proof":{"type":"object","additionalProperties":false,"required":["kind","deviceId","vmId","publicKeyFingerprint","challenge"],"properties":{
+   "kind":{"const":"aglit-managed-windows-guest-ui-scope-v1"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"vmId":{"type":"string","format":"uuid"},"publicKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"challenge":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+  }},
+  "guestScope":{"type":"object","additionalProperties":false,"required":["guestSid","guestHardwareId","guestNodePath","guestNodeSha256","proof"],"properties":{
+   "guestSid":{"type":"string","pattern":"^S-1-5-21-(\\d+-){3}\\d+$"},"guestHardwareId":{"type":"string","format":"uuid"},"guestNodePath":{"type":"string","maxLength":4096},"guestNodeSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"proof":{"$ref":"#/$defs/proof"}
+  }}
+ },
+ "oneOf":[
+  {"$ref":"#/$defs/guestScope"},
+  {"type":"object","additionalProperties":false,"required":["program","scope"],"properties":{"program":{"type":"string","maxLength":100000,"pattern":"^[A-Za-z0-9+/]+={0,2}$","description":"Only the exact compiled fixed program SHA embedded in the bootstrap command is executable."},"scope":{"$ref":"#/$defs/guestScope"}}},
+  {"type":"object","additionalProperties":false,"required":["enrollment","proof"],"properties":{"enrollment":{"$ref":"managed-windows-enrollment.schema.json"},"proof":{"$ref":"#/$defs/proof"}}},
+  {"type":"object","additionalProperties":false,"required":["kind","deviceId","vmId","challenge","publicKeyFingerprint","signature","sdkToken"],"properties":{
+   "kind":{"const":"aglit-managed-windows-guest-ui-ready-v1"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"vmId":{"type":"string","format":"uuid"},"challenge":{"type":"string","pattern":"^[a-f0-9]{64}$"},"publicKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"signature":{"type":"string","maxLength":1400,"pattern":"^[A-Za-z0-9+/]+={0,2}$"},"sdkToken":{"type":"string","pattern":"^[A-Za-z0-9._~-]{16,8190}$","writeOnly":true}
+  }}
+ ]
+}

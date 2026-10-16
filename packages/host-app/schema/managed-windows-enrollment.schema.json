@@ -1,0 +1,30 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "$id":"aglit-managed-windows-hyperv-enrollment-v1",
+  "type":"object","additionalProperties":false,
+  "required":["kind","hostBinding","originalHostDns","runtimeSid","vmId","vmName","deviceId","publicKeyFingerprint","registrySha256"],
+  "properties":{
+    "kind":{"const":"aglit-managed-windows-hyperv-enrollment-v1"},
+    "hostBinding":{"type":"string","pattern":"^customer-windows:[a-f0-9]{64}$"},
+    "originalHostDns":{"type":"string","pattern":"^[a-z0-9-]+\\.tail[a-z0-9]+\\.ts\\.net$"},
+    "runtimeSid":{"type":"string","pattern":"^S-1-5-21-(\\d+-){3}\\d+$"},
+    "vmId":{"type":"string","format":"uuid"},"vmName":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"},
+    "deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},
+    "publicKeyFingerprint":{"type":"string","pattern":"^[a-f0-9]{64}$"},"registrySha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "transport":{"oneOf":[{"type":"object","additionalProperties":false,"required":["kind","guestAddress","sshUser","sshHostKeyAlias","sshIdentityFile","sshIdentitySha256","sshKnownHostsFile","sshKnownHostsSha256","guestSid","guestHardwareId","guestNodePath","guestNodeSha256","devicePublicKey"],"properties":{
+      "kind":{"const":"existing-pinned-ssh-v1"},"guestAddress":{"type":"string","format":"ipv4"},
+      "sshUser":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
+      "sshHostKeyAlias":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$"},
+      "sshIdentityFile":{"type":"string","minLength":4,"maxLength":4096},"sshIdentitySha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+      "sshKnownHostsFile":{"type":"string","minLength":4,"maxLength":4096},"sshKnownHostsSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+      "guestSid":{"type":"string","pattern":"^S-1-5-21-(\\d+-){3}\\d+$"},"guestHardwareId":{"type":"string","format":"uuid"},
+      "guestNodePath":{"type":"string","minLength":12,"maxLength":4096},"guestNodeSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+      "devicePublicKey":{"type":"string","minLength":256,"maxLength":8192}
+    }},{"type":"object","additionalProperties":false,"required":["kind","credentialFile","credentialSha256","guestSid","guestHardwareId","guestNodePath","guestNodeSha256","devicePublicKey"],"properties":{
+      "kind":{"const":"existing-powershell-direct-v1"},"credentialFile":{"type":"string","minLength":4,"maxLength":4096},"credentialSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+      "guestSid":{"type":"string","pattern":"^S-1-5-21-(\\d+-){3}\\d+$"},"guestHardwareId":{"type":"string","format":"uuid"},
+      "guestNodePath":{"type":"string","minLength":12,"maxLength":4096},"guestNodeSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+      "devicePublicKey":{"type":"string","minLength":256,"maxLength":8192}
+    }}]}
+  }
+}

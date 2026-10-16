@@ -41,4 +41,6 @@ process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{
 // Revoke existing long-lived streams too when the original local enrollment
 // disappears/changes. This is a local file assertion, not another guest process.
 setInterval(()=>{try{if(scope)assertScope();}catch{stop();}},5000).unref();
+// Native transport loss cannot leave an unbounded guest helper behind.
+setTimeout(stop,15*60*1000).unref();
 `;
