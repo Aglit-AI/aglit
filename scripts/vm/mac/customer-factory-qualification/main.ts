@@ -6,8 +6,6 @@ import type fs from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
 import { CustomerMacFactoryConsumer, type CustomerMacFactoryConsumerDependencies } from '../../../../packages/desktop-app/electron/customer-mac-factory-consumer';
 import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../packages/desktop-app/electron/customer-mac-factory-contract';
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
@@ -162,12 +160,17 @@ class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
     const held = await this.custody.file(file, material.archive.bytes, true);
     if (held.stamp.size !== material.archive.bytes || await this.custody.hash(file, material.archive.bytes, true) !== material.archive.sha256) throw rejected();
     const space = await physicalFs.promises.statfs(path.dirname(target));
-    if (space.bavail * space.bsize < material.archive.bytes + material.image.diskBytes + 16 * 1024 ** 3) throw rejected();
-    const hash = createHash('sha256'); let count = 0;
-    await pipeline(held.fd.createReadStream({ autoClose: false, start: 0, end: held.stamp.size - 1 }), new Transform({ transform(chunk, _encoding, callback) {
-      count += chunk.length; hash.update(chunk); if (count > material.archive.bytes) callback(rejected()); else callback(null, chunk);
-    } }), physicalFs.createWriteStream(target, { flags: 'wx', mode: 0o600 }), { signal: this.deps.signal });
-    if (count !== material.archive.bytes || hash.digest('hex') !== material.archive.sha256) throw rejected();
+    // Qualification already has a verified local archive. Require an exclusive
+    // APFS clone rather than allocating a second complete download. The normal
+    // customer network-download reserve remains unchanged.
+    if (space.bavail * space.bsize < material.image.diskBytes + 16 * 1024 ** 3 || this.deps.signal.aborted) throw rejected();
+    await physicalFs.promises.copyFile(file, target,
+      physicalFs.constants.COPYFILE_EXCL | physicalFs.constants.COPYFILE_FICLONE_FORCE);
+    await physicalFs.promises.chmod(target, 0o600);
+    const copied = await this.custody.file(target, material.archive.bytes, true);
+    if (copied.stamp.size !== material.archive.bytes ||
+        await this.custody.hash(target, material.archive.bytes, true) !== material.archive.sha256 ||
+        this.deps.signal.aborted) throw rejected();
     await this.custody.stable(); await live(); this.deps.progress({ vmId, phase: 'Verified local qualification factory' });
   }
 }
