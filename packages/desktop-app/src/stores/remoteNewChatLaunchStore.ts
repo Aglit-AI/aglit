@@ -16,6 +16,10 @@ export const getRetryableLaunchDraft = (
   launch: Pick<PendingRemoteNewChatLaunch, 'dispatchState' | 'message'> | null
 ): string => (launch?.dispatchState === 'retryable' ? launch.message : '');
 
+export const hasRemoteNewChatLaunchContent = (
+  launch: Pick<PendingRemoteNewChatLaunch, 'message' | 'attachments'>
+): boolean => Boolean(launch.message.trim() || launch.attachments?.length);
+
 type RemoteNewChatLaunchState = {
   pendingBySessionId: Record<string, PendingRemoteNewChatLaunch>;
   setPendingLaunch: (launch: PendingRemoteNewChatLaunch) => void;

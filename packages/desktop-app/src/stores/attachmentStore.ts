@@ -15,6 +15,7 @@ import { crossWindowSync } from './crossWindowSync';
 
 /** Pending attachment with file and preview URL */
 export type PendingAttachmentState = SessionMessageAttachment & {
+  pendingAttachmentId?: string;
   file: File;
   previewUrl: string | null;
 };
@@ -22,7 +23,10 @@ export type PendingAttachmentState = SessionMessageAttachment & {
 type PendingAttachmentEntry = PendingAttachmentState | PendingAttachmentState[] | null | undefined;
 
 const EMPTY_PENDING_ATTACHMENTS: PendingAttachmentState[] = [];
-const SINGLE_PENDING_ATTACHMENT_CACHE = new WeakMap<PendingAttachmentState, PendingAttachmentState[]>();
+const SINGLE_PENDING_ATTACHMENT_CACHE = new WeakMap<
+  PendingAttachmentState,
+  PendingAttachmentState[]
+>();
 
 export const normalizePendingAttachments = (
   attachmentEntry: PendingAttachmentEntry
@@ -72,6 +76,9 @@ interface AttachmentState {
   /** Clear the pending attachment for a session */
   clearPendingAttachment: (sessionId: string) => void;
 
+  /** Consume a submitted snapshot without discarding attachments added during a send. */
+  consumePendingAttachments: (sessionId: string, submitted: PendingAttachmentState[]) => void;
+
   /** Get computed attachment summary for a session */
   getAttachmentSummary: (sessionId: string) => AttachmentSummary | null;
 
@@ -118,13 +125,24 @@ export const useAttachmentStore = create<AttachmentState>()(
         });
       } else {
         set(state => ({
-          attachments: { ...state.attachments, [sessionId]: [attachment] },
+          attachments: {
+            ...state.attachments,
+            [sessionId]: [
+              {
+                ...attachment,
+                pendingAttachmentId: attachment.pendingAttachmentId ?? crypto.randomUUID(),
+              },
+            ],
+          },
         }));
       }
     },
 
     addPendingAttachments: (sessionId, nextAttachments) => {
-      const validAttachments = nextAttachments.filter(Boolean);
+      const validAttachments = nextAttachments.filter(Boolean).map(attachment => ({
+        ...attachment,
+        pendingAttachmentId: attachment.pendingAttachmentId ?? crypto.randomUUID(),
+      }));
       if (validAttachments.length === 0) {
         return;
       }
@@ -182,6 +200,31 @@ export const useAttachmentStore = create<AttachmentState>()(
         const next = { ...state.attachments };
         delete next[sessionId];
         return { attachments: next };
+      });
+    },
+
+    consumePendingAttachments: (sessionId, submitted) => {
+      const submittedEntries = new Set(submitted);
+      const submittedIds = new Set(
+        submitted.map(entry => entry.pendingAttachmentId).filter(Boolean)
+      );
+      const wasSubmitted = (entry: PendingAttachmentState) =>
+        submittedEntries.has(entry) ||
+        Boolean(entry.pendingAttachmentId && submittedIds.has(entry.pendingAttachmentId));
+      const current = normalizePendingAttachments(get().attachments[sessionId]);
+      const consumed = current.filter(wasSubmitted);
+      if (consumed.length === 0) return;
+      consumed.forEach(entry => {
+        if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+      });
+      set(state => {
+        const remaining = normalizePendingAttachments(state.attachments[sessionId]).filter(
+          entry => !wasSubmitted(entry)
+        );
+        const attachments = { ...state.attachments };
+        if (remaining.length) attachments[sessionId] = remaining;
+        else delete attachments[sessionId];
+        return { attachments };
       });
     },
 

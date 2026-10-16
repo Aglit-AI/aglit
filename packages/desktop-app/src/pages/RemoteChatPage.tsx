@@ -90,7 +90,7 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
-import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
+import { hasRemoteNewChatLaunchContent, useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -4992,8 +4992,7 @@ function ResolvedRemoteChatPage({
       return;
     }
 
-    const trimmedPendingMessage = pendingLaunch.message.trim();
-    if (!trimmedPendingMessage) {
+    if (!hasRemoteNewChatLaunchContent(pendingLaunch)) {
       useRemoteNewChatLaunchStore.getState().clearLaunch(normalizedSessionId);
       pendingRemoteNewChatLaunchRetryAttemptsRef.current.delete(normalizedSessionId);
       setRemoteNewChatLaunchGateVersion(version => version + 1);

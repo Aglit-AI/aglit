@@ -67,6 +67,7 @@ import {
 } from '@/utils/remoteEmployeeSelection';
 
 import React from 'react';
+import { dispatchRemoteNewChatLaunch, handoffNewChatAttachments } from '../utils/handoffNewChatAttachments';
 
 import type {
   ExamplePhraseWithTags,
@@ -1670,45 +1671,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.agentId);
 
       const createdAt = Date.now();
-      useRemoteNewChatLaunchStore.getState().setPendingLaunch({
-        sessionId: input.sessionId,
-        agentId: input.agentId,
-        message: trimmedMessage,
-        attachments: attachments ?? null,
-        clientMessageId,
-        dispatchState: 'dispatching',
-        createdAt,
-      });
       try {
-        const sendResult = await runtimeAPI.sendMessage(
-          trimmedMessage,
-          input.agentId,
-          input.sessionId,
+        await dispatchRemoteNewChatLaunch(
           {
+            sessionId: input.sessionId,
+            agentId: input.agentId,
+            message: trimmedMessage,
             attachments: attachments ?? null,
             clientMessageId,
-          }
+            dispatchState: 'dispatching',
+            createdAt,
+          },
+          () => runtimeAPI.sendMessage(trimmedMessage, input.agentId, input.sessionId, {
+            attachments: attachments ?? null,
+            clientMessageId,
+          })
         );
-        if (!sendResult?.success) {
-          throw new Error('Failed to persist the new chat message');
-        }
         markNewChatLaunchMessageSent(input, clientMessageId);
-        useRemoteNewChatLaunchStore.getState().clearLaunch(input.sessionId);
       } catch (error) {
         rollbackTurn();
-        // A stop or expiry while the request was in flight must not resurrect it.
-        if (!useRemoteNewChatLaunchStore.getState().peekLaunch(input.sessionId)) {
-          throw error;
-        }
-        useRemoteNewChatLaunchStore.getState().setPendingLaunch({
-          sessionId: input.sessionId,
-          agentId: input.agentId,
-          message: trimmedMessage,
-          attachments: attachments ?? null,
-          clientMessageId,
-          dispatchState: 'retryable',
-          createdAt,
-        });
         console.warn('[NewChatPage] New chat dispatch is awaiting retry', {
           sessionId: input.sessionId,
           clientMessageId,
@@ -6241,6 +6222,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           return;
         }
         setLaunchingText(true);
+        let launchHandedOff = false;
         try {
           const trimmedDraft = effectiveDraft.trim();
           // Session initialization and local file reads are independent. Start both now.
@@ -6282,20 +6264,29 @@ export const NewChatPage = React.memo(function NewChatPage() {
               message: trimmedDraft,
               attachments: initialAttachments,
             });
+            // Dispatch synchronously saves its own payload for failed-send retries.
+            // Consume only this submission before navigation exposes a new composer;
+            // a retry acknowledgement may arrive after this page has unmounted.
+            launchHandedOff = handoffNewChatAttachments(
+              resolvedSessionId,
+              attachmentSessionId,
+              pendingAttachments
+            );
           }
+          setQueuedMessages([]);
+          setDraftSessionId(null);
           openLaunchedTextChat(resolvedSessionId, launchAgentId);
           hideSubmission();
           await dispatch;
-          useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
-          setQueuedMessages([]);
-          setDraftSessionId(null);
           console.log('[NewChatPage] handleSubmit:navigate', {
             sessionId: resolvedSessionId,
             mode: 'text',
             hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
         } catch (error) {
-          restoreSubmittedDraft();
+          // The launched chat owns retries after handoff. Restoring here would
+          // duplicate its text and attachments in a subsequent new chat.
+          if (!launchHandedOff) restoreSubmittedDraft();
           console.error('[NewChatPage] Failed to launch scoped remote chat:', {
             agentId: sessionLaunchAgentId,
             draftLength: effectiveDraft.trim().length,
