@@ -5,6 +5,11 @@ import {
   isBoundOrphanGrokProcess,
 } from './orphan-provider-replacement';
 import { randomUUID } from 'crypto';
+import {
+  INTERNAL_PROVIDER_DISPATCH_HEADER,
+  registerInternalProviderDispatch,
+  releaseInternalProviderDispatch,
+} from '../../utils/internal-provider-dispatch';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -5307,30 +5312,38 @@ export async function invokeSessionHidden(
   } = options;
 
   try {
-    const response = await fetch(
-      `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-        },
-        body: JSON.stringify({
-          agentId,
-          query,
-          sessionId,
-          model,
-          reasoningEffort,
-          provider,
-          disableTools,
-          suppressUserMessageLog,
-          recordUserMessage: false,
-          isSubInvocation,
-          imageAttachment,
-          hidden: true, // Tell the handler to skip file I/O
-        }),
-      }
-    );
+    const requestBody = {
+      agentId,
+      query,
+      sessionId,
+      model,
+      reasoningEffort,
+      provider,
+      disableTools,
+      suppressUserMessageLog,
+      recordUserMessage: false,
+      isSubInvocation,
+      imageAttachment,
+      hidden: true, // Tell the handler to skip file I/O
+    };
+    const dispatchTicket = registerInternalProviderDispatch({ agentId, sessionId, body: requestBody });
+    let response: Response;
+    try {
+      response = await fetch(
+        `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            [INTERNAL_PROVIDER_DISPATCH_HEADER]: dispatchTicket,
+          },
+          body: JSON.stringify(requestBody),
+        }
+      );
+    } finally {
+      releaseInternalProviderDispatch(dispatchTicket);
+    }
 
     if (!response.ok || !response.body) {
       console.error(`[invokeSessionHidden] Failed with status ${response.status}`);
@@ -5566,46 +5579,54 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       hasGrokResumeSessionId: Boolean(grokResumeSessionId),
       hasTaskRunIdentity: Boolean(taskRunIdentity),
     });
-    const response = await fetch(
-      `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'text/event-stream',
-          ...(resolvedModelProxyToken
-            ? { 'x-aglit-model-proxy-token': resolvedModelProxyToken }
-            : {}),
-          ...(resolvedUserToken ? { 'x-aglit-user-token': resolvedUserToken } : {}),
-        },
-        dispatcher: INTERNAL_FETCH_DISPATCHER,
-        signal,
-        body: JSON.stringify({
-          agentId,
-          query,
-          sessionId,
-          streamId,
-          model,
-          reasoningEffort,
-          provider,
-          suppressUserMessageLog,
-          recordUserMessage,
-          isRecoverySession,
-          isSubInvocation,
-          voiceMode,
-          prewarm,
-          codexResumeSessionId,
-          grokResumeSessionId,
-          taskRunIdentity,
-          imageAttachment: imageAttachment
-            ? {
-                path: imageAttachment.path,
-                mimeType: imageAttachment.mimeType,
-              }
-            : undefined,
-        }),
-      } as RequestInit
-    );
+    const requestBody = {
+      agentId,
+      query,
+      sessionId,
+      streamId,
+      model,
+      reasoningEffort,
+      provider,
+      suppressUserMessageLog,
+      recordUserMessage,
+      isRecoverySession,
+      isSubInvocation,
+      voiceMode,
+      prewarm,
+      codexResumeSessionId,
+      grokResumeSessionId,
+      taskRunIdentity,
+      imageAttachment: imageAttachment
+        ? {
+            path: imageAttachment.path,
+            mimeType: imageAttachment.mimeType,
+          }
+        : undefined,
+    };
+    const dispatchTicket = registerInternalProviderDispatch({ agentId, sessionId, body: requestBody });
+    let response: Response;
+    try {
+      response = await fetch(
+        `${getInternalServerUrl()}/chats/${encodeURIComponent(agentId)}/stream`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'text/event-stream',
+            [INTERNAL_PROVIDER_DISPATCH_HEADER]: dispatchTicket,
+            ...(resolvedModelProxyToken
+              ? { 'x-aglit-model-proxy-token': resolvedModelProxyToken }
+              : {}),
+            ...(resolvedUserToken ? { 'x-aglit-user-token': resolvedUserToken } : {}),
+          },
+          dispatcher: INTERNAL_FETCH_DISPATCHER,
+          signal,
+          body: JSON.stringify(requestBody),
+        } as RequestInit
+      );
+    } finally {
+      releaseInternalProviderDispatch(dispatchTicket);
+    }
 
     if (!response.ok || !response.body) {
       console.error(`[invokeSession] Failed with status ${response.status}`);
