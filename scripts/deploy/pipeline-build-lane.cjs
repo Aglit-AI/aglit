@@ -24,8 +24,8 @@ function directory(dir) {
   }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
-function git(repo, args) {
-  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 }).trim();
+function git(repo, args, env = process.env) {
+  return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 }).trim();
 }
 async function checkout(config, source, sha, run) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
@@ -33,7 +33,8 @@ async function checkout(config, source, sha, run) {
   const repository = fs.realpathSync(config.repo);
   const commonDirectory = fs.realpathSync(git(config.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   directory(path.dirname(source));
-  if (!fs.existsSync(source)) {
+  const fresh = !fs.existsSync(source);
+  if (fresh) {
     // A regular local clone owns its index/config; no Git worktree registration.
     // Git ignores local/shared clone optimization for a shallow source and
     // transfers its entire available history. Initialize an independent index
@@ -58,10 +59,9 @@ async function checkout(config, source, sha, run) {
     // Preserve manually edited tracked files; never reset or stash another owner's work.
     if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
   }
+  let sourceEnvironment = process.env;
   const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
-  // A fresh alternate can lack the requested commit and has an unborn HEAD.
-  // Authenticate and fetch before creating refs or reading its sparse profile.
-  try { git(source, ['rev-parse', '--verify', 'HEAD']); fetch.push('--negotiation-tip=HEAD'); } catch {}
+  try { git(source, ['rev-parse','--verify','HEAD']); fetch.push('--negotiation-tip=HEAD'); } catch { /* Fresh or interrupted initialization has no HEAD yet. */ }
   if (config.githubExecutable) {
     if (!path.isAbsolute(config.githubExecutable)) throw Error('Pipeline GitHub CLI must be absolute');
     const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
@@ -79,7 +79,7 @@ async function checkout(config, source, sha, run) {
     // Only helper code/paths are persisted; credentials remain pipe-only.
     git(source,['config','--replace-all','credential.helper','']);
     git(source,['config','--add','credential.helper',helper]);
-    // Replace legacy URL-scoped helpers as well; they can override the reset.
+    // Repair legacy URL-scoped helpers, which can override the generic reset.
     git(source,['config','--replace-all','credential.https://github.com.helper','']);
     git(source,['config','--add','credential.https://github.com.helper',helper]);
     git(source,['config','credential.useHttpPath','true']);
@@ -87,16 +87,18 @@ async function checkout(config, source, sha, run) {
     git(source,['config','remote.origin.promisor','true']);
     git(source,['config','remote.origin.partialclonefilter','blob:none']);
     const env = { ...process.env, GIT_TERMINAL_PROMPT:'0', AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE:config.githubExecutable };
+    sourceEnvironment = env;
     for (const key of Object.keys(env)) if (/^GIT_TRACE|^GIT_CURL_VERBOSE$/.test(key)) delete env[key];
     // Avoid local upload-pack compression over the operator's large task history.
     // The server-authorized exact commit is still verified after checkout.
     await run('git', ['-c','credential.helper=','-c','credential.helper='+helper,'-c','credential.useHttpPath=true',...fetch,'--filter=blob:none','--','https://github.com/Aglit-AI/monorepo.git',sha], { cwd:source, capture:true, env });
   } else await run('git', [...fetch, '--', config.repo, sha], { cwd:source, capture:true });
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
-  const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
+  git(source, ['update-ref', 'refs/pipeline/source', sha]);
+  const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json'], sourceEnvironment));
   const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
-  execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
-  await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, capture: true });
+  execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
+  await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
 async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {

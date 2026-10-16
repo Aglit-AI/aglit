@@ -55,10 +55,30 @@ function lockBlock(raw, section, key) {
   const begin = raw.indexOf(`\n${section}:\n`); c.need(begin >= 0);
   let text = raw.slice(begin + section.length + 3);
   const end = /\n[^ \n][^\n]*:\n/.exec(text); if (end) text = text.slice(0, end.index);
-  const heads = [`\n  ${key}:\n`, `\n  '${key}':\n`];
+  const heads = [`\n  ${key}:`, `\n  '${key}':`];
   const positions = heads.map(head => text.indexOf(head)).filter(at => at >= 0); c.need(positions.length === 1);
   const head = heads.find(value => text.indexOf(value) === positions[0]); text = text.slice(positions[0] + head.length);
-  const next = /\n  [^ \n][^\n]*:\n/.exec(text); return next ? text.slice(0, next.index) : text;
+  // Dependency-free pnpm snapshots are serialized inline as `: {}`.
+  if (text.startsWith(' {}\n') || text === ' {}') return '';
+  c.need(text.startsWith('\n')); text = text.slice(1);
+  const next = /\n  [^ \n][^\n]*:(?: \{\})?\n/.exec(text); return next ? text.slice(0, next.index) : text;
+}
+function dependencyMetadata(requirePackage, name) {
+  const owned = path.join(repo, 'node_modules') + path.sep;
+  // Type-only dependencies have metadata but no executable module entry.
+  try {
+    const metadata = fs.realpathSync(requirePackage.resolve(`${name}/package.json`));
+    c.need(metadata.startsWith(owned) && JSON.parse(fs.readFileSync(metadata, 'utf8')).name === name);
+    return metadata;
+  } catch (error) { if (error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error; }
+  const entry = fs.realpathSync(requirePackage.resolve(name)); c.need(entry.startsWith(owned));
+  for (let folder = path.dirname(entry), depth = 0; folder.startsWith(owned) && depth < 16; folder = path.dirname(folder), depth++) {
+    const metadata = path.join(folder, 'package.json');
+    if (!fs.existsSync(metadata)) continue;
+    c.need(fs.realpathSync(metadata) === metadata);
+    if (JSON.parse(fs.readFileSync(metadata, 'utf8')).name === name) return metadata;
+  }
+  throw c.reject();
 }
 function protobufClosure(protobuf) {
   const lock = fs.readFileSync(path.join(repo, 'pnpm-lock.yaml'), 'utf8'); const allowed = new Set();
@@ -73,7 +93,7 @@ function protobufClosure(protobuf) {
       if (/^    [^ ]/.test(line)) dependencies = line === '    dependencies:';
       if (!dependencies) continue;
       const item = /^      (?:'([^']+)'|([^ :]+)): ([^\r\n]+)$/.exec(line);
-      if (item) visit(requirePackage.resolve(`${item[1] || item[2]}/package.json`), item[3]);
+      if (item) visit(dependencyMetadata(requirePackage, item[1] || item[2]), item[3]);
     }
   };
   visit(protobuf.metadata, protobuf.resolution); return allowed;
