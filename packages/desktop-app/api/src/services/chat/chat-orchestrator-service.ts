@@ -1767,6 +1767,12 @@ export interface ProviderSessionReleaseResult {
   releasedInvocations: number;
   remainingPids: number[];
   errors: string[];
+  failureCode?:
+    | 'pending_tool_approval'
+    | 'releasing_lease_write_failed'
+    | 'provider_tree_still_running'
+    | 'released_lease_write_failed';
+  pendingApprovalSources?: Array<'invocation_record' | 'resident_invocation' | 'paused_tool_service'>;
 }
 
 /** Leave the native owner intact until its reply result and successful turn are recorded. */
@@ -1833,21 +1839,26 @@ export const releaseProviderInvocationsForSession = async (
   const errors: string[] = [];
   const releaseReason = options.reason?.trim() || 'Provider handed off pending work';
   if (options.pausedByUser !== true) {
-    const { PausedToolService } = await import('../agent/paused-tool-service');
-    const hasPendingApproval =
-      Array.from(recordsByStreamId.values()).some(record => record.hasPendingApproval === true) ||
-      Array.from(activeProviderInvocations.values()).some(
-        entry => entry.sessionId === normalizedSessionId && entry.hasPendingApproval === true
-      ) ||
-      container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId)
-        .length > 0;
-    if (hasPendingApproval) {
+    const pendingApprovalSources: NonNullable<ProviderSessionReleaseResult['pendingApprovalSources']> = [];
+    if (Array.from(recordsByStreamId.values()).some(record => record.hasPendingApproval === true))
+      pendingApprovalSources.push('invocation_record');
+    if (Array.from(activeProviderInvocations.values()).some(
+      entry => entry.sessionId === normalizedSessionId && entry.hasPendingApproval === true
+    )) pendingApprovalSources.push('resident_invocation');
+    if (pendingApprovalSources.length === 0) {
+      const { PausedToolService } = await import('../agent/paused-tool-service');
+      if (container.resolve(PausedToolService).listPendingApprovalsForSession(normalizedSessionId).length > 0)
+        pendingApprovalSources.push('paused_tool_service');
+    }
+    if (pendingApprovalSources.length > 0) {
       return {
         success: false,
         sessionId: normalizedSessionId,
         resumable: true,
         requestedInvocations: recordsByStreamId.size,
         releasedInvocations: 0,
+        failureCode: 'pending_tool_approval',
+        pendingApprovalSources,
         remainingPids: Array.from(recordsByStreamId.values(), record => record.pid).filter(
           (pid): pid is number => typeof pid === 'number' && isProviderProcessTreeAlive(pid)
         ),
@@ -1894,6 +1905,7 @@ export const releaseProviderInvocationsForSession = async (
       resumable: true,
       requestedInvocations: recordsByStreamId.size,
       releasedInvocations: 0,
+      failureCode: 'releasing_lease_write_failed',
       remainingPids: Array.from(recordsByStreamId.values(), record => record.pid).filter(
         (pid): pid is number => typeof pid === 'number' && isProviderProcessTreeAlive(pid)
       ),
@@ -1936,6 +1948,7 @@ export const releaseProviderInvocationsForSession = async (
       resumable: true,
       requestedInvocations: recordsByStreamId.size,
       releasedInvocations: 0,
+      failureCode: 'provider_tree_still_running',
       remainingPids,
       errors,
     };
@@ -1961,6 +1974,7 @@ export const releaseProviderInvocationsForSession = async (
   }
   return {
     success: errors.length === 0,
+    ...(errors.length > 0 ? { failureCode: 'released_lease_write_failed' as const } : {}),
     sessionId: normalizedSessionId,
     resumable: true,
     requestedInvocations: recordsByStreamId.size,
@@ -4107,7 +4121,7 @@ export function getActiveProviderInvocations(
       }
     }
     const terminalReason = entry.sessionId
-      ? readSessionTerminalReason(entry.sessionId, entry.agentId, entry.sessionPath)
+      ? readSessionTerminalReason(entry.sessionId, entry.agentId, entry.sessionPath, entry.startTime)
       : null;
     result.push({
       streamId,
@@ -4174,7 +4188,8 @@ export function getActiveProviderInvocations(
     const terminalReason = readSessionTerminalReason(
       sessionId,
       record.agentId,
-      resolvePersistedInvocationSessionPath(record)
+      resolvePersistedInvocationSessionPath(record),
+      record.startTime
     );
     result.push({
       streamId: record.streamId,

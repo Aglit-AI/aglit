@@ -8,6 +8,8 @@ import {
   parseEmployeeTaskRequest,
   employeeTeamPublicKeys,
   parseEmployeeCapacityRequest,
+  parseEmployeeAttentionReportRequest,
+  parseEmployeeDeferredResultRequest,
   parseEmployeeTaskDiscoveryRequest,
   parseEmployeeTaskContinuationRequest,
   parseEmployeeFileTransferManifest,
@@ -28,6 +30,7 @@ import { getManagedWorkspaceDeviceAssignments } from '../services/workspace/work
 import { assertEmployeeTaskBinding } from '../services/devices/employee-task-binding';
 import { authorizeEmployeeFileTransfer } from '../services/asset/employee-file-transfer-scope';
 import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-validation';
+import { readEmployeeDeferredTaskResult } from '../services/devices/employee-deferred-task-result';
 import { resolveWorkspaceScope } from '../services/tool/first-party-providers/system/tools/workspace-scope';
 
 import {
@@ -129,12 +132,15 @@ export async function authenticateEmployeeTaskDelegation(
       !file && req.body?.method === 'employee/tasks'
         ? parseEmployeeTaskDiscoveryRequest(req.body)
         : null;
-    const parsed =
-      file || capacity || continuation || discovery ? null : parseEmployeeTaskRequest(req.body);
+    const attention = !file && req.body?.method === 'employee/attention' ? parseEmployeeAttentionReportRequest(req.body) : null;
+    const result = !file && req.body?.method === 'employee/result' ? parseEmployeeDeferredResultRequest(req.body) : null;
+    const parsed = file || capacity || continuation || discovery || attention || result ? null : parseEmployeeTaskRequest(req.body);
     const authScope =
       continuation?.continuation ??
       discovery?.delegation ??
       capacity?.delegation ??
+      attention?.delegation ??
+      result?.delegation ??
       manifest?.delegation ??
       parsed!.delegation;
     const args = parsed?.params.arguments;
@@ -148,7 +154,7 @@ export async function authenticateEmployeeTaskDelegation(
       if (!validateGeneratedToolInput('p1_task', canonicalTaskArgs).ok)
         return deny(400, 'Invalid canonical task input');
     }
-    const reverse = manifest?.direction === 'to_manager';
+    const reverse = manifest?.direction === 'to_manager' || Boolean(attention);
     const sourceId = reverse ? authScope.targetDeviceId : authScope.sourceDeviceId;
     const targetId = reverse ? authScope.sourceDeviceId : authScope.targetDeviceId;
     if (envelope.sourceDeviceId !== sourceId || envelope.targetDeviceId !== targetId)
@@ -158,6 +164,76 @@ export async function authenticateEmployeeTaskDelegation(
     // once; reporting lines and historical control-session metadata grant no access.
     if (!relationship || route[1] !== (reverse ? relationship.manager.agentId : relationship.employee.agentId))
       return deny(403, 'Employee destination assignment mismatch');
+    if (result) {
+      const tasks = container.resolve(TaskService);
+      assertEmployeeTaskBinding(
+        await tasks.getTaskForLifecycle(result.taskId),
+        result.delegation,
+        'get_run'
+      );
+      const runs = await tasks.listTaskRuns(result.taskId);
+      if (!runs.some(run => run.id === result.runId))
+        return deny(403, 'Employee result run scope mismatch');
+      // Use the same audit location as the original signed task invocation. The
+      // authenticated key/task/run binding above grants the read; config is no ACL.
+      const auditSessionId = `${result.taskId}-peer-${hash(JSON.stringify([
+        signed.deviceId, result.delegation.originSessionId,
+      ])).slice(0, 16)}`;
+      const sessionPath = path.join(storage.userDataPath, 'agents', result.delegation.agentId, 'sessions', auditSessionId);
+      const config = JSON.parse(await fs.readFile(path.join(sessionPath, 'session-config.json'), 'utf8'));
+      if (config.agentId !== result.delegation.agentId || config.sessionId !== auditSessionId)
+        return deny(403, 'Employee result audit location mismatch');
+      const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
+      await fs.mkdir(claimsRoot, { recursive: true });
+      const claimPath = path.join(claimsRoot, hash(JSON.stringify([signed.deviceId, 'result', result])));
+      try {
+        await fs.writeFile(claimPath, '1', { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+          return deny(409, 'Employee request already consumed');
+        throw error;
+      }
+      res.json({ result: await readEmployeeDeferredTaskResult(
+        storage.userDataPath, result.delegation.agentId, result
+      ) });
+      return true;
+    }
+    if (attention) {
+      const { admitEmployeeAttentionReport, readAttentionReceipt } = await import('../services/devices/employee-attention-report');
+      const admitted = await admitEmployeeAttentionReport(storage, attention, relationship!.manager);
+      const claimsRoot = path.join(storage.userDataPath, 'employee-delegation', 'requests');
+      await fs.mkdir(claimsRoot, { recursive: true });
+      const claimPath = path.join(claimsRoot, hash(JSON.stringify([signed.deviceId, 'attention', authScope])) + '.json');
+      try {
+        await fs.writeFile(claimPath, JSON.stringify({ report: attention, receivedAt: new Date().toISOString() }), { flag: 'wx', mode: 0o600 });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        const originalClaim = await readAttentionReceipt(claimPath) as { report?: unknown };
+        if (JSON.stringify(originalClaim.report) !== JSON.stringify(attention))
+          return deny(409, 'Original attention request identity changed');
+        // A consumed delivery cannot create another manager invocation. Recover
+        // its original retained response/message, or leave a concrete blocker.
+        try {
+          const retained = await readAttentionReceipt(`${claimPath}.result`);
+          if (!retained || typeof retained !== 'object' || !Array.isArray((retained as {content?: unknown}).content))
+            return deny(503, 'Original attention result unavailable');
+          res.json({ result: retained });
+          return true;
+        } catch (readError) {
+          if ((readError as NodeJS.ErrnoException).code !== 'ENOENT') throw readError;
+        }
+        const recovered = await admitted.recover();
+        if (!recovered) return deny(409, 'Original attention delivery is uncertain; inspect the existing manager message before recovery');
+        res.json({ result: recovered });
+        return true;
+      }
+      const result = await admitted.deliver();
+      const encoded = JSON.stringify(result);
+      if (Buffer.byteLength(encoded) > 65536) throw new Error('Original attention response exceeds retention bound');
+      await fs.writeFile(`${claimPath}.result`, encoded, { flag: 'wx', mode: 0o600 });
+      res.json({ result });
+      return true;
+    }
     if (continuation) {
       const continuationScope = continuation.continuation;
       const tasks = container.resolve(TaskService);

@@ -150,6 +150,10 @@ components:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeFileTransferReceipt
     EmployeeCapacityRequest:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeCapacityRequest
+    EmployeeAttentionReportRequest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeAttentionReportRequest
+    EmployeeDeferredResultRequest:
+      $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeDeferredResultRequest
     EmployeeTaskRequest:
       $ref: runtime-api.openapi.yaml#/components/schemas/EmployeeTaskRequest
     EmployeeFileTransferManifest:

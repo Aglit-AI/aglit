@@ -739,9 +739,47 @@ components:
         method: { type: string, enum: [employee/capacity] }
         delegation:
           $ref: '#/components/schemas/EmployeeCapacityScope'
-      description:
-        Bounded read-only snapshot, with no remote tool, task mutation, provider, or session
-        creation.
+      description: Bounded read-only snapshot, with no remote tool, task mutation, provider, or session creation.
+    EmployeeAttentionReportRequest:
+      type: object
+      additionalProperties: false
+      required: [method, delegation, report]
+      properties:
+        method: { type: string, enum: [employee/attention] }
+        delegation:
+          $ref: '#/components/schemas/EmployeeTaskDelegation'
+        report:
+          type: object
+          additionalProperties: false
+          required: [runId, sessionId, status, summary]
+          properties:
+            runId:
+              $ref: '#/components/schemas/EmployeeDelegationId'
+            sessionId:
+              $ref: '#/components/schemas/EmployeeDelegationId'
+            status: { type: string, enum: [needs_input, blocked, errored] }
+            summary: { type: string, minLength: 1, maxLength: 20000 }
+            imageUrl: { type: string, minLength: 1, maxLength: 4096 }
+      description: >-
+        Reverse signed attention report from the assigned IC to its persisted manager
+        delegation origin. Actual author derives from authenticated workspace assignment.
+        It grants no task mutation or approval permission. The manager verifies the exact
+        employee task/run/session before appending the report; native approvals stay on the IC.
+    EmployeeDeferredResultRequest:
+      type: object
+      additionalProperties: false
+      required: [method, delegation, taskId, runId, toolExecutionId]
+      properties:
+        method: { type: string, enum: [employee/result] }
+        delegation:
+          $ref: '#/components/schemas/EmployeeTaskDelegation'
+        taskId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        runId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        toolExecutionId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+      description: Exact read of one persisted delegated p1_task get_run result in the employee control session. This request cannot execute or replay a tool.
     EmployeeTaskRequest:
       type: object
       additionalProperties: false

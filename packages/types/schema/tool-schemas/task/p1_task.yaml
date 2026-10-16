@@ -5,6 +5,8 @@ p1_task:
     - list_pending_approvals
     - approve_pending_tool
     - reject_pending_tool
+    - attention
+    - get_notification_preferences
     - get
     - get_active_count
     - list
@@ -242,6 +244,9 @@ p1_task:
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
       - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
+      - $ref: ./attention.yaml#/$defs/P1TaskAttentionInput
+      - $ref: ./get_notification_preferences.yaml#/$defs/P1TaskGetNotificationPreferencesInput
+      - $ref: ./set_notification_preferences.yaml#/$defs/P1TaskSetNotificationPreferencesInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -277,6 +282,9 @@ p1_task:
       mapping:
         create: ./create.yaml#/$defs/P1TaskCreateInput
         record_project_progress: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressInput
+        attention: ./attention.yaml#/$defs/P1TaskAttentionInput
+        get_notification_preferences: ./get_notification_preferences.yaml#/$defs/P1TaskGetNotificationPreferencesInput
+        set_notification_preferences: ./set_notification_preferences.yaml#/$defs/P1TaskSetNotificationPreferencesInput
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
         clone: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -570,6 +578,9 @@ p1_task:
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
       - $ref: ./record_project_progress.yaml#/$defs/P1TaskRecordProjectProgressOutput
+      - $ref: ./attention.yaml#/$defs/P1TaskAttentionOutput
+      - $ref: ./get_notification_preferences.yaml#/$defs/P1TaskGetNotificationPreferencesOutput
+      - $ref: ./set_notification_preferences.yaml#/$defs/P1TaskSetNotificationPreferencesOutput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput

@@ -1661,6 +1661,20 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         remoteAuthUserEmail: authenticatedRequest.remoteUser?.email ?? remoteAuthUserEmail,
       });
 
+      // Only the middleware's admitted owner may initialize existing default report
+      // chats. A query agent ID or user-only history filter must never grant writes.
+      if (
+        offset === 0 &&
+        authenticatedRequest.registeredDeviceTarget &&
+        authenticatedRequest.agentId &&
+        (!agentId || agentId === authenticatedRequest.agentId)
+      ) {
+        await taskService.provisionReportChatsForDiscovery(
+          authenticatedRequest.agentId,
+          () => chatHistoryService.clearCache()
+        );
+      }
+
       const result = await chatHistoryService.getRecentConversations({
         ...(agentId ? { agentId } : {}),
         limit,

@@ -4061,7 +4061,39 @@ export class TaskService {
     }
   }
 
-  private async provisionHourlyReportChat(task: Task): Promise<Task> {
+  /**
+   * Called only after native registered-device/employee admission. Routing IDs are
+   * not authority: discover existing code-owned report tasks for that admitted owner.
+   * Local task creation already provisions its chat; this covers fresh device discovery.
+   */
+  async provisionReportChatsForDiscovery(admittedAgentId: string, onCreated?: () => void): Promise<boolean> {
+    const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
+    if (!deviceId || !admittedAgentId) return false;
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const candidates = snapshot.tasks.filter(entry =>
+      entry.task.reportHandoffPolicy === 'hourly_persistent_chat' &&
+      entry.task.status === 'active' &&
+      getTaskDefinitionAgentId(entry.task) === admittedAgentId
+    ).slice(0, 32);
+    let created = false;
+    for (const candidate of candidates) {
+      // Re-read the canonical definition/runtime binding before any filesystem write.
+      const current = await this.getTaskForLifecycle(candidate.id);
+      if (!current || current.delegatedExecution || isTaskExpired(current) ||
+          current.status !== 'active' ||
+          current.reportHandoffPolicy !== 'hourly_persistent_chat' ||
+          getTaskDefinitionAgentId(current) !== admittedAgentId) continue;
+      const admission = validateTaskDefinition(current, { persisted: false });
+      if (!admission.accepted) continue;
+      await this.provisionManagedHourlyReportChat(admission.task, () => {
+        created = true;
+        onCreated?.();
+      });
+    }
+    return created;
+  }
+
+  private async provisionHourlyReportChat(task: Task, onCreated?: () => void): Promise<Task> {
     if (task.reportHandoffPolicy !== 'hourly_persistent_chat') return task;
     const agentId = getTaskDefinitionAgentId(task);
     const deviceId = toTrimmedString(process.env.AGLIT_MANAGED_DEVICE_ID);
@@ -4079,11 +4111,12 @@ export class TaskService {
           ensureDirectory: true,
         }),
     });
+    if (chat.created) onCreated?.();
     return { ...task, name: stableStandupTitle(task.name), chatSessionId: chat.sessionId };
   }
 
-  private async provisionManagedHourlyReportChat(task: Task): Promise<Task> {
-    const ready = await this.provisionHourlyReportChat(task);
+  private async provisionManagedHourlyReportChat(task: Task, onCreated?: () => void): Promise<Task> {
+    const ready = await this.provisionHourlyReportChat(task, onCreated);
     if (ready.chatSessionId && ready.chatSessionId !== task.chatSessionId) {
       // Managed definitions remain immutable. Only their authorized runtime chat binding
       // is persisted, so the next timer sees the same target before launching a provider.

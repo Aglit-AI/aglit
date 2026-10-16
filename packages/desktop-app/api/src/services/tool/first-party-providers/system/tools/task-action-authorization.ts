@@ -11,7 +11,7 @@ export const isTeamTaskDependency = (
 export const isTaskPauseAction = (args: { action?: unknown; status?: unknown }): boolean =>
   args.action === 'pause_until' || (args.action === 'update' && args.status === 'paused');
 
-const READ_ACTIONS = new Set(['get', 'get_run', 'list', 'list_runs', 'get_active_count']);
+const READ_ACTIONS = new Set(['get', 'get_run', 'list', 'list_runs', 'get_active_count', 'attention', 'get_notification_preferences']);
 export const taskActionNeedsManagedEmployeeCheck = (action: string): boolean =>
   !READ_ACTIONS.has(action);
 export const MANAGER_ROUTED_TASK_ACTIONS = new Set([
@@ -28,7 +28,7 @@ export const MANAGER_ROUTED_TASK_ACTIONS = new Set([
   'approve_pending_tool',
   'reject_pending_tool',
 ]);
-const DELEGATED_ACTIONS = new Set(['create', ...MANAGER_ROUTED_TASK_ACTIONS]);
+const DELEGATED_ACTIONS = new Set(['create', 'attention', ...MANAGER_ROUTED_TASK_ACTIONS]);
 
 export const taskActionIdentifier = (
   action: string,
@@ -95,7 +95,7 @@ export const authorizeTaskAction = ({
   if (delegation) {
     if (
       !DELEGATED_ACTIONS.has(action) ||
-      (action !== 'create' && taskId !== delegation.employeeTaskId)
+      (!['create', 'attention'].includes(action) && taskId !== delegation.employeeTaskId)
     ) {
       return {
         allowed: false,
