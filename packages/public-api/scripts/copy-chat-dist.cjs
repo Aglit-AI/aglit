@@ -168,7 +168,7 @@ function collectRemoteAccessAssetRefs(html) {
   return refs;
 }
 
-function validateRemoteAccessAssetRefs(outputDir) {
+function validateRemoteAccessAssetRefs(outputDir, quiet = false) {
   const missing = [];
   for (const htmlEntry of listRootHtmlEntries(outputDir)) {
     const htmlPath = path.join(outputDir, htmlEntry);
@@ -183,6 +183,7 @@ function validateRemoteAccessAssetRefs(outputDir) {
     }
   }
   if (missing.length > 0) {
+    if (quiet) return false;
     console.error('[copy-chat-dist] Remote access HTML references missing assets:');
     for (const ref of missing.slice(0, 25)) {
       console.error(`  - ${ref}`);
@@ -192,6 +193,7 @@ function validateRemoteAccessAssetRefs(outputDir) {
     }
     process.exit(1);
   }
+  return true;
 }
 
 function hasUsableDesktopBundle() {
@@ -358,7 +360,8 @@ function retainRecentVersionedAssets(previousOutputDir, nextOutputDir) {
 }
 
 const publicBundleIsFresh =
-  !args.has('--dev') && Boolean(getPublicDistIndex()) && !isBundleStale(getPublicDistIndex());
+  !args.has('--dev') && Boolean(getPublicDistIndex()) &&
+  validateRemoteAccessAssetRefs(targetDir, true) && !isBundleStale(getPublicDistIndex());
 const shouldBuildDesktopBundle =
   !shouldSkipBuild &&
   (shouldForceBuild ||
