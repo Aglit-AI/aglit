@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private native adopted host update handoff",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/ownerRecord"
+    },
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/acknowledgement"
+    }
+  ],
+  "$defs": {
+    "sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    },
+    "ownerRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "endpoint",
+        "capability",
+        "pid",
+        "owner",
+        "installedSource",
+        "executable",
+        "instanceId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-update-owner-v1"
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "capability": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "owner": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "uid"
+              ],
+              "properties": {
+                "uid": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sid"
+              ],
+              "properties": {
+                "sid": {
+                  "type": "string",
+                  "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"
+                }
+              }
+            }
+          ]
+        },
+        "installedSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "executable": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "instanceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "broker": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "pid",
+            "executable",
+            "creationTicks"
+          ],
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "executable": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "creationTicks": {
+              "type": "string",
+              "pattern": "^[0-9]{15,20}$"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "owner": {
+                "required": [
+                  "sid"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "broker"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "broker"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "capability",
+        "installedSource",
+        "instanceId",
+        "requestId"
+      ],
+      "properties": {
+        "action": {
+          "const": "prepare-update"
+        },
+        "capability": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "installedSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "instanceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        }
+      }
+    },
+    "acknowledgement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status",
+        "installedSource",
+        "instanceId",
+        "requestId",
+        "pid"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-host-update-ack-v1"
+        },
+        "status": {
+          "const": "quiescent"
+        },
+        "installedSource": {
+          "$ref": "#/$defs/sha"
+        },
+        "instanceId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "requestId": {
+          "$ref": "#/$defs/uuid"
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}
