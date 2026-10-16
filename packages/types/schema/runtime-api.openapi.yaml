@@ -3092,6 +3092,7 @@ paths:
   /agents/{agentId}/tools/execute:
     post:
       operationId: executeAgentTool
+      security: [{ localSdk: [] }]
       summary: Execute an agent tool
       tags: [Agents]
       parameters:
@@ -3106,7 +3107,22 @@ paths:
           application/json:
             schema:
               type: object
-              additionalProperties: true
+              additionalProperties: false
+              required: [jsonrpc, id, method, params]
+              properties:
+                jsonrpc: { type: string, const: '2.0' }
+                id: { type: string, minLength: 1, maxLength: 256 }
+                method: { type: string, const: tools/call }
+                params:
+                  type: object
+                  additionalProperties: false
+                  required: [name, arguments]
+                  properties:
+                    name: { type: string, minLength: 1, maxLength: 256 }
+                    arguments: { type: object }
+                context: { type: object }
+                _meta: { type: object }
+                profiles: { type: object }
       responses:
         '200':
           description: Tool execution result

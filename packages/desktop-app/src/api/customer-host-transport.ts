@@ -78,3 +78,12 @@ export async function customerHostResponse(method:string,path:string,body:unknow
  }catch{stop(Error('Native stream response rejected'));}}).then(close=>{unsubscribe=close;if(ended)close();}).catch(()=>stop(Error('Native stream unavailable')));
  return response;
 }
+
+/** Routing hint read from the authorized guest response, never an authorization grant. */
+export async function customerHostConfiguredAgent():Promise<string>{
+ const response=await customerHostResponse('GET','/agents',undefined);
+ if(!response.ok)throw Error('Mini computer agent is unavailable');
+ const data=await response.json() as {agents?:Array<{id?:unknown}>};
+ if(!Array.isArray(data.agents)||data.agents.length!==1||typeof data.agents[0]?.id!=='string'||!data.agents[0].id||data.agents[0].id.length>256)throw Error('One original mini computer agent is required');
+ return data.agents[0].id;
+}

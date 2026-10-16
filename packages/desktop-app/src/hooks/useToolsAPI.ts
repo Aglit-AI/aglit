@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView, customerHostConfiguredAgent } from '../api/customer-host-transport';
 /**
  * Tool Executor Base - Core tool execution infrastructure
  *
@@ -239,7 +240,8 @@ export async function executeTool<
     isRemoteChatMode && typeof window !== 'undefined'
       ? normalizeExecutionAgentId(useRemoteScopeStore.getState().activeContext?.resolvedAgentId)
       : null;
-  const agentId = normalizedProvidedAgentId ?? resolvedRemoteAgentId ?? 'root-agent';
+  const agentId = isCustomerHostGuestView() && (!normalizedProvidedAgentId || normalizedProvidedAgentId==='root-agent')
+    ? await customerHostConfiguredAgent() : normalizedProvidedAgentId ?? resolvedRemoteAgentId ?? 'root-agent';
 
   const requestId = `tool:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
