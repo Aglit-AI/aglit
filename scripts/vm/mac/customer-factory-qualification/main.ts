@@ -13,8 +13,12 @@ import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../p
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
 import { checkCustomerMacDesktopContract } from '../../../../packages/desktop-app/electron/customer-mac-desktop-credential-store';
 import { parseCustomerMacFactoryQualificationInput } from './input';
+import { qualificationPhase, qualificationContext, restoreQualificationContext, recordQualificationFailure,
+  qualificationGuard, reportQualificationFailure } from './runtime-diagnostic';
 
-const rejected = () => new Error('Native factory qualification stopped; the original candidate is preserved');
+qualificationPhase('module-entry', 'module');
+
+const rejected = qualificationGuard;
 const namespace = 'customer-mac-factory-clones-v1';
 const publisher = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"';
 const tartPublisher = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"';
@@ -86,7 +90,7 @@ class Custody {
 
 /** Public native checks only; bounded output is discarded on every failure. No private stdin. */
 async function native(executable: string, args: string[], signal: AbortSignal): Promise<string> {
-  if (signal.aborted) throw rejected();
+  if (signal.aborted) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
   const child = spawn(executable, args, { cwd: '/', stdio: ['ignore', 'pipe', 'pipe'],
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: os.homedir(), USER: os.userInfo().username,
       LOGNAME: os.userInfo().username, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } });
@@ -100,14 +104,14 @@ async function native(executable: string, args: string[], signal: AbortSignal): 
   const timer = setTimeout(abort, 30000); signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
   let bound: ReturnType<typeof setTimeout> | undefined;
   try {
-    const code = await Promise.race([completed, new Promise<never>((_resolve, reject) => { bound = setTimeout(() => { abort(); reject(rejected()); }, 35000); })]);
-    if (failed || code !== 0 || signal.aborted) throw rejected();
+    const code = await Promise.race([completed, new Promise<never>((_resolve, reject) => { bound = setTimeout(() => { abort(); reject(rejected(signal.aborted ? 'cancelled' : 'native-failure')); }, 35000); })]);
+    if (failed || code !== 0 || signal.aborted) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
     const result = Buffer.concat(output); try { return result.toString('utf8').trim(); } finally { result.fill(0); }
   } finally {
     clearTimeout(timer); clearTimeout(bound); signal.removeEventListener('abort', abort);
     if (!closed) { abort(); await Promise.race([completed, new Promise(resolve => setTimeout(resolve, 1500))]); }
     clearTimeout(escalation); child.stdout.destroy(); child.stderr.destroy(); for (const chunk of output) chunk.fill(0);
-    if (!closed) throw rejected();
+    if (!closed) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
   }
 }
 
@@ -164,6 +168,7 @@ class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
 }
 
 async function main() {
+  qualificationPhase('runtime-entry', 'main');
   const cancellation = new AbortController(); const custody = new Custody(); let consumer: NativeQualificationConsumer | undefined;
   let stopOriginal: (() => Promise<void>) | undefined; let ok = false;
   // Native owner observation remains available for exact-owned cleanup after cancellation.
@@ -174,52 +179,98 @@ async function main() {
   app.on('before-quit', event => { event.preventDefault(); interrupt(); });
   let ceiling: ReturnType<typeof setTimeout> | undefined;
   try {
+    qualificationPhase('runtime-guard', 'assertRuntime');
     assertRuntime();
+    qualificationPhase('candidate-binding', 'main');
     const bundle = path.dirname(path.dirname(process.resourcesPath)); const candidate = path.dirname(bundle);
     const base = path.join(os.homedir(), '.aglit-ai', 'purgeable-artifacts');
     if (path.basename(bundle) !== 'Aglit AI.app' || process.execPath !== path.join(bundle, 'Contents/MacOS/Aglit AI') ||
         app.getAppPath() !== path.join(bundle, 'Contents/Resources/app.asar') || path.dirname(candidate) !== base ||
         !/^customer-factory-qualification-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(path.basename(candidate))) throw rejected();
-    for (const dir of [os.homedir(), path.dirname(base), base]) await custody.directory(dir);
+    qualificationPhase('host-directory-custody', 'Custody.directory');
+    for (const [phase, dir] of [['host-home-custody', os.homedir()], ['artifact-parent-custody', path.dirname(base)], ['artifacts-root-custody', base]] as const) {
+      qualificationPhase(phase, 'Custody.directory'); await custody.directory(dir);
+    }
+    qualificationPhase('candidate-directory-custody', 'Custody.directory');
     await custody.directory(candidate, true);
-    for (const dir of [bundle, path.join(bundle, 'Contents'), process.resourcesPath, path.join(bundle, 'Contents/MacOS')]) await custody.directory(dir);
+    qualificationPhase('app-directory-custody', 'Custody.directory');
+    for (const [phase, dir] of [['app-bundle-custody', bundle], ['app-contents-custody', path.join(bundle, 'Contents')],
+      ['app-resources-custody', process.resourcesPath], ['app-executable-directory-custody', path.join(bundle, 'Contents/MacOS')]] as const) {
+      qualificationPhase(phase, 'Custody.directory'); await custody.directory(dir);
+    }
     const asar = path.join(process.resourcesPath, 'app.asar'); const input = path.join(process.resourcesPath, 'customer-mac-factory-qualification.json');
-    const inputRaw = await custody.small(input, 65536); const material = parseCustomerMacFactoryQualificationInput(inputRaw);
+    qualificationPhase('qualification-input-read', 'Custody.small');
+    const inputRaw = await custody.small(input, 65536);
+    qualificationPhase('qualification-input', 'parseQualificationInput');
+    const material = parseCustomerMacFactoryQualificationInput(inputRaw);
+    qualificationPhase('app-file-custody', 'Custody.file');
     await custody.file(process.execPath, 256 * 1024 ** 2); await custody.file(path.join(bundle, 'Contents/Info.plist'), 65536);
+    qualificationPhase('app-input-digests', 'Custody.hash');
     const inputSha256 = await custody.hash(input, 65536); const asarSha256 = await custody.hash(asar, 1024 ** 3);
     let publisherCheckedAt = -Infinity;
     const verifyPublisher = async () => {
-      assertRuntime(); await custody.stable();
-      if (cancellation.signal.aborted) throw rejected();
-      if (performance.now() - publisherCheckedAt < 5000) return;
-      if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
-      await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', publisher, bundle], cancellation.signal);
-      if (await native('/usr/sbin/spctl', ['--status'], cancellation.signal) !== 'assessments enabled') throw rejected();
-      await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle], cancellation.signal);
-      const signed = await native('/usr/bin/codesign', ['-dv', '--verbose=4', process.execPath], cancellation.signal);
-      const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
-      if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
-      await custody.stable(); publisherCheckedAt = performance.now();
+      const caller = qualificationContext();
+      try {
+        assertRuntime(); await custody.stable();
+        if (cancellation.signal.aborted) throw rejected();
+        if (performance.now() - publisherCheckedAt < 5000) return;
+        qualificationPhase('publisher-asar', 'Custody.hash');
+        if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
+        qualificationPhase('publisher-signature', 'native');
+        await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', publisher, bundle], cancellation.signal);
+        qualificationPhase('publisher-gatekeeper-status', 'native');
+        if (await native('/usr/sbin/spctl', ['--status'], cancellation.signal) !== 'assessments enabled') throw rejected();
+        qualificationPhase('publisher-gatekeeper-assessment', 'native');
+        await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle], cancellation.signal);
+        qualificationPhase('publisher-code-flags', 'native');
+        const signed = await native('/usr/bin/codesign', ['-dv', '--verbose=4', process.execPath], cancellation.signal);
+        const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
+        qualificationPhase('publisher-bundle-id', 'native');
+        if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
+        await custody.stable(); publisherCheckedAt = performance.now();
+      } catch (error) { recordQualificationFailure(error); throw error; }
+      finally { restoreQualificationContext(caller); }
     };
+    qualificationPhase('publisher-verify', 'verifyPublisher');
     await verifyPublisher();
+    qualificationPhase('archive-custody', 'Custody.file');
     const archive = path.join(candidate, 'factory.tvm');
     if ((await custody.file(archive, material.archive.bytes, true)).stamp.size !== material.archive.bytes) throw rejected();
     const tartBundle = path.join(candidate, 'tart.app'); const tart = path.join(tartBundle, 'Contents/MacOS/tart');
-    for (const dir of [tartBundle, path.join(tartBundle, 'Contents'), path.join(tartBundle, 'Contents/MacOS')]) await custody.directory(dir);
+    qualificationPhase('tart-directory-custody', 'Custody.directory');
+    for (const [phase, dir] of [['tart-bundle-custody', tartBundle], ['tart-contents-custody', path.join(tartBundle, 'Contents')],
+      ['tart-executable-directory-custody', path.join(tartBundle, 'Contents/MacOS')]] as const) {
+      qualificationPhase(phase, 'Custody.directory'); await custody.directory(dir);
+    }
+    qualificationPhase('tart-digest', 'Custody.hash');
     const tartSha256 = await custody.hash(tart, 256 * 1024 ** 2);
     const verifyTart = async () => {
-      await verifyPublisher(); await custody.stable();
-      if (await custody.hash(tart, 256 * 1024 ** 2) !== tartSha256) throw rejected();
-      await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', tartPublisher, tartBundle], cancellation.signal);
-      await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', tartBundle], cancellation.signal);
-      if (!/(?:^|\s)2\.32\.1(?:\s|$)/.test(await native(tart, ['--version'], cancellation.signal))) throw rejected();
-      await custody.stable(); return tart;
+      const caller = qualificationContext();
+      try {
+        await verifyPublisher(); await custody.stable();
+        if (await custody.hash(tart, 256 * 1024 ** 2) !== tartSha256) throw rejected();
+        qualificationPhase('tart-signature', 'native');
+        await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', tartPublisher, tartBundle], cancellation.signal);
+        qualificationPhase('tart-gatekeeper', 'native');
+        await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', tartBundle], cancellation.signal);
+        qualificationPhase('tart-version', 'native');
+        if (!/(?:^|\s)2\.32\.1(?:\s|$)/.test(await native(tart, ['--version'], cancellation.signal))) throw rejected();
+        await custody.stable(); return tart;
+      } catch (error) { recordQualificationFailure(error); throw error; }
+      finally { restoreQualificationContext(caller); }
     };
+    qualificationPhase('tart-verify', 'verifyTart');
     await verifyTart();
     // A fresh exclusive namespace: existing qualification profiles are never adopted or reset.
-    const profile = path.join(candidate, 'native-profile'); await fs.promises.mkdir(profile, { mode: 0o700 }); await custody.directory(profile, true); await custody.sync(candidate);
+    qualificationPhase('profile-create', 'main');
+    const profile = path.join(candidate, 'native-profile'); await fs.promises.mkdir(profile, { mode: 0o700 });
+    qualificationPhase('profile-custody', 'Custody.directory');
+    await custody.directory(profile, true); await custody.sync(candidate);
+    qualificationPhase('electron-ready', 'main');
     app.setPath('userData', profile); app.setPath('sessionData', profile); await app.whenReady();
+    qualificationPhase('protected-storage', 'safeStorage');
     if (!safeStorage.isEncryptionAvailable()) throw rejected();
+    qualificationPhase('native-owner', 'nativeOwner');
     const owner = createCustomerLocalOsOwner(profile, assertRuntime); const initialOwner = await owner();
     const nativeOwner = async () => { await custody.stable(); const current = parseCustomerLocalOsPrincipal(await owner()); if (!sameLocalOsSession(current, initialOwner)) throw rejected(); return current; };
     consumer = new NativeQualificationConsumer({ storage: privateCurrentStorage(profile, custody), profile, appBundle: bundle,
@@ -227,16 +278,22 @@ async function main() {
       tartExecutable: async (_vmId, live, signal) => { if (signal.aborted) throw rejected(); await live(); const result = await verifyTart(); await live(); return result; },
       progress: () => undefined, signal: cancellation.signal }, candidate, custody);
     ceiling = setTimeout(interrupt, 1800000);
-    const created = await consumer.create(); const status = await consumer.current();
+    qualificationPhase('consumer-create', 'consumer.create');
+    const created = await consumer.create();
+    qualificationPhase('consumer-status', 'consumer.current');
+    const status = await consumer.current();
     if (status?.factoryCheckpoint !== 'desktop-verified') throw rejected();
+    qualificationPhase('runtime-handoff', 'consumer.runtimeHandoff');
     const capability = await consumer.runtimeHandoff();
     if (!capability || capability.vmId !== created.vmId || capability.restoreId !== created.restoreId ||
         !sameLocalOsSession(capability.owner, initialOwner)) throw rejected();
     stopOriginal = () => capability.stopOriginal();
     await capability.assertLive();
+    qualificationPhase('checkpoint-read', 'Custody.small');
     const checkpoint = path.join(profile, 'customer-mac-factory-v1', created.restoreId, 'first-desktop.json');
     const checkpointRaw = await custody.small(checkpoint, 65536);
     const checkpointSha256 = await custody.hash(checkpoint, 65536);
+    qualificationPhase('checkpoint-bind', 'checkDesktopContract');
     if (checkpointSha256 !== capability.provenance.checkpointSha256) throw rejected();
     checkCustomerMacDesktopContract(parseFactoryJson(checkpointRaw), 'checkpoint');
     const observed = parseFactoryJson(checkpointRaw) as { binding?: { vmId?: string }; runtimeReady?: unknown; modelAccountsCopied?: unknown; distributionEligible?: unknown };
@@ -245,18 +302,26 @@ async function main() {
     const result = { kind: 'aglit-customer-mac-factory-qualification-observation-v1', status: 'native-first-desktop-observed',
       inputSha256, archiveSha256: material.archive.sha256, checkpointSha256,
       vmId: created.vmId, restoreId: created.restoreId, runtimeReady: false, modelAccountsCopied: false, distributionEligible: false };
+    qualificationPhase('observation-write', 'main');
     const output = await fs.promises.open(path.join(candidate, 'qualification-observation.json'), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     try { await output.writeFile(JSON.stringify(result) + '\n'); await output.sync(); } finally { await output.close(); }
     await custody.sync(candidate); ok = true;
-  } catch { process.stderr.write('Native factory qualification stopped; the original candidate is preserved.\n'); }
+  } catch (error) { reportQualificationFailure(error); process.stderr.write('Native factory qualification stopped; the original candidate is preserved.\n'); }
   finally {
     clearTimeout(ceiling);
     if (consumer) {
-      try { if (stopOriginal) await stopOriginal(); else if (!await consumer.cancelOwnedSetup()) ok = false; }
-      catch { ok = false; }
-      consumer.dispose();
+      qualificationPhase('cleanup-owned-vm', stopOriginal ? 'capability.stopOriginal' : 'consumer.cancelOwnedSetup');
+      try { if (stopOriginal) await stopOriginal(); else if (!await consumer.cancelOwnedSetup()) {
+        reportQualificationFailure(rejected('cleanup'), 'cleanup'); ok = false;
+      } }
+      catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
+      qualificationPhase('cleanup-consumer', 'consumer.dispose');
+      try { consumer.dispose(); } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
     }
-    cancellation.abort(); await custody.close(); process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt);
+    cancellation.abort(); qualificationPhase('cleanup-custody', 'Custody.close');
+    try { await custody.close(); } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
+    process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt);
+    qualificationPhase('finished', 'main');
     app.exit(ok ? 0 : 1);
   }
 }
