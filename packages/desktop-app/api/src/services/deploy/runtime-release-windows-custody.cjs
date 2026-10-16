@@ -94,6 +94,7 @@ async function hold(root,profile){
  for(let current=root;;current=path.dirname(current)){held.push({path:current,directory:true});if(path.dirname(current)===current)break;}
  for(const name of ['runtime-release.json','package.json','dist-electron/desktop-app/electron/main.js'])held.push({path:path.join(root,name),directory:false});
  const child=spawn(executable(),args(),{windowsHide:true,stdio:['pipe','pipe','ignore']});
+ child.stdin.on('error',()=>{});
  let closed=false;
  const close=()=>{if(!closed){closed=true;child.stdin.end();child.kill();}};
  try{
