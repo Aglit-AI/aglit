@@ -146,6 +146,7 @@ export class DesktopWebAuthnViewerSession {
   };
 
   private handleLoss = (): void => {
+    console.info('[security-key] private-channel-lost');
     this.dispose('Passkey forwarding stopped when the stream connection ended. Enable it again to reconnect.');
   };
 
@@ -157,6 +158,7 @@ export class DesktopWebAuthnViewerSession {
       return;
     }
     if (message.type === 'status') {
+      console.info('[security-key] private-channel-status', message.state);
       if (message.state === 'error') {
         this.dispose(message.message || 'Passkey forwarding is unavailable on this desktop.');
         return;
