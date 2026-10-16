@@ -79,11 +79,8 @@ const runtimeHelperFiles = [
 ];
 
 const directoriesToCopy = [
-  {
-    source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
-    // Runtime scripts treat vendor/ as an offline/packaged node_modules subset.
-    target: path.join(runtimeScriptsDir, 'vendor', '@ffmpeg-installer'),
-  },
+  // FFmpeg is resolved from the canonical app.asar.unpacked/node_modules tree.
+  // Keep one binary rather than copying a second provider tree into scripts/vendor.
   // MLX ACE-Step dev harness + runtime helpers (used by p1_music_mlx_runner.py).
   {
     source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx'),
