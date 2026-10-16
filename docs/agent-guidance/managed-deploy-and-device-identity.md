@@ -25,3 +25,16 @@ flowchart LR
 ```
 
 Pipeline standard-archive packaging accepts the isolated job directory alongside its candidate artifact root as well as the original sibling build root. Both layouts require the exact job/source/output manifest binding and canonical, non-symlink private candidate and output directories. A retention migration must not weaken those checks or redirect packaging into a shared release directory.
+
+Pipeline native release recovery runs through the independent read-only resource
+inspector, without taking or releasing the active compiler's heavy lease. A frozen
+inspector predating persistent source provenance cannot verify those preparations;
+adopt the reviewed recovery closure and re-observe the exact original job. Preserve
+source ownership, empty outputs and Apple observations as separate evidence.
+
+Fresh release lanes fetch and verify the exact selected commit before creating a
+source ref or reading its sparse profile. Only an existing verified HEAD may be a
+fetch negotiation tip. Interrupted initialization may have no HEAD; preserve its
+owner record and retry the same lane. The pinned credential helper handles GitHub
+credentials through its pipe and is configured before fetch; credentials never
+enter checkout receipts or logs.
