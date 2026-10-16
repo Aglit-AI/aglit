@@ -36,8 +36,7 @@
     "deploy:android": "node scripts/deploy-android.js --android-only",
     "deploy:android:review": "node scripts/deploy-android.js --android-only --send-for-review --track production",
     "status:play": "node scripts/play-status.js",
-    "status:asc": "node scripts/asc-status.js",
-    "eas-build-post-install": "pnpm --filter @aglit-ai/types run generate:interfaces"
+    "status:asc": "node scripts/asc-status.js"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",
