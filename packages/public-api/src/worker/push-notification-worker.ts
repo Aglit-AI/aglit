@@ -212,10 +212,11 @@ app.post('/relay', async c => {
   }
 
   // Validate required fields
-  if (!request.deviceToken) {
+  if (typeof request.deviceToken !== 'string' || !request.deviceToken) {
     return c.json({ success: false, error: 'deviceToken is required' }, 400);
   }
-  if (!request.title || !request.body) {
+  if (typeof request.title !== 'string' || !request.title ||
+      typeof request.body !== 'string' || !request.body) {
     return c.json({ success: false, error: 'title and body are required' }, 400);
   }
 
@@ -223,11 +224,14 @@ app.post('/relay', async c => {
   const deviceToken = request.deviceToken.replace(/[<>\s]/g, '');
 
   // Build APNs payload
+  // Older desktop senders may still use a whitespace-only private envelope.
+  // Keep the APNs fallback generic when the iOS extension cannot replace it.
+  const fallbackBody = request.body.trim() ? request.body : 'Open Aglit to view this notification.';
   const apnsPayload = {
     aps: {
       alert: {
         title: request.title,
-        body: request.body,
+        body: fallbackBody,
       },
       badge: request.badge,
       sound: request.sound || 'default',

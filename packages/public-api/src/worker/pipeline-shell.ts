@@ -79,8 +79,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       check?.state==='succeeded'&&proof?.targetJobId===job.id&&
       proof.expectedUpdatedAt===job.updatedAt&&proof.outcome==='unknown'&&
       proof.runnerState==='idle'&&fresh(proof.checkedAt)&&
-      resource?.resourceId==='testflight'&&resource.sha===job.sha&&
-      resource.storeState==='present'&&['present','unknown'].includes(resource.preparationState);
+      resource?.resourceId==='testflight'&&resource.sha===job.sha&&(
+        resource.storeState==='present'&&['present','unknown'].includes(resource.preparationState)||
+        resource.storeState==='absent'&&resource.preparationState==='present');
   };
   async function refreshOnce(forceCommits:boolean){
     syncState.textContent='Updating…';syncState.dataset.state='loading';

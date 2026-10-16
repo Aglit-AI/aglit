@@ -1172,11 +1172,15 @@ interface APNsPayload {
  * This ensures all required fields are included, especially the category for actionable notifications
  */
 function buildAPNsPayload(payload: PushNotificationPayload): APNsPayload {
+  // A private push may carry a blank outer body while its service extension
+  // decrypts the real text. Keep the APNs fallback useful if that extension
+  // cannot run; never substitute the sensitive text here.
+  const fallbackBody = payload.body.trim() ? payload.body : 'Open Aglit to view this notification.';
   return {
     aps: {
       alert: {
         title: payload.title,
-        body: payload.body,
+        body: fallbackBody,
       },
       sound: 'default',
       'mutable-content': 1,

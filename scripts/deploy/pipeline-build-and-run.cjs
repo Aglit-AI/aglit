@@ -38,4 +38,4 @@ function run(executable, args, options = {}) {
     process.env.AGLIT_PIPELINE_DEPENDENCIES_READY = '1';
     await run(command[0], command.slice(1));
   }finally{restore();}
-})().catch(() => { console.error('Pipeline build stopped; source and cached outputs preserved'); process.exitCode = 1; });
+})().catch(error => { console.error('Pipeline build stopped: ' + String(error?.message || error).slice(0, 500) + '; source and cached outputs preserved'); process.exitCode = 1; });
