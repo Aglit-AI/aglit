@@ -63,7 +63,22 @@ async function startController() {
     const owned = new BrowserWindow({ title: 'Aglit AI — Mini computer', width: 1280, height: 800, show: false,
       webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, partition: 'customer-guest-' + Date.now() } });
     guestWindow = owned;
-    const allowed = (target: string) => { try { return new URL(target).origin === guestOrigin; } catch { return false; } };
+    const allowed = (target: string) => { try { const url = new URL(target); if (url.protocol === 'ws:') url.protocol = 'http:'; return url.origin === guestOrigin; } catch { return false; } };
+    if (managed) owned.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+      try {
+        const url = new URL(details.url);
+        // Existing desktop asset helpers assume a fixed local runtime port. Keep
+        // those requests inside this VM's tunnel instead of hitting the physical
+        // computer's unrelated localhost runtime.
+        if (['http:', 'ws:'].includes(url.protocol) && ['127.0.0.1', 'localhost'].includes(url.hostname) &&
+            [49117, 49217, managed.options.guestApiPort].includes(Number(url.port)) && !allowed(details.url)) {
+          const redirect = new URL(guestOrigin); if (url.protocol === 'ws:') redirect.protocol = 'ws:';
+          redirect.pathname = url.pathname; redirect.search = url.search;
+          callback({ redirectURL: redirect.href }); return;
+        }
+        callback({});
+      } catch { callback({ cancel: true }); }
+    });
     owned.webContents.session.webRequest.onBeforeSendHeaders((details, callback) => callback({ requestHeaders:
       allowed(details.url) ? { ...details.requestHeaders, 'x-aglit-local-guest-token': active.token } : details.requestHeaders }));
     owned.webContents.on('will-navigate', (event, target) => { if (!allowed(target)) event.preventDefault(); });
@@ -108,6 +123,7 @@ async function startController() {
     { label: 'Aglit AI', submenu: [{ role: 'about' }, { role: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
       { label: 'Show mini computer', click: () => { if (guestWindow && !guestWindow.isDestroyed()) { guestWindow.show(); guestWindow.focus(); } } },
+      { label: 'Reconnect mini computer', visible: Boolean(managed), click: () => { if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
       { label: 'Setup and settings', visible: !managed, click: () => { if (!window.isDestroyed()) { window.show(); window.focus(); } } },
       { label: managed ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { void stopOriginal().catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },

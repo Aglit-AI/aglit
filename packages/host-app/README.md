@@ -126,3 +126,40 @@ custody applies to both locations. Archive and descriptor mismatch stops packagi
 no signing or publication fallback is selected. ZIP64 and split ZIP archives are
 currently refused explicitly. Create a supported ordinary ZIP under 4 GiB for
 this bundled path. These build-only ZIP admission helpers are not shipped.
+Prepare one reviewed registry-derived enrollment from a development checkout
+that includes `packages/pipeline/data/managed-device-registry.json`:
+
+```sh
+node packages/host-app/scripts/prepare-managed-mac-enrollment.mjs \
+  --device-id <registered-device-id> --host-user <original-host-user> \
+  --guest-user <existing-guest-user> \
+  --guest-identity-file <existing-private-host-SSH-key-path> \
+  --guest-known-hosts-file <existing-private-verified-alias-file> \
+  --remote-python <existing-native-python-path> \
+  --output <new-absolute-private-output-file>
+```
+
+The default performs bounded read-only native checks and saves the public
+prepared enrollment privately. Add `--install` only for an authorized migration;
+it installs the exact artifact through existing `sudo -n` authority. It creates
+only missing fixed administrative parents and refuses a differing existing
+artifact. It never installs Python, starts/stops a VM, adds SSH access, trusts a
+scanned key, restores identity secrets or reads/copies private SSH/device keys.
+It verifies the registry public-key fingerprint, original Tailscale host name,
+physical Apple Silicon hardware, original running VM/config, official Tart,
+existing strict SSH alias and live guest key signature. The guest's native SDK
+config supplies the actual stable loopback API port. Root-owned enrollment is
+readable public metadata (0644); its native parents remain non-writable by users.
+
+Managed viewing additionally obtains the guest's existing native SDK credential
+only after the live identity proof. The host holds it exclusively in main-process
+memory and injects it only for generated local-SDK-secured runtime operations on
+this VM's pinned private connection. The runtime's consolidated authorization is
+unchanged; unknown, OAuth and remote-access routes receive no SDK credential.
+The renderer receives only the random local viewer capability. No employee or
+provider OAuth account is borrowed. Closing the viewer wipes the SDK buffer;
+a view expires after fifteen minutes and **Reconnect mini computer** repeats
+native custody and guest identity checks. Existing renderer helpers that assume
+local runtime ports are redirected into the same VM tunnel; WebSocket requests
+use the same private viewer capability. Actual desktop/video/input compatibility
+remains a required device acceptance check.

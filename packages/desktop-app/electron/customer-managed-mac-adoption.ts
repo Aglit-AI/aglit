@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import { openManagedViewerAuthorization, closeManagedViewerAuthorization, assertManagedViewerAuthorizationLive } from './customer-managed-viewer-authorization';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
 import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
@@ -118,9 +119,9 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
     if (JSON.stringify(validateLocalMacGuestOptions(options)) !== JSON.stringify(this.options))
       throw new Error('Original enrolled managed VM required');
     let closed = false;
-    const assertLive = async () => { if (closed) throw new Error('Managed view detached'); this.assertBinding(); };
+    const assertLive = async () => { if (closed) throw new Error('Managed view detached'); this.assertBinding(); assertManagedViewerAuthorizationLive(activation); };
     const activation: CustomerGuestActivation = {
-      options: this.options, assertLive, close: async () => { closed = true; }, onRevoked: () => () => {},
+      options: this.options, assertLive, close: async () => { closed = true; closeManagedViewerAuthorization(activation); }, onRevoked: () => () => {},
       ownedVm: {
         privateAddress: async signal => {
           await assertLive(); if (signal.aborted) throw new Error('Managed view cancelled');
@@ -156,6 +157,7 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
         if (!verify('RSA-SHA256', challenge, this.enrollment.devicePublicKey, signature))
           throw new Error('Guest does not possess the registered managed device identity');
         await assertLive();
+        await openManagedViewerAuthorization(activation, sshArgs, destination, signal);
       },
     };
     adopted.add(activation);

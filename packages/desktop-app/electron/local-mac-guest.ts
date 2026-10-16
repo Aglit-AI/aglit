@@ -7,6 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
+import { managedViewerRequestHeaders } from './customer-managed-viewer-authorization';
 import { isManagedMacGuestActivation } from './customer-managed-mac-adoption';
 
 export type LocalMacGuestStatus = {
@@ -462,7 +463,9 @@ export class LocalMacGuestController {
         response.writeHead(401).end();
         return;
       }
-      const headers = { ...request.headers };
+      const headers = managed
+        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
+        : { ...request.headers };
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request(
         { socketPath, path: request.url, method: request.method, headers },
@@ -483,7 +486,9 @@ export class LocalMacGuestController {
         socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         return;
       }
-      const headers = { ...request.headers };
+      const headers = managed
+        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
+        : { ...request.headers };
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request({
         socketPath,
