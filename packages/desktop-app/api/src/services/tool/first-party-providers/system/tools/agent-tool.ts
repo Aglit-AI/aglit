@@ -736,7 +736,7 @@ export class AgentTool extends BaseAgentBuilderTool {
       });
     }
     return this.createSuccessResult(
-      result,
+      { ...result, success: true, action: 'get' },
       'system',
       `Agent details:\n\n${JSON.stringify(result, null, 2)}`
     );

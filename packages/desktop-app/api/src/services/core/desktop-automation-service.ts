@@ -1,3 +1,4 @@
+import { selectFrontmostDesktopWindow } from './desktop-frontmost-window';
 import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -3407,8 +3408,7 @@ export class DesktopService {
         return null;
       }
 
-      const frontmost = windows.find(window => window.isFrontmost);
-      return frontmost ?? windows[0];
+      return selectFrontmostDesktopWindow(windows);
     } catch (error) {
       console.warn('⚠️ [DesktopService] Failed to resolve frontmost window:', error);
       return null;
