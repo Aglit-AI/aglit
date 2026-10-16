@@ -2,8 +2,9 @@
 // Runner-local explicit release mode. Uses the shared customer installer, never a managed package.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const schema=require('./pipeline-host-controller-update.schema.json');
+const {parseWindowsPublisher,parseWindowsInstallerManifest,admitWindowsSignature}=require('./customer-windows-signature.cjs');
 const {validate}=require('./package-customer-mac.cjs');
-const macSchema=require('./customer-installer-manifest.schema.json'),winSchema=require('./customer-installer-windows-manifest.schema.json');
+const macSchema=require('./customer-installer-manifest.schema.json');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const closed=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==[...keys].sort().join(','))throw Error('Unknown or missing host-controller update fields');};
 const absolute=file=>{if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\r\n]/.test(file))throw Error('Canonical absolute host installer input required');return file;};
@@ -12,7 +13,7 @@ function privateBytes(file,maximum){absolute(file);const st=fs.lstatSync(file);i
 function parseHostControllerUpdate(value){
  closed(value,schema.required);if(value.kind!==schema.properties.kind.const||!new RegExp(schema.properties.releaseId.pattern).test(value.releaseId)||!new RegExp(schema.properties.sourceCommit.pattern).test(value.sourceCommit)||!Array.isArray(value.deviceIds)||value.deviceIds.length<1||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Invalid explicit host installer release identity');
  if(!value.installers||typeof value.installers!=='object'||Array.isArray(value.installers)||Object.keys(value.installers).length<1||Object.keys(value.installers).some(platform=>!['mac','win'].includes(platform)))throw Error('Explicit host installer platforms required');
- for(const installer of Object.values(value.installers)){closed(installer,schema.$defs.installer.required);absolute(installer.manifestPath);absolute(installer.installerPath);if(typeof installer.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.manifestSha256))throw Error('Pinned shared installer manifest required');}
+ for(const [platform,installer] of Object.entries(value.installers)){closed(installer,[...schema.$defs.installer.required,...(Object.hasOwn(installer,'windowsPublisher')?['windowsPublisher']:[])]);if(Object.hasOwn(installer,'windowsPublisher')){if(platform!=='win')throw Error('Windows publisher is restricted to Windows installers');parseWindowsPublisher(installer.windowsPublisher);}absolute(installer.manifestPath);absolute(installer.installerPath);if(typeof installer.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.manifestSha256))throw Error('Pinned shared installer manifest required');}
  return value;
 }
 function selectHostControllerUpdate(config,job,registered,stateDirectory){
@@ -37,16 +38,19 @@ function selectHostControllerUpdate(config,job,registered,stateDirectory){
 async function admitHostControllerInstaller(binding,platform,allowUnsignedWindows){
  const selected=binding.installers[platform];if(!selected)throw Error('Shared host installer is missing for target platform');
  const manifestBytes=privateBytes(selected.manifestPath,16384);if(sha(manifestBytes)!==selected.manifestSha256)throw Error('Shared host installer manifest changed');
- const manifest=validate(platform==='mac'?macSchema:winSchema,JSON.parse(manifestBytes));
- if(manifest.sourceCommit!==binding.sourceCommit||manifest.fileName!==path.basename(selected.installerPath)||platform==='win'&&allowUnsignedWindows!==true)throw Error('Shared host installer source or unsigned policy mismatch');
+ const manifest=platform==='mac'?validate(macSchema,JSON.parse(manifestBytes)):parseWindowsInstallerManifest(JSON.parse(manifestBytes));
+ if(platform==='win'){if(manifest.signed){if(!selected.windowsPublisher||manifest.publisher.subject!==selected.windowsPublisher.subject||manifest.publisher.certificateThumbprint!==selected.windowsPublisher.certificateThumbprint)throw Error('Windows artifact publisher differs from protected release binding');}else if(selected.windowsPublisher||allowUnsignedWindows!==true)throw Error('Signed Windows release cannot downgrade to unsigned');}
+ if(manifest.sourceCommit!==binding.sourceCommit||manifest.fileName!==path.basename(selected.installerPath))throw Error('Shared host installer source or unsigned policy mismatch');
  const file=selected.installerPath,st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==manifest.size||st.size>(platform==='mac'?32:8)*1024**3||fs.realpathSync(file)!==file)throw Error('Exact shared customer installer required');
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(platform==='win'){const magic=Buffer.alloc(2);if(fs.readSync(fd,magic,0,2,0)!==2||magic.toString()!=='MZ')throw Error('Actual customer Windows executable required');}
  const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(file,{fd,autoClose:false}))hash.update(bytes);if(hash.digest('hex')!==manifest.sha256||stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Shared customer installer changed');}finally{fs.closeSync(fd);}
- return Object.freeze({manifest,manifestBytes,manifestPath:selected.manifestPath,installer:file,assertUnchanged(){if(!privateBytes(selected.manifestPath,16384).equals(manifestBytes)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Shared installer inputs changed');}});
+ // Native builders and the original native target verify Authenticode. Other OSes retain exact bytes, never infer native signature validity.
+ if(platform==='win'&&process.platform==='win32')admitWindowsSignature(file,selected.windowsPublisher,allowUnsignedWindows===true);
+ return Object.freeze({manifest,manifestBytes,manifestPath:selected.manifestPath,installer:file,...(selected.windowsPublisher?{windowsPublisher:selected.windowsPublisher}:{}),assertUnchanged(){if(!privateBytes(selected.manifestPath,16384).equals(manifestBytes)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Shared installer inputs changed');}});
 }
 function assertHostControllerReceipt(receipt,job,id,device,artifact){
  const keys=['kind','jobId','deviceId','physicalHost','sourceCommit','installerSha256','installedVersion','nativeSignatureAdmitted','hostEntryAdmitted','enrollmentPreserved','vmPreserved','guestRuntimeModified','desktopVerified','modelAccountsVerified','checkedAt','platform'];closed(receipt,keys);
- if(receipt.kind!=='aglit-host-controller-install-receipt-v1'||receipt.platform!==device.platform||!Number.isSafeInteger(receipt.checkedAt)||Math.abs(Date.now()-receipt.checkedAt)>120000||receipt.checkedAt<job.createdAt-120000||receipt.jobId!==job.id||receipt.deviceId!==id||receipt.physicalHost!==(device.rolloutHostDns||device.dns)||receipt.sourceCommit!==job.sha||receipt.installerSha256!==artifact.manifest.sha256||receipt.installedVersion!==artifact.manifest.version||receipt.nativeSignatureAdmitted!==(device.platform==='mac'?'notarized-developer-id':'explicit-unsigned-windows')||receipt.hostEntryAdmitted!==true||receipt.enrollmentPreserved!==true||receipt.vmPreserved!==true||receipt.guestRuntimeModified!==false||receipt.desktopVerified!==false||receipt.modelAccountsVerified!==false)throw Error('Unverified host installer outcome; guest readiness is not host evidence');return receipt;
+ if(receipt.kind!=='aglit-host-controller-install-receipt-v1'||receipt.platform!==device.platform||!Number.isSafeInteger(receipt.checkedAt)||Math.abs(Date.now()-receipt.checkedAt)>120000||receipt.checkedAt<job.createdAt-120000||receipt.jobId!==job.id||receipt.deviceId!==id||receipt.physicalHost!==(device.rolloutHostDns||device.dns)||receipt.sourceCommit!==job.sha||receipt.installerSha256!==artifact.manifest.sha256||receipt.installedVersion!==artifact.manifest.version||receipt.nativeSignatureAdmitted!==(device.platform==='mac'?'notarized-developer-id':artifact.manifest.signed?'authenticode-windows':'explicit-unsigned-windows')||receipt.hostEntryAdmitted!==true||receipt.enrollmentPreserved!==true||receipt.vmPreserved!==true||receipt.guestRuntimeModified!==false||receipt.desktopVerified!==false||receipt.modelAccountsVerified!==false)throw Error('Unverified host installer outcome; guest readiness is not host evidence');return receipt;
 }
 async function sealHostControllerRelease(stateDirectory,job,binding,admitted,allowUnsignedWindows){
  const directory=path.join(stateDirectory,'host-controller-releases');if(!fs.existsSync(directory))fs.mkdirSync(directory,{mode:0o700});
@@ -58,7 +62,7 @@ async function sealHostControllerRelease(stateDirectory,job,binding,admitted,all
   artifact.assertUnchanged();const target=path.join(output,platform);fs.mkdirSync(target,{mode:0o700});
   const installerPath=path.join(target,artifact.manifest.fileName),manifestPath=path.join(target,platform==='mac'?'customer-installer.json':'customer-installer-windows.json');
   await fs.promises.copyFile(artifact.installer,installerPath,fs.constants.COPYFILE_EXCL);fs.chmodSync(installerPath,0o600);artifact.assertUnchanged();
-  fs.writeFileSync(manifestPath,artifact.manifestBytes,{flag:'wx',mode:0o600});installers[platform]={installerPath,manifestPath,manifestSha256:sha(artifact.manifestBytes)};
+  fs.writeFileSync(manifestPath,artifact.manifestBytes,{flag:'wx',mode:0o600});installers[platform]={installerPath,manifestPath,manifestSha256:sha(artifact.manifestBytes),...(artifact.windowsPublisher?{windowsPublisher:artifact.windowsPublisher}:{})};
  }
  const sealed={...binding,releaseId:job.id,installers};for(const platform of Object.keys(installers))await admitHostControllerInstaller(sealed,platform,allowUnsignedWindows);
  const bytes=Buffer.from(JSON.stringify(sealed)),file=path.join(directory,job.id+'.json');fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});return{binding:sealed,receiptDigest:sha(bytes)};

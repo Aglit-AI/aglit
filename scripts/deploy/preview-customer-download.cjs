@@ -51,8 +51,9 @@ async function preview(options) {
   const manifestFile = checkedFile(release, manifestName);
   if (manifestFile.stat.size > 16384) throw new Error('Manifest exceeds preview limit');
   const manifestBytes = fs.readFileSync(manifestFile.file);
-  const manifest = validate(windows ? require('./customer-installer-windows-manifest.schema.json') : schema,
-    JSON.parse(manifestBytes.toString('utf8')));
+  const manifest = windows
+    ? require('./customer-windows-signature.cjs').parseWindowsInstallerManifest(JSON.parse(manifestBytes.toString('utf8')))
+    : validate(schema, JSON.parse(manifestBytes.toString('utf8')));
   if (manifest.sourceCommit !== options.source || manifest.fileName !==
       `Aglit.Customer-${manifest.version}-${windows ? 'windows-x64.exe' : 'mac-arm64.dmg'}`)
     throw new Error('Preview source or installer identity mismatch');

@@ -2,8 +2,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { validate } = require('./package-customer-mac.cjs');
-const schema = require('./customer-installer-windows-manifest.schema.json');
 
 const samePath = (left, right) => process.platform === 'win32'
   ? left.toLowerCase() === right.toLowerCase() : left === right;
@@ -41,7 +39,8 @@ async function inspectCustomerWindowsRelease(options) {
     const manifestBytes = Buffer.alloc(manifestFile.before.size);
     if (fs.readSync(manifestFile.fd, manifestBytes, 0, manifestBytes.length, 0) !== manifestBytes.length)
       throw new Error('Customer manifest changed during verification');
-    const manifest = Object.freeze(validate(schema, JSON.parse(manifestBytes.toString('utf8'))));
+    const manifest = Object.freeze(require('./customer-windows-signature.cjs').parseWindowsInstallerManifest(JSON.parse(manifestBytes.toString('utf8'))));
+    if(manifest.signed!==false)throw Error('Legacy unsigned publication does not admit signed host packages');
     const fileName = `Aglit.Customer-${options.version}-windows-x64.exe`;
     if (manifest.sourceCommit !== options.sourceCommit || manifest.version !== options.version ||
         manifest.fileName !== fileName || manifest.sha256 !== options.installerSha256)

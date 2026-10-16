@@ -63,6 +63,26 @@
     },
     "notaryProfile": {
       "type": "string"
+    },
+    "windowsPublisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "certificateThumbprint"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?=.*(?:^|,\\s*)CN=Aglit AI(?:,|$))[^\\r\\n\\u0000]+$"
+        },
+        "certificateThumbprint": {
+          "type": "string",
+          "pattern": "^[A-F0-9]{40}$"
+        }
+      }
     }
   },
   "$defs": {
@@ -110,7 +130,8 @@
               "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": false,
               "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false
             }
-          }
+          },
+          "windowsPublisher": false
         }
       }
     },

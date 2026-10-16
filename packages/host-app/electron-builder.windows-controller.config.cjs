@@ -6,8 +6,26 @@ const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-contro
 const {admitWindowsDirectory}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
 const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{target:'dmg',arch:['arm64']},{target:'zip',arch:['arm64']}],category:'public.app-category.productivity'},win:{icon:path.join(repo,'assets/icons/icon.ico')}};
-if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production'||process.env.CSC_IDENTITY_AUTO_DISCOVERY!=='false')throw Error('Explicit unsigned native Windows controller build required');
-if(['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(name=>Boolean(process.env[name])))throw Error('Isolated unsigned Windows controller packaging required');
+const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deploy/customer-windows-signature.cjs');
+if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production')throw Error('Native Windows controller build required');
+const signed=process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED==='1';
+if(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED&&!['0','1'].includes(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED))throw Error('Explicit Windows signing mode required');
+const publisher=signed?parseWindowsPublisher({subject:process.env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT,certificateThumbprint:process.env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT}):undefined;
+const signingNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1'];
+if(['AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(name=>Boolean(process.env[name])))throw Error('Isolated Windows controller packaging required');
+if(!signed&&(process.env.CSC_IDENTITY_AUTO_DISCOVERY!=='false'||signingNames.some(name=>Boolean(process.env[name]))||process.env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT||process.env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT))throw Error('Explicit isolated unsigned Windows controller build required');
+let signedAppExecutable;
+let signtoolOptions={signingHashAlgorithms:['sha256']};
+if(signed){
+ if(process.env.AGLIT_FORCE_WIN_SIGN!=='1'||['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD'].some(name=>Boolean(process.env[name])))throw Error('Existing native Windows signer required');
+ const kms=process.env.GCP_KMS_KEY_URI,certificate=process.env.GCP_SIGNING_CERT_PATH;
+ if(kms||certificate){if(!kms||!certificate)throw Error('Complete existing GCP signer required');signtoolOptions.sign=path.join(repo,'packages/desktop-app/scripts/gcp-sign-windows.js');}
+ else{
+  const thumb=process.env.WIN_CERT_SHA1||process.env.WIN_CERTIFICATE_SHA1||process.env.AGLIT_WIN_CERT_SHA1;
+  if(typeof thumb!=='string'||thumb.toUpperCase()!==publisher.certificateThumbprint)throw Error('Existing certificate-store signer must match the reviewed publisher pin');
+  signtoolOptions.certificateSha1=publisher.certificateThumbprint;
+ }
+}
 const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value).toLowerCase()!==value.toLowerCase())throw Error('Absolute reviewed Windows controller input required: '+name);return value;};
 const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entry=validate(entrySchema,JSON.parse(entryBytes));
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
@@ -32,10 +50,11 @@ const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publi
 const verifyCopied=root=>{for(const [name,,bytes]of publicResources)if(!read(path.join(root,name),3*1024**2).equals(bytes))throw Error('Copied Windows controller resource differs: '+name);
  const actual=fs.readdirSync(root).sort(),allowed=['app.asar',...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
-module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:false,asar:true,asarUnpack:[],npmRebuild:false,
+module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
  directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
- win:{icon:defaults.win.icon,signAndEditExecutable:false,target:[{target:'nsis',arch:['x64']}],artifactName:'Aglit.Customer-${version}-windows-x64.${ext}'},
+ win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']}],artifactName:'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
- afterAllArtifactBuild:async()=>{verifyInputs();return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version})];},
+ afterSign:async context=>{if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
+ afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(signed?{appExecutable:signedAppExecutable}:{})})];},
  extraResources:publicResources.map(([to,from])=>({from,to}))};

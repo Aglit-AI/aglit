@@ -4419,7 +4419,7 @@ components:
         checkedAt: { type: integer, minimum: 1 }
         installerSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         installedVersion: { type: string, pattern: '^\d+\.\d+\.\d+$' }
-        nativeSignatureAdmitted: { type: string, enum: [notarized-developer-id, explicit-unsigned-windows] }
+        nativeSignatureAdmitted: { type: string, enum: [notarized-developer-id, authenticode-windows, explicit-unsigned-windows] }
         hostEntryAdmitted: { type: boolean, const: true }
         enrollmentPreserved: { type: boolean, const: true }
         vmPreserved: { type: boolean, const: true }
