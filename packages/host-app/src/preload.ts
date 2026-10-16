@@ -1,1 +1,1 @@
-import '../../desktop-app/electron/customer-controller-preload';
+import '../electron/customer-controller-preload';

@@ -1,5 +1,2 @@
-import { createRoot } from 'react-dom/client';
-import { CustomerSetupEntry } from './components/setup/CustomerSetupEntry';
-const root = document.getElementById('root');
-if (!root) throw new Error('Customer setup mount unavailable');
-createRoot(root).render(<CustomerSetupEntry />);
+// Compatibility setup entry; product chat/tasks remain in the shared guest UI.
+import '../../host-app/src/renderer';

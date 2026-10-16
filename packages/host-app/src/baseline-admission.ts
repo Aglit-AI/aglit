@@ -1,2 +1,2 @@
-export * from '../../desktop-app/electron/customer-guest-baseline-contract';
-export * from '../../desktop-app/electron/customer-windows-guest-baseline-contract';
+export * from '../../host-setup-shared/src/contracts/customer-guest-baseline-contract';
+export * from '../../host-setup-shared/src/contracts/customer-windows-guest-baseline-contract';

@@ -1,0 +1,614 @@
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { randomBytes, timingSafeEqual } from 'crypto';
+import * as fs from 'fs';
+import * as http from 'http';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
+import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
+import { managedViewerRequestHeaders } from './customer-managed-viewer-authorization';
+import { isManagedMacGuestActivation } from './customer-managed-mac-adoption';
+
+export type LocalMacGuestStatus = {
+  mode: 'local' | 'remote';
+  state: 'stopped' | 'starting' | 'ready' | 'recovering' | 'error';
+  vmId?: string;
+  error?: string;
+};
+
+export type LocalMacGuestOptions = {
+  vmId: string;
+  sshUser: string;
+  sshIdentityFile: string;
+  sshKnownHostsFile: string;
+  guestApiPort?: number;
+};
+
+const validName = (value: string): boolean => /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(value);
+
+export const validateLocalMacGuestOptions = (value: unknown): LocalMacGuestOptions => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Guest connection settings are required');
+  }
+  const input = value as Record<string, unknown>;
+  if (
+    Object.keys(input).some(
+      key =>
+        !['vmId', 'sshUser', 'sshIdentityFile', 'sshKnownHostsFile', 'guestApiPort'].includes(key)
+    )
+  ) {
+    throw new Error('Unknown guest connection setting');
+  }
+  if (
+    typeof input.vmId !== 'string' ||
+    !validName(input.vmId) ||
+    typeof input.sshUser !== 'string' ||
+    !validName(input.sshUser)
+  ) {
+    throw new Error('Invalid VM name or SSH user');
+  }
+  if (
+    typeof input.sshIdentityFile !== 'string' ||
+    !path.isAbsolute(input.sshIdentityFile) ||
+    typeof input.sshKnownHostsFile !== 'string' ||
+    !path.isAbsolute(input.sshKnownHostsFile)
+  ) {
+    throw new Error('Guest SSH identity and known-hosts paths must be absolute');
+  }
+  const guestApiPort = input.guestApiPort ?? 49117;
+  if (
+    !Number.isInteger(guestApiPort) ||
+    (guestApiPort as number) < 1 ||
+    (guestApiPort as number) > 65535
+  ) {
+    throw new Error('Invalid guest API port');
+  }
+  return {
+    vmId: input.vmId,
+    sshUser: input.sshUser,
+    sshIdentityFile: input.sshIdentityFile,
+    sshKnownHostsFile: input.sshKnownHostsFile,
+    guestApiPort: guestApiPort as number,
+  };
+};
+
+const runTart = (args: string[], executable: string): string => {
+  const result = spawnSync(executable, args, { encoding: 'utf8', timeout: 15000 });
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      `Tart ${args[0]} failed: ${result.error?.message || result.stderr?.trim() || 'unknown error'}`
+    );
+  }
+  return result.stdout.trim();
+};
+
+export const isTartVmRunning = (metadata: unknown): boolean => {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    throw new Error('Invalid Tart VM status');
+  }
+  const running = (metadata as Record<string, unknown>).Running;
+  if (typeof running !== 'boolean') throw new Error('Invalid Tart VM status');
+  return running;
+};
+
+export const isLocalMacGuestHostRendererUrl = (
+  rendererUrl: string,
+  apiPort: number,
+  devPort?: number
+): boolean => {
+  try {
+    const parsed = new URL(rendererUrl);
+    return (
+      parsed.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname.toLowerCase()) &&
+      (Number(parsed.port) === apiPort ||
+        (devPort !== undefined && Number(parsed.port) === devPort))
+    );
+  } catch {
+    return false;
+  }
+};
+
+export const canControlLocalMacGuest = (input: {
+  senderIsMainWindow: boolean;
+  frameIsMainFrame: boolean;
+  frameUrl: string;
+  currentUrl: string;
+  apiPort: number;
+  devPort?: number;
+}): boolean =>
+  input.senderIsMainWindow &&
+  input.frameIsMainFrame &&
+  input.frameUrl === input.currentUrl &&
+  isLocalMacGuestHostRendererUrl(input.frameUrl, input.apiPort, input.devPort) &&
+  isLocalMacGuestHostRendererUrl(input.currentUrl, input.apiPort, input.devPort);
+
+export const GUEST_PUBLISHING_PREFLIGHT_COMMAND =
+  'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem" && printf \'AGLIT_LOCAL_GUEST=%s\\nAGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED=%s\\nAGLIT_REMOTE_ACCESS_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE_ID=%s\\nAGLIT_MANAGED_DEVICE=%s\\nAGLIT_MANAGED_RUNTIME=%s\\n\' "${AGLIT_LOCAL_GUEST-}" "${AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED-}" "${AGLIT_REMOTE_ACCESS_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE_ID-}" "${AGLIT_MANAGED_DEVICE-}" "${AGLIT_MANAGED_RUNTIME-}"';
+
+const isDisabledGuestEnv = (value: string | undefined): boolean => {
+  const normalized = (value || '').trim().toLowerCase();
+  return ['', '0', 'false', 'no', 'off'].includes(normalized);
+};
+
+export const parseGuestRuntimeEnv = (stdout: string): Record<string, string> => {
+  const env: Record<string, string> = {};
+  for (const line of stdout.split(/\r?\n/)) {
+    const separator = line.indexOf('=');
+    if (separator <= 0) continue;
+    env[line.slice(0, separator)] = line.slice(separator + 1);
+  }
+  return env;
+};
+
+export const assertGuestPublishingPreflight = (env: Record<string, string>): void => {
+  if (env.AGLIT_LOCAL_GUEST !== '1') {
+    throw new Error('Guest is not an isolated, remote-disabled local guest');
+  }
+  if (!isDisabledGuestEnv(env.AGLIT_LOCAL_GUEST_REMOTE_PUBLISHING_ENABLED)) {
+    throw new Error('Guest remote publishing is enabled');
+  }
+  if (
+    (env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim() !== '' ||
+    (env.AGLIT_MANAGED_DEVICE_ID || '').trim() !== ''
+  ) {
+    throw new Error('Guest has a remote access device identity');
+  }
+  if (
+    !isDisabledGuestEnv(env.AGLIT_MANAGED_DEVICE) ||
+    !isDisabledGuestEnv(env.AGLIT_MANAGED_RUNTIME)
+  ) {
+    throw new Error('Guest inherited managed device identity');
+  }
+};
+
+export class LocalMacGuestController {
+  private status: LocalMacGuestStatus = { mode: 'local', state: 'stopped' };
+  private tunnel: ChildProcess | null = null;
+  private tunnelSettlement: Promise<void> | null = null;
+  private guestProcess: ChildProcess | null = null;
+  private proxy: http.Server | null = null;
+  private readonly connections = new Set<net.Socket>();
+  private socketDirectory: string | null = null;
+  private token: Buffer | null = null;
+  private pending: Promise<{ status: LocalMacGuestStatus; url: string; token: string }> | null =
+    null;
+
+  private generation = 0;
+  private activation: CustomerGuestActivation | null = null;
+  private unsubscribe: (() => void) | null = null;
+  private authorizationTimer: NodeJS.Timeout | null = null;
+  private checkingAuthorization = false;
+  private cancellation: AbortController | null = null;
+  private stopping: Promise<LocalMacGuestStatus> | null = null;
+  private tartExecutable = '';
+
+  constructor(
+    private readonly onStatus: (status: LocalMacGuestStatus) => void = () => {},
+    private readonly authority?: CustomerGuestAuthority,
+    private readonly resolveTart?: () => Promise<string>
+  ) {}
+
+  private async assertActivation(generation: number): Promise<void> {
+    if (generation !== this.generation || !this.activation)
+      throw new Error('Customer guest activation revoked');
+    await this.activation.assertLive();
+    if (generation !== this.generation || !this.activation)
+      throw new Error('Customer guest activation revoked');
+  }
+
+  private revoke(): void {
+    this.generation += 1;
+    this.cancellation?.abort();
+    this.token = null;
+    for (const connection of this.connections) connection.destroy();
+    this.tunnel?.kill();
+    void this.stop().catch(() => undefined);
+  }
+
+  private async startAuthorized(options: LocalMacGuestOptions, generation: number) {
+    if (!this.authority) throw new Error(
+      'Local guest activation is unavailable until preboot provisioning, live publisher attestation, and host enrollment are verified'
+    );
+    const activation = await this.authority.resolve(Object.freeze({ ...options }));
+    let enrolled: LocalMacGuestOptions;
+    try {
+      if (generation !== this.generation) throw new Error('Customer guest activation revoked');
+      if (!isManagedMacGuestActivation(activation) && (
+        !isDisabledGuestEnv(process.env.AGLIT_MANAGED_DEVICE) ||
+        !isDisabledGuestEnv(process.env.AGLIT_MANAGED_RUNTIME) || Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)
+      )) throw new Error('Fresh guest control is available only on unmanaged macOS hosts');
+      if (!activation.ownedVm) {
+        if (!this.resolveTart) throw new Error('Verified native Tart installation required');
+        this.tartExecutable = await this.resolveTart();
+        if (!path.isAbsolute(this.tartExecutable)) throw new Error('Verified native Tart installation required');
+      }
+      enrolled = validateLocalMacGuestOptions(activation.options);
+      if (Object.keys(options).some(key => options[key as keyof LocalMacGuestOptions] !== enrolled[key as keyof LocalMacGuestOptions]))
+        throw new Error('Guest settings do not match authenticated enrollment');
+    } catch (error) {
+      // Resolve may finish after Stop, or return unusable enrollment. The controller
+      // has not adopted this capability yet, so its ordinary stop path cannot close it.
+      await activation.close();
+      throw error;
+    }
+    this.activation = activation;
+    const unsubscribe = activation.onRevoked(() => {
+      if (generation === this.generation) this.revoke();
+    });
+    if (generation !== this.generation) {
+      unsubscribe();
+      throw new Error('Customer guest activation revoked');
+    }
+    this.unsubscribe = unsubscribe;
+    await this.assertActivation(generation);
+    return this.startGuest(enrolled, generation);
+  }
+
+  getStatus(): LocalMacGuestStatus {
+    return { ...this.status };
+  }
+
+  private setStatus(status: LocalMacGuestStatus): void {
+    this.status = status;
+    this.onStatus(this.getStatus());
+  }
+
+  async start(
+    input: unknown
+  ): Promise<{ status: LocalMacGuestStatus; url: string; token: string }> {
+    if (
+      process.platform !== 'darwin'
+    ) {
+      throw new Error('Local guest control is available only on unmanaged macOS hosts');
+    }
+    if (this.pending || this.stopping || (this.guestProcess && this.status.state === 'error') || !['stopped', 'error', 'recovering'].includes(this.status.state)) {
+      throw new Error('Guest is already starting or running');
+    }
+    const options = validateLocalMacGuestOptions(input);
+    if (this.status.state === 'recovering') {
+      await this.stop(options.vmId);
+      if (this.pending || this.getStatus().state !== 'stopped')
+        throw new Error('Guest is already starting or running');
+    }
+    const generation = ++this.generation;
+    this.cancellation = new AbortController();
+    this.pending = this.startWithCleanup(options, generation);
+    try {
+      return await this.pending;
+    } finally {
+      this.pending = null;
+    }
+  }
+
+  private async startWithCleanup(options: LocalMacGuestOptions, generation: number) {
+    try {
+      return await this.startAuthorized(options, generation);
+    } catch (error) {
+      let cleanupError: unknown;
+      try { await this.cleanup(); } catch (error) { cleanupError = error; }
+      if (this.guestProcess) {
+        try {
+          runTart(['stop', options.vmId], this.tartExecutable);
+          this.guestProcess = null;
+        } catch (error) { cleanupError ??= error; }
+      }
+      this.setStatus({
+        mode: 'local',
+        state: 'error',
+        vmId: options.vmId,
+        error: cleanupError ? 'Guest cleanup failed; native service cleanup is required' : error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }
+
+  private async startGuest(
+    options: LocalMacGuestOptions,
+    generation: number
+  ): Promise<{ status: LocalMacGuestStatus; url: string; token: string }> {
+    this.setStatus({ mode: 'local', state: 'starting', vmId: options.vmId });
+    for (const file of [options.sshIdentityFile, options.sshKnownHostsFile]) {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || (stat.mode & 0o077) !== 0 ||
+          (process.getuid && stat.uid !== process.getuid()))
+        throw new Error('Guest SSH trust files must be private and owned by the host user');
+    }
+    let guestIp = '';
+    if (this.activation!.ownedVm) {
+      // Main-only native capability retains the original factory child/private
+      // home. Never resolve, run or stop another Tart process by a claimed name.
+      guestIp = await this.activation!.ownedVm.privateAddress(this.cancellation!.signal);
+      await this.assertActivation(generation);
+    } else {
+      const metadata = JSON.parse(runTart(['get', options.vmId, '--format', 'json'], this.tartExecutable)) as Record<
+        string,
+        unknown
+      >;
+      await this.assertActivation(generation);
+      if (!isTartVmRunning(metadata)) {
+        // A fresh customer must complete owner login in the real guest app/browser.
+        // Keep that guest desktop visible even when its earlier setup window closed.
+        this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId], {
+          stdio: 'ignore',
+        });
+        this.guestProcess.on('error', () =>
+          this.setStatus({
+            mode: 'local',
+            state: 'error',
+            vmId: options.vmId,
+            error: 'Tart guest exited',
+          })
+        );
+        this.guestProcess.once('exit', () => {
+          if (generation === this.generation) this.revoke();
+        });
+      }
+      for (let attempt = 0; attempt < 30; attempt += 1) {
+        await this.assertActivation(generation);
+        try {
+          guestIp = runTart(['ip', options.vmId], this.tartExecutable);
+          if (net.isIP(guestIp) && (guestIp.startsWith('192.168.') || guestIp.startsWith('10.')))
+            break;
+        } catch {}
+        await new Promise(resolve => setTimeout(resolve, 1000));
+      }
+    }
+    if (net.isIP(guestIp) !== 4 || !(guestIp.startsWith('192.168.') || guestIp.startsWith('10.'))) {
+      throw new Error('Tart guest did not obtain a private vmnet address');
+    }
+    const sshOptions = customerGuestSshOptions(options);
+    const managed = isManagedMacGuestActivation(this.activation!);
+    const identityCheck = managed ? undefined : spawnSync(
+      'ssh',
+      [...sshOptions, `${options.sshUser}@${guestIp}`,
+        'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"'],
+      { timeout: 12000, encoding: 'utf8' }
+    );
+    if (identityCheck && identityCheck.status !== 0) {
+      throw new Error(
+        'Guest SSH trust failed or guest contains a pre-seeded managed device identity'
+      );
+    }
+    await this.assertActivation(generation);
+    await this.activation!.install(sshOptions, `${options.sshUser}@${guestIp}`, this.cancellation!.signal);
+    await this.assertActivation(generation);
+    this.socketDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-guest-'));
+    fs.chmodSync(this.socketDirectory, 0o700);
+    const socketPath = path.join(this.socketDirectory, 'api.sock');
+    let tunnelError: Error | null = null;
+    this.tunnel = spawn(
+      'ssh',
+      [
+        '-N',
+        ...sshOptions,
+        '-o',
+        'ExitOnForwardFailure=yes',
+        '-L',
+        `${socketPath}:127.0.0.1:${options.guestApiPort}`,
+        `${options.sshUser}@${guestIp}`,
+      ],
+      { stdio: 'ignore' }
+    );
+    this.tunnelSettlement = new Promise<void>(resolve => { this.tunnel!.once('close', () => resolve()); });
+    this.tunnel.on('error', error => {
+      tunnelError = error;
+    });
+    this.tunnel.on('exit', () => {
+      if (generation === this.generation && this.status.state === 'ready') {
+        this.token = null;
+        for (const connection of this.connections) connection.destroy();
+        this.setStatus({
+          mode: 'local',
+          state: 'recovering',
+          vmId: options.vmId,
+          error: 'Guest connection lost',
+        });
+      }
+    });
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      await this.assertActivation(generation);
+      if (tunnelError) throw tunnelError;
+      if (this.tunnel.exitCode !== null)
+        throw new Error('Authenticated guest SSH connection failed');
+      if (fs.existsSync(socketPath)) {
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const request = http.get({ socketPath, path: '/health', timeout: 2000 }, response => {
+              const chunks: Buffer[] = []; let bytes = 0;
+              response.on('data', chunk => {
+                bytes += chunk.length;
+                if (bytes > 65536) { response.destroy(); reject(new Error('Guest health exceeded its bound')); }
+                else chunks.push(Buffer.from(chunk));
+              });
+              response.on('error', reject);
+              response.on('end', () => {
+                let health: { localGuestSafe?: boolean; status?: string } = {};
+                try {
+                  health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                } catch {}
+                response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)
+                  ? resolve()
+                  : reject(new Error('Guest is not an isolated, remote-disabled local guest'));
+              });
+            });
+            request.on('error', reject);
+            request.on('timeout', () => request.destroy(new Error('Guest health timed out')));
+          });
+          break;
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message === 'Guest is not an isolated, remote-disabled local guest'
+          ) {
+            throw error;
+          }
+        }
+      }
+      if (attempt === 29) throw new Error('Guest API did not become healthy');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    await this.assertActivation(generation);
+    this.token = randomBytes(32);
+    const token = this.token.toString('hex');
+    const authorized = (request: http.IncomingMessage): boolean => {
+      const supplied = request.headers['x-aglit-local-guest-token'];
+      const candidate =
+        typeof supplied === 'string' && /^[0-9a-f]{64}$/.test(supplied)
+          ? Buffer.from(supplied, 'hex')
+          : Buffer.alloc(32);
+      return Boolean(generation === this.generation && this.token && timingSafeEqual(candidate, this.token));
+    };
+    this.proxy = http.createServer((request, response) => {
+      if (!authorized(request)) {
+        response.writeHead(401).end();
+        return;
+      }
+      const headers = managed
+        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
+        : { ...request.headers };
+      delete headers['x-aglit-local-guest-token'];
+      const upstream = http.request(
+        { socketPath, path: request.url, method: request.method, headers },
+        guestResponse => {
+          response.writeHead(guestResponse.statusCode || 502, guestResponse.headers);
+          guestResponse.pipe(response);
+        }
+      );
+      upstream.on('error', () => response.writeHead(502).end());
+      request.pipe(upstream);
+    });
+    this.proxy.on('connection', socket => {
+      this.connections.add(socket);
+      socket.on('close', () => this.connections.delete(socket));
+    });
+    this.proxy.on('upgrade', (request, socket, head) => {
+      if (!authorized(request)) {
+        socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        return;
+      }
+      const headers = managed
+        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
+        : { ...request.headers };
+      delete headers['x-aglit-local-guest-token'];
+      const upstream = http.request({
+        socketPath,
+        path: request.url,
+        method: request.method,
+        headers,
+      });
+      upstream.on('upgrade', (response, guestSocket, guestHead) => {
+        if (!authorized(request) || socket.destroyed) {
+          guestSocket.destroy();
+          socket.destroy();
+          return;
+        }
+        socket.write(`HTTP/1.1 ${response.statusCode} Switching Protocols\r\n`);
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (value !== undefined) socket.write(`${name}: ${value}\r\n`);
+        }
+        socket.write('\r\n');
+        if (guestHead.length) socket.write(guestHead);
+        if (head.length) guestSocket.write(head);
+        socket.on('close', () => guestSocket.destroy());
+        guestSocket.pipe(socket).pipe(guestSocket);
+      });
+      upstream.on('response', () =>
+        socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
+      );
+      upstream.on('error', () => socket.destroy());
+      upstream.end();
+    });
+    const port = await new Promise<number>((resolve, reject) => {
+      this.proxy!.once('error', reject);
+      this.proxy!.listen(0, '127.0.0.1', () =>
+        resolve((this.proxy!.address() as net.AddressInfo).port)
+      );
+    });
+    await this.assertActivation(generation);
+    this.authorizationTimer = setInterval(() => {
+      if (this.checkingAuthorization) return;
+      this.checkingAuthorization = true;
+      void this.assertActivation(generation).catch(() => {
+        if (generation === this.generation) this.revoke();
+      }).finally(() => {
+        this.checkingAuthorization = false;
+      });
+    }, 1000);
+    this.authorizationTimer.unref();
+    this.setStatus({ mode: 'remote', state: 'ready', vmId: options.vmId });
+    return { status: this.getStatus(), url: `http://127.0.0.1:${port}/`, token };
+  }
+
+  /** Update-only detach; never adopts fresh factory VM lifetime semantics. */
+  async detachManagedForUpdate(): Promise<void> {
+    if (this.activation && !isManagedMacGuestActivation(this.activation))
+      throw new Error('Fresh mini computer cannot detach for a host update');
+    await this.stop();
+    const settlement = this.tunnelSettlement;
+    if (settlement) {
+      let timer: NodeJS.Timeout | undefined;
+      try { await Promise.race([settlement, new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Original managed guest connection remains busy')), 8000);
+      })]); } finally { if (timer) clearTimeout(timer); }
+    }
+  }
+
+  async stop(vmId?: string): Promise<LocalMacGuestStatus> {
+    const activeVmId = this.status.vmId;
+    if (vmId !== undefined && vmId !== activeVmId)
+      throw new Error('VM does not match the active guest');
+    if (this.stopping) return this.stopping;
+    const stopping = this.stopActive(activeVmId);
+    this.stopping = stopping;
+    try { return await stopping; }
+    finally { if (this.stopping === stopping) this.stopping = null; }
+  }
+
+  private async stopActive(activeVmId?: string): Promise<LocalMacGuestStatus> {
+    this.generation += 1;
+    this.cancellation?.abort();
+    this.token = null;
+    if (this.pending) await this.pending.catch(() => undefined);
+    let cleanupError: unknown;
+    try { await this.cleanup(); } catch (error) { cleanupError = error; }
+    if (activeVmId && this.guestProcess) {
+      try {
+        runTart(['stop', activeVmId], this.tartExecutable);
+        this.guestProcess = null;
+      } catch (error) { cleanupError ??= error; }
+    }
+    if (cleanupError) {
+      this.setStatus({ mode: 'local', state: 'error', vmId: activeVmId, error: 'Guest service cleanup failed' });
+      throw cleanupError;
+    }
+    this.setStatus({ mode: 'local', state: 'stopped' });
+    return this.getStatus();
+  }
+
+  private async cleanup(): Promise<void> {
+    this.token = null;
+    if (this.authorizationTimer) clearInterval(this.authorizationTimer);
+    this.authorizationTimer = null;
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+    const activation = this.activation;
+    this.activation = null;
+    this.cancellation?.abort();
+    this.cancellation = null;
+    for (const connection of this.connections) connection.destroy();
+    this.connections.clear();
+    await new Promise<void>(resolve => {
+      if (this.proxy) this.proxy.close(() => resolve());
+      else resolve();
+    });
+    this.proxy = null;
+    this.tunnel?.kill();
+    this.tunnel = null;
+    if (this.socketDirectory) fs.rmSync(this.socketDirectory, { recursive: true, force: true });
+    this.socketDirectory = null;
+    this.token = null;
+    await activation?.close();
+  }
+}
