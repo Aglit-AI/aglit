@@ -55,10 +55,14 @@ function collectArtifacts(config) {
   const unlock = acquire(root);
   const before = fs.statfsSync(root), rows = [], jobs = [];
   try {
+    // Resource publication has independent settlement/quarantine and per-kind
+    // retention. It must never replace the latest admitted desktop release.
+    rows.push(...require('./pipeline-resource-lifecycle.cjs').collectResourcePayloads(config));
     const jobRoot = path.join(root, 'jobs'); privateDirectory(root, jobRoot);
     if (fs.existsSync(jobRoot)) for (const entry of fs.readdirSync(jobRoot, { withFileTypes: true })) {
       if (!entry.isDirectory() || !ID.test(entry.name)) continue;
       const workspace = buildWorkspace(config, entry.name); privateDirectory(root, workspace.root);
+      if (fs.existsSync(path.join(workspace.root, 'resource-lifecycle.json'))) continue;
       try {
         const stat = fs.lstatSync(workspace.manifest);
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw Error('Unbounded manifest');

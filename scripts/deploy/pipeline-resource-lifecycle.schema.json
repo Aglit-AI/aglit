@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Pipeline resource lifecycle",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "kind", "jobId", "source", "resourceId", "outputs", "createdAt", "leaseSha256", "owner", "children", "observedChildren", "sourceRoot", "laneLock", "publication", "completionAcknowledged", "completionProof", "executionFinishedAt", "success", "finished", "publicationSettlement", "retainedReceipt"],
+  "properties": {
+    "version": {"const": 1},
+    "kind": {"const": "aglit-pipeline-resource-lifecycle-v1"},
+    "jobId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app"]},
+    "outputs": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "createdAt": {"type": "integer", "minimum": 0},
+    "leaseSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "owner": {"$ref": "#/$defs/process"},
+    "children": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/process"}},
+    "observedChildren": {"type": "array", "maxItems": 256, "items": {"$ref": "#/$defs/process"}},
+    "sourceRoot": {"type": ["string", "null"], "maxLength": 4096},
+    "laneLock": {"type": ["string", "null"], "maxLength": 4096},
+    "publication": {"enum": ["unknown", "pending", "settled"]},
+    "completionAcknowledged": {"type": "boolean"},
+    "completionProof": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/completion"}]},
+    "executionFinishedAt": {"type": ["integer", "null"], "minimum": 0},
+    "success": {"type": ["boolean", "null"]},
+    "finished": {"type": "boolean"},
+    "publicationSettlement": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/settlement"}]},
+    "retainedReceipt": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/receipt"}]}
+  },
+  "$defs": {
+    "completion": {
+      "type": "object", "additionalProperties": false,
+      "required": ["jobId", "source", "resourceId", "state", "leaseSha256", "updatedAt", "observedAt"],
+      "properties": {
+        "jobId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app"]},
+        "state": {"enum": ["succeeded", "uncertain", "failed"]},
+        "leaseSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "updatedAt": {"type": "integer", "minimum": 0},
+        "observedAt": {"type": "integer", "minimum": 0}
+      }
+    },
+    "process": {
+      "type": "object", "additionalProperties": false,
+      "required": ["pid", "birth", "commandSha256", "occurrenceId", "closed"],
+      "properties": {
+        "pid": {"type": "integer", "minimum": 1},
+        "birth": {"type": "string", "minLength": 1, "maxLength": 128},
+        "commandSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "occurrenceId": {"type": ["string", "null"], "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "closed": {"type": "boolean"}
+      }
+    },
+    "settlement": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "jobId", "source", "resourceId", "outcome", "receiptDigest", "verifiedAt"],
+      "properties": {
+        "kind": {"const": "aglit-authoritative-resource-settlement-v1"},
+        "jobId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+        "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app"]},
+        "outcome": {"enum": ["settled-success", "settled-failure-no-publication"]},
+        "receiptDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "verifiedAt": {"type": "integer", "minimum": 0}
+      }
+    },
+    "receipt": {
+      "type": "object", "additionalProperties": false,
+      "required": ["file", "sha256", "bytes"],
+      "properties": {
+        "file": {"const": "resource-completion-receipt.json"},
+        "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "bytes": {"type": "integer", "minimum": 1, "maximum": 1048576}
+      }
+    }
+  }
+}
