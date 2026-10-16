@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Private original-App pipes to its signed atomic Tart child owner. No IPC, credentials, arbitrary command, account or fallback input.",
+  "$defs": {
+    "launch": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "nonce", "tartExecutable", "cloneDirectory", "configurationSha256", "vmId"],
+      "properties": {
+        "kind": {"const": "aglit-customer-tart-lifetime-launch-v1"},
+        "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "tartExecutable": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart\\.app/Contents/MacOS/tart$"},
+        "cloneDirectory": {"type": "string", "maxLength": 4096, "pattern": "^/[^\\u0000-\\u001f]+/tart/vms/aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+        "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "vmId": {"type": "string", "pattern": "^aglit-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+      }
+    },
+    "admission": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "nonce", "guardianPid", "parentPid", "tartPid", "uid", "tartStartSeconds", "tartStartMicros", "configurationSha256"],
+      "properties": {
+        "kind": {"const": "aglit-customer-tart-lifetime-admitted-v1"},
+        "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "guardianPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "parentPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "tartPid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "uid": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "tartStartSeconds": {"type": "integer", "minimum": 1, "maximum": 9999999999},
+        "tartStartMicros": {"type": "integer", "minimum": 0, "maximum": 999999},
+        "configurationSha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    },
+    "lease": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "nonce"],
+      "properties": {
+        "kind": {"const": "aglit-customer-tart-lifetime-lease-v1"},
+        "nonce": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      }
+    }
+  }
+}

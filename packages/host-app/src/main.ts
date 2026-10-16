@@ -1,2 +1,2 @@
-// This entry deliberately never imports the desktop API/runtime main.
-import '../../desktop-app/electron/customer-controller-main';
+// Native setup/viewer only; guest product UI and AI runtime remain in the VM.
+import '../electron/customer-controller-main';
