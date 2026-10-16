@@ -66,6 +66,7 @@ function normalize(provider:Provider,input:Buffer):Buffer {
 /** Native Windows-only DPAPI custody. No protected HTTP account API is changed. */
 export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDependencies){
   let adopted:{sid:string;hostBinding:string}|undefined;
+  let importing=false;
   const directory=path.win32.join(deps.profile,'customer-windows-accounts-v1');
   const live=async()=>{
     deps.assertRuntime();
@@ -109,6 +110,9 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
     },
     async importSelected(selected:readonly Provider[],vmId:string,signal?:AbortSignal):Promise<CustomerWindowsAccountReference[]>{
       if(!uuid.test(vmId)||!Array.isArray(selected)||selected.length>4||new Set(selected).size!==selected.length||selected.some(v=>!providers.includes(v)))throw new Error('Explicit provider selection required');
+      if(importing)throw new Error('Provider import already pending');
+      importing=true;
+      try{
       if(signal?.aborted)throw new Error('Provider import cancelled');
       await live();await deps.assertEnrolledVm(vmId);await deps.assertImportConsent(selected,vmId);
       if(signal?.aborted)throw new Error('Provider import cancelled');
@@ -134,11 +138,14 @@ export function createCustomerWindowsAccounts(deps:CustomerWindowsAccountDepende
         }finally{input?.fill(0);normalized?.fill(0);await handle.close();}
       }
       return result;
+      }finally{importing=false;}
     },
     /** Main-only inference/guest-copy consumer; never expose this on renderer IPC. */
     async credential(reference:CustomerWindowsAccountReference):Promise<Buffer>{
       if(!reference||Object.keys(reference).sort().join(',')!=='accountId,provider,vmId'||!uuid.test(reference.accountId)||!uuid.test(reference.vmId)||!providers.includes(reference.provider))throw new Error('Native account reference required');
       const owner=await live();await deps.assertEnrolledVm(reference.vmId);await ensureCustomerWindowsPrivateDirectory(directory);
+      const index=await readIndex(reference.vmId);
+      if(index.accounts[reference.provider]!==reference.accountId)throw new Error('Original selected account index required');
       const target=path.win32.join(directory,reference.accountId+'.dpapi');const st=await fs.promises.lstat(target);
       if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>256*1024||(await fs.promises.realpath(target)).toLowerCase()!==target.toLowerCase())throw new Error('Protected account unavailable');
       const handle=await fs.promises.open(target,'r');let encrypted:Buffer|undefined;let original:Buffer|undefined;

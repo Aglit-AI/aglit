@@ -11,7 +11,7 @@ export type CustomerGuestAccountReceipt = { provider: CustomerLocalProvider; acc
 
 /** Fixed vendor homes only. No caller-supplied guest paths, commands or credential destinations. */
 const copyProgram = `
-const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto');
+const fs=require('fs'),os=require('os'),path=require('path'),crypto=require('crypto'),cp=require('child_process');
 let input=Buffer.alloc(0);process.stdin.on('data',b=>{if(input.length+b.length>4194304)process.exit(1);const next=Buffer.concat([input,b]);input.fill(0);input=next});
 process.stdin.on('end',()=>{try{
 const d=JSON.parse(input.toString('utf8'));input.fill(0);
@@ -20,7 +20,14 @@ if(Object.keys(d).sort().join(',')!=='accounts,hostBinding,installationId,versio
 const home=fs.realpathSync(os.homedir());const uid=process.getuid();
 const check=(p,dir,privateMode=true)=>{const s=fs.lstatSync(p);if(s.isSymbolicLink()||s.uid!==uid||(s.mode&(privateMode?63:18))||(dir?!s.isDirectory():!s.isFile()||s.nlink!==1)||fs.realpathSync(p)!==p)throw Error();return s};
 check(home,true,false);
-const root=path.join(home,'Library/Application Support/Aglit Customer Guest/profile');check(root,true);
+const parent=path.join(home,'Library/Application Support/Aglit Customer Guest'),root=path.join(parent,'profile');check(parent,true);check(root,true);
+const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.uid,s.mode,s.nlink].join(':');
+const privateRead=(file,maximum)=>{const before=check(file,false);if(before.size<1||before.size>maximum)throw Error();const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let bytes;try{if(stamp(before)!==stamp(fs.fstatSync(fd)))throw Error();bytes=fs.readFileSync(fd);if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(check(file,false)))throw Error();return bytes}catch(e){bytes?.fill(0);throw e}finally{fs.closeSync(fd)}};
+const ownerFile=path.join(root,'native-local-owner.json');const ownerStamp=stamp(check(ownerFile,false));const ownerBytes=privateRead(ownerFile,4096);let owner;
+try{owner=JSON.parse(ownerBytes.toString('utf8'))}finally{ownerBytes.fill(0)}
+if(!uid||!/^VirtualMac[0-9,]+$/.test(cp.execFileSync('/usr/sbin/sysctl',['-n','hw.model'],{encoding:'utf8',timeout:5000,maxBuffer:256}).trim())||Object.keys(owner).sort().join(',')!=='enrollmentRevision,guestUid,hostBinding,installationId,kind,vmId'||owner.kind!=='customer-local-guest-owner-v1'||owner.guestUid!==uid||!uuid(owner.enrollmentRevision)||['installationId','hostBinding','vmId'].some(k=>owner[k]!==d[k]))throw Error();
+const assertOwner=()=>{if(ownerStamp!==stamp(check(ownerFile,false)))throw Error()};
+assertOwner();
 const ledger=path.join(root,'provider-account-copies');try{fs.mkdirSync(ledger,{mode:448})}catch(e){if(e.code!=='EEXIST')throw e}check(ledger,true);
 const seen=new Set(),receipts=[];
 for(const a of d.accounts){
@@ -38,15 +45,17 @@ const file=path.join(dir,a.provider==='claude'?'.credentials.json':a.provider===
 const record=path.join(ledger,a.provider+'.json');let saved;
 try{const st=check(record,false);if(st.size>4096)throw Error();const fd=fs.openSync(record,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{saved=JSON.parse(fs.readFileSync(fd,'utf8'))}finally{fs.closeSync(fd)}}catch(e){if(e.code!=='ENOENT')throw e}
 const sha=crypto.createHash('sha256').update(bytes).digest('hex');
-if(saved&&(Object.keys(saved).sort().join(',')!=='accountId,hostBinding,installationId,provider,sha,state,version,vmId'||saved.version!==1||saved.installationId!==d.installationId||saved.hostBinding!==d.hostBinding||saved.vmId!==d.vmId||saved.accountId!==a.accountId||saved.provider!==a.provider||!['seeding','ready'].includes(saved.state)))throw Error();
+if(saved&&(Object.keys(saved).sort().join(',')!=='accountId,hostBinding,installationId,provider,sha,state,version,vmId'||saved.version!==1||saved.installationId!==d.installationId||saved.hostBinding!==d.hostBinding||saved.vmId!==d.vmId||saved.accountId!==a.accountId||saved.provider!==a.provider||!/^[a-f0-9]{64}$/.test(saved.sha)||!['seeding','ready'].includes(saved.state)))throw Error();
 if(!saved){try{fs.lstatSync(file);throw Error()}catch(e){if(e.code!=='ENOENT')throw e}fs.chmodSync(dir,448);check(dir,true);saved={version:1,installationId:d.installationId,hostBinding:d.hostBinding,vmId:d.vmId,provider:a.provider,accountId:a.accountId,sha,state:'seeding'};fs.writeFileSync(record,JSON.stringify(saved),{flag:'wx',mode:384})}
 if(saved.state==='seeding'){
 if(saved.sha!==sha)throw Error();try{const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,384);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}catch(e){if(e.code!=='EEXIST')throw e;const st=check(file,false);if(st.size>1048576)throw Error();const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let old;try{old=fs.readFileSync(fd);if(crypto.createHash('sha256').update(old).digest('hex')!==sha)throw Error()}finally{old?.fill(0);fs.closeSync(fd)}}
 const temp=record+'.'+crypto.randomUUID();try{fs.writeFileSync(temp,JSON.stringify({...saved,state:'ready'}),{flag:'wx',mode:384});fs.renameSync(temp,record)}finally{try{fs.unlinkSync(temp)}catch(e){if(e.code!=='ENOENT')throw e}}
-}check(file,false);receipts.push({provider:a.provider,accountId:a.accountId,state:'ready'});
+}assertOwner();
+const installed=privateRead(file,1048576);try{if(crypto.createHash('sha256').update(installed).digest('hex')!==(saved.state==='ready'?saved.sha:sha))throw Error()}finally{installed.fill(0)}
+receipts.push({provider:a.provider,accountId:a.accountId,state:'ready'});
 }finally{bytes.fill(0)}
 }
-process.stdout.write(JSON.stringify({receipts}));
+assertOwner();process.stdout.write(JSON.stringify({receipts}));
 }catch{input.fill(0);process.exitCode=1}});`;
 
 export async function copyCustomerGuestAccounts(deps: {

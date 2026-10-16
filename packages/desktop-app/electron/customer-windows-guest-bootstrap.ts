@@ -181,7 +181,7 @@ if($existing.Count -eq 0){
  }
  Start-ScheduledTask -TaskName $taskName
 }
-[pscustomobject]@{state='installed';sourceCommit=$entry.sourceCommit;version=$entry.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
+[pscustomobject]@{state='installed';sourceCommit=$r.sourceCommit;version=$r.version;chromeVersion=(Get-Item -LiteralPath $chrome).VersionInfo.ProductVersion;chromeInstalledByBootstrap=$chromeInstalled;vendorAppVersion=$vendorPackage.Version.ToString();vendorAppSignatureKind='Store';nativeRuntimeHandoff='unverified'}|ConvertTo-Json -Compress
 `;
 
 export const customerWindowsProviderCopy=customerWindowsPrivateFilePrelude+String.raw`
