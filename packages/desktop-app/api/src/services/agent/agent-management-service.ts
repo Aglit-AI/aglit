@@ -10691,7 +10691,7 @@ export class AgentManagementService {
     },
     manualActionId?: string,
     decisionOptions?: {
-      decisionActor: import('./paused-tool-service').ApprovalDecisionActor;
+      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
       validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
       beforeDecision: (
         entry: import('./paused-tool-service').PendingApprovalEntry
@@ -10759,7 +10759,7 @@ export class AgentManagementService {
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
-      ...(decisionOptions ? { decisionActor: decisionOptions.decisionActor } : {}),
+      ...(decisionOptions?.decisionActor ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
     });
 

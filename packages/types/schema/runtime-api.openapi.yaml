@@ -5032,3 +5032,123 @@ paths:
           description: Missing required parameters
         '500':
           description: Server error
+
+  /tools/approval/{toolExecutionId}/approve:
+    post:
+      operationId: approveToolPublic
+      security: [{ localSdk: [] }]
+      summary: Approve a pending tool execution
+      tags:
+        - Session
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - agentId
+                - targetSessionId
+              properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approval.
+                targetSessionId:
+                  type: string
+                  description: Explicit chat session scope that owns the pending approval.
+                reason:
+                  type: string
+                manualActionId:
+                  type: string
+      responses:
+        '200':
+          description: Approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /tools/approval/{toolExecutionId}/reject:
+    post:
+      operationId: rejectToolPublic
+      security: [{ localSdk: [] }]
+      summary: Reject a pending tool execution
+      tags:
+        - Session
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - agentId
+                - targetSessionId
+              properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approval.
+                targetSessionId:
+                  type: string
+                  description: Explicit chat session scope that owns the pending approval.
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Rejection result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/queue:
+    get:
+      operationId: getSessionQueue
+      security: [{ localSdk: [] }]
+      summary: Get pending messages and approvals for a session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        '200':
+          description: Queue state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pendingMessages:
+                    type: array
+                    items:
+                      type: object
+                  pendingApprovals:
+                    type: array
+                    items:
+                      type: object

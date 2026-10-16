@@ -18,7 +18,7 @@ import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
-  'executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
+  'approveToolPublic','rejectToolPublic','getSessionQueue','executeAgentTool','startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
   'getSessionProactiveExamplePhrases',
@@ -69,12 +69,13 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(source.chatSessionId!==undefined && source.chatSessionId!==params.sessionId)throw Error('Original chat selector required');
     if(source.registeredDeviceId!==undefined && source.registeredDeviceId!==deviceId)throw Error('Original guest device required');
     if(source.primaryLaptopDeviceId!==undefined && source.primaryLaptopDeviceId!==deviceId)throw Error('Original guest host required');
-    for(const key of ['sessionId','forkSessionId'])if(source[key]!==undefined){
+    for(const key of ['sessionId','forkSessionId','targetSessionId'])if(source[key]!==undefined){
       if(typeof source[key]!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(source[key] as string))throw Error('Stored guest chat required');
       sessions.add(source[key] as string);
     }
   }
   const tasks=new Set<string>(),approvals=new Set<string>();
+  if(params.toolExecutionId)approvals.add(params.toolExecutionId);
   if(operationId==='executeAgentTool'){
     const payload=req.body;
     if(!payload || Object.keys(payload).some(key=>!['jsonrpc','id','method','params','context','_meta','profiles'].includes(key)) ||
