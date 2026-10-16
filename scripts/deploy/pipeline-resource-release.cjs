@@ -154,4 +154,7 @@ function iosArtifactMetadata(file){
  }
  const receipt={version:1,jobId,sha,...(authorization?.resume?{nativeSourceSha:authorization.resume.source,resumedFromJobId:authorization.resume.targetJobId}:{}),resourceId:resource,createdAt:Date.now(),evidence,artifacts};
  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
-})().catch(()=>{console.error('Resource release failed; retained exact source and outputs for inspection');process.exitCode=1;});
+})().catch(()=>{
+ if(resource==='public-worker')try{require('./pipeline-web-retained-preparation.cjs').retainFailedWebPreparation({root,output,jobId,sha});}catch{console.error('Compiled web preparation could not be sealed; original quarantine remains protected');}
+ console.error('Resource release failed; retained exact source and outputs for inspection');process.exitCode=1;
+});

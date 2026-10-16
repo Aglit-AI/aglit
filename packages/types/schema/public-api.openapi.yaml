@@ -4017,6 +4017,15 @@ components:
                 appleBuildId: { type: string, format: uuid }
                 uploadedAt: { type: integer }
                 verifiedAt: { type: integer }
+            retainedPreparation:
+              type: object
+              additionalProperties: false
+              required: [manifestSha256, artifactCount, totalBytes]
+              description: Authenticated read-only verification that a stopped web attempt's compiled bytes are preserved in its private immutable job output. Does not establish compilation admission or publication success.
+              properties:
+                manifestSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+                artifactCount: { type: integer, minimum: 0, maximum: 64 }
+                totalBytes: { type: integer, minimum: 0, maximum: 268435456 }
             publicationState: { type: string, const: unknown, description: Public Worker recovery never infers prior publication success. }
         devices:
           type: array

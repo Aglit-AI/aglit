@@ -41,10 +41,11 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
     );
   }
   let frozenPipeline = false;
-  if (manifest && env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+  if (env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
+    if(!manifest||!env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw new Error('Public API release blocked: frozen Pipeline provenance is missing.');
     const authorization = await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
     const binding = JSON.parse(fs.readFileSync(env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'utf8'));
-    if (authorization?.authorized !== true || binding.jobId !== manifest.jobId ||
+    if (authorization?.authorized !== true || authorization.sourceSha !== manifest.sourceCommit || binding.jobId !== manifest.jobId ||
         manifest.jobId !== env.AGLIT_PIPELINE_RESOURCE_JOB_ID ||
         manifest.sourceCommit !== env.AGLIT_DEPLOY_SOURCE_REVISION ||
         execFileSync('git', ['rev-parse', 'HEAD'], {cwd:repoRoot,encoding:'utf8'}).trim() !== manifest.sourceCommit) {
@@ -63,13 +64,13 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
       'Public API release blocked: this checkout is missing merged master changes. Integrate origin/master in an isolated task branch before building or deploying.'
     );
   }
-  return integrated;
+  return frozenPipeline ? manifest.sourceCommit : integrated;
 }
 
 if (require.main === module) {
   (async () => { try {
     const revision = await verifyReleaseSource(path.resolve(__dirname, '../..'));
-    console.log('[release-source] Verified against integrated master ' + revision.slice(0, 12));
+    console.log('[release-source] Verified integrated release source ' + revision.slice(0, 12));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
