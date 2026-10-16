@@ -23,6 +23,8 @@ import {
   buildTaskChatRouteLink,
   CreateTaskRequest,
   P1TaskInput,
+  P1TaskGetRunOutput,
+  buildRemoteBrowserRoutePath,
   Task,
   TaskStatus,
   UpdateTaskRequest,
@@ -77,6 +79,8 @@ import { TASK_APPROVAL_ACTIONS } from '../../../../task/task-approval-oversight'
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { recordProjectProgress } from '../../../../task/canonical-work-progress';
+import { attentionCursor, readAttentionCursor, projectTaskAttention, type AttentionSessionState } from '../../../../task/task-attention';
+import { getAppBaseUrl } from '../../../../../config/remote-config';
 import {
   getManagedWorkspaceAgent,
   getManagedWorkspaceDeviceAssignments,
@@ -842,6 +846,17 @@ export class TaskTool extends BaseTool {
           'Recorded canonical project progress evidence'
         );
       }
+      if (['attention', 'get_notification_preferences', 'set_notification_preferences'].includes(action)) {
+        const fields = action === 'attention' ? ['action', 'limit', 'cursor'] :
+          action === 'set_notification_preferences' ? ['action', 'preferences'] : ['action'];
+        const metadata = ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request', 'x_aglit_ai_tool_approval_image'];
+        if (Object.keys(args).some(key => !fields.includes(key) && !metadata.includes(key)))
+          return this.createErrorResult('Unknown task attention or notification settings input');
+      }
+      if (['attention', 'get_notification_preferences', 'set_notification_preferences'].includes(action) &&
+        (!context?.agentId || !context.sessionId)) {
+        return this.createErrorResult('Authenticated agent and session context are required');
+      }
       const requestedTaskId = taskActionIdentifier(action, args);
       if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_task', args).ok)
         return this.createErrorResult('Invalid scoped approval input.');
@@ -1170,6 +1185,11 @@ export class TaskTool extends BaseTool {
           return await this.summarizeWorkspace(scopedArgs, context);
         case 'list':
           return await this.listTasks(scopedArgs);
+        case 'attention':
+          return await this.listTaskAttention(scopedArgs, context);
+        case 'get_notification_preferences':
+        case 'set_notification_preferences':
+          return await this.notificationPreferences(scopedArgs, context);
         case 'get':
           return await this.getTask(scopedArgs);
         case 'send_intro_email':
@@ -3085,6 +3105,146 @@ export class TaskTool extends BaseTool {
   // ─────────────────────────────────────────────────────────────
   // GET
   // ─────────────────────────────────────────────────────────────
+
+  private async notificationPreferences(args: TaskToolArgs, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const service = this.agentManagementService ?? container.resolve(AgentManagementService);
+    const fields = {
+      notifications_from_ics: 'notificationsFromICs',
+      notifications_from_managers: 'notificationsFromManagers',
+      task_created: 'taskCreated',
+      cross_agent_communication: 'crossAgentCommunication',
+    } as const;
+    let updates: Record<string, boolean> | undefined;
+    if (args.action === 'set_notification_preferences') {
+      const preferences = (args as Record<string, unknown>).preferences;
+      if (!isRecord(preferences) || !Object.keys(preferences).length ||
+        Object.entries(preferences).some(([key, value]) => !Object.prototype.hasOwnProperty.call(fields, key) || typeof value !== 'boolean')) {
+        return this.createErrorResult('Provide known boolean notification preferences');
+      }
+      updates = Object.fromEntries(Object.entries(preferences).map(([key, value]) =>
+        [fields[key as keyof typeof fields], value])) as Record<string, boolean>;
+    }
+    const response = await service.manageUserNotificationPreferences(context, updates);
+    const preferences = response.preferences;
+    return this.createSuccessResult({
+      success: true, action: args.action, scope: 'user',
+      preferences: {
+        notificationsFromICs: preferences.notificationsFromICs,
+        notificationsFromManagers: preferences.notificationsFromManagers,
+        taskCreated: preferences.taskCreated,
+        crossAgentCommunication: preferences.crossAgentCommunication,
+      },
+    }, args.action === 'set_notification_preferences' ? 'Notification preferences saved.' : 'Notification preferences loaded.');
+  }
+
+  private async listTaskAttention(args: TaskToolArgs, context?: ToolExecutionContext): Promise<CallToolResult> {
+    const deadlineAt = Date.now() + 20000;
+    const storage = container.resolve(FileStorageManager);
+    // Team selection is installed device configuration; request/session IDs grant no access.
+    const workspace = await resolveWorkspaceScope(storage, {}, context);
+    if (workspace.workspaceIdSource !== 'device' || !workspace.workspaceId)
+      return this.createErrorResult('An assigned device team is required for attention');
+    const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId);
+    const actors = assignments.filter(entry => entry.agentId === context?.agentId &&
+      entry.primaryLaptopDeviceId === getLocalSessionDeviceId());
+    const actor = actors.length === 1 ? actors[0] : undefined;
+    if (!actor)
+      return this.createErrorResult('Attention requires the authenticated workspace employee');
+    const allowedOwners = new Set([context!.agentId, ...assignments
+      .filter(entry => actor && entry.managerEmployeeId === actor.employeeId).map(entry => entry.agentId)]);
+    const scope = createHash('sha256').update(JSON.stringify([workspace.workspaceId, context?.agentId, context?.sessionId, context?.employeeTaskDelegation?.employeeTaskId])).digest('hex');
+    const after = readAttentionCursor(args.cursor, scope);
+    const limit = args.limit ?? 25;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50)
+      return this.createErrorResult('Attention limit must be between 1 and 50');
+    const tasks = (await this.taskService.listTasks({
+      workspaceId: workspace.workspaceId, includeLatestRuns: false,
+      includeFastRunState: false, includeSessionMetadata: false,
+    })).filter(task => isTaskAccessibleForWorkspaceScope(task, workspace.workspaceId, workspace.defaultWorkspaceId, { strict: true }) &&
+      allowedOwners.has(task.delegatedExecution?.employeeAgentId ?? getTaskDefinitionAgentId(task) ?? '') &&
+      (!context?.employeeTaskDelegation || task.id === context.employeeTaskDelegation.employeeTaskId))
+      .sort((a, b) => a.id.localeCompare(b.id));
+    const candidates = tasks.filter(task => !after || task.id.localeCompare(after) > 0);
+    const page: Task[] = [];
+    const authorizedById = new Map(tasks.map(task => [task.id, task]));
+    const attention = [];
+    const unavailableTaskIds: string[] = [];
+    for (const candidate of candidates.slice(0, limit)) {
+      // Leave unscanned rows behind the returned cursor. This includes time to
+      // acquire an exact read receipt without creating an uninvoked reservation.
+      if (deadlineAt - Date.now() <= 6000) break;
+      page.push(candidate);
+      const task = materializeTaskForOutput(candidate);
+      const target = task.chatTarget;
+      let state: AttentionSessionState = { awaitingUserMessage: task.delegatedExecution?.reportedStatus === 'needs_input' };
+      if (target?.deviceId === getLocalSessionDeviceId()) {
+        try {
+        const conversation = await Promise.race([container.resolve(ChatHistoryService).getConversationById(
+          target.sessionId, target.agentId,
+          { includeMessages: false, includeToolExecutions: true, includeFullToolData: false, toolExecutionLimit: 20 }
+        ), new Promise<null>(resolve => { const timer = setTimeout(() => resolve(null), Math.max(1, deadlineAt - Date.now())); timer.unref?.(); })]);
+        // The authorized canonical task target selected this read. Hydrated owner
+        // metadata may differ and cannot grant or revoke access.
+        if (conversation) state = {
+          ...conversation.sessionContext,
+          pendingExecution: conversation.toolExecutions?.some(execution =>
+            (execution as { isExecuting?: boolean }).isExecuting === true || execution.result === 'PENDING_EXECUTION'),
+        };
+        else unavailableTaskIds.push(task.id);
+        } catch { unavailableTaskIds.push(task.id); }
+      } else if (target && task.delegatedExecution?.role === 'manager' && task.delegatedExecution.runId) {
+        try {
+          const result = await executeEmployeeTaskOperation({
+            action: 'get_run', taskId: task.id, runId: task.delegatedExecution.runId,
+            employee_id: task.delegatedExecution.employeeId,
+          }, context!, { deadlineAt });
+          const outcome = result._meta?.result as P1TaskGetRunOutput | undefined;
+          if (result.isError || outcome?.taskId !== task.id || outcome.run?.taskId !== task.id ||
+            outcome.run.id !== task.delegatedExecution.runId || outcome.agentId !== target.agentId ||
+            outcome.run.chatSessionId !== target.sessionId || outcome.activity?.status !== 'available' ||
+            outcome.activity.session_id !== target.sessionId) {
+            unavailableTaskIds.push(task.id);
+          } else {
+            task.latestRunStatus = outcome.run.status;
+            state = {
+              awaitingUserMessage: outcome.activity.blocker?.kind === 'input',
+              hasPendingApproval: outcome.activity.blocker?.kind === 'approval',
+              pendingExecution: !outcome.run.finishedAt && outcome.activity.provider_owner_present,
+              executionStatus: outcome.activity.blocker?.kind === 'execution' ? 'blocked' : outcome.durable_state?.status,
+            };
+          }
+        } catch { unavailableTaskIds.push(task.id); }
+      } else if (target) {
+        unavailableTaskIds.push(task.id);
+      }
+      const item = projectTaskAttention(task, {
+        ...state,
+        blockedDependencyIds: task.blockedByTaskIds?.filter(id => {
+          const dependency = authorizedById.get(id);
+          return dependency !== undefined && dependency.status !== 'completed';
+        }),
+      });
+      if (item) {
+        const chatUrl = target ? new URL(buildRemoteBrowserRoutePath('deviceChatSession', {
+          employeeId: target.deviceId, sessionId: target.sessionId,
+        }), getAppBaseUrl()) : undefined;
+        if (chatUrl) {
+          chatUrl.searchParams.set('agentId', target!.agentId);
+          chatUrl.searchParams.set('taskId', task.id);
+        }
+        attention.push({ ...item, ...(chatUrl ? { chatUrl: chatUrl.toString() } : {}) });
+      }
+    }
+    if (page.length < Math.min(limit, candidates.length)) {
+      unavailableTaskIds.push(...candidates.slice(page.length, limit).map(task => task.id));
+    }
+    const hasMore = candidates.length > page.length;
+    return this.createSuccessResult({
+      success: true, action: 'attention', tasks: attention, scannedCount: page.length, hasMore, unavailableTaskIds,
+      ...(hasMore && page.length ? { nextCursor: attentionCursor(scope, page[page.length - 1].id) } :
+        hasMore && args.cursor ? { nextCursor: args.cursor } : {}),
+    }, `${attention.length} task(s) need attention on this page.${hasMore ? page.length ? ' Continue with nextCursor; unscanned candidates remain.' : ' Read budget exhausted before scanning; retry the same cursor.' : ''}`);
+  }
 
   private async getTask(args: TaskToolArgs): Promise<CallToolResult> {
     const { taskId } = args;

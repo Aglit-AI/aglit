@@ -111,10 +111,17 @@ async function collectFeatureAcceptance(input){
   }
   if(!candidates.length)return absent;if(candidates.length!==1)throw Error('Original execution record is ambiguous');
   const raw=JSON.parse(readPrivate(candidates[0],2*1024**2,false)),meta=raw.metadata,args=raw.request?.arguments,response=raw.response;
-  if(meta?.id!==executionId||meta.agentId!==scope.agentId||meta.sessionId!==scope.sessionId||raw.request?.toolName!==toolName||args?.action!==action||args.x_aglit_ai_tool_reason!==reason)throw Error('Original audited execution identity differs');
+  // The writer binds the execution through the unique filename in this canonical
+  // session directory. Regular start/completion records persist agentId, request
+  // and isExecuting; id/sessionId are optional approval metadata, not required fields.
+  if(meta?.agentId!==scope.agentId||
+     meta.id!==undefined&&meta.id!==executionId||
+     meta.sessionId!==undefined&&meta.sessionId!==scope.sessionId||
+     raw.request?.toolName!==toolName||args?.action!==action||args.x_aglit_ai_tool_reason!==reason)throw Error('Original audited execution identity differs');
   const result=unpack(response)??response?._meta,text=(response?.content??[]).filter(c=>c.type==='text').map(c=>c.text).join('\n')+' '+(typeof response?.error==='string'?response.error:'');
-  const pending=['pending','pending_approval'].includes(meta.approvalStatus)||['pending','pending_approval'].includes(response?.status)||raw.content==='PENDING_APPROVAL';
-  const state=pending||meta.isExecuting===true||!response?'pending':raw.isError===true||response?.isError===true?'failed':'completed';
+  const approvalPending=value=>['pending','pending_approval','PENDING_APPROVAL'].includes(value);
+  const pending=approvalPending(meta.approvalStatus)||approvalPending(response?.status)||raw.content==='PENDING_APPROVAL';
+  const state=pending||meta.isExecuting!==false||!response?'pending':raw.isError===true||response?.isError===true?'failed':'completed';
   const output=(typeof result?.output==='string'?result.output:typeof result?.stdout==='string'?result.stdout:'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\r/g,'');
   const expectedWindow='aglit-feature-'+check.deploymentId+'-'+check.deviceId;
   const processIdle=step==='terminal-view'&&result?.processStatus==='idle'&&result?.isProcessRunning===false;

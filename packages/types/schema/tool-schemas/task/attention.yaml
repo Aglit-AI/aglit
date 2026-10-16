@@ -1,0 +1,61 @@
+$defs:
+  P1TaskAttentionInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action: { type: string, const: attention }
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 50
+        default: 25
+        description: Maximum authorized tasks inspected per page. Continue until hasMore is false, including empty pages.
+      cursor:
+        type: string
+        description: Opaque nextCursor from the previous attention page. Bound to the authenticated workspace and caller.
+  P1TaskAttentionOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, tasks, scannedCount, hasMore, unavailableTaskIds]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: attention }
+      scannedCount: { type: integer }
+      hasMore: { type: boolean }
+      nextCursor: { type: string }
+      unavailableTaskIds:
+        type: array
+        description: Authorized tasks whose current chat state could not be verified. Retry these tasks; an exhausted cursor alone does not establish a complete attention inventory.
+        items: { type: string }
+      tasks:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [taskId, name, reasons, pendingApproval, pendingExecution, failed, dependencies]
+          properties:
+            taskId: { type: string }
+            ticketId: { type: string }
+            name: { type: string }
+            ownerAgentId: { type: string }
+            chatUrl: { type: string }
+            reasons:
+              type: array
+              items: { type: string, enum: [needs_input, blocked, errored, pending_approval] }
+            reason: { type: string }
+            pendingApproval: { type: boolean }
+            pendingExecution: { type: boolean }
+            failed: { type: boolean }
+            chatTarget:
+              type: object
+              additionalProperties: false
+              required: [sessionId, agentId, deviceId]
+              properties:
+                sessionId: { type: string }
+                agentId: { type: string }
+                deviceId: { type: string }
+                workspaceId: { type: string }
+            dependencies:
+              type: array
+              items: { type: string }

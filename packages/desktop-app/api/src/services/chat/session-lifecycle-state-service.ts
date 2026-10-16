@@ -174,21 +174,36 @@ export const clearCompletedSessionTerminalState = async (
 export const readSessionTerminalReason = (
   sessionId: string,
   agentId?: string | null,
-  explicitSessionPath?: string | null
+  explicitSessionPath?: string | null,
+  invocationStartedAt?: number
 ): SessionTerminalReason | null => {
   for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
     try {
       const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      // Read-only migration compatibility. Every subsequent lifecycle write removes these fields.
+      if (config.pausedByUser === true && config.pauseReason === 'user_stop') {
+        return 'stopped';
+      }
+
+      // A resumed primary turn can suppress duplicate message logging and retain the prior
+      // turn's completion marker. It cannot end a provider invocation that started later.
+      // Stops/cancellations remain session-wide barriers, independent of process liveness.
+      if (
+        config.terminalReason === 'completed' &&
+        typeof config.terminalAt === 'number' &&
+        Number.isFinite(config.terminalAt) &&
+        typeof invocationStartedAt === 'number' &&
+        Number.isFinite(invocationStartedAt) &&
+        config.terminalAt < invocationStartedAt
+      ) {
+        return null;
+      }
       if (
         config.terminalReason === 'completed' ||
         config.terminalReason === 'stopped' ||
         config.terminalReason === 'cancelled'
       ) {
         return config.terminalReason;
-      }
-      // Read-only migration compatibility. Every subsequent lifecycle write removes these fields.
-      if (config.pausedByUser === true && config.pauseReason === 'user_stop') {
-        return 'stopped';
       }
       return null;
     } catch (error) {

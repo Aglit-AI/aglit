@@ -739,9 +739,47 @@ components:
         method: { type: string, enum: [employee/capacity] }
         delegation:
           $ref: '#/components/schemas/EmployeeCapacityScope'
-      description:
-        Bounded read-only snapshot, with no remote tool, task mutation, provider, or session
-        creation.
+      description: Bounded read-only snapshot, with no remote tool, task mutation, provider, or session creation.
+    EmployeeAttentionReportRequest:
+      type: object
+      additionalProperties: false
+      required: [method, delegation, report]
+      properties:
+        method: { type: string, enum: [employee/attention] }
+        delegation:
+          $ref: '#/components/schemas/EmployeeTaskDelegation'
+        report:
+          type: object
+          additionalProperties: false
+          required: [runId, sessionId, status, summary]
+          properties:
+            runId:
+              $ref: '#/components/schemas/EmployeeDelegationId'
+            sessionId:
+              $ref: '#/components/schemas/EmployeeDelegationId'
+            status: { type: string, enum: [needs_input, blocked, errored] }
+            summary: { type: string, minLength: 1, maxLength: 20000 }
+            imageUrl: { type: string, minLength: 1, maxLength: 4096 }
+      description: >-
+        Reverse signed attention report from the assigned IC to its persisted manager
+        delegation origin. Actual author derives from authenticated workspace assignment.
+        It grants no task mutation or approval permission. The manager verifies the exact
+        employee task/run/session before appending the report; native approvals stay on the IC.
+    EmployeeDeferredResultRequest:
+      type: object
+      additionalProperties: false
+      required: [method, delegation, taskId, runId, toolExecutionId]
+      properties:
+        method: { type: string, enum: [employee/result] }
+        delegation:
+          $ref: '#/components/schemas/EmployeeTaskDelegation'
+        taskId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        runId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+        toolExecutionId:
+          $ref: '#/components/schemas/EmployeeDelegationId'
+      description: Exact read of one persisted delegated p1_task get_run result in the employee control session. This request cannot execute or replay a tool.
     EmployeeTaskRequest:
       type: object
       additionalProperties: false
@@ -3107,7 +3145,11 @@ paths:
           canonical tool catalog, with persisted task/chat scope for scoped actions.
           The read-only p1_system computer_metrics action is device-scoped and does
           not require a persisted chat. Customer-local Console calls retain their
-          enrolled product-action restrictions.
+          enrolled product-action restrictions. Same-team task selectors require
+          the key-bound roster and retain the existing signed employee-task
+          authorization before recipient data or execution is accessed.
+          Managed action inputs are validated against generated tool schemas;
+          Console-specific action allowlists apply only to customer-local runtimes.
         type: object
         additionalProperties: false
         required: [jsonrpc, id, method, params]
@@ -3123,7 +3165,25 @@ paths:
               name: { type: string, minLength: 1, maxLength: 256 }
               arguments: { type: object }
           context: { type: object }
-          _meta: { type: object }
+          _meta:
+            type: object
+            additionalProperties: false
+            description: >-
+              Managed harness audit metadata never grants identity or scope.
+              Session paths must resolve to the authenticated employee's exact
+              bound chat; approval hints cannot disable persisted chat policy.
+            properties:
+              sessionId: { type: string, maxLength: 256 }
+              conversationSessionId: { type: string, maxLength: 256 }
+              source: { type: string, maxLength: 256 }
+              stream: { type: boolean }
+              persistExecution: { type: boolean }
+              terminalSessionId: { type: string, maxLength: 256 }
+              userId: { type: string, maxLength: 256 }
+              sessionPath: { type: string, maxLength: 4096 }
+              conversationSessionPath: { type: string, maxLength: 4096 }
+              useDesktopApprovals: { type: boolean }
+              requestedToolExecutionId: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$' }
           profiles: { type: object }
       requestBody:
         required: true

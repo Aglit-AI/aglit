@@ -77,7 +77,11 @@ export function prepareRemoteChannelResponse(
     if (complete || isClosed(res)) return res;
     try {
       if (res.statusCode === 204 || res.statusCode === 205) res.statusCode = 200;
+      const traceId = res.locals?.chatDetailTraceId;
+      const startedAt = traceId ? Date.now() : 0;
       const sealed = channel.sealResponse(payload, res.statusCode);
+      if (traceId && Date.now() - startedAt >= 250)
+        console.log(`[ChatDetailLatency] trace=${traceId} event=encrypted encryptMs=${Date.now() - startedAt}`);
       headers(false);
       complete = true;
       return withInternal(() => json(sealed));

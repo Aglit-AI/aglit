@@ -2473,8 +2473,17 @@ export class SystemToolsProvider {
         console.warn(
           `[SystemTools] Failed to release completed provider session ${context.sessionId}: ${release.errors.join('; ')}`
         );
+        const failureCode = release.failureCode ?? 'unknown';
         return this.createErrorResult(
-          'The provider invocation could not be released. The final response was not persisted and the session remains open for recovery.'
+          `${failureCode === 'pending_tool_approval' ? 'Pending tool approval prevents provider release.' : 'The provider invocation could not be released.'} The final response was not persisted and the session remains open for recovery.`,
+          {
+            result: {
+              action: 'respond_to_user',
+              status: 'release_failed',
+              failureCode,
+              pendingApprovalSources: release.pendingApprovalSources ?? [],
+            },
+          }
         );
       }
 
@@ -7745,70 +7754,86 @@ export class SystemToolsProvider {
       context,
       clarificationDisplayMessage || summary
     );
+    // Reverse liaison admission reads get_run. Persist the input-needed lifecycle before
+    // any notification can reach the manager; otherwise the first report sees stale state.
+    let linkedTask;
+    try {
+      linkedTask = await this.taskService.applyChatSessionTaskLifecycleEvent(
+        sessionId,
+        'request_clarification',
+        clarificationDisplayMessage || summary
+      );
+    } catch (error) {
+      console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
+      return this.createErrorResult(
+        'The input interaction was retained, but the linked task state could not be persisted. Recover and retry before delivering notifications.'
+      );
+    }
     if (shouldEmitClarification) {
       emitEventToSession(sessionId, { type: 'message_added', message: clarificationMessage });
     }
-    await this.postSlackRelayMessage(
-      sessionId,
-      this.buildSlackClarificationMessage(summary, details)
-    ).catch(error => {
-      console.warn('[SystemTools] Failed to relay clarification to Slack:', error);
-    });
-    await this.postEmailRelayMessage(
-      sessionId,
-      this.buildSlackClarificationMessage(summary, details),
-      {
-        agentId: resolvedAgentId,
-        auditLinkLabel: 'Assist',
-        attachments: resolvedProof
-          ? this.buildEmailRelayAttachmentsWithProof(
-              [
-                {
-                  name: proof?.caption || 'Clarification proof',
-                  mimeType: resolvedProof.mimeType,
-                  renderAs: resolvedProof.kind,
-                  localPath: resolvedProof.assetPath,
-                  previewLocalPath: resolvedProof.thumbnailPath,
-                },
-              ],
-              resolvedProof.thumbnailPath
-            )
-          : undefined,
-      }
-    ).catch(error => {
-      console.warn('[SystemTools] Failed to relay clarification to email:', error);
-    });
-    await this.maybeSpeakEmailRelayMessage(sessionId, summary, context).catch(error => {
-      console.warn('[SystemTools] Failed to speak clarification acknowledgement:', error);
-    });
     const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
-    void this.agentService.sendTaskClarificationRequiredPushNotification(
+    const attentionDelivery = await this.agentService.sendTaskClarificationRequiredPushNotification(
       resolvedAgentId,
       clarificationAgent?.name || resolvedAgentId,
       sessionId,
       summary,
-      resolvedProof?.thumbnailAssetUri
+      resolvedProof?.thumbnailAssetUri,
+      context?.id
     );
-
-    // Persist the input-needed task state without retaining a provider waiter. The
-    // durable interaction remains available to the UI and next native turn.
-    const linkedTask = await this.taskService
-      .applyChatSessionTaskLifecycleEvent(
+    // Only nondelegated requests use direct user relays. The original IC prompt and native
+    // interaction stay persisted regardless of whether manager delivery succeeds.
+    if (attentionDelivery !== 'manager' && attentionDelivery !== 'manager_failed') {
+      await this.postSlackRelayMessage(
         sessionId,
-        'request_clarification',
-        clarificationDisplayMessage || summary
-      )
-      .catch(error => {
-        console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
+        this.buildSlackClarificationMessage(summary, details)
+      ).catch(error => {
+        console.warn('[SystemTools] Failed to relay clarification to Slack:', error);
       });
+      await this.postEmailRelayMessage(
+        sessionId,
+        this.buildSlackClarificationMessage(summary, details),
+        {
+          agentId: resolvedAgentId,
+          auditLinkLabel: 'Assist',
+          attachments: resolvedProof
+            ? this.buildEmailRelayAttachmentsWithProof(
+                [
+                  {
+                    name: proof?.caption || 'Clarification proof',
+                    mimeType: resolvedProof.mimeType,
+                    renderAs: resolvedProof.kind,
+                    localPath: resolvedProof.assetPath,
+                    previewLocalPath: resolvedProof.thumbnailPath,
+                  },
+                ],
+                resolvedProof.thumbnailPath
+              )
+            : undefined,
+        }
+      ).catch(error => {
+        console.warn('[SystemTools] Failed to relay clarification to email:', error);
+      });
+      await this.maybeSpeakEmailRelayMessage(sessionId, summary, context).catch(error => {
+        console.warn('[SystemTools] Failed to speak clarification acknowledgement:', error);
+      });
+    }
+
+    const deliveryMessage =
+      attentionDelivery === 'manager_failed'
+        ? 'Input request persisted on the original IC session, but assigned-manager delivery failed. Recover and retry delivery; no direct user notification was sent. End this turn.'
+        : attentionDelivery === 'manager'
+          ? 'Input request delivered to the assigned manager. The original IC interaction remains open. End this turn.'
+          : 'Question delivered to the user. End this turn.';
 
     return {
-      content: [{ type: 'text', text: 'Question delivered to the user. End this turn.' }],
+      content: [{ type: 'text', text: deliveryMessage }],
       isError: false,
       _meta: {
         action: 'request_clarification',
         success: true,
-        message: 'Question delivered to the user.',
+        message: deliveryMessage,
+        ...(attentionDelivery ? { attentionDelivery } : {}),
         cutoffSuspected: cutoffSignal.suspected,
         cutoffSnippets: cutoffSignal.entries,
         ...(proof ? { proof } : {}),

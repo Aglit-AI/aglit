@@ -7,6 +7,8 @@ import type {
   EmployeeCapacityRequest,
   EmployeeTaskDiscoveryQuery,
   EmployeeTaskDiscoveryRequest,
+  EmployeeAttentionReportRequest,
+  EmployeeDeferredResultRequest,
 } from './generated/runtime-api-types';
 import type { RegisteredDeviceCatalog } from './device-registration';
 export type {
@@ -17,6 +19,8 @@ export type {
   EmployeeCapacityRequest,
   EmployeeTaskDiscoveryQuery,
   EmployeeTaskDiscoveryRequest,
+  EmployeeAttentionReportRequest,
+  EmployeeDeferredResultRequest,
 };
 export type EmployeeTaskContinuationScope = {
   version: 1;
@@ -31,6 +35,7 @@ export type EmployeeTaskContinuationScope = {
   employeeSessionId: string;
   requestId: string;
 };
+
 
 export const MAX_EMPLOYEE_FILE_TRANSFER_BYTES = 1024 * 1024 * 1024;
 /** Only owner-installed workspace assignments can enroll employee signing keys. */
@@ -228,6 +233,38 @@ export function isEmployeeTaskDiscoveryAuthorized(
   return true;
 }
 
+export function parseEmployeeAttentionReportRequest(value: unknown): EmployeeAttentionReportRequest {
+  const parsed = exact(value, ['method', 'delegation', 'report']);
+  if (parsed.method !== 'employee/attention') throw new Error('Invalid employee attention method');
+  const delegation = parseEmployeeTaskDelegation(parsed.delegation);
+  const report = exact(parsed.report, ['runId', 'sessionId', 'status', 'summary'], ['imageUrl']);
+  if (!isEmployeeDelegationId(report.runId) || !isEmployeeDelegationId(report.sessionId) ||
+    !['needs_input', 'blocked', 'errored'].includes(String(report.status)) ||
+    typeof report.summary !== 'string' || !report.summary.trim() || report.summary.length > 20000 ||
+    (report.imageUrl !== undefined && (typeof report.imageUrl !== 'string' ||
+      !report.imageUrl.trim() || report.imageUrl.length > 4096))) {
+    throw new Error('Invalid employee attention report');
+  }
+  return { method: 'employee/attention', delegation, report } as EmployeeAttentionReportRequest;
+}
+export function parseEmployeeDeferredResultRequest(value: unknown): EmployeeDeferredResultRequest {
+  const parsed = exact(value, ['method', 'delegation', 'taskId', 'runId', 'toolExecutionId']);
+  if (parsed.method !== 'employee/result') throw new Error('Invalid employee result method');
+  const delegation = parseEmployeeTaskDelegation(parsed.delegation);
+  if (
+    parsed.taskId !== delegation.employeeTaskId ||
+    !isEmployeeDelegationId(parsed.runId) ||
+    !isEmployeeDelegationId(parsed.toolExecutionId)
+  )
+    throw new Error('Invalid employee result scope');
+  return {
+    method: 'employee/result',
+    delegation,
+    taskId: parsed.taskId,
+    runId: parsed.runId as string,
+    toolExecutionId: parsed.toolExecutionId as string,
+  };
+}
 export function parseEmployeeTaskContinuationRequest(value: unknown): {
   method: 'employee/continuation';
   continuation: EmployeeTaskContinuationScope;

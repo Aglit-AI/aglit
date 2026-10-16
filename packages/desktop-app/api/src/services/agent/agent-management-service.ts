@@ -80,7 +80,7 @@ import { BackgroundExecutionManager } from '../core/background-execution-manager
 import { FileStorageManager } from '../core/file-storage-manager';
 import { forwardTerminalRequestToOwner } from '../core/terminal/terminal-owner-routing';
 import { SessionManager } from '../core/session-manager';
-import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
+import { normalizeToolName, ProviderTool, type ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { buildGeneratedToolInputError } from '../tool/tool-input-error';
 import {
@@ -10204,8 +10204,17 @@ export class AgentManagementService {
     agentName: string,
     sessionId: string,
     summary: string,
-    imageUrl?: string
-  ): Promise<void> {
+    imageUrl?: string,
+    sourceEventId?: string
+  ): Promise<'manager' | 'manager_failed' | undefined> {
+    try {
+      const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
+      if (await sendEmployeeAttentionReport(agentId, sessionId, summary, imageUrl, 'needs_input', sourceEventId)) return 'manager';
+    } catch (error) {
+      console.warn('[AgentManagementService] Assigned-manager attention delivery failed:', error);
+      // Fail closed: an assigned IC must never bypass its liaison after a delivery failure.
+      return 'manager_failed';
+    }
     if (!this.pushNotificationService) return;
     const accessToken = await this.getCurrentUserAccessToken();
     try {
@@ -10468,6 +10477,18 @@ export class AgentManagementService {
       attentionKind?: 'speak';
     }
   ): Promise<boolean> {
+    if (options?.sessionId && ['needs_input', 'blocked', 'failed', 'errored'].includes(options.status ?? '')) {
+      try {
+        const { sendEmployeeAttentionReport } = await import('../devices/employee-attention-report');
+        const deliveredToManager = await sendEmployeeAttentionReport(agentId, options.sessionId,
+          options.progressMessage || `${taskName}: ${options.status}`, options.imageUrl,
+          options.status === 'needs_input' ? 'needs_input' : options.status === 'blocked' ? 'blocked' : 'errored');
+        if (deliveredToManager) return true;
+      } catch (error) {
+        console.warn('[AgentManagementService] Assigned-manager blocker delivery failed:', error);
+        return false;
+      }
+    }
     if (!this.pushNotificationService) return false;
     const accessToken = options?.accessToken?.trim() || (await this.getCurrentUserAccessToken());
     if (!accessToken && !this.pushNotificationService.canUseManagedDeviceIdentity()) {
@@ -10651,6 +10672,26 @@ export class AgentManagementService {
       verboseLog('⚠️ [AgentManagementService] Failed to get current user email:', error);
       return null;
     }
+  }
+
+  public async manageUserNotificationPreferences(
+    context: ToolExecutionContext | undefined,
+    preferences?: Record<string, boolean>
+  ) {
+    if (!context?.agentId || !context.sessionId || context.employeeTaskDelegation) {
+      throw new Error('Notification settings require the authenticated local user context');
+    }
+    // Remote callers must never inherit a different local account when their token is absent.
+    const accessToken = context.publicApiAccessToken ??
+      (context.isRemoteSession ? null : await this.getCurrentUserAccessToken());
+    if (!accessToken) throw new Error('Sign in to manage user notification preferences');
+    const { createDesktopPublicApiClient, createBearerAuthHeaders } = await import('../../utils/public-api-client');
+    const client = createDesktopPublicApiClient();
+    const response = await client.invoke('/users/me/push/preferences', {
+      ...(preferences ? { preferences } : {}),
+    }, { headers: createBearerAuthHeaders(accessToken) });
+    if (!response.success) throw new Error('Notification preference update failed');
+    return response;
   }
 
   private async getCurrentUserAccessToken(): Promise<string | null> {

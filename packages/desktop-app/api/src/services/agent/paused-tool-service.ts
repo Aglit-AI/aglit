@@ -1846,7 +1846,7 @@ export class PausedToolService {
           },
           Math.max(100, options.pollIntervalMs ?? 500)
         );
-        durableResolutionTimer.unref();
+        durableResolutionTimer.unref?.();
 
         // Handle abort signal
         if (options.abortSignal) {

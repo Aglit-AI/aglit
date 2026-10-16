@@ -24,6 +24,7 @@ export interface EmployeeTaskReference {
     originalResult: Record<string, unknown>;
   };
   latestResult?: Record<string, unknown>;
+  pendingRead?: { action: 'get_run'; runId: string; toolExecutionId: string; attempted?: boolean };
   lastKnownStatus?: { status: string; observedAt: string };
   handoff?: EmployeeTaskHandoffMetadata;
   /** Teammate follow-up; not a manager outbound receipt. */
@@ -204,15 +205,62 @@ export async function readEmployeeTaskReference(
   );
 }
 
+const receiptWrites = new Map<string, Promise<void>>();
+
+async function withReceiptWrite<T>(filename: string, operation: () => Promise<T>): Promise<T> {
+  const previous = receiptWrites.get(filename) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>(resolve => { release = resolve; });
+  const queued = previous.then(() => current);
+  receiptWrites.set(filename, queued);
+  await previous;
+  const lockPath = `${filename}.lock`;
+  let lock: Awaited<ReturnType<typeof fs.open>> | undefined;
+  try {
+    await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
+    const deadline = Date.now() + 5000;
+    while (!lock) {
+      try {
+        lock = await fs.open(lockPath, 'wx', 0o600);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        if (Date.now() >= deadline)
+          throw new Error('Employee task receipt lock is busy; no new execution started');
+        await new Promise<void>(resolve => setTimeout(resolve, 25));
+      }
+    }
+    return await operation();
+  } finally {
+    try {
+      if (lock) {
+        await lock.close();
+        await fs.unlink(lockPath);
+      }
+    } finally {
+      release();
+      if (receiptWrites.get(filename) === queued) receiptWrites.delete(filename);
+    }
+  }
+}
+
 export async function saveEmployeeTaskReference(
   storage: FileStorageManager,
   agentId: string,
   reference: EmployeeTaskReference
 ) {
   const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  await withReceiptWrite(filename, () => writeEmployeeTaskReference(filename, reference));
+}
+
+async function writeEmployeeTaskReference(
+  filename: string,
+  reference: EmployeeTaskReference,
+  changePendingRead = false
+) {
   await fs.mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
   try {
     const current = JSON.parse(await fs.readFile(filename, 'utf8')) as EmployeeTaskReference;
+    if (!changePendingRead) reference.pendingRead = current.pendingRead;
     reference.createdAt =
       current.createdAt ??
       (current.latestResult?.task as { createdAt?: string } | undefined)?.createdAt ??
@@ -233,4 +281,69 @@ export async function saveEmployeeTaskReference(
   } finally {
     await fs.unlink(temporary).catch(() => undefined);
   }
+}
+
+export async function reserveEmployeeRunRead(
+  storage: FileStorageManager,
+  agentId: string,
+  reference: EmployeeTaskReference,
+  runId: string
+): Promise<{ toolExecutionId: string; existing: boolean }> {
+  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  return withReceiptWrite(filename, async () => {
+    const current = await readEmployeeTaskReference(storage, agentId, reference.delegation.employeeTaskId);
+    if (current.pendingRead && current.pendingRead.runId !== runId)
+      throw new Error('A different employee get_run execution is still awaiting exact recovery');
+    const existing = Boolean(current.pendingRead);
+    const pendingRead = current.pendingRead ?? {
+      action: 'get_run' as const,
+      runId,
+      toolExecutionId: randomUUID(),
+      attempted: false,
+    };
+    if (!existing) {
+      current.pendingRead = pendingRead;
+      await writeEmployeeTaskReference(filename, current, true);
+    }
+    reference.pendingRead = pendingRead;
+    return { toolExecutionId: pendingRead.toolExecutionId, existing: pendingRead.attempted !== false };
+  });
+}
+
+/** Atomic claim of the prepared original execution; legacy/uncertain attempts never replay. */
+export async function markEmployeeRunReadAttempted(
+  storage: FileStorageManager, agentId: string, reference: EmployeeTaskReference, toolExecutionId: string, deadlineAt: number
+): Promise<boolean> {
+  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  return withReceiptWrite(filename, async () => {
+    const current = await readEmployeeTaskReference(storage, agentId, reference.delegation.employeeTaskId);
+    if (current.pendingRead?.toolExecutionId !== toolExecutionId)
+      throw new Error('Original employee read reservation changed');
+    if (current.pendingRead.attempted !== false || Date.now() >= deadlineAt) return false;
+    current.pendingRead.attempted = true;
+    await writeEmployeeTaskReference(filename, current, true);
+    reference.pendingRead = current.pendingRead;
+    return true;
+  });
+}
+
+export async function clearEmployeeRunRead(
+  storage: FileStorageManager,
+  agentId: string,
+  reference: EmployeeTaskReference,
+  toolExecutionId: string
+): Promise<void> {
+  const filename = referencePath(storage, agentId, reference.delegation.employeeTaskId);
+  await withReceiptWrite(filename, async () => {
+    const current = await readEmployeeTaskReference(storage, agentId, reference.delegation.employeeTaskId);
+    if (!current.pendingRead) {
+      delete reference.pendingRead;
+      return;
+    }
+    if (current.pendingRead?.toolExecutionId !== toolExecutionId)
+      throw new Error('Employee get_run receipt changed before exact completion');
+    delete current.pendingRead;
+    await writeEmployeeTaskReference(filename, current, true);
+    delete reference.pendingRead;
+  });
 }

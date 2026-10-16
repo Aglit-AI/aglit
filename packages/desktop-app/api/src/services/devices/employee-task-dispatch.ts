@@ -1,7 +1,11 @@
+import { performDeferredEmployeeRunRead } from './employee-task-deferred-read';
 import {
   listOutboundReceipts,
   readEmployeeTaskReference,
   saveEmployeeTaskReference,
+  reserveEmployeeRunRead,
+  markEmployeeRunReadAttempted,
+  clearEmployeeRunRead,
   resolveEmployeeTaskReceiptId,
   isEmployeeTaskReceiptId,
   safeEmployeeReferenceId as safeId,
@@ -203,7 +207,8 @@ export async function authorizeEmployeeTaskControl(
 /** The target retains its real task/run state; the manager stores only a linked receipt. */
 export async function executeEmployeeTaskOperation(
   args: Record<string, unknown>,
-  context?: ToolExecutionContext
+  context?: ToolExecutionContext,
+  readOptions?: { deadlineAt: number }
 ): Promise<CallToolResult> {
   if (!allowedActions.has(String(args.action)) || !safeId(args.employee_id)) {
     throw new Error(
@@ -589,7 +594,7 @@ export async function executeEmployeeTaskOperation(
   const invoke = async (
     action: string,
     input: Record<string, unknown>,
-    options: { deliveryRequestId?: string; creationRequestId?: string } = {}
+    options: { deliveryRequestId?: string; creationRequestId?: string; timeoutMs?: number } = {}
   ) => {
     context.abortSignal?.throwIfAborted();
     const deliveryRequestId = options.deliveryRequestId ?? randomUUID();
@@ -624,7 +629,7 @@ export async function executeEmployeeTaskOperation(
           ...(options.creationRequestId ? { creationRequestId: options.creationRequestId } : {}),
         },
       },
-      timeoutMs: 45000,
+      timeoutMs: options.timeoutMs ?? 45000,
       ...(context.abortSignal
         ? {
             fetchImpl: ((url, init) =>
@@ -644,6 +649,53 @@ export async function executeEmployeeTaskOperation(
     if (!result || !Array.isArray(result.content))
       throw new Error('Invalid employee task response');
     return result;
+  };
+  const readExactResult = async (runId: string, toolExecutionId: string, timeoutMs = 30000) => {
+    context.abortSignal?.throwIfAborted();
+    if (timeoutMs <= 0) return null;
+    const payload = await signedManagedDeviceRequest({
+      baseUrl,
+      path: `/remote-access/api/agents/${encodeURIComponent(employee.agentId)}/tools/execute`,
+      method: 'POST',
+      deviceId: identity.deviceId,
+      privateKey: identity.privateKey,
+      targetPublicKey: employee.primaryLaptopPublicKey,
+      targetDeviceId: employee.primaryLaptopDeviceId,
+      body: {
+        method: 'employee/result',
+        delegation: { ...reference.delegation, requestId: randomUUID() },
+        taskId: reference.delegation.employeeTaskId,
+        runId,
+        toolExecutionId,
+      },
+      timeoutMs,
+      ...(context.abortSignal
+        ? {
+            fetchImpl: ((url, init) =>
+              fetch(url, {
+                ...init,
+                signal: AbortSignal.any([
+                  context.abortSignal!,
+                  ...(init?.signal ? [init.signal] : []),
+                ]),
+              })) as typeof fetch,
+          }
+        : {}),
+    });
+    if (payload.error)
+      throw new Error(`Employee exact result read failed: ${JSON.stringify(payload.error)}`);
+    const exact = payload.result as {
+      status?: string;
+      toolExecutionId?: string;
+      response?: CallToolResult;
+    } | undefined;
+    if (!exact || exact.toolExecutionId !== toolExecutionId ||
+      !['pending', 'completed', 'failed'].includes(exact.status ?? ''))
+      throw new Error('Invalid employee exact result response');
+    if (exact.status === 'pending') return null;
+    if (!exact.response || !Array.isArray(exact.response.content))
+      throw new Error('Employee exact result has no tool response');
+    return exact.response;
   };
   const permitted = [
     'list_pending_approvals',
@@ -735,7 +787,33 @@ export async function executeEmployeeTaskOperation(
   const runRequestId = args.action === 'run'
     ? createHash('sha256').update(`employee-run:${context.id}`).digest('hex')
     : undefined;
-  try {
+  const runId = args.action === 'get_run' && typeof args.runId === 'string' ? args.runId : null;
+  const runReadDeadlineAt = runId ? Math.min(Date.now() + 45000, readOptions?.deadlineAt ?? Infinity) : undefined;
+  const reservedRead = runId
+    ? await reserveEmployeeRunRead(storage, context.agentId, reference, runId)
+    : undefined;
+  const readExecutionId = reservedRead?.toolExecutionId;
+  if (runId && reservedRead && runReadDeadlineAt) {
+    result = await performDeferredEmployeeRunRead<CallToolResult>({
+      existing: reservedRead.existing,
+      deadlineAt: runReadDeadlineAt,
+      executionId: reservedRead.toolExecutionId,
+      invoke: async timeoutMs => {
+        const ownsAttempt = await markEmployeeRunReadAttempted(storage, context.agentId, reference, reservedRead.toolExecutionId, runReadDeadlineAt);
+        if (!ownsAttempt) return readExactResult(runId, reservedRead.toolExecutionId, Math.max(0, runReadDeadlineAt - Date.now()));
+        // The durable attempted claim precedes this one SDK invocation. From here
+        // every failure is uncertain and retains this exact execution for recovery.
+        const remaining = Math.min(timeoutMs, runReadDeadlineAt - Date.now());
+        if (remaining <= 0) return null; // Preserve the claimed ID; never dispatch beyond the page budget.
+        return invoke('get_run', input, {
+          deliveryRequestId: reservedRead.toolExecutionId,
+          timeoutMs: remaining,
+        });
+      },
+      readExact: timeoutMs => readExactResult(runId, reservedRead.toolExecutionId, timeoutMs),
+      throwIfAborted: () => context.abortSignal?.throwIfAborted(),
+    }) as CallToolResult;
+  } else try {
     result = await invoke(
       String(args.action),
       input,
@@ -816,6 +894,15 @@ export async function executeEmployeeTaskOperation(
       }
       recovered = true;
     }
+  }
+  if (runId && readExecutionId) {
+    if (!result) {
+      return {
+        content: [{ type: 'text', text: `Employee get_run execution ${readExecutionId} is still pending; exact recovery will use this same execution.` }],
+        _meta: { result: { action: 'get_run', status: 'pending', toolExecutionId: readExecutionId } },
+      };
+    }
+    await clearEmployeeRunRead(storage, context.agentId, reference, readExecutionId);
   }
   const outcome = result._meta?.result;
   if (args.action === 'create' && !result.isError && reference.creationIntent) {
