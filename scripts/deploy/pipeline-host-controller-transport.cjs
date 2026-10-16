@@ -1,0 +1,49 @@
+'use strict';
+// Original-host delivery of the ordinary customer installer and shared native adapter.
+const fs=require('node:fs'),path=require('node:path');
+const {assertHostControllerReceipt}=require('./pipeline-host-controller-update.cjs');
+const quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
+const psQuote=value=>"'"+value.replace(/'/g,"''")+"'";
+const encoded=source=>'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(source,'utf16le').toString('base64');
+async function installPipelineHostController({job,id,device,artifact,run,authorize,stateDirectory}){
+ const connection=device.connection,host=device.rolloutHostDns||device.dns,user=connection?.sshUser;
+ if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user||'')||!/^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$/.test(host||'')||connection.physicalHost!==host||connection.vmName!==device.vmName)throw Error('Original registered physical host transport required');
+ const destination=user+'@'+host,ssh=['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',destination];
+ const directory=path.join(stateDirectory,'host-controller-updates');if(!fs.existsSync(directory))fs.mkdirSync(directory,{mode:0o700});const stat=fs.lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Private host receipt directory required');
+ const receiptFile=path.join(directory,job.id+'-'+id+'.json');if(fs.existsSync(receiptFile))throw Error('Host update receipt already exists; inspect original outcome before retry');
+ await authorize();artifact.assertUnchanged();
+ let remote;
+ if(device.platform==='mac'){
+  remote=(await run('ssh',[...ssh,'/usr/bin/mktemp -d /private/tmp/aglit-host-installer.XXXXXXXX'],{capture:true,timeout:30000})).trim();
+  if(!/^\/private\/tmp\/aglit-host-installer\.[A-Za-z0-9]{8}$/.test(remote))throw Error('Private native Mac staging unavailable');
+ }else{
+  const prepare="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User;$root=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('Aglit-Host-Installer-'+[guid]::NewGuid().ToString());New-Item -ItemType Directory -Path $root|Out-Null;$acl=New-Object Security.AccessControl.DirectorySecurity;$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false);foreach($who in @($sid,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))){$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow')))};Set-Acl -LiteralPath $root -AclObject $acl;[Console]::Write($root)";
+  remote=(await run('ssh',[...ssh,encoded(prepare)],{capture:true,timeout:30000})).trim();
+  if(!/^[A-Za-z]:\\Users\\[^\r\n\\]+\\AppData\\Local\\Aglit-Host-Installer-[a-f0-9-]{36}$/.test(remote))throw Error('Private native Windows staging unavailable');
+ }
+ const suffix=device.platform==='mac'?'sh':'ps1',adapter=path.join(__dirname,'install-shared-host-controller.'+suffix),manifestName='customer-installer.json';
+ const remotePath=name=>device.platform==='mac'?remote+'/'+name:remote+'\\'+name;
+ // No repository checkout, OAuth data, private key or reusable runner credential is sent.
+ for(const [from,name]of [[artifact.installer,artifact.manifest.fileName],[artifact.manifestPath,manifestName],[adapter,'install-shared-host-controller.'+suffix]]){
+  await authorize();artifact.assertUnchanged();
+  const target=device.platform==='mac'?remotePath(name):remotePath(name).replace(/\\/g,'/');
+  await run('scp',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no',from,destination+':'+target],{timeout:1200000});
+ }
+ await authorize();artifact.assertUnchanged();
+ let command;
+ if(device.platform==='mac')command=['/bin/sh',remotePath('install-shared-host-controller.sh'),'--installer',remotePath(artifact.manifest.fileName),'--manifest',remotePath(manifestName),'--source',job.sha,'--sha256',artifact.manifest.sha256,'--expected-device-id',id,'--expected-public-key',device.deviceIdentity.publicKeyFingerprint].map(quote).join(' ');
+ else command=encoded("$ErrorActionPreference='Stop';& "+psQuote(remotePath('install-shared-host-controller.ps1'))+' -Installer '+psQuote(remotePath(artifact.manifest.fileName))+' -Manifest '+psQuote(remotePath(manifestName))+' -Source '+psQuote(job.sha)+' -Sha256 '+psQuote(artifact.manifest.sha256)+' -AllowUnsignedWindows -ExpectedDeviceId '+psQuote(id)+' -ExpectedPublicKeyFingerprint '+psQuote(device.deviceIdentity.publicKeyFingerprint)+';if(!$?){exit 1}');
+ const readReceipt=async verification=>{
+  const readCommand=verification?(device.platform==='mac'?command+' --verify-installed':encoded("$ErrorActionPreference='Stop';& "+psQuote(remotePath('install-shared-host-controller.ps1'))+' -Installer '+psQuote(remotePath(artifact.manifest.fileName))+' -Manifest '+psQuote(remotePath(manifestName))+' -Source '+psQuote(job.sha)+' -Sha256 '+psQuote(artifact.manifest.sha256)+' -AllowUnsignedWindows -ExpectedDeviceId '+psQuote(id)+' -ExpectedPublicKeyFingerprint '+psQuote(device.deviceIdentity.publicKeyFingerprint)+' -VerifyInstalled;if(!$?){exit 1}')):command;
+  const raw=await run('ssh',[...ssh,readCommand],{capture:true,timeout:verification?120000:1500000});
+  const native=JSON.parse(raw.trim());
+  const nativeKeys=['kind','platform','checkedAt','sourceCommit','installerSha256','installedVersion','nativeSignatureAdmitted','hostEntryAdmitted','enrollmentPreserved','vmPreserved','guestRuntimeModified','desktopVerified','modelAccountsVerified','enrolledDeviceId','enrolledPublicKeyFingerprint'];
+  if(!native||typeof native!=='object'||Array.isArray(native)||Object.keys(native).sort().join(',')!==nativeKeys.sort().join(',')||native.kind!=='aglit-shared-host-controller-install-v1'||native.enrolledDeviceId!==id||native.enrolledPublicKeyFingerprint!==device.deviceIdentity.publicKeyFingerprint)throw Error('Original managed enrollment not preserved by shared installer');
+  const {enrolledDeviceId,enrolledPublicKeyFingerprint,...fields}=native;
+  return assertHostControllerReceipt({...fields,kind:'aglit-host-controller-install-receipt-v1',jobId:job.id,deviceId:id,physicalHost:host},job,id,device,artifact);
+ };
+ const receipt=await readReceipt(false);fs.writeFileSync(receiptFile,JSON.stringify(receipt),{flag:'wx',mode:0o600});
+ Object.defineProperty(receipt,'refresh',{enumerable:false,value:async()=>{await authorize();const current=await readReceipt(true);fs.writeFileSync(receiptFile+'.verified.json',JSON.stringify(current),{flag:'wx',mode:0o600});return current;}});
+ return receipt;
+}
+module.exports={installPipelineHostController};
