@@ -1,3 +1,4 @@
+// Keep native build caches reusable across JavaScript-only revisions.
 import { type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
