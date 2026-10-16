@@ -217,18 +217,11 @@ export const useChatInputActions = ({
     [resolvedAgentName, agentId, handleStream, setMessage]
   );
 
+  // An explicit retry is an ordinary user request. Only the backend scheduler may originate
+  // internal recovery with a durable controller lease and verified provenance.
   const restartWithMessage = useCallback(
-    async (text: string) => {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-
-      await handleStream({
-        message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
-        suppressUserMessageLog: true,
-        recordUserMessage: false,
-      });
-    },
-    [resolvedAgentName, agentId, handleStream]
+    async (text: string) => sendTextMessage(text),
+    [sendTextMessage]
   );
 
   const sendVoiceMessage = useCallback(
