@@ -217,7 +217,27 @@ export class CustomerWindowsGuestRuntime {
   const sourceCommit=baseline.sourceCommit,version=baseline.version;
   const plan=JSON.parse(await this.run(customerWindowsApplicationCopyPlan,{owner:v.enrollment,sourceCommit,version,files,manifestSha256:createHash('sha256').update(JSON.stringify(files)).digest('hex')},signal,120000));
   if(!plan||Object.keys(plan).sort().join(',')!=='fresh,missing'||typeof plan.fresh!=='boolean'||!Array.isArray(plan.missing)||plan.missing.length>files.length||plan.missing.some((name:unknown)=>typeof name!=='string'||!files.some(item=>item.name===name)))throw new Error('Exact native baseline resume proof unavailable');
-  if(await this.run(customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
+  // A private qualification/customer build may carry the immutable guest archive.
+  // No repository token or host account material is required inside the guest.
+  const bundled=path.win32.join(process.resourcesPath,'customer-windows-guest-baseline.zip');
+  let archivePath:string|undefined;
+  let bundledStat:fs.Stats|undefined;
+  try{bundledStat=await fs.promises.lstat(bundled);}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+  if(bundledStat){
+   const stamp=(st:fs.Stats)=>[st.dev,st.ino,st.nlink,st.size,st.mtimeMs,st.ctimeMs].join(':');
+   const original=stamp(bundledStat);
+   if(!bundledStat.isFile()||bundledStat.isSymbolicLink()||bundledStat.nlink!==1||bundledStat.size!==baseline.bytes||(await fs.promises.realpath(bundled)).toLowerCase()!==bundled.toLowerCase())throw new Error('Pinned bundled Windows archive required');
+   const hash=createHash('sha256');for await(const bytes of fs.createReadStream(bundled))hash.update(bytes);
+   if(hash.digest('hex')!==baseline.sha256||stamp(await fs.promises.lstat(bundled))!==original)throw new Error('Bundled Windows archive changed');
+   archivePath=path.win32.join(path.win32.dirname(target),'native-baseline-'+baseline.sha256+'.zip');
+   if(signal.aborted)throw new Error('Native archive transfer cancelled');
+   const existing=await this.run(String.raw`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;if((Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId -or $sid -ne $r.owner.guestSid){throw 'Original guest archive required'};$expected=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('Aglit Customer Guest\native-baseline-'+$r.sha256+'.zip');if($r.path -cne $expected){throw 'Original private archive path required'};if(!(Test-Path -LiteralPath $expected)){[Console]::Write('missing');exit};$st=Get-Item -LiteralPath $expected -Force;$acl=Get-Acl -LiteralPath $expected;if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $r.bytes -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Existing guest archive preserved'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Existing guest archive preserved'}};if((Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.sha256){throw 'Existing guest archive preserved'};[Console]::Write('present')`,{owner:v.enrollment,path:archivePath,sha256:baseline.sha256,bytes:baseline.bytes},signal,120000);
+   if(existing!=='present'&&existing!=='missing')throw new Error('Exact private archive state required');
+   if(existing==='missing')await this.password(v,file=>this.deps.custody.guestControl(['copyto','--username',v.user,'--passwordfile',file,'--no-replace',bundled,archivePath],undefined,25*60*1000+5000,signal));
+   // The guest independently verifies the exact descriptor digest after copy.
+   if(stamp(await fs.promises.lstat(bundled))!==original)throw new Error('Bundled Windows archive changed during transfer');
+  }
+  if(await this.run(customerWindowsInstallNativeBaseline,{owner:v.enrollment,baseline,...(archivePath?{archivePath}:{})},signal,25*60*1000)!=='installed')throw new Error('Actual immutable Windows guest baseline unavailable');
   if(JSON.stringify(installedCustomerWindowsGuestBaseline())!==JSON.stringify(baseline))throw new Error('Installed Windows baseline pins changed');
   const receipt=parseCustomerWindowsApplicationBootstrap(JSON.parse(await this.run(customerWindowsSharedAppBootstrap,{owner:v.enrollment,sourceCommit,version,files,baseline},signal,8*60*1000)),sourceCommit,version);
   await this.assertEnrolledVm(v.vmId);return receipt;

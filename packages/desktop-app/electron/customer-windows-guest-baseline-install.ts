@@ -17,7 +17,7 @@ export function installedCustomerWindowsGuestBaseline():CustomerWindowsGuestBase
 export const customerWindowsInstallNativeBaseline=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
-if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'baseline,owner'){throw 'Closed native baseline request required'}
+if((@($r.PSObject.Properties.Name|Sort-Object)-join ',') -cnotin @('baseline,owner','archivePath,baseline,owner')){throw 'Closed native baseline request required'}
 $b=$r.baseline
 $baselineKeys=if($b.kind -ceq 'aglit-customer-windows-native-archive-v2'){'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,kind,launcher,platform,sha256,signingPolicy,sourceCommit,supervisor,url,version'}else{'arch,baselineFingerprint,bytes,codexBinary,codexSha256,fastGitUpdates,files,gitBinary,gitSha256,kind,launcher,platform,runtimeReleaseFeedUrl,runtimeReleaseKeyId,runtimeReleasePublicKey,sha256,signingPolicy,sourceCommit,supervisor,url,version'}
 if((@($b.PSObject.Properties.Name|Sort-Object)-join ',') -cne $baselineKeys -or $b.kind -cnotin @('aglit-customer-windows-native-baseline-v1','aglit-customer-windows-native-archive-v2') -or $b.platform -cne 'win32' -or $b.arch -cne 'x64' -or $b.signingPolicy -cne 'unsigned-user-accepted' -or $b.fastGitUpdates -isnot [bool] -or $b.fastGitUpdates){throw 'Closed native baseline required'}
@@ -43,7 +43,14 @@ foreach($name in @('kind','installationId','hostBinding','vmId','guestSid','gues
 # The earlier exact copy plan reserves this original VM/source before any network or writes.
 $copy=Get-Content -LiteralPath (Join-Path $profile 'application-copy.json') -Raw|ConvertFrom-Json
 if($copy.installationId -cne $owner.installationId -or $copy.vmId -cne $owner.vmId -or $copy.guestSid -cne $sid.Value -or $copy.sourceCommit -cne $b.sourceCommit -or $copy.version -cne $b.version){throw 'Actual baseline copy reservation required'}
-$archive=Join-Path $parent ('native-baseline-'+[guid]::NewGuid().ToString()+'.zip')
+$archive=Join-Path $parent ('native-baseline-'+$b.sha256+'.zip')
+if($r.archivePath){
+ if($r.archivePath -isnot [string] -or $r.archivePath -cne $archive){throw 'Original private archive destination required'}
+ $st=Get-Item -LiteralPath $archive -Force;$acl=Get-Acl -LiteralPath $archive
+ if($st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -ne $b.bytes -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid.Value){throw 'Original private archive required'}
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid.Value,'S-1-5-18')){throw 'Private archive access required'}}
+}else{
+ $archive=Join-Path $parent ('native-baseline-'+[guid]::NewGuid().ToString()+'.zip')
 $output=[IO.File]::Open($archive,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
 try{
  $url=[string]$b.url;$response=$null
@@ -58,6 +65,7 @@ try{
  try{while(($count=$input.Read($buffer,0,$buffer.Length)) -gt 0){$size+=$count;if($size -gt $b.bytes -or [DateTime]::UtcNow -gt $deadline){throw 'Pinned archive download budget exceeded'};$output.Write($buffer,0,$count)}}finally{$input.Dispose();$response.Dispose()}
  if($size -ne $b.bytes){throw 'Actual baseline archive size differs'};$output.Flush($true)
 }finally{$output.Dispose()}
+}
 if((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -cne $b.sha256){throw 'Actual baseline archive checksum differs'}
 Add-Type -AssemblyName System.IO.Compression
 $zipFile=[IO.File]::Open($archive,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
