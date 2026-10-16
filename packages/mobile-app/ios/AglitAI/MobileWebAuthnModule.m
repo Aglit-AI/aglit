@@ -126,24 +126,36 @@ RCT_EXPORT_METHOD(perform:(NSString *)identifier operation:(NSString *)operation
 }
 - (void)askForPIN:(NSString *)identifier {
   [self closeHardwareKey];
-  // Wait for the system reader sheet to finish dismissing before showing PIN UI.
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 400 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+  os_log(OS_LOG_DEFAULT, "AglitSecurityKey stage=pin-ui-wait");
+  [self presentPINWhenReady:identifier remaining:30];
+}
+- (void)presentPINWhenReady:(NSString *)identifier remaining:(NSUInteger)remaining {
+  if (![self.owner isEqualToString:identifier]) return;
+  if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) { [self fail:@"AbortError" message:@"The app is not active."]; return; }
+  UIViewController *presenter = [self presenter];
+  // Dismissing the system NFC reader can leave the app temporarily inactive.
+  // Wait for presentation readiness, never retrying a PIN verification command.
+  if (!presenter || UIApplication.sharedApplication.applicationState != UIApplicationStateActive || presenter.isBeingDismissed || presenter.transitionCoordinator) {
+    if (!remaining) { [self fail:@"AbortError" message:@"The security-key PIN prompt could not open."]; return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+      [self presentPINWhenReady:identifier remaining:remaining - 1];
+    });
+    return;
+  }
+  os_log(OS_LOG_DEFAULT, "AglitSecurityKey stage=pin-prompt-shown");
+  NSString *instruction = [self.transport isEqualToString:@"accessory"] ? @"Enter the PIN for your connected security key to sign in to %@." : @"Enter the PIN for your security key to sign in to %@, then tap the key against your iPhone again.";
+  UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"Security key PIN" message:[NSString stringWithFormat:instruction, self.rpID] preferredStyle:UIAlertControllerStyleAlert];
+  self.prompt = prompt;
+  [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) { field.secureTextEntry = YES; field.autocorrectionType = UITextAutocorrectionTypeNo; field.textContentType = nil; }];
+  [prompt addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) { if ([self.owner isEqualToString:identifier]) [self fail:@"AbortError" message:@"Security-key request canceled."]; }]];
+  [prompt addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
     if (![self.owner isEqualToString:identifier]) return;
-    UIViewController *presenter = [self presenter];
-    if (!presenter || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) { [self fail:@"AbortError" message:@"The app is not active."]; return; }
-    NSString *instruction = [self.transport isEqualToString:@"accessory"] ? @"Enter the PIN for your connected security key to sign in to %@." : @"Enter the PIN for your security key to sign in to %@, then tap the key against your iPhone again.";
-    UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"Security key PIN" message:[NSString stringWithFormat:instruction, self.rpID] preferredStyle:UIAlertControllerStyleAlert];
-    self.prompt = prompt;
-    [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) { field.secureTextEntry = YES; field.autocorrectionType = UITextAutocorrectionTypeNo; field.textContentType = nil; }];
-    [prompt addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) { if ([self.owner isEqualToString:identifier]) [self fail:@"AbortError" message:@"Security-key request canceled."]; }]];
-    [prompt addAction:[UIAlertAction actionWithTitle:@"Continue" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-      if (![self.owner isEqualToString:identifier]) return;
-      NSString *pin = prompt.textFields.firstObject.text; prompt.textFields.firstObject.text = @""; self.prompt = nil;
-      if (pin.length < 4 || [pin lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 63) { [self fail:@"DataError" message:@"The security-key PIN must contain 4 to 63 bytes."]; return; }
-      self.pin = pin; [self startHardwareKey];
-    }]];
-    [presenter presentViewController:prompt animated:YES completion:nil];
-  });
+    NSString *pin = prompt.textFields.firstObject.text; prompt.textFields.firstObject.text = @""; self.prompt = nil;
+    if (pin.length < 4 || [pin lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 63) { [self fail:@"DataError" message:@"The security-key PIN must contain 4 to 63 bytes."]; return; }
+    self.pin = pin; [self startHardwareKey];
+  }]];
+  [presenter presentViewController:prompt animated:YES completion:nil];
+
 }
 - (void)didConnectNFC:(YKFNFCConnection *)connection {
   if (!self.owner || self.connection || [self.transport isEqualToString:@"accessory"]) return;
