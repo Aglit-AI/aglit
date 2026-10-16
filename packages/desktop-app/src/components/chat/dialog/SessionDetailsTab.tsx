@@ -1,15 +1,14 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useState } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
 import { Bot, UserPlus, Zap } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
-import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
+import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { TaskProjectSettingsCard } from '../TaskProjectSettingsCard';
 
 export interface SessionConfigSummary {
@@ -57,8 +56,6 @@ interface SessionDetailsTabProps {
 export const SessionDetailsTab = memo(function SessionDetailsTab({
   sessionConfigSummary,
   displaySessionId,
-  autoApproveTools,
-  onAutoApproveChange,
   onCloseResources,
   closeResourcesLoading = false,
   hasExportData,
@@ -81,67 +78,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   void onDeleteChat;
   void deleteDisabled;
 
-  const handleAutoApproveChange = (nextValue: boolean) => {
-    onAutoApproveChange(nextValue);
-  };
-
-  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
-  const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
-
-  const approvalModeValue = useMemo(() => {
-    if (autoApproveTools) {
-      return 'approve-all';
-    }
-    return toolApprovalMode === 'all' ? 'manual' : toolApprovalMode;
-  }, [autoApproveTools, toolApprovalMode]);
-
-  const handleApprovalModeChange = useCallback(
-    (value: string) => {
-      analyticsService.trackEvent('chat_approval_mode_changed', {
-        session_id: displaySessionId,
-        approval_mode: value,
-        read_only_enabled: value === 'read_only' ? 1 : 0,
-        intelligent_enabled: value === 'intelligent' ? 1 : 0,
-        autopilot_enabled: value === 'approve-all' ? 1 : 0,
-      });
-      if (value === 'approve-all') {
-        handleAutoApproveChange(true);
-        return;
-      }
-      handleAutoApproveChange(false);
-      if (value === 'manual') {
-        void setToolApprovalMode('all');
-        return;
-      }
-      if (value === 'read_only' || value === 'intelligent' || value === 'none') {
-        void setToolApprovalMode(value);
-      }
-    },
-    [displaySessionId, handleAutoApproveChange, setToolApprovalMode]
-  );
-
   const [hireDialogOpen, setHireDialogOpen] = useState(false);
-  const approvalModeOptions = useMemo(
-    () => [
-      {
-        value: 'approve-all',
-        label: t('common.sessionSettings.approveAll'),
-      },
-      {
-        value: 'intelligent',
-        label: t('common.sessionSettings.intelligent'),
-      },
-      {
-        value: 'read_only',
-        label: t('common.sessionSettings.perToolConfig'),
-      },
-      {
-        value: 'manual',
-        label: t('common.sessionSettings.manual'),
-      },
-    ],
-    [t]
-  );
 
   const teamEnergy = sessionConfigSummary.teamEnergy ?? null;
   const teamEnergyWindows: TeamEnergyWindowSummary[] = [
@@ -203,15 +140,10 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">
             {t('common.sessionSettings.approvalMode')}
           </span>
-          <GlassSelectMenu
-            value={approvalModeValue}
-            options={approvalModeOptions}
-            onChange={handleApprovalModeChange}
-            ariaLabel={t('common.sessionSettings.approvalMode')}
-            align="end"
-            buttonClassName={`min-w-[11rem] justify-between px-2.5 py-1 text-[11px] sm:text-xs font-medium ${
-              autoApproveTools ? 'border-sky-400/30 bg-sky-400/10 text-sky-50' : 'text-white'
-            }`}
+          <ChatApprovalSettings
+            key={displaySessionId}
+            sessionId={displaySessionId}
+            deviceId={deviceId}
           />
         </div>
         {/* Team Energy row */}
