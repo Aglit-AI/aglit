@@ -103,9 +103,12 @@ function iosArtifactMetadata(file){
   if(!process.env.AGLIT_DEPLOY_WORK_DIR)throw Error('Persistent mobile cache root is required');
   Object.assign(process.env,require('./pipeline-build-cache.cjs').buildCacheEnvironment(process.env.AGLIT_DEPLOY_WORK_DIR,root,output));
  }
- let evidence,artifacts=[],testFlightGroups;
+ let evidence,artifacts=[],testFlightGroups,publicationProof;
  if(resource==='public-worker'){
+  const proofFile=path.join(output,'public-worker-publication-proof.json');
+  process.env.AGLIT_PIPELINE_PUBLICATION_PROOF=proofFile;
   run(process.execPath,['packages/pipeline/scripts/deploy.cjs']);
+  publicationProof=require('./pipeline-public-worker-publication.cjs').readPublication(proofFile,{root,jobId,source:sha});
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
  }else if(['website','web-app'].includes(resource)){
   const webRoot=path.join(root,'packages/web-app');
@@ -168,7 +171,7 @@ function iosArtifactMetadata(file){
   }
   if(artifacts.length!==1)throw Error('Exactly one newly built signed mobile artifact is required');
  }
- const receipt={version:1,jobId,sha,...(authorization?.resume?{nativeSourceSha:authorization.resume.source,resumedFromJobId:authorization.resume.targetJobId}:{}),resourceId:resource,createdAt:Date.now(),evidence,artifacts};
+ const receipt={version:1,jobId,sha,...(authorization?.resume?{nativeSourceSha:authorization.resume.source,resumedFromJobId:authorization.resume.targetJobId}:{}),resourceId:resource,createdAt:Date.now(),evidence,artifacts,...(publicationProof?{publicationProof}:{})};
  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
 })().catch(()=>{
  if(resource==='public-worker')try{require('./pipeline-web-retained-preparation.cjs').retainFailedWebPreparation({root,output,jobId,sha});}catch{console.error('Compiled web preparation could not be sealed; original quarantine remains protected');}

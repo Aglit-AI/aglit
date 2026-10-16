@@ -5,7 +5,7 @@ Detailed runbooks live in versioned skill folders under `skills/`. Use these ins
 
 The shared root workspace device-health skill includes **Restart an unresponsive employee VM** for every workspace role. Use its `restart-managed-vm` procedure and `p1_employee action="restart_vm"` for an enrolled same-team guest that cannot run tools. See `docs/agent-guidance/vm-restart-recovery.md` for the minute-polling transport, existing device auth, host scheduler, idempotency and verification contract. Queued and restart_started are not proof that the agent recovered. Preserve normal tool approvals and explicit task pauses.
 
-- `skills/aglit-remote-qa/SKILL.md`: web/mobile/demo/canary QA with existing browser/extension state for web checks, CUA for simulator checks, screenshots, chat/task/stream/terminal validation.
+- `skills/aglit-remote-qa/SKILL.md`: web/mobile/demo/canary QA with existing browser/extension state for web checks, CUA for authorized physical-device checks, screenshots, chat/task/stream/terminal validation.
 - `skills/aglit-managed-device-setup/SKILL.md`: managed-device bootstrap, Tailscale/SSH reachability, keep-awake policy, host/guest separation, and identity setup.
 - `skills/aglit-managed-mac-rollout/SKILL.md`: managed macOS/Tart rollout, host/guest identity, deploy, and Mac validation.
 - `skills/aglit-managed-windows-rollout/SKILL.md`: managed Windows/Hyper-V rollout, packaging, host safety, and Windows validation.
@@ -41,7 +41,21 @@ User data locations:
 - Linux dev: `~/.config/Aglit AI (Dev)`
 - Linux prod: `~/.config/Aglit AI`
 
-Common contents:
+These paths are defaults. Resolve a custom `AGLIT_USER_DATA_PATH` from the intended runtime’s supported diagnostics/configuration. Shell-inherited environment alone does not prove the live state root; do not search the whole user profile to guess it.
+
+## Windows operations and cleanup
+
+Use [the cleanup skill](../../aglit-computer-cleanup/SKILL.md) and the supported generation collector. A merged commit does not prove the loaded collector or local skill catalog has adopted it.
+
+- Measure direct free bytes on the actual volume before and after each bounded serial batch, for example through `Get-CimInstance Win32_LogicalDisk`. Keep net free-space change distinct from logical payload size and background allocations.
+- Read current, rollback, session/provider/peer and lease pins from the intended runtime’s canonical `storage-v2.sqlite` supervisor state: namespace `deploy`, key `runtime-generations`, non-deleted row. Unknown roots, unavailable SQLite support or changing selections defer cleanup; absent legacy JSON does not prove empty pins.
+- Account for platform temporary storage and the legacy `TMPDIR || /tmp` launcher lease. Use the reviewed native compatibility probe and verify executable, creation time, launcher and controller paths. The observed Windows launcher uses three positional arguments. Unknown metadata or PID reuse stays protected; do not rewrite leases or restart owners to enable cleanup.
+- Command lines and delete-access probes alone do not prove inactivity. Require the supported native guard covering exclusive access, Restart Manager mapped-image owners, shell working directories, junctions and embedded runtime data. Keep a retained/removed/deferred ledger and fresh pin checks; do not manually delete generations or terminate unrelated processes.
+- Use `git --no-pager` for bounded inspection when `less` is unavailable. Preserve overlapping live edits and report a refused integration rather than hiding edits or rewriting shared history.
+
+Windows PowerShell’s legacy native argument passing can alter raw multiline JavaScript passed to `node -e`. An Eglit parse-only diagnostic reproduced this before SDK dispatch. Use the existing reviewed encoded bootstrap and verify its decoded bytes; an argument-transport failure is not proof of bad credentials or a failed SDK call. Inspect the original execution ID before considering another action.
+
+## Common runtime contents
 
 - `agents/`
 - `remote-access/mappings.json`
