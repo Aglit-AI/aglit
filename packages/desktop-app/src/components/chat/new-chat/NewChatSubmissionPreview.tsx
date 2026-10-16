@@ -7,12 +7,52 @@ import { ActiveChatIndicator } from "../multi-chat/ActiveChatIndicator";
 import { useMobileChatViewport } from "../shared/useMobileChatViewport";
 import { TextChatTimeline } from "../text/TextChatTimeline";
 
-type SubmissionPreview = {
+export type SubmissionPreview = {
   message: string;
   attachmentNames: string[];
   windowed?: boolean;
   agentName?: string;
 };
+
+export type SubmissionScope = {
+  account: string | null;
+  workspace: string;
+  deviceId: string | null;
+  agentId: string;
+  sessionId: string;
+  authEpoch: number;
+};
+
+/** Only the locally submitted turn may bridge a fresh history authorization read. */
+export function useNewChatSubmissionHandoff() {
+  const [handoff, setHandoff] = useState<{
+    scope: SubmissionScope;
+    submission: SubmissionPreview;
+  } | null>(null);
+  const retain = useCallback((scope: SubmissionScope, submission: SubmissionPreview) => {
+    setHandoff({ scope, submission });
+  }, []);
+  const release = useCallback((submission: SubmissionPreview) => {
+    setHandoff(current => current?.submission === submission ? null : current);
+  }, []);
+  const clear = useCallback(() => {
+    setHandoff(null);
+  }, []);
+  const select = (scope: SubmissionScope): SubmissionPreview | null => {
+    if (!handoff || !scope.account || !scope.deviceId || !scope.agentId || !scope.sessionId)
+      return null;
+    const retained = handoff.scope;
+    return scope.account === retained.account &&
+      scope.workspace === retained.workspace &&
+      scope.deviceId === retained.deviceId &&
+      scope.agentId === retained.agentId &&
+      scope.sessionId === retained.sessionId &&
+      scope.authEpoch === retained.authEpoch
+      ? handoff.submission
+      : null;
+  };
+  return { retain, select, release, clear };
+}
 
 /** Keep the submitted turn visible while its canonical session is being created. */
 export function useNewChatSubmissionPreview() {

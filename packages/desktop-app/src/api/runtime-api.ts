@@ -4246,6 +4246,7 @@ export class RuntimeAPI {
     sessionId?: string,
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
+      deviceId?: string | null;
       clientMessageId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string }> {
@@ -4290,7 +4291,11 @@ export class RuntimeAPI {
       // Desktop and scoped remote chat both use the provider stream route for sends.
       // The server decides between SSE mode and JSON ack mode based on Accept.
       const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC);
-      const path = basePath;
+      const path = bindSessionRequestDevice(basePath, targetSessionId, sessionIdForBinding =>
+        options?.deviceId?.trim()
+          ? { deviceId: options.deviceId, agentId: targetAgentId }
+          : readSessionRequestBinding(sessionIdForBinding)
+      );
       const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
         this.context,
         'POST',
@@ -4314,7 +4319,11 @@ export class RuntimeAPI {
     }
 
     const basePath = this.getRoutePath(RuntimeApiEndpoint.PROVIDER_STREAM_PUBLIC);
-    const path = basePath;
+    const path = bindSessionRequestDevice(basePath, targetSessionId, sessionIdForBinding =>
+        options?.deviceId?.trim()
+          ? { deviceId: options.deviceId, agentId: targetAgentId }
+          : readSessionRequestBinding(sessionIdForBinding)
+      );
     const response = await makeRequest<{ success?: boolean; sessionId?: string }>(
       this.context,
       'POST',
@@ -5098,6 +5107,7 @@ export const runtimeAPI = {
     sessionId?: string,
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
+      deviceId?: string | null;
       clientMessageId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string; error?: string }> {

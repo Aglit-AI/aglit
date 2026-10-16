@@ -95,6 +95,7 @@ import {
   NewChatSubmissionPreview,
   NewChatSubmissionWindow,
   useNewChatSubmissionPreview,
+  useNewChatSubmissionHandoff,
 } from '../components/chat/new-chat/NewChatSubmissionPreview';
 import {
   PENDING_NEW_CHAT_SESSION_KEY,
@@ -1669,6 +1670,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
 
+      const selectedDeviceId =
+        input.deviceId?.trim() ||
+        useRemoteRouteStore.getState().deviceId ||
+        useRemoteScopeStore.getState().deviceId ||
+        null;
+      const accountScopeKey = useWebChatDockStore.getState().accountScopeKey;
+      const existingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(input.sessionId);
+      if (existingLaunch?.dispatchState === 'dispatching' &&
+        matchesRemoteNewChatLaunchScope(existingLaunch, {
+          sessionId: input.sessionId,
+          agentId: input.agentId,
+          deviceId: selectedDeviceId,
+          accountScopeKey,
+        })) {
+        return;
+      }
+
       const clientMessageId = appendNewChatLaunchMessage(input);
 
       const rollbackTurn = beginOptimisticRemoteSessionTurn(input.sessionId, input.agentId);
@@ -1679,12 +1697,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
           {
             sessionId: input.sessionId,
             agentId: input.agentId,
-            deviceId:
-              input.deviceId?.trim() ||
-              useRemoteRouteStore.getState().deviceId ||
-              useRemoteScopeStore.getState().deviceId ||
-              null,
-            accountScopeKey: useWebChatDockStore.getState().accountScopeKey,
+            deviceId: selectedDeviceId,
+            accountScopeKey,
             message: trimmedMessage,
             attachments: attachments ?? null,
             clientMessageId,
@@ -1693,6 +1707,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           },
           () => runtimeAPI.sendMessage(trimmedMessage, input.agentId, input.sessionId, {
             attachments: attachments ?? null,
+            deviceId: selectedDeviceId,
             clientMessageId,
           })
         );
@@ -1716,6 +1731,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const remoteResolvedContext = useRemoteResolvedContextStore(state => state.activeContext);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+  const submissionAuthEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const submissionAccount = useWebChatDockStore(state => state.accountScopeKey);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeView = useRemoteRouteStore(state => state.view);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
@@ -2626,6 +2643,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [launchingText, setLaunchingText] = React.useState(false);
   const { pendingSubmission, beginSubmission, hideSubmission, endSubmission } =
     useNewChatSubmissionPreview();
+  const {
+    retain: retainSubmissionHandoff,
+    select: selectSubmissionHandoff,
+    release: releaseSubmissionHandoff,
+    clear: clearSubmissionHandoff,
+  } =
+    useNewChatSubmissionHandoff();
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
   const [inlineVoiceSession, setInlineVoiceSession] = React.useState<{
     sessionId: string;
@@ -6237,6 +6261,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       };
 
       if (!canUseWindowedOverlay) {
+        const submissionScope = {
+          account: useWebChatDockStore.getState().accountScopeKey,
+          workspace: selectedWorkspace.id,
+          deviceId: effectiveRemoteDeviceId ?? null,
+          authEpoch: useRemoteScopeStore.getState().cacheEpoch,
+        };
         if (
           !beginSubmission({
             message: effectiveDraft.trim(),
@@ -6303,6 +6333,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
           }
           setQueuedMessages([]);
           setDraftSessionId(null);
+          retainSubmissionHandoff(
+            { ...submissionScope, sessionId: resolvedSessionId, agentId: launchAgentId },
+            {
+              message: trimmedDraft,
+              attachmentNames: pendingAttachments.map(a => a.name || a.file.name),
+              agentName: agentDisplayName,
+            }
+          );
           openLaunchedTextChat(resolvedSessionId, launchAgentId);
           hideSubmission();
           await dispatch;
@@ -6312,6 +6350,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             hasPendingInitialSend: trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0,
           });
         } catch (error) {
+          clearSubmissionHandoff();
           // The launched chat owns retries after handoff. Restoring here would
           // duplicate its text and attachments in a subsequent new chat.
           if (!launchHandedOff) restoreSubmittedDraft();
@@ -6394,6 +6433,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       beginSubmission,
       hideSubmission,
       endSubmission,
+      retainSubmissionHandoff,
+      clearSubmissionHandoff,
+      selectedWorkspace.id,
       effectiveRemoteDeviceId,
       shouldOpenNewChatAsMiniChat,
       isDefaultSelectedWorkspace,
@@ -6640,6 +6682,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
           deviceId: effectiveRemoteDeviceId,
         })
       : activeChatSessionId;
+  const localSubmittedTurn = remoteScopeAuthReady
+    ? selectSubmissionHandoff({
+        account: submissionAccount,
+        workspace: selectedWorkspace.id,
+        deviceId: effectiveRemoteDeviceId ?? null,
+        agentId: activeChatAgentId,
+        sessionId: activeChatSessionId ?? '',
+        authEpoch: submissionAuthEpoch,
+      })
+    : null;
   const desktopMetadataSessionId =
     activeChatSessionId ?? (shouldUseCompactStreamStage ? compactDesktopStream?.sessionId : null);
   const chatDesktopParticipants = useAssignedStreamDevices({
@@ -7308,23 +7360,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? (
-            <section
-              style={{
-                viewTransitionName: chatPresentationTransitionName(activeChatIdentityKey!),
-              }}
-              className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
-                isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
-              }`}
-            >
-              <div className="flex h-full min-h-0" role="status" aria-live="polite">
-                <RemoteWorkspaceLoadingState
-                  title="Loading conversation"
-                  subtitle="Connecting to the selected device"
-                />
-              </div>
-            </section>
-          ) : (
             <section
               data-aglit-mobile-stream-surface="true"
               className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
@@ -7345,6 +7380,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 } as React.CSSProperties
               }
             >
+              {activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? (
+                <div
+                  className="absolute inset-0 z-40 flex h-full min-h-0 bg-white/90"
+                  role="status"
+                  aria-live="polite"
+                >
+                  {localSubmittedTurn ? (
+                    <NewChatSubmissionPreview submission={localSubmittedTurn} />
+                  ) : (
+                    <RemoteWorkspaceLoadingState
+                      title="Loading conversation"
+                      subtitle="Connecting to the selected device"
+                    />
+                  )}
+                </div>
+              ) : null}
               <div
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
@@ -7524,6 +7575,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 {activeChatSessionId ? (
                   <RemoteChatPage
                     key={activeChatIdentityKey}
+                    localSubmissionPreview={localSubmittedTurn ? (
+                      <NewChatSubmissionPreview submission={localSubmittedTurn} />
+                    ) : undefined}
+                    onLocalSubmissionResolved={localSubmittedTurn
+                      ? () => releaseSubmissionHandoff(localSubmittedTurn)
+                      : undefined}
                     initialSurface={isCompactStreamViewport ? undefined : 'desktop'}
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??
@@ -7548,7 +7605,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 <NewChatSubmissionWindow submission={pendingSubmission} />
               ) : null}
             </section>
-          )}
         </main>
       </div>
       {inlineVoiceSession ? (
