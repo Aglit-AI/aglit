@@ -155,6 +155,12 @@ function inspect(config,job){
  }
  let preparationState='absent',unsignedReceipt,persistentSourceOnly=false;
  try{
+  if(fs.existsSync(path.join(workspace.outputs,'native'))){
+   const admitted=require('./pipeline-local-archive.cjs').inspectLocalArchive(config,{targetJobId:job.targetJobId,source:job.sha,version,build});
+   if([...new Set(roots)].some(root=>root!==workspace.root&&fs.existsSync(root)))throw Error('Another retained candidate prevents local resume');
+   roots.push(admitted.sourceRoot);
+   unsignedReceipt={archiveSha256:admitted.archiveSha256,compiler:'local-xcode'};
+  }else{
   const sourceRoots=new Set([workspace.source,path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.targetJobId),path.join(legacy,'source')]);
   const sourceOnly=root=>{
    const stat=fs.lstatSync(root);
@@ -264,6 +270,7 @@ function inspect(config,job){
   }
   const registered=execFileSync('git',['worktree','list','--porcelain'],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:2000000});
   for(const line of registered.split('\n').filter(line=>line.startsWith('worktree ')&&line.includes(job.targetJobId))){const root=line.slice(9);if(!sourceRoots.has(root)||!sourceOnly(root))preparationState='present';}
+  }
  }catch(error){preparationState='unknown';recordInspectionFailure(config,job,'native-preparation',error);}
  if(preparationState==='absent'&&unsignedReceipt)preparationState='unsigned';
  else if(preparationState==='absent'&&persistentSourceOnly)preparationState='source-only';

@@ -4006,6 +4006,7 @@ components:
             preparationState: { type: string, enum: [absent, source-only, unsigned, present, unknown] }
             archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
             cloudBuildId: { type: string, format: uuid }
+            compiler: { type: string, enum: [local-xcode] }
             storeState: { type: string, enum: [absent, present, unknown] }
             externalCompletion:
               type: object
@@ -4314,13 +4315,14 @@ components:
     PipelineResourceResume:
       type: object
       additionalProperties: false
-      required: [targetJobId, source, archiveSha256, cloudBuildId, version, build, checkedAt]
+      required: [targetJobId, source, archiveSha256, version, build, checkedAt]
       properties:
         targetJobId: { type: string }
         archiveOwnerJobId: { type: string, format: uuid }
         source: { type: string, pattern: '^[a-f0-9]{40}$' }
         archiveSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         cloudBuildId: { type: string, format: uuid }
+        compiler: { type: string, enum: [local-xcode] }
         version: { type: string }
         build: { type: string }
         checkedAt: { type: integer }

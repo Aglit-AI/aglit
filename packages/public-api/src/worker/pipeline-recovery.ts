@@ -19,14 +19,15 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
         if(target.resourceId!=='public-worker'||r.preparationState!=='present'||typeof p.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(p.manifestSha256)||!Number.isSafeInteger(p.artifactCount)||Number(p.artifactCount)<0||Number(p.artifactCount)>64||!Number.isSafeInteger(p.totalBytes)||Number(p.totalBytes)<0||Number(p.totalBytes)>268435456)throw Error('Invalid retained web preparation receipt');
       }
     }else{
-    strictObject(r,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId','externalCompletion']);
+    strictObject(r,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId','compiler','externalCompletion']);
     if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','source-only','unsigned','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
     if(r.externalCompletion!==undefined){
       const c=r.externalCompletion;strictObject(c,['nativeSourceSha','archiveSha256','ipaSha256','appleBuildId','uploadedAt','verifiedAt']);
       const nativeSource=target.resourceResume?.source||target.sha;
       if(r.preparationState!=='present'||r.storeState!=='present'||c.nativeSourceSha!==nativeSource||typeof c.archiveSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.archiveSha256)||typeof c.ipaSha256!=='string'||!/^[a-f0-9]{64}$/.test(c.ipaSha256)||typeof c.appleBuildId!=='string'||!/^[a-f0-9-]{36}$/.test(c.appleBuildId)||!Number.isSafeInteger(c.uploadedAt)||Number(c.uploadedAt)>Date.now()||!Number.isSafeInteger(c.verifiedAt)||Math.abs(Date.now()-Number(c.verifiedAt))>20_000||target.resourceResume&&(c.archiveSha256!==target.resourceResume.archiveSha256))throw Error('Invalid completed external native release receipt');
     }
-    if(r.preparationState==='unsigned'?(typeof r.archiveSha256!=='string'||! /^[a-f0-9]{64}$/.test(r.archiveSha256)||typeof r.cloudBuildId!=='string'||! /^[a-f0-9-]{36}$/.test(r.cloudBuildId)):(r.archiveSha256!==undefined||r.cloudBuildId!==undefined))throw Error('Invalid unsigned archive receipt');
+    const compilerBinding=r.compiler==='local-xcode'?r.cloudBuildId===undefined:r.compiler===undefined&&typeof r.cloudBuildId==='string'&&/^[a-f0-9-]{36}$/.test(r.cloudBuildId);
+    if(r.preparationState==='unsigned'?(typeof r.archiveSha256!=='string'||! /^[a-f0-9]{64}$/.test(r.archiveSha256)||!compilerBinding):(r.archiveSha256!==undefined||r.cloudBuildId!==undefined||r.compiler!==undefined))throw Error('Invalid unsigned archive receipt');
     }
   }
   for (const device of value.devices) {
