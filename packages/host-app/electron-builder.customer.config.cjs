@@ -1,0 +1,77 @@
+"use strict";
+// The signed host owns native VM setup/display only. The VM receives a separate
+// immutable native baseline and verifies compiled Git application generations.
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process'),{createPublicKey}=require('node:crypto');
+const repo=path.resolve(__dirname,'../..');
+const {createRequire}=require('node:module'),controllerRequire=createRequire(path.join(repo,'packages/host-app/package.json'));
+const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');
+const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
+const entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
+const restoreSchema=require('../../scripts/deploy/customer-controller-restore.schema.json');
+const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{target:'dmg',arch:['arm64']},{target:'zip',arch:['arm64']}],category:'public.app-category.productivity'},win:{icon:path.join(repo,'assets/icons/icon.ico')}};
+if(process.platform!=='darwin'||process.arch!=='arm64'||process.env.NODE_ENV!=='production'||
+ ['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(k=>(process.env[k]||'').trim())||
+ (process.env.CSC_IDENTITY_AUTO_DISCOVERY||'').trim().toLowerCase()==='false')throw Error('Signed native Apple-silicon controller packaging required');
+const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value)!==value)throw Error('Absolute reviewed controller input required: '+name);return value;};
+const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),baselinePath=input('AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST'),exclusionsPath=input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS');
+const entryBytes=read(entryPath,16384),entry=validate(entrySchema,JSON.parse(entryBytes));
+const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
+if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Controller version/source differ');
+const baselineBytes=read(baselinePath,16384);
+const trustPath=process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'):null;
+const trustBytes=trustPath?read(trustPath,16384):null;
+if(trustBytes)require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerGuestReleaseTrust(JSON.parse(trustBytes));
+const trustResources=trustPath?[{from:trustPath,to:'customer-guest-release-trust.json'}]:[];
+
+const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerGuestBaseline(JSON.parse(baselineBytes));
+const exclusionsBytes=read(exclusionsPath,262144),exclusions=JSON.parse(exclusionsBytes);
+if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||
+ !Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
+for(const key of exclusions.publicKeys)if(typeof key!=='string'||!key.startsWith('-----BEGIN PUBLIC KEY-----')||key.length>16384||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions only');
+const {admitCustomerMacFactoryBundle,hasHardenedCodeDirectory,customerMacPublisherRequirement}=require('../../scripts/deploy/customer-mac-factory-bundle.cjs');
+const parsers=require(path.join(controller.app,'controller/factory-admission.cjs'));
+const factory=admitCustomerMacFactoryBundle(input('AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST'),entry.sourceCommit,parsers);
+const restoreManifest=input('AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST'),restoreBytes=read(restoreManifest,16384),restore=validate(restoreSchema,JSON.parse(restoreBytes));
+const restorePath=path.join(path.dirname(restoreManifest),'customer-restore-image');
+function prefix(bytes){if(bytes.length<32||bytes.readUInt32LE(0)!==0xfeedfacf||bytes.readUInt32LE(4)!==16777228||bytes.readUInt32LE(8)!==0||bytes.readUInt32LE(12)!==2)throw Error('Reviewed arm64 restore code required');
+ const count=bytes.readUInt32LE(16),length=bytes.readUInt32LE(20),normalized=Buffer.from(bytes);let cursor=32,signature,linkedit=false;
+ if(!count||count>128||length>1048576||32+length>bytes.length)throw Error('Restore load commands invalid');
+ for(let i=0;i<count;i++){if(cursor+8>32+length)throw Error('Restore load commands invalid');const cmd=bytes.readUInt32LE(cursor),size=bytes.readUInt32LE(cursor+4);if(size<8||size%8||cursor+size>32+length)throw Error('Restore command invalid');
+  if(cmd===0x1d){if(signature!==undefined||size!==16)throw Error('Unique restore signature required');signature=bytes.readUInt32LE(cursor+8);const n=bytes.readUInt32LE(cursor+12);if(signature<32+length||signature+n!==bytes.length||n<12)throw Error('Restore signature boundary invalid');normalized.writeUInt32LE(0,cursor+12);}
+  if(cmd===0x19&&bytes.subarray(cursor+8,cursor+24).equals(Buffer.from('__LINKEDIT\0\0\0\0\0\0'))){if(linkedit||size!==72)throw Error('Unique restore linkedit required');linkedit=true;normalized.writeBigUInt64LE(0n,cursor+32);normalized.writeBigUInt64LE(0n,cursor+48);}cursor+=size;}
+ if(cursor!==32+length||signature===undefined||!linkedit||hash(normalized.subarray(0,signature))!==restore.codePrefixSha256)throw Error('Original compiled restore code differs');}
+const command=(program,args)=>{try{return execFileSync(program,args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000,maxBuffer:262144});}catch{throw Error('Controller native signature admission failed');}};
+function verifyRestore(file){const bytes=read(file,1048576);if(bytes.length!==restore.bytes||hash(bytes)!==restore.sha256)throw Error('Actual signed restore bytes differ');prefix(bytes);
+ command('/usr/bin/codesign',['--verify','--strict','--all-architectures','-R',customerMacPublisherRequirement,file]);
+ // codesign display writes stderr even on success; use spawnSync without exposing it.
+ const metadata=require('node:child_process').spawnSync('/usr/bin/codesign',['--display','--verbose=4',file],{encoding:'utf8',timeout:30000,maxBuffer:262144});
+ if(metadata.status!==0||!hasHardenedCodeDirectory(metadata.stderr))throw Error('Hardened original restore helper required');
+ const plist=command('/usr/bin/codesign',['--display','--entitlements',':-',file]);
+ let entitlements;try{entitlements=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-','-'],{input:plist,encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:10000}));}catch{throw Error('Restore entitlement admission failed');}
+ if(Object.keys(entitlements).join(',')!=='com.apple.security.virtualization'||entitlements['com.apple.security.virtualization']!==true)throw Error('Exact restore virtualization entitlement required');
+}
+verifyRestore(restorePath);
+const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
+if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New isolated customer release output required');
+const verifyInputs=()=>{controller.verify();factory.assertSource();if(trustPath&&!read(trustPath,16384).equals(trustBytes))throw Error('Public guest trust input changed');if(!read(entryPath,16384).equals(entryBytes)||!read(baselinePath,16384).equals(baselineBytes)||!read(exclusionsPath,262144).equals(exclusionsBytes)||!read(restoreManifest,16384).equals(restoreBytes))throw Error('Reviewed public package inputs changed');verifyRestore(restorePath);};
+const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
+const verifyCopied=root=>{factory.verifyCopied(root);verifyRestore(path.join(root,'customer-restore-image'));
+ for(const [name,bytes]of [['customer-host-entry.json',entryBytes],['customer-guest-baseline.json',baselineBytes],['customer-fleet-public-keys.json',exclusionsBytes],...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])])if(!read(path.join(root,name),262144).equals(bytes))throw Error('Packaged public controller resource differs');
+ verifyAsar(path.join(root,'app.asar'),controller,controllerRequire('@electron/asar'));};
+module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:true,asar:true,asarUnpack:[],
+ directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
+ mac:{icon:defaults.mac.icon,target:defaults.mac.target,category:defaults.mac.category,hardenedRuntime:true,gatekeeperAssess:false,notarize:false,
+  entitlements:path.join(__dirname,'resources/entitlements.customer-controller.plist'),entitlementsInherit:path.join(__dirname,'resources/entitlements.customer-controller.plist'),
+  extendInfo:{LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
+  sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
+   const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=factory.signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
+   const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
+   await builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,ignore:file=>path.resolve(file)===fixed||inherited(file)});verifyCopied(root);}},
+ beforePack:async()=>verifyInputs(),afterPack:async context=>{verifyInputs();verifyCopied(resources(context));},
+ afterSign:async context=>{const root=resources(context);verifyCopied(root);const profile=process.env.APPLE_NOTARY_PROFILE;
+  if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
+  const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');
+  await notary.notarize({appPath,tool:'notarytool',keychainProfile:profile});command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
+ extraResources:[...factory.resources,...trustResources,{from:entryPath,to:'customer-host-entry.json'},{from:baselinePath,to:'customer-guest-baseline.json'},
+  {from:restorePath,to:'customer-restore-image'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'},
+  {from:path.join(__dirname,'resources/PrivacyInfo.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};
