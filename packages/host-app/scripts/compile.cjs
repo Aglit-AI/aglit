@@ -38,8 +38,8 @@ async function build(output){
  if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
  const policyInputs=managedViewerPolicyInputs(source);
  const esbuild=own('esbuild'),postcss=own('postcss'),tailwind=own('tailwindcss');
- const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts')};
- for(const name of ['react','react-dom','protobufjs']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
+ const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts'),bufferutil:path.join(controller,'src/customer-ws-native-disabled.ts'),'utf-8-validate':path.join(controller,'src/customer-ws-native-disabled.ts')};
+ for(const name of ['react','react-dom','protobufjs','ws']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
  const results=[], snapshots=new Map();let created=false,totalInput=0;
  const snapshotPlugin={name:'frozen-controller-inputs',setup(build){build.onLoad({filter:/\.(?:[cm]?js|tsx?|json)$/},args=>{
   const real=fs.realpathSync(args.path),relative=path.relative(repo,real).split(path.sep).join('/');
