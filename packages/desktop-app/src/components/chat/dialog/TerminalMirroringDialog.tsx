@@ -10,10 +10,7 @@ import {
   setPreferredRemoteChatSurface,
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
-import {
-  type TerminalSessionDescriptor,
-  type TerminalStreamStatus,
-} from '../../terminal/InteractiveTerminal';
+import type { TerminalSessionDescriptor } from '../../terminal/InteractiveTerminal';
 import {
   TerminalSessionHeader,
   type TerminalSessionOption,
@@ -108,7 +105,6 @@ type TerminalPtySurfaceProps = {
   launchTerminal: () => Promise<TerminalSessionDescriptor>;
   selectedSession: TerminalSessionDescriptor | null;
   onSessionChange: (session: TerminalSessionDescriptor | null) => void;
-  onStatusChange: (status: TerminalStreamStatus) => void;
   onLaunchError?: (error: Error) => void;
   metadata?: Record<string, unknown>;
   agentId?: string | null;
@@ -120,7 +116,6 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   launchTerminal,
   selectedSession,
   onSessionChange,
-  onStatusChange,
   onLaunchError,
   metadata,
   agentId: explicitAgentId,
@@ -203,17 +198,18 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
   });
   const terminalState = isStandalone ? standaloneState : regularState;
 
-  useEffect(() => {
-    if (session) {
-      onStatusChange(terminalState.status);
-    }
-  }, [onStatusChange, session, terminalState.status]);
-
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col bg-[#1f1f1f]">
       {error ? (
         <div className="flex-none border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-200">
           {error}
+        </div>
+      ) : null}
+      {session && terminalState.status !== 'running' ? (
+        <div role="status" className="flex-none border-b border-slate-700 px-4 py-2 text-xs text-slate-300">
+          {terminalState.status === 'error'
+            ? 'Terminal connection unavailable.'
+            : 'Terminal session ended.'}
         </div>
       ) : null}
       {session ? (
@@ -222,7 +218,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
           chunk={terminalState.lastChunk}
           chunkRevision={terminalState.lastChunkRevision}
           className="min-h-0 w-full flex-1 px-[max(env(safe-area-inset-left),0.75rem)] pb-[env(safe-area-inset-bottom)] pr-[max(env(safe-area-inset-right),0.75rem)]"
-          interactive
+          interactive={terminalState.status === 'running'}
           showHeader={false}
           title={title}
           onInput={terminalState.sendInput}
@@ -248,7 +244,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   agentId,
   deviceId,
   allowSessionActions,
-  showInfo,
   executeTool,
   initialTerminalSession = null,
   availableTerminalStreams = [],
@@ -263,8 +258,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   const [selectedTerminalSession, setSelectedTerminalSession] =
     useState<TerminalSessionDescriptor | null>(initialTerminalSession);
   const terminalSessionRef = useRef<TerminalSessionDescriptor | null>(initialTerminalSession);
+  // Remount only for a different chat target, never to reopen an ended descriptor.
   const [terminalLaunchKey, setTerminalLaunchKey] = useState(0);
-  const [terminalStatus, setTerminalStatus] = useState<TerminalStreamStatus | null>(null);
   const terminalSessionTargetId =
     resolvedSessionId ?? targetSessionId ?? initialTerminalSession?.sessionId ?? null;
   const liveTerminalStreamMap = useLiveStreamStore(state =>
@@ -357,7 +352,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     if (incomingKey) {
       if (incomingKey !== currentKey) {
         handleTerminalSessionChange(initialTerminalSession);
-        setTerminalStatus(null);
       }
       return;
     }
@@ -367,7 +361,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       terminalSessionRef.current = null;
       setSelectedTerminalSession(null);
       setTerminalLaunchKey(prev => prev + 1);
-      setTerminalStatus(null);
     }
   }, [
     handleTerminalSessionChange,
@@ -478,22 +471,9 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     deviceId,
   ]);
 
-  const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
-    setTerminalStatus(status);
-    if (status === 'ended' || status === 'completed' || status === 'error') {
-      terminalSessionRef.current = null;
-      setTerminalLaunchKey(prev => prev + 1);
-    }
-  }, []);
-
   const handleClose = useCallback(() => {
     onClose();
   }, [onClose]);
-
-  useEffect(() => {
-    if (!terminalStatus || terminalStatus !== 'error') return;
-    showInfo(t('chat.terminalMirroring.terminalSessionEndedRestart'));
-  }, [showInfo, t, terminalStatus]);
 
   if (!isOpen) {
     return null;
@@ -555,7 +535,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             selectedSession={fallbackTerminalSession}
             onSessionChange={handleTerminalSessionChange}
             title={dialogTitle}
-            onStatusChange={handleTerminalStatusChange}
             mobileEmbedMode
             metadata={{
               surface: 'remote-device-terminal',
@@ -581,7 +560,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
             selectedSession={fallbackTerminalSession}
             onSessionChange={handleTerminalSessionChange}
             title={dialogTitle}
-            onStatusChange={handleTerminalStatusChange}
             metadata={{
               surface: 'remote-device-terminal',
               deviceId,
