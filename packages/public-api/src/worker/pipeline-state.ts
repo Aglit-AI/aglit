@@ -241,12 +241,20 @@ export class PipelineState {
         if (!deviceIds.includes(command.deviceId)) throw new Conflict('Device is outside the selected pipeline stage');
         deviceIds = [command.deviceId];
       }
+      let runtimeBaseline: PipelineJob | undefined;
+      if(command.action==='build'&&command.buildMode==='managed-runtime') {
+        const baseline=this.read(command.baselineReleaseId!);
+        const platform=teams.flatMap(t=>t.devices).find(d=>d.deviceId===command.deviceId)!.platform;
+        if(!baseline||baseline.action!=='build'||baseline.state!=='succeeded'||!baseline.sha||!baseline.build?.receiptDigest||baseline.buildMode==='managed-runtime'||baseline.build.modes[platform]!=='full')throw new Conflict('A successful native shell build is required');
+        runtimeBaseline=baseline;
+      }
       let sha: string | undefined;
       if (command.action === 'build') sha = command.sha;
       if (command.action === 'canary' || command.action === 'promote') {
         const release = this.read(command.releaseId);
         if (!release || release.action !== 'build' || release.state !== 'succeeded' || !release.build?.receiptDigest) throw new Conflict('A successful candidate build is required');
         sha = release.sha;
+        if(release.buildMode==='managed-runtime')runtimeBaseline=release;
         const platforms=Object.keys(release.build.modes);
         if(!platforms.length||platforms.some(p=>!['mac','win'].includes(p)))throw new Conflict('Candidate has no supported native platform');
         const compatible=(id:string)=>teams.flatMap(team=>team.devices).some(device=>device.deviceId===id&&platforms.includes(device.platform));
@@ -294,6 +302,12 @@ export class PipelineState {
       }
       if (active.length >= 20) throw new Conflict('Pipeline queue is full');
       const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor,
+        ...('releaseId' in command?{buildMode:this.read(command.releaseId)?.buildMode}:{}),
+        ...(runtimeBaseline ? {buildMode:'managed-runtime' as const,
+          baselineReleaseId:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReleaseId:runtimeBaseline.id,
+          baselineBuildMode:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineBuildMode:runtimeBaseline.buildMode==='managed-shell'?'managed-shell' as const:'native' as const,
+          baselineSource:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineSource:runtimeBaseline.sha,
+          baselineReceiptDigest:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReceiptDigest:runtimeBaseline.build!.receiptDigest}:{}),
         deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       this.prepareWorkflows(job);
@@ -610,6 +624,7 @@ export class PipelineState {
         }
         strictObject(body.build.modes,['mac','win','linux']);
         if (!Object.values(body.build.modes).every(mode => ['fast-patch','full','runtime'].includes(String(mode)))) throw new Error('Invalid payload modes');
+        if(!Object.keys(body.build.modes).length||Object.values(body.build.modes).some(mode=>job.buildMode==='managed-runtime'?mode!=='runtime':mode==='runtime'))throw Error('Build mode and sealed payload disagree');
         job.build = body.build as PipelineJob['build'];
       }
       if (body.success && job.action === 'build' && !job.build?.receiptDigest) throw new Conflict('A sealed candidate receipt is required');

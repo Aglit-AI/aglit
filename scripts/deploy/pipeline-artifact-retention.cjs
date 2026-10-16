@@ -96,7 +96,7 @@ function collectArtifacts(config) {
         if (![1, 2, 3].includes(value.version) || value.sha !== job.manifest.source ||
             !value.payloads || typeof value.payloads !== 'object' || Array.isArray(value.payloads) ||
             !Object.keys(value.payloads).length || Object.keys(value.payloads).some(p => !['mac', 'win', 'linux'].includes(p))) throw Error('Unknown candidate receipt');
-        if (value.version === 3) continue;
+        if (value.version === 3) {if(!ID.test(value.baselineReleaseId||''))throw Error('Unknown runtime baseline');pins.add(value.baselineReleaseId);continue;}
         const platforms = Object.keys(value.payloads);
         if (platforms.some(p => !nativePlatforms.has(p))) pins.add(job.manifest.jobId);
         for (const platform of platforms) nativePlatforms.add(platform);

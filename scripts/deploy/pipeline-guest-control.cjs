@@ -1,8 +1,8 @@
 'use strict';
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
-  if(!input||typeof input!=='object'||Array.isArray(input)||!['inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
+  if(!input||typeof input!=='object'||Array.isArray(input)||!['managed-runtime','inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
+  const keys=['action','deviceId','fingerprint',...(input.action==='managed-runtime'?['jobId','source','archiveSha256','baselineFingerprint','localArchive']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   if(input.buildsOnly!==undefined&&typeof input.buildsOnly!=='boolean')throw Error('Invalid build cleanup scope');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
@@ -216,6 +216,37 @@ async function control(input) {
     }finally{fs.closeSync(lockFd);fs.unlinkSync(lock);}
   }
   const before=await call('inventory');if(before.deviceId!==input.deviceId)throw Error('Guest device binding mismatch');
+  if(input.action==='managed-runtime'){
+    if(!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId||'')||!/^[a-f0-9]{40}$/.test(input.source||'')||!/^[a-f0-9]{64}$/.test(input.archiveSha256||'')||!/^[a-f0-9]{64}$/.test(input.baselineFingerprint||''))throw Error('Invalid runtime artifact identity');
+    const status=await call('status'),state=status.supervisor,active=state?.generations?.[before.activeGenerationId];
+    if(state?.capabilities?.runtimeReleaseVersion!==1||state.activeGenerationId!==before.activeGenerationId||state.process?.pid!==before.supervisorPid||!active?.appPath||before.operationState!=='idle'||before.untrackedRuntimeCount!==0)throw Error('An enrolled idle native shell is required');
+    const nativeRoot=process.platform==='darwin'?path.join(active.appPath,'Contents/Resources/app.asar.unpacked'):path.join(active.appPath,'resources/app.asar.unpacked');
+    const info=JSON.parse(fs.readFileSync(path.join(nativeRoot,'dist-electron/desktop-app/build-info.json'),'utf8'));
+    if(info.fingerprint!==input.baselineFingerprint||!info.runtimeReleaseKeyId)throw Error('Installed native baseline differs from runtime artifact');
+    const incoming=path.join(userData,'deploy','pipeline-incoming'),archive=path.join(incoming,input.jobId+'.runtime.gz');
+    if(process.platform!=='win32'){
+      for(const dir of [path.join(userData,'deploy'),incoming]){if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});const stat=fs.lstatSync(dir);if(!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||stat.mode&0o077)throw Error('Private runtime staging required');}
+      if(fs.existsSync(archive))throw Error('Runtime incoming artifact already exists; preserve it');
+      if(input.localArchive!==undefined){
+        if(!path.isAbsolute(input.localArchive))throw Error('Invalid local runtime artifact');
+        const source=fs.lstatSync(input.localArchive);
+        if(!source.isFile()||source.isSymbolicLink()||source.size>128*1024*1024)throw Error('Invalid local runtime artifact');
+        fs.copyFileSync(input.localArchive,archive,fs.constants.COPYFILE_EXCL);fs.chmodSync(archive,0o600);
+      }else{
+      const fd=fs.openSync(archive,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
+      let bytes=0;const hash=crypto.createHash('sha256');
+      try{for await(const chunk of process.stdin){bytes+=chunk.length;if(bytes>128*1024*1024)throw Error('Runtime transfer exceeds limit');hash.update(chunk);let offset=0;while(offset<chunk.length)offset+=fs.writeSync(fd,chunk,offset,chunk.length-offset);}fs.fsyncSync(fd);if(!bytes||hash.digest('hex')!==input.archiveSha256)throw Error('Runtime transfer checksum mismatch');}finally{fs.closeSync(fd);}
+    }
+    }
+    const stat=fs.lstatSync(archive);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>128*1024*1024||crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex')!==input.archiveSha256)throw Error('Runtime archive checksum mismatch');
+    const generationId='pipeline-'+input.jobId;
+    await call('prepare',{appPath:active.appPath,generationId,runtimeArchivePath:archive,expectedActiveGenerationId:before.activeGenerationId});
+    await call('promote',{appPath:active.appPath,generationId,phase:'activate',completion:'serving',expectedActiveGenerationId:before.activeGenerationId});
+    const after=await call('inventory');
+    if(after.deviceId!==input.deviceId||after.supervisorPid!==before.supervisorPid||after.activeGenerationId!==generationId||!after.generations.some(g=>g.id===generationId&&g.live&&g.gitCommit===input.source))throw Error('Runtime activation was not verified');
+    after.computerMetrics=await computerMetrics();after.health=await deviceHealth();return after;
+  }
   if(input.action==='permission-reset'){
     if(process.platform!=='darwin'||before.activeGenerationId!==input.expectedActiveGenerationId)throw Error('Permission reset target changed or unsupported');
     const {execFileSync}=require('node:child_process');

@@ -8085,7 +8085,7 @@ function runManagedEmailGroupSanityCheck({
   success('Managed email group sanity check completed');
 }
 
-async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false } = {}) {
+async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false, managedVmShell = false } = {}) {
   // Determine target based on platform
   const platform = process.platform;
   const targets =
@@ -8132,6 +8132,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
 
   const env = { ...process.env };
+  if(managedVmShell)env.APPLE_SKIP_NOTARIZE='1';
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
     env.SKIP_CODE_SIGNING = '1';
@@ -8146,7 +8147,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
   }
 
-  if (platform === 'darwin' && !noSign) {
+  if (platform === 'darwin' && !noSign && !managedVmShell) {
     assertMacNotarizationCredentials();
   }
 
@@ -8167,7 +8168,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version);
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
-      verifyMacNotarization(releaseDir);
+      if(!managedVmShell)verifyMacNotarization(releaseDir);
     }
   }
 
@@ -11254,7 +11255,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
 async function deploySharedInstallerArchive(args) {
   const valueFlags = new Set(['--managed-release-archive', '--managed-release-sha256', '--managed-release-source', '--managed-device', '--os']);
-  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows']);
+  const switches = new Set(['--managed-rollout', '--dry-run', '--build-only', '--local-only', '--no-pull', '--managed-release-allow-unsigned-windows','--managed-release-signed-mac-vm']);
   const values = new Map();
   for (let index = 0; index < args.length; index += 1) {
     const flag = args[index];
@@ -11277,6 +11278,7 @@ async function deploySharedInstallerArchive(args) {
     source: values.get('--managed-release-source')?.[0],
     platform: values.get('--os')?.[0],
     allowUnsignedWindows: args.includes('--managed-release-allow-unsigned-windows'),
+    allowUnnotarizedManagedMac: args.includes('--managed-release-signed-mac-vm'),
   };
   const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
   validateSharedReleaseOptions(options);
@@ -11371,6 +11373,8 @@ async function main() {
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only') || args.includes('--local-only');
   const pipelineArchiveBuild = args.includes('--pipeline-standard-archive');
+  const pipelineManagedShell=args.includes('--pipeline-managed-shell');
+  if(pipelineManagedShell&&(!pipelineArchiveBuild||!buildOnly||!args.includes('--managed-rollout')))throw Error('Managed shell requires an isolated Pipeline archive build');
   const pipelineReusePayload = args.includes('--pipeline-reuse-payload');
   const pipelineCandidateDir = normalizeOptionalString(process.env.AGLIT_PIPELINE_CANDIDATE_DIR);
   if (pipelineReusePayload && (!args.includes('--managed-rollout') || buildOnly || !pipelineCandidateDir)) throw new Error('Pipeline reuse requires managed rollout and a sealed candidate directory');
@@ -11539,7 +11543,7 @@ async function main() {
   }
 
   loadEnvFile();
-  if (pipelineArchiveBuild && process.platform === 'darwin' && !noSign) {
+  if (pipelineArchiveBuild && process.platform === 'darwin' && !noSign && !pipelineManagedShell) {
     assertMacNotarizationCredentials();
   }
   if (reuseManagedFastPayload) adoptPreparedManagedMacPayloadPlan({ skipChecks });
@@ -11805,11 +11809,12 @@ async function main() {
           !buildManifestStat.isFile() || buildManifestStat.isSymbolicLink() ||
           buildManifest.jobId !== releaseId || buildManifest.source !== process.env.AGLIT_DEPLOY_SOURCE_COMMIT ||
           buildManifest.outputs !== build.outputs || buildManifest.state !== 'preparing' ||
+          (pipelineManagedShell && (buildManifest.buildMode!=='managed-shell'||!process.env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY||noSign&&process.platform==='darwin')) ||
           !candidatePayloadIsSafe || !buildOutputIsSafe) {
         throw new Error('Pipeline installer output workspace failed its private-path check');
       }
       const version = getCurrentVersion();
-      await packageInstallers({ noSign, version, standardArchiveOnly: true });
+      await packageInstallers({ noSign, version, standardArchiveOnly: true, managedVmShell:pipelineManagedShell });
       const stem = `Aglit.AI-${version}-${managedOs}-${process.arch}.zip`;
       const archive = path.join(releaseDir, stem);
       if (!fs.existsSync(archive)) throw new Error('Standard installer ZIP is missing: ' + stem);
@@ -11832,6 +11837,7 @@ async function main() {
         releaseId: path.basename(candidateRoot), platform: managedOs,
         archive: sealed.archive, sha256: sealed.sha256,
         ...(managedOs === 'win' && noSign ? { allowUnsignedWindows: true } : {}),
+        ...(managedOs === 'mac' && pipelineManagedShell ? { allowUnnotarizedManagedMac: true } : {}),
       });
       success(`Pipeline standard archive built, sealed and admitted: ${archive}`);
       return;
