@@ -14,7 +14,7 @@ import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
-import type { Task } from '@aglit-ai/types';
+import { getToolSchema, type Task } from '@aglit-ai/types';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
@@ -94,14 +94,20 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }
   }
   const tasks=new Set<string>(),approvals=new Set<string>();
+  let managedDeviceMetrics=false;
   if(params.toolExecutionId)approvals.add(params.toolExecutionId);
   if(operationId==='executeAgentTool'){
     const payload=req.body;
     if(!payload || Object.keys(payload).some(key=>!['jsonrpc','id','method','params','context','_meta','profiles'].includes(key)) ||
         payload.jsonrpc!=='2.0'||typeof payload.id!=='string'||payload.id.length>256||payload.method!=='tools/call'||
         !payload.params||Object.keys(payload.params).some(key=>!['name','arguments'].includes(key))||
-        !['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)||!payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
+        typeof payload.params.name!=='string'||payload.params.name.length>256||
+        (managed ? !getToolSchema(payload.params.name) : !['p1_task','p1_chat','p1_approvals'].includes(payload.params.name))||
+        !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     const toolAction=payload.params.arguments.action;
+    // Metrics disclose this authenticated device only; synthetic MCP readiness has no chat.
+    // Other managed tools still require canonical persisted session/task scope below.
+    managedDeviceMetrics=!!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
     if(payload.params.name==='p1_task' && !['create','update','delete','clone','list','get','run','pause_until','resume','cancel','continue','list_runs','get_run','get_active_count','list_pending_approvals','approve_pending_tool','reject_pending_tool','create_ephemeral_browser_link_task','create_ephemeral_native_link_task','create_ephemeral_play_music_task','create_ephemeral_play_video_task'].includes(toolAction))throw Error('This task action needs additional native scope implementation');
     if(payload.params.name==='p1_chat' && (!['send_message','queue_message','view','set_agent_mode','set_voice_mode','set_provider_settings','get','rename','delete'].includes(toolAction) || payload.params.arguments.agent_id!==receipt.agentId))throw Error('Original scoped chat action required');
     if(payload.params.name==='p1_approvals' && typeof payload.params.arguments.sessionId!=='string')throw Error('Original approval chat required');
@@ -118,7 +124,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         if(['deviceId','device_id','registeredDeviceId'].includes(key)&&item!==deviceId)throw Error('Original tool device required');
         if(['sessionId','session_id','conversationSessionId'].includes(key)&&item!==undefined){
           if(transportContext&&item==='hidden')continue;
-          if(typeof item!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(item))throw Error('Stored tool chat required');sessions.add(item);
+          if(typeof item!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(item))throw Error('Stored tool chat required');if(!managedDeviceMetrics)sessions.add(item);
         }
         if(['toolExecutionId','tool_execution_id'].includes(key)&&item!==undefined){if(typeof item!=='string'||!item)throw Error('Stored pending approval required');approvals.add(item);}
         if(['taskId','task_id','project_id','parent_task_id','clone_from'].includes(key)&&item!==undefined){
