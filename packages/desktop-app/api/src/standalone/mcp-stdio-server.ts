@@ -940,6 +940,7 @@ async function getAgentConfig() {
       `📡 [MCP Stdio] AGLIT_SDK_IPC_DIR: ${process.env.AGLIT_SDK_IPC_DIR || 'NOT SET'}\n`
     );
     const reqStart = Date.now();
+    const configDeadline = reqStart + 15_000;
 
     // Always use root-agent for SDK calls - custom agents may not have permission to execute p1_agent tool
     const sdkAgentId = 'root-agent';
@@ -947,7 +948,7 @@ async function getAgentConfig() {
     const { data: toolResponse } = await executeToolWithTransportWatchdog(
       {
         agentId: sdkAgentId,
-        timeoutMs: SDK_TOOL_TIMEOUT_MS,
+        timeoutMs: Math.max(1, configDeadline - Date.now()),
         request: {
           method: 'tools/call',
           params: {
@@ -972,9 +973,57 @@ async function getAgentConfig() {
 
     // MCP CallToolResult has the typed output in _meta.result, not directly in result
     // result = { content: [...], _meta: { result: { agent: {...} } } }
-    const callToolResult = toolResponse?.result as { _meta?: { result?: unknown } } | undefined;
-    const toolResult = callToolResult?._meta?.result as P1Agent_GetOutput | undefined;
-    const agentResponse = toolResult?.agent ?? {};
+    const callToolResult = toolResponse?.result as {
+      _meta?: { result?: unknown; deferred?: boolean; executionId?: string };
+      structuredContent?: unknown;
+      isError?: boolean;
+    } | undefined;
+    if (callToolResult?.isError) throw new Error('Agent configuration request failed');
+    let toolResult = (callToolResult?._meta?.result ?? callToolResult?.structuredContent) as
+      P1Agent_GetOutput | undefined;
+    if (!toolResult?.agent && callToolResult?._meta?.deferred) {
+      const executionId = callToolResult._meta.executionId;
+      if (!executionId || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(executionId)) {
+        throw new Error('Deferred agent configuration execution identity missing');
+      }
+      const until = configDeadline;
+      while (Date.now() < until) {
+        const { data: observed } = await executeToolWithTransportWatchdog({
+          agentId: sdkAgentId,
+          timeoutMs: Math.max(1, until - Date.now()),
+          request: {
+            method: 'tools/call',
+            params: { name: 'p1_system', arguments: {
+              action: 'view_tool_result', toolExecutionId: executionId,
+              sessionId: mcpSessionId, agentId: sdkAgentId,
+              x_aglit_ai_tool_reason: 'Reading agent configuration result',
+            } },
+            _meta: { sessionId: mcpSessionId, sessionPath: effectiveSessionPath },
+          },
+        }, 'agent configuration result');
+        const result = observed?.result as { _meta?: { result?: any }; structuredContent?: any } | undefined;
+        const receipt = result?._meta?.result ?? result?.structuredContent;
+        if (!receipt || receipt.success !== true || receipt.action !== 'view_tool_result' ||
+            typeof receipt.isExecuting !== 'boolean' || typeof receipt.isError !== 'boolean' ||
+            receipt.agentId !== sdkAgentId || receipt.sessionId !== mcpSessionId ||
+            receipt.toolExecutionId !== executionId || receipt.toolName !== 'p1_agent') {
+          throw new Error('Agent configuration result ownership unresolved');
+        }
+        if (receipt.isError) throw new Error('Deferred agent configuration failed');
+        if (!receipt.isExecuting) {
+          toolResult = receipt.responsePayload as P1Agent_GetOutput | undefined;
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(1, until - Date.now()))));
+      }
+    }
+    const agentResponse = toolResult?.agent;
+    if (toolResult?.success !== true || toolResult.action !== 'get' ||
+        toolResult.found === false || !agentResponse || agentResponse.id !== agentId ||
+        !Array.isArray(agentResponse.toolIds) ||
+        agentResponse.toolIds.some(id => typeof id !== 'string' || !id.trim())) {
+      throw new Error('Cannot cache unresolved or invalid agent configuration');
+    }
     agentName = agentResponse.name || 'Executive Assistant';
     // Cache the full agent config for list_tools handler
     cachedAgentConfig = agentResponse;
