@@ -13,7 +13,9 @@
     "fileName": {"type": "string", "pattern": "^Aglit\\.Customer-\\d+\\.\\d+\\.\\d+-windows-x64\\.exe$"},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "size": {"type": "integer", "minimum": 1},
-    "signed": {"const": false},
+    "signed": {"type": "boolean"},
+    "publisher": {"type":"object","additionalProperties":false,"required":["subject","certificateThumbprint"],"properties":{"subject":{"type":"string","minLength":1,"maxLength":1024,"pattern":"^(?=.*(?:^|,\\s*)CN=Aglit AI(?:,|$))[^\\r\\n\\u0000]+$"},"certificateThumbprint":{"type":"string","pattern":"^[A-F0-9]{40}$"}}},
     "notarized": {"const": false}
-  }
+  },
+  "allOf": [{"if":{"properties":{"signed":{"const":true}}},"then":{"required":["publisher"]},"else":{"properties":{"publisher":false}}}]
 }

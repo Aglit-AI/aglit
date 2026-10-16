@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {createRequire}=require('node:module');
 const schema=require('./pipeline-host-producer.schema.json');
+const {parseWindowsPublisher}=require('./customer-windows-signature.cjs');
 const inputs={
  mac:['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST'],
  win:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'],
@@ -12,7 +13,7 @@ const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==keys.slice().sort().join(','))throw Error('Unknown or missing host producer inputs');}
 function parse(value){
  if(!value||!inputs[value.platform])throw Error('Native host producer platform required');
- closed(value,[...schema.required,...(value.platform==='mac'?['publisherIdentity','notaryProfile']:[])]);
+ closed(value,[...schema.required,...(value.platform==='mac'?['publisherIdentity','notaryProfile']:Object.hasOwn(value,'windowsPublisher')?['windowsPublisher']:[])]);
  if(value.kind!==schema.properties.kind.const||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||!Array.isArray(value.deviceIds)||!value.deviceIds.length||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Explicit host producer source/targets required');
  closed(value.inputs,inputs[value.platform]);
  for(const input of Object.values(value.inputs)){
@@ -20,6 +21,7 @@ function parse(value){
   if(typeof input.path!=='string'||!path.isAbsolute(input.path)||path.resolve(input.path)!==input.path||/[\r\n]/.test(input.path)||typeof input.sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256))throw Error('Pinned canonical public host producer input required');
  }
  if(value.platform==='mac'&&(typeof value.publisherIdentity!=='string'||!/^Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)$/.test(value.publisherIdentity)||typeof value.notaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.notaryProfile)))throw Error('Existing publisher and Keychain profile required');
+ if(value.platform==='win'&&Object.hasOwn(value,'windowsPublisher'))parseWindowsPublisher(value.windowsPublisher);
  return value;
 }
 function select(config,job,registered,platform){
@@ -27,7 +29,7 @@ function select(config,job,registered,platform){
  const candidates=config.hostControllerProducers.map(parse);
  const matches=candidates.filter(v=>v.sourceCommit===job.sha&&v.platform===platform&&Array.isArray(job.deviceIds)&&job.deviceIds.length&&job.deviceIds.every(id=>v.deviceIds.includes(id)&&registered[id]?.connection&&registered[id].platform===platform));
  if(matches.length!==1||job.action!=='build'||job.deploymentTarget!=='host-controller'||job.resetPermissions===true)throw Error('One native host producer bound to the exact source and original targets required');
- if(platform==='win'&&config.allowUnsignedWindows!==true)throw Error('Existing explicit unsigned Windows policy required');
+ if(platform==='win'&&!matches[0].windowsPublisher&&config.allowUnsignedWindows!==true)throw Error('Existing explicit unsigned Windows policy required');
  return matches[0];
 }
 async function admitInputs(producer){
@@ -53,7 +55,8 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const env={NODE_ENV:'production',AGLIT_LOW_RESOURCE_SERIALIZE:'1',AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT:'0',AGLIT_LOW_RESOURCE_NICE:'19',AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,...Object.fromEntries(Object.entries(producer.inputs).map(([key,value])=>[key,value.path]))};
  // The ordinary builder itself rejects signing bypasses inherited by a runner.
  if(producer.platform==='mac'){env.CSC_NAME=producer.publisherIdentity.slice('Developer ID Application: '.length);env.APPLE_NOTARY_PROFILE=producer.notaryProfile;}
- else env.CSC_IDENTITY_AUTO_DISCOVERY='false';
+ else if(producer.windowsPublisher){env.CSC_IDENTITY_AUTO_DISCOVERY='false';env.AGLIT_CUSTOMER_WINDOWS_SIGNED='1';env.AGLIT_FORCE_WIN_SIGN='1';env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT=producer.windowsPublisher.subject;env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT=producer.windowsPublisher.certificateThumbprint;}
+ else{env.CSC_IDENTITY_AUTO_DISCOVERY='false';env.AGLIT_CUSTOMER_WINDOWS_SIGNED='0';env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT='';env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT='';}
  const queued=async args=>{
   await authorize();
   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
@@ -72,6 +75,6 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const manifestPath=path.join(directory,producer.platform==='mac'?'customer-installer.json':'customer-installer-windows.json'),bytes=fs.readFileSync(manifestPath),manifest=JSON.parse(bytes);
  if(typeof manifest.fileName!=='string'||path.basename(manifest.fileName)!==manifest.fileName||manifest.sourceCommit!==job.sha)throw Error('Ordinary host producer output differs from job');
  log(JSON.stringify({hostProducerTiming:{jobId:job.id,startedAt,compiledAt,packagedAt,finishedAt:Date.now(),installerBytes:manifest.size}}));
- return {kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName)}}};
+ return {kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName),...(producer.windowsPublisher?{windowsPublisher:producer.windowsPublisher}:{})}}};
 }
 module.exports={parse,select,admitInputs,produce};
