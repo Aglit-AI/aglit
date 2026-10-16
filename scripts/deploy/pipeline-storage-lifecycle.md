@@ -16,8 +16,9 @@ On macOS, cold dependency installs measure allocated bytes before and after inst
 100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
 16 GiB of filesystem free space. These are admission limits, not filesystem quotas:
 a single in-flight operation can exceed them, and protected old data can prevent future
-cold installs. Existing artifact admission floors continue to apply. Warm dependency
-hits avoid these recursive measurements. Windows retains its existing artifact admission
+cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 16 GiB filesystem reserve
+with a constant-time native filesystem query. Warm dependency hits avoid recursive
+allocation measurements, but cannot bypass that free-space reserve. Windows retains its existing artifact admission
 checks; persistent-root allocation limits require a native Windows accounting adapter.
 
 The existing idle listener invokes retention under its canonical heavy lease, using
