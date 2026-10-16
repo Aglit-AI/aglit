@@ -21,6 +21,23 @@ export async function github(env: PipelineEnv, path: string, init: RequestInit =
   return response;
 }
 class Conflict extends Error {}
+// An uploaded TestFlight build can leave its original job uncertain when App
+// Store review fails. Keep that job and its artifacts quarantined, but allow a
+// distinct source to start after a fresh read-only check proves the runner is
+// idle and the old build number exists at Apple. The new job still has to
+// pass its own unused-build preflight before it can upload anything.
+function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+  const proof=check?.reconciliation, resource=proof?.resource;
+  return job.action==='resource-release' && job.resourceId==='testflight' &&
+    job.state==='uncertain' && job.sha!==nextSha && !job.resourceReceipt &&
+    check?.action==='reconcile' && check.state==='succeeded' && check.targetJobId===job.id &&
+    proof?.targetJobId===job.id && proof.expectedUpdatedAt===job.updatedAt &&
+    proof.outcome==='unknown' && proof.runnerState==='idle' &&
+    Number.isSafeInteger(proof.checkedAt) && Date.now()-proof.checkedAt>=0 &&
+    Date.now()-proof.checkedAt<120000 && resource?.resourceId==='testflight' &&
+    resource.sha===job.sha && resource.storeState==='present' &&
+    ['present','unknown'].includes(resource.preparationState);
+}
 export class PipelineState {
   private policies:PipelinePolicies;
   private runnerSockets:PipelineRunnerSockets;
@@ -193,7 +210,12 @@ export class PipelineState {
         const policy=this.policies.read(command.flowId,command.channel);
         if(!policy.deployEnabled)throw new Conflict('Deploys disabled for this transition');
         if(command.pairedMobileRelease&&!this.policies.read('mobile',command.channel==='canary'?'production':'canary').deployEnabled)throw new Conflict('Deploys disabled for a mobile release target');
-        if(this.active().some(j=>j.action==='resource-release'&&j.resourceId===command.resourceId))throw new Conflict('A release already owns this resource');
+        if(this.active().some(j=>{
+          if(j.action!=='resource-release'||j.resourceId!==command.resourceId)return false;
+          if(command.resourceId!=='testflight'||command.compileOnly||command.resumeFromJobId)return true;
+          const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
+          return !priorTestFlightUploadIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);
+        }))throw new Conflict('A release already owns this resource');
         if(command.resourceId==='testflight'&&!command.resumeFromJobId&&[...this.ctx.storage.sql.exec<{id:string}>("SELECT id FROM jobs WHERE state='failed' AND json_extract(data, '$.resourceId')='testflight' AND json_extract(data, '$.reconciliation.resource.preparationState')='unsigned' AND NOT EXISTS (SELECT 1 FROM jobs resumed WHERE (json_extract(resumed.data, '$.resourceResume.targetJobId')=jobs.id OR json_extract(resumed.data, '$.resourceResume.archiveOwnerJobId')=jobs.id) AND resumed.state='succeeded') LIMIT 1")].length)throw new Conflict('Resume the retained unsigned artifact before requesting another native build');
         let resourceResume:PipelineJob['resourceResume'];
         if(command.resumeFromJobId){
@@ -389,7 +411,10 @@ export class PipelineState {
       if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if (operation === 'snapshot') {
         const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(r=>JSON.parse(r.data) as PipelineJob);
-        const active=this.active();const visible=new Map([...history,...active,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
+        const active=this.active();
+        const resourceChecks=active.filter(j=>j.action==='resource-release'&&j.resourceId==='testflight'&&j.state==='uncertain').flatMap(j=>
+          [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
+        const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
         const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
