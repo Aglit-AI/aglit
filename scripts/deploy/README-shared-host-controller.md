@@ -17,8 +17,11 @@ The default destination is `~/Applications/Aglit AI.app`. `--target` also accept
 `/Applications/Aglit AI.app` with existing write permission. The installer verifies
 customer manifest fields, exact DMG bytes, actual thin-controller entry/source,
 Apple publisher, and notarized Gatekeeper admission before replacing an app.
-A running target app blocks the update rather than invoking an old quit handler
-that could stop its guest. Save work and close the host viewer before retrying.
+An adopted controller with the native update handoff detaches its owned viewer
+and tunnel before exiting, preserving its original VM. The adapter checks the
+actual process owner/executable/source and waits for real process exit. Legacy,
+unadopted or unknown running apps still block instead of invoking unsafe quit
+handlers. No force-kill fallback exists.
 The old application stays in the retained `.aglit-host-install.*` directory for
 rollback review. Host profiles and existing VM files are never installed over.
 
@@ -73,3 +76,25 @@ with guest rollback or permission-reset operations.
 The Mac adapter also preserves the administrator-pinned `vmDirectory` and verifies
 that the original Tart alias still resolves to that canonical directory, allowing
 legitimate UID-owned Tart symlinks without accepting alias replacement.
+
+## Authenticated native update handoff
+
+The installed controller publishes a private ephemeral owner descriptor in its
+protected `Aglit Customer Host` profile. Mac uses an owner-only Unix socket;
+Windows uses a local-only protected named pipe with an exactly owned native
+broker. The installer independently checks the actual installed main process,
+its native owner/executable/source, and the socket or broker identity before
+sending the private capability. That capability never goes into command-line
+arguments, exported environment, logs or acknowledgement receipts.
+
+The only request is the closed `prepare-update` operation bound to installed
+source, instance and a fresh request ID. Only an adopted managed controller may
+acknowledge completed viewer/tunnel detach. The native adapters then wait for the
+actual main process and owned viewer/broker children to settle before replacing
+application bytes. Old or unsupported apps remain blocked. Mac needs no Node,
+Python or developer tools for this handshake; Windows uses native .NET pipes.
+
+After host installation Pipeline independently observes that the original guest
+supervisor, active generation, source and runtime PID remain unchanged, retains
+that preserving evidence privately, and leaves ordinary guest inventory/QA
+ownership untouched. Installed host source is never reported as guest source.

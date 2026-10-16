@@ -1,5 +1,7 @@
 #!/bin/sh
 # Install the ordinary customer DMG locally. No VM/bootstrap/remote-access operation.
+set +x
+set +a
 set -eu
 installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0
 while [ "$#" -gt 0 ]; do
@@ -39,7 +41,6 @@ parent=$(/usr/bin/dirname "$target")
 [ -d "$parent" ] || /bin/mkdir -m 755 "$parent"
 [ -w "$parent" ] || fail 'Existing installation permission required'
 # An update must not invoke the old app quit handler: that could stop a guest.
-if [ "$verifyOnly" = 0 ] && /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; then fail 'Close the host controller before updating; active app and VM preserved'; fi
 enrollment='/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'
 enrollmentHash= vmConfig= vmHash= enrolledDevice=null enrolledKey=null
 if [ -n "$expectedDevice$expectedKey" ]; then
@@ -92,6 +93,57 @@ admit(){
  [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version" ] || fail 'Installed bundle version mismatch'
 }
 preserve(){ if [ -n "$enrollmentHash" ]; then [ "$(hash "$enrollment")" = "$enrollmentHash" ] && [ "$(CDPATH= cd -P "$aliasDirectory" && /bin/pwd -P)" = "$vmDirectory" ] && [ "$(hash "$vmConfig")" = "$vmHash" ] || fail 'Original enrollment/VM changed; review retained installation'; fi; }
+quiesce(){
+ expectedExecutable="$target/Contents/MacOS/$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$target/Contents/Info.plist")"
+ if ! /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; then return; fi
+ [ -n "$enrollmentHash" ] || fail 'Running unadopted host must be closed before updating'
+ /usr/bin/codesign --verify --deep --strict --all-architectures -R "$requirement" "$target" >/dev/null 2>&1 || fail 'Existing host publisher admission failed'
+ oldSource=$(/usr/bin/plutil -extract sourceCommit raw -o - "$target/Contents/Resources/customer-host-entry.json")
+ printf '%s' "$oldSource" | /usr/bin/grep -Eq '^[a-f0-9]{40}$' || fail 'Existing installed source required'
+ descriptor="$HOME/Library/Application Support/Aglit Customer Host/managed-update-owner.json"
+ descriptorParent=$(/usr/bin/dirname "$descriptor")
+ [ -d "$descriptorParent" ] && [ ! -L "$descriptorParent" ] && [ "$(/usr/bin/stat -f %u "$descriptorParent")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptorParent")" = 700 ] || fail 'Private live update owner unavailable'
+ [ -f "$descriptor" ] && [ ! -L "$descriptor" ] && [ "$(/usr/bin/stat -f %u "$descriptor")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptor")" = 600 ] && [ "$(/usr/bin/stat -f %l "$descriptor")" = 1 ] && [ "$(/usr/bin/stat -f %z "$descriptor")" -le 4096 ] || fail 'Private update owner required'
+ descriptorHash=$(hash "$descriptor")
+ ownerKeys=$(/usr/bin/plutil -convert xml1 -o - "$descriptor" | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
+ [ "$ownerKeys" = 'capability,endpoint,executable,installedSource,instanceId,kind,owner,pid,uid,' ] || fail 'Closed native update owner required'
+ ownerKey(){ /usr/bin/plutil -extract "$1" raw -o - "$descriptor"; }
+ [ "$(ownerKey kind)" = aglit-host-update-owner-v1 ] && [ "$(ownerKey installedSource)" = "$oldSource" ] && [ "$(ownerKey executable)" = "$expectedExecutable" ] && [ "$(ownerKey owner.uid)" = "$(/usr/bin/id -u)" ] || fail 'Original installed update owner required'
+ pid=$(ownerKey pid); unset aglit_update_capability; aglit_update_capability=$(ownerKey capability); instance=$(ownerKey instanceId); endpoint=$(ownerKey endpoint)
+ printf '%s' "$pid" | /usr/bin/grep -Eq '^[1-9][0-9]{0,8}$' || fail 'Live native host process required'
+ printf '%s' "$aglit_update_capability" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Private update capability required'
+ printf '%s' "$instance" | /usr/bin/grep -Eq '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' || fail 'Native host instance required'
+ printf '%s' "$endpoint" | /usr/bin/grep -Eq '^/private/tmp/aglit-host-update-[A-Za-z0-9_-]{6,64}/owner\.sock$' || fail 'Fixed private native update endpoint required'
+ endpointParent=$(/usr/bin/dirname "$endpoint")
+ [ -S "$endpoint" ] && [ ! -L "$endpoint" ] && [ "$(/usr/bin/stat -f %u "$endpoint")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$endpoint")" = 600 ] && [ "$(/usr/bin/stat -f %u "$endpointParent")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$endpointParent")" = 700 ] && [ ! -L "$endpointParent" ] || fail 'Private native update socket required'
+ processUid=$(/bin/ps -p "$pid" -o uid= | /usr/bin/tr -d ' ')
+ processExecutable=$(/bin/ps -p "$pid" -o comm= | /usr/bin/sed 's/^ *//')
+ processBirth=$(/bin/ps -p "$pid" -o lstart=)
+ [ "$processUid" = "$(/usr/bin/id -u)" ] && [ "$processExecutable" = "$expectedExecutable" ] && [ -n "$processBirth" ] && [ "$(hash "$descriptor")" = "$descriptorHash" ] || fail 'Actual installed process binding changed'
+ request=$(/usr/bin/uuidgen | /usr/bin/tr '[:upper:]' '[:lower:]')
+ # printf is a shell builtin: the capability travels only through private stdin.
+ printf '{"action":"prepare-update","capability":"%s","installedSource":"%s","instanceId":"%s","requestId":"%s"}\n' "$aglit_update_capability" "$oldSource" "$instance" "$request" | /usr/bin/nc -w 20 -U "$endpoint" | /bin/dd bs=1 count=4097 2>/dev/null > "$stage/update-ack.json" || fail 'Native host did not prepare update'
+ unset aglit_update_capability
+ [ "$(/usr/bin/stat -f %z "$stage/update-ack.json")" -le 4096 ] || fail 'Bounded native acknowledgement required'
+ ackKeys=$(/usr/bin/plutil -convert xml1 -o - "$stage/update-ack.json" | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
+ [ "$ackKeys" = 'instanceId,installedSource,kind,pid,requestId,status,' ] || fail 'Closed native update acknowledgement required'
+ ack(){ /usr/bin/plutil -extract "$1" raw -o - "$stage/update-ack.json"; }
+ [ "$(ack kind)" = aglit-host-update-ack-v1 ] && [ "$(ack status)" = quiescent ] && [ "$(ack installedSource)" = "$oldSource" ] && [ "$(ack instanceId)" = "$instance" ] && [ "$(ack requestId)" = "$request" ] && [ "$(ack pid)" = "$pid" ] || fail 'Native quiescence was not acknowledged'
+ remaining=20
+ while [ "$remaining" -gt 0 ]; do
+  now=$(/bin/ps -p "$pid" -o lstart= || :)
+  if [ "$now" != "$processBirth" ]; then break; fi
+  remaining=$((remaining-1)); /bin/sleep 1
+ done
+ [ "$remaining" -gt 0 ] || fail 'Original host process did not exit; update stopped'
+ remaining=20
+ while /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; do
+  [ "$remaining" -gt 0 ] || fail 'Original host children did not exit; update stopped'
+  remaining=$((remaining-1)); /bin/sleep 1
+ done
+ preserve
+}
+
 emit(){
  printf '{"kind":"aglit-shared-host-controller-install-v1","platform":"mac","checkedAt":%s,"sourceCommit":"%s","installerSha256":"%s","installedVersion":"%s","nativeSignatureAdmitted":"notarized-developer-id","hostEntryAdmitted":true,"enrollmentPreserved":true,"vmPreserved":true,"guestRuntimeModified":false,"desktopVerified":false,"modelAccountsVerified":false,"enrolledDeviceId":%s,"enrolledPublicKeyFingerprint":%s}\n' "$(($(/bin/date +%s)*1000))" "$source" "$expected" "$version" "$enrolledDevice" "$enrolledKey"
 }
@@ -104,6 +156,7 @@ requirement='anchor apple generic and identifier "ai.aglit.desktop" and certific
 admit "$candidate"
 /usr/bin/ditto "$candidate" "$stage/candidate.app"
 admit "$stage/candidate.app"
+if [ -e "$target" ]; then quiesce; fi
 [ "$(hash "$installer")" = "$expected" ] || fail 'Installer changed during preparation'
 if [ -e "$target" ]; then
  [ -d "$target" ] && [ "$(/usr/bin/plutil -extract kind raw -o - "$target/Contents/Resources/customer-host-entry.json")" = aglit-customer-controller-entry-v1 ] || fail 'Existing non-controller app preserved'

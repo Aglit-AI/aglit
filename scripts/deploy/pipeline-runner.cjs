@@ -440,15 +440,18 @@ async function execute(job){
     build={receiptDigest:sealed.receiptDigest,packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
     await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],build});return;
    }
-   hostControllerReceipts=[];
+   hostControllerReceipts=[];const originalGuests={};
    for(const id of job.deviceIds){
-    await authorize();const device=registered[id];
+    await authorize();const device=registered[id];originalGuests[id]=await deviceInventory(id);
     const receipt=await require('./pipeline-host-controller-transport.cjs').installPipelineHostController({job,id,device,artifact:admitted[device.platform],run,authorize,stateDirectory:config.stateDirectory});
     hostControllerReceipts.push(receipt);logger.log('Installed shared host controller for '+id+' at '+receipt.sourceCommit+'; guest runtime acceptance remains separate');
    }
    // Renew every successful host observation after serial installation.
    // These are read-only native admissions, not another installation attempt.
    hostControllerReceipts=await Promise.all(hostControllerReceipts.map(receipt=>receipt.refresh()));
+   const preservedGuests=await Promise.all(job.deviceIds.map(id=>deviceInventory(id)));
+   for(const current of preservedGuests){const before=originalGuests[current.deviceId],oldGeneration=before.generations.find(value=>value.id===before.activeGenerationId&&value.live),newGeneration=current.generations.find(value=>value.id===current.activeGenerationId&&value.live);if(current.supervisorPid!==before.supervisorPid||current.activeGenerationId!==before.activeGenerationId||!oldGeneration||!newGeneration||oldGeneration.gitCommit!==newGeneration.gitCommit||oldGeneration.pid!==newGeneration.pid)throw Error('Original guest runtime changed during host update; inspect retained host receipts');}
+   fs.writeFileSync(path.join(config.stateDirectory,'host-controller-updates',job.id+'-guest-preservation.json'),JSON.stringify({jobId:job.id,sourceCommit:job.sha,observedAt:Date.now(),devices:preservedGuests.map(value=>({deviceId:value.deviceId,supervisorPid:value.supervisorPid,activeGenerationId:value.activeGenerationId}))}),{flag:'wx',mode:0o600});
    await authorize();
    // Never replace guest inventory with host source/version claims.
    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],hostControllerReceipts});return;
