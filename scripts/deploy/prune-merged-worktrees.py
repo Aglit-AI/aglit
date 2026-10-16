@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Remove old, clean Git worktrees whose commits reached master.
+"""Remove clean, inactive Git worktrees whose commits reached master.
 
 The default is an inventory. --apply is deliberately required for deletion.
 This operates on source worktrees only, never managed app generations or user data.
@@ -11,7 +11,6 @@ import math
 import os
 from pathlib import Path
 import plistlib
-import re
 import subprocess
 import sys
 import time
@@ -130,36 +129,6 @@ def merged(repo, head):
     return None
 
 
-def checkout_age_seconds(repo, path):
-    age_path = path / ".git"
-    git_dir = git(path, "rev-parse", "--absolute-git-dir").stdout.strip()
-    timestamps = [path.stat().st_mtime, age_path.stat().st_mtime]
-    head_file = Path(git_dir) / "HEAD"
-    if head_file.exists():
-        timestamps.append(head_file.stat().st_mtime)
-    # Git maintenance rewrites logs/HEAD even when this checkout has not moved.
-    # Its filesystem mtime therefore makes inactive trees appear perpetually
-    # recent. Read the actual newest reflog event instead; never use commit time,
-    # since a fresh reset/checkout can select an old commit. HEAD/root mtimes still
-    # protect fresh checkouts without a reflog, and dirty/staged work is checked
-    # independently below.
-    reflog = Path(git_dir) / "logs" / "HEAD"
-    if reflog.exists():
-        # Read the exact checkout log. `git reflog show HEAD` can silently fall
-        # back to a branch log when this file is malformed. Bound the tail read;
-        # an oversized/incomplete last event is unknown activity and must defer.
-        with reflog.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - 65536))
-            tail = handle.read(65536)
-        event = tail.splitlines()[-1] if tail.endswith(b"\n") else b""
-        match = re.fullmatch(rb"[0-9a-f]{40,64} [0-9a-f]{40,64} .+ ([0-9]{1,12}) [+-][0-9]{4}\t[^\r\n]*", event)
-        if not match:
-            raise RuntimeError("Cannot establish latest checkout activity from HEAD reflog")
-        timestamps.append(int(match.group(1)))
-    return time.time() - max(timestamps)
-
-
 def default_allowed_roots(repo):
     roots = [repo.parent, Path("/private/tmp")]
     # Deploy launchers run in isolated worktrees. Their parent is often /tmp,
@@ -172,6 +141,8 @@ def default_allowed_roots(repo):
 
 
 def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
+    # min_age_seconds is accepted for older operational callers; age no longer
+    # determines eligibility. Fresh merge, content and activity guards do.
     record = {"path": str(path), "action": "keep"}
     if path == repo or (path / ".git").is_dir():
         record["reason"] = "main-checkout"
@@ -192,9 +163,6 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
         record["reason"] = "live-process-or-open-file"
         return record
     try:
-        if checkout_age_seconds(repo, path) < min_age_seconds:
-            record["reason"] = "recent-checkout"
-            return record
         head = git(path, "rev-parse", "HEAD", timeout=5).stdout.strip()
         record["head"] = head
         merged_into = merged(repo, head)
@@ -228,7 +196,8 @@ def main():
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--allowed-root", type=Path, action="append",
                         help="Repeat to include multiple checkout locations")
-    parser.add_argument("--min-age-hours", type=float, default=48)
+    parser.add_argument("--min-age-hours", type=float, default=0,
+                        help="Deprecated compatibility option; merged worktrees have no age delay")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--fetch", action="store_true", help="Refresh origin/master before inspection")
     parser.add_argument("--max-removals", type=int, default=2)
@@ -283,7 +252,7 @@ def main():
                 record["deferredDetail"] = blocker_detail
         else:
             record = inspect(repo, path, entry, allowed_roots=allowed_roots,
-                             min_age_seconds=args.min_age_hours * 3600, refs=refs)
+                             min_age_seconds=0, refs=refs)
         if args.apply and record["action"] == "would-remove":
             # Re-read registration, Git state and native references immediately
             # before non-force removal. A new lock, branch, commit or user file wins.
@@ -293,7 +262,7 @@ def main():
                     latest = {"path": str(path), "action": "keep", "reason": "registration-changed-or-budget-exhausted"}
                 else:
                     latest = inspect(repo, path, current, allowed_roots=allowed_roots,
-                                     min_age_seconds=args.min_age_hours * 3600,
+                                     min_age_seconds=0,
                                      refs=runtime_references())
                 if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
                     removed = git(repo, "worktree", "remove", "--", str(path), timeout=30, check=False)
@@ -332,7 +301,7 @@ def install_launch_agent(repo, allowed_roots):
     program_args = [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo)]
     for root in allowed_roots:
         program_args.extend(("--allowed-root", str(root)))
-    program_args.extend(("--apply", "--fetch", "--min-age-hours", "48", "--max-removals", "2"))
+    program_args.extend(("--apply", "--fetch", "--max-removals", "2"))
     config = {
         "Label": label,
         "ProgramArguments": program_args,
@@ -358,7 +327,7 @@ def install_launch_agent(repo, allowed_roots):
     run(["launchctl", "bootout", domain, str(plist)], check=False)
     run(["launchctl", "bootstrap", domain, str(plist)])
     print(json.dumps({"launchAgent": str(plist), "intervalSeconds": 3600,
-                      "minAgeHours": 48}))
+                      "minAgeHours": 0}))
 
 
 if __name__ == "__main__":

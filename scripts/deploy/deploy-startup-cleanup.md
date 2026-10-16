@@ -35,8 +35,8 @@ After cleanup, the heavy-work launcher starts the deploy child with capped worke
 and lower scheduling priority. Memory headroom and kernel pressure do not reject
 build admission or add a pre-start wait.
 
-Only clean checkouts at least 48 hours old are eligible, with at most two removals
-per deploy and a 30-second inspection budget. The primary and launching checkouts,
+Clean, merged and inactive checkouts are eligible immediately, with at most two
+removals per deploy and a 30-second inspection budget. There is no age delay. The primary and launching checkouts,
 locked checkouts, unmerged commits, staged/untracked files, unknown ignored content,
 desktop compiler generations and live process/cwd/open-file references are retained.
 Immediately before removal the pruner rechecks registration, Git and native activity;
@@ -45,11 +45,9 @@ Paused reusable checkouts should be protected with `git worktree lock <path>`.
 This is an explicit merge-based disposal policy; it does not infer that a canonical
 Aglit/Codex task is completed.
 
-The activity cutoff uses checkout/root and HEAD metadata plus the latest actual HEAD
-reflog event, rather than the reflog file's modification time. Git maintenance can
-rewrite every linked checkout's reflog without moving its HEAD; that rewrite must
-not restart the 48-hour wait. A recent reset to an old commit still counts as recent
-activity. Unreadable or malformed existing reflogs defer collection.
+The legacy `--min-age-hours` option remains accepted for installed callers but
+does not delay retirement. Fresh merge ancestry, Git content, registration and
+native-reference rechecks remain mandatory immediately before removal.
 
 Existing legacy LaunchAgents must be reinstalled from the reviewed collector when
 updating it; their saved script paths are pinned to the installation checkout. The
@@ -65,7 +63,7 @@ native inventory and fresh removal-time rechecks remain mandatory. The 30-second
 inspection budget is checked between candidate stages; it is not a whole-process
 deadline. The deploy-startup caller retains its 120-second subprocess limit, while
 the hourly LaunchAgent invokes the collector directly without that outer limit.
-The 48-hour cutoff and two-tree batch size remain unchanged. Fetch/native deferrals
+The two-tree batch size remains unchanged; the age cutoff has been removed. Fetch/native deferrals
 report a known stage, error category and configured timeout without exposing process
 or credential output.
 Inspect the latest ledger for actual deletions or deferred reasons; a zero process

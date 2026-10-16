@@ -48,8 +48,10 @@ For the explicitly user-requested deploy-time merged-worktree cleanup, the deskt
 launcher may use `scripts/deploy/prune-merged-worktrees.py --apply --fetch` under its
 deploy lock without inferring canonical task completion. This is the user's specific
 merge-based disposal policy, separate from daily maintenance ownership admission.
-Require ancestry in freshly fetched `origin/master`, the 48-hour cutoff, clean Git
-state, native process/cwd/open-file checks and fresh registration/HEAD revalidation.
+Require ancestry in freshly fetched `origin/master`, clean Git state, native
+process/cwd/open-file checks and fresh registration/HEAD revalidation. The user
+has removed the age cutoff: verified merged and inactive checkouts are eligible
+immediately. Legacy `--min-age-hours` arguments do not restore a waiting period.
 Preserve primary/launching/locked checkouts, protected ignored content and desktop
 compiler generations. Keep branch recovery refs and every skipped ledger row; use
 non-force removal with bounded batches. Failed fetch/native inventory defers deletion.
