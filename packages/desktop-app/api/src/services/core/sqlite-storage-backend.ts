@@ -468,8 +468,12 @@ export class SqliteStorageBackend {
             console.warn('[SqliteStorageBackend] Worker backlog reached 256 requests');
           }
           try {
+            const transferStartedAt = performance.now();
             target.postMessage(message);
             flight?.dispatched();
+            const transferDurationMs = performance.now() - transferStartedAt;
+            if (operation === 'task-list' && Array.isArray(payload.tasks) && transferDurationMs >= 50)
+              console.warn(`[SqliteStorageBackend] Slow task-list transfer: ${transferDurationMs.toFixed(1)}ms (tasks=${payload.tasks.length})`);
           } catch (error) {
             this.pending.delete(id);
             flight?.finish('error', undefined, this.pending.size);

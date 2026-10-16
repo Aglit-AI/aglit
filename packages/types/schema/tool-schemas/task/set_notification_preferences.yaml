@@ -1,0 +1,35 @@
+$defs:
+  P1TaskSetNotificationPreferencesInput:
+    type: object
+    additionalProperties: false
+    required: [action, preferences]
+    properties:
+      action: { type: string, const: set_notification_preferences }
+      preferences:
+        type: object
+        additionalProperties: false
+        minProperties: 1
+        description: Partial update for the authenticated user's notification preferences. Other settings remain unchanged.
+        properties:
+          notifications_from_ics: { type: boolean }
+          notifications_from_managers: { type: boolean }
+          task_created: { type: boolean }
+          cross_agent_communication: { type: boolean }
+  P1TaskSetNotificationPreferencesOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, preferences, scope]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: set_notification_preferences }
+      scope: { type: string, const: user }
+      preferences:
+        type: object
+        additionalProperties: false
+        required:
+          [notificationsFromICs, notificationsFromManagers, taskCreated, crossAgentCommunication]
+        properties:
+          notificationsFromICs: { type: boolean }
+          notificationsFromManagers: { type: boolean }
+          taskCreated: { type: boolean }
+          crossAgentCommunication: { type: boolean }

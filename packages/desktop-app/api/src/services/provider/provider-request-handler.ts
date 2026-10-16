@@ -7036,6 +7036,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!event || typeof event !== 'object') {
                   return;
                 }
+                if (event.type === 'native.protocol_diagnostic' && event.method === 'initialize') {
+                  console.warn('[ProviderInvocationRouter] Native initialize diagnostic:', {
+                    sessionId: actualSessionId,
+                    childPid: event.childPid,
+                    stdoutChars: event.stdoutChars,
+                    stderrChars: event.stderrChars,
+                    stdoutLines: event.stdoutLines,
+                    bufferedStdoutChars: event.bufferedStdoutChars,
+                    stdinDestroyed: event.stdinDestroyed,
+                    childClosed: event.childClosed,
+                  });
+                }
                 if (effectiveProviderForAgent === 'codex') {
                   const failure = event.type === 'turn.failed' || event.type === 'error';
                   const policyFailure = failure ? sanitizeProviderPolicyFailure(event) : null;

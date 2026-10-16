@@ -63,6 +63,16 @@ export interface CodexNativeInput {
   developerInstructions?: string;
   imagePath?: string;
 }
+type NativeStartupDiagnostics = {
+  childPid: number | null;
+  stdoutChars: number;
+  stderrChars: number;
+  stdoutLines: number;
+  bufferedStdoutChars: number;
+  stdinDestroyed: boolean;
+  childClosed: boolean;
+};
+
 type RpcMessage = {
   id?: number | string;
   method?: string;
@@ -136,6 +146,7 @@ export class CodexNativeConversation {
       emit: (event: Record<string, unknown>) => void;
       finish: (failed: boolean) => void;
       onTurnCompleted?: () => Promise<void>;
+      startupDiagnostics?: () => NativeStartupDiagnostics;
     }
   ) {}
 
@@ -692,6 +703,12 @@ export class CodexNativeConversation {
 
   private fail(error: unknown): void {
     if (this.stopped) return;
+    if (error instanceof Error && error.message === 'Codex native request timed out: initialize') {
+      const diagnostics = this.options.startupDiagnostics?.();
+      if (diagnostics) {
+        this.options.emit({ type: 'native.protocol_diagnostic', method: 'initialize', ...diagnostics });
+      }
+    }
     this.options.emit({
       type: 'turn.failed',
       error: {
@@ -863,6 +880,8 @@ export const spawnCodexNativeInvocation = (options: {
       }
     } else child.kill(signal);
   };
+  let buffer = '';
+  let stdoutChars = 0, stderrChars = 0, stdoutLines = 0;
   const conversation = new CodexNativeConversation({
     sessionId: options.sessionId,
     codexHome: typeof nativeCommand.env.CODEX_HOME === 'string' ? nativeCommand.env.CODEX_HOME : undefined,
@@ -871,6 +890,7 @@ export const spawnCodexNativeInvocation = (options: {
     input: options.input,
     mailbox: options.mailbox,
     onTurnCompleted: options.onTurnCompleted,
+    startupDiagnostics: () => ({ childPid: child.pid ?? null, stdoutChars, stderrChars, stdoutLines, bufferedStdoutChars: buffer.length, stdinDestroyed: nativeStdin.destroyed, childClosed: closed !== null }),
     write: message => {
       if (nativeStdin.destroyed) throw new Error('Codex native stdin is closed');
       nativeStdin.write(JSON.stringify(message) + '\n');
@@ -882,15 +902,16 @@ export const spawnCodexNativeInvocation = (options: {
       else nativeStdin.end();
     },
   });
-  let buffer = '';
   nativeStdout.setEncoding('utf8');
   nativeStdout.on('data', chunk => {
+    stdoutChars += chunk.length;
     buffer += chunk;
     let index: number;
     while ((index = buffer.indexOf('\n')) !== -1) {
       const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);
       if (!line.trim()) continue;
+      stdoutLines += 1;
       try {
         conversation.receive(JSON.parse(line));
       } catch {
@@ -905,6 +926,7 @@ export const spawnCodexNativeInvocation = (options: {
   });
   nativeStderr.setEncoding('utf8');
   nativeStderr.on('data', chunk => {
+    stderrChars += chunk.length;
     if (stderr.listenerCount('data')) stderr.emit('data', chunk);
     else bufferedStderr = (bufferedStderr + chunk).slice(-maxBufferedStderrChars);
   });

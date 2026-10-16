@@ -8,23 +8,33 @@ export function sendTimedChatDetailResponse(
 ): Response {
   const hydratedAtMs = Date.now();
   const traceId = `${sessionId.slice(0, 8)}-${startedAtMs}`;
-  let jsonReturnedAtMs = hydratedAtMs;
-  const report = (event: 'finish' | 'close') => {
-    const now = Date.now();
+  res.locals.chatDetailTraceId = traceId;
+  let jsonReturnedAtMs: number | null = null;
+  const pendingCompletion: {
+    current: { event: 'finish' | 'close'; atMs: number } | null;
+  } = { current: null };
+  const report = (event: 'finish' | 'close', atMs: number) => {
+    if (jsonReturnedAtMs === null) {
+      pendingCompletion.current = { event, atMs };
+      return;
+    }
     const contentLength = res.getHeader('Content-Length');
     const responseBytes = Number(contentLength) || 0;
-    if (event === 'finish' && now - startedAtMs < 500 && responseBytes < 131072) {
+    if (event === 'finish' && atMs - startedAtMs < 500 && responseBytes < 131072) {
       return;
     }
     console.log(
-      `[ChatDetailLatency] trace=${traceId} event=${event} hydrateMs=${hydratedAtMs - startedAtMs} jsonMs=${jsonReturnedAtMs - hydratedAtMs} finishMs=${now - jsonReturnedAtMs} totalMs=${now - startedAtMs} bytes=${contentLength ?? 'unknown'} status=${res.statusCode}`
+      `[ChatDetailLatency] trace=${traceId} event=${event} hydrateMs=${hydratedAtMs - startedAtMs} jsonMs=${jsonReturnedAtMs - hydratedAtMs} finishMs=${Math.max(0, atMs - jsonReturnedAtMs)} totalMs=${atMs - startedAtMs} bytes=${contentLength ?? 'unknown'} status=${res.statusCode}`
     );
   };
-  res.once('finish', () => report('finish'));
+  res.once('finish', () => report('finish', Date.now()));
   res.once('close', () => {
-    if (!res.writableFinished) report('close');
+    if (!res.writableFinished) report('close', Date.now());
   });
   const response = res.json({ success: true, conversation });
   jsonReturnedAtMs = Date.now();
+  if (pendingCompletion.current) {
+    report(pendingCompletion.current.event, pendingCompletion.current.atMs);
+  }
   return response;
 }

@@ -1,0 +1,25 @@
+$defs:
+  P1TaskGetNotificationPreferencesInput:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action: { type: string, const: get_notification_preferences }
+  P1TaskGetNotificationPreferencesOutput:
+    type: object
+    additionalProperties: false
+    required: [success, action, preferences, scope]
+    properties:
+      success: { type: boolean, const: true }
+      action: { type: string, const: get_notification_preferences }
+      scope: { type: string, const: user }
+      preferences:
+        type: object
+        additionalProperties: false
+        required:
+          [notificationsFromICs, notificationsFromManagers, taskCreated, crossAgentCommunication]
+        properties:
+          notificationsFromICs: { type: boolean }
+          notificationsFromManagers: { type: boolean }
+          taskCreated: { type: boolean }
+          crossAgentCommunication: { type: boolean }
