@@ -27,7 +27,7 @@ function diagnostic(error,stage,component) {
   // error message, filename/path, argument values or inherited environment.
   const frames = typeof error?.stack === 'string' ? error.stack.split('\n').slice(1,12) : [];
   for (const frame of frames) {
-    const found = /\bat (?:Object\.)?([A-Za-z]+) \([^\r\n]*(?:build-supervision|build-customer-mac-portable-git)\.cjs:(\d+):\d+\)/.exec(frame);
+    const found = /\bat (?:Object\.)?([A-Za-z]+) \([^\r\n]*(?:build-supervision|build-customer-mac-portable-git|build)\.cjs:(\d+):\d+\)/.exec(frame);
     if (found && known.includes(found[1]) && found[1] !== 'unknown') { sourceFunction = found[1]; sourceLine = Number(found[2]); break; }
   }
   const result = { kind: diagnosticSchema.properties.kind.const, component, stage,

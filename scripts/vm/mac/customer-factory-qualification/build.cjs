@@ -10,6 +10,7 @@ const repo = path.resolve(__dirname, '../../../..');
 const desktop = path.join(repo, 'packages/desktop-app');
 const helpers = ['customer-tart-channel', 'customer-mac-vnc-client', 'customer-guest-desktop-observer', 'customer-tart-lifetime'];
 const names = ['customer-mac-factory-qualification.json', ...helpers];
+let qualificationStage = 'worker-owner-channel';
 
 function options(argv) {
   c.need(argv.length === 2 || argv.length === 4);
@@ -23,7 +24,11 @@ function frozen(commit) {
 }
 function isolatedTool(name, fixedVersion) {
   const requireDesktop = createRequire(path.join(desktop, 'package.json'));
-  const metadata = fs.realpathSync(requireDesktop.resolve(`${name}/package.json`));
+  // Package exports may intentionally hide package.json (notarize/asar). Read
+  // metadata through the admitted own-checkout link, and bind the actual entry.
+  const metadata = fs.realpathSync(path.join(desktop, 'node_modules', name, 'package.json'));
+  const moduleEntry = fs.realpathSync(requireDesktop.resolve(name));
+  c.need(moduleEntry.startsWith(path.dirname(metadata) + path.sep));
   const dependencyRoot = path.join(repo, 'node_modules'); const dependencyStat = fs.lstatSync(dependencyRoot);
   c.need(dependencyStat.isDirectory() && !dependencyStat.isSymbolicLink() && dependencyStat.uid === process.getuid() &&
     !(dependencyStat.mode & 0o022) && fs.realpathSync(dependencyRoot) === dependencyRoot);
@@ -150,6 +155,7 @@ async function main(argv, worker = false) {
   const cli = options(argv); const custody = new c.Custody(); const staging = new c.Custody(); let esbuild;
   try {
     if (worker) await require('./build-supervision.cjs').assertOwnedWorker({ repo, entry: __filename, input: cli.input });
+    qualificationStage = 'qualification-inputs';
     custody.directory(path.dirname(cli.input));
     const input = c.buildInput(custody.small(custody.file(cli.input, 65536, true)).toString('utf8'));
     c.need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0);
@@ -194,11 +200,13 @@ async function main(argv, worker = false) {
       (process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').trim().toLowerCase() !== 'false');
     const keychainProfile = process.env.APPLE_NOTARY_PROFILE;
     c.need(typeof keychainProfile === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(keychainProfile));
+    qualificationStage = 'qualification-dependencies';
     esbuild = isolatedTool('esbuild'); const builder = isolatedTool('electron-builder', '26.15.3');
     const electron = isolatedTool('electron');
     const notarizer = isolatedTool('@electron/notarize');
     const asar = isolatedTool('@electron/asar'); const protobuf = isolatedTool('protobufjs');
     c.need(typeof notarizer.module.notarize === 'function');
+    qualificationStage = 'qualification-bundle';
     const bundled = await esbuild.module.build({ entryPoints: [path.join(__dirname, 'main.ts')],
       bundle: true, platform: 'node', target: 'node22', format: 'cjs', write: false,
       outfile: 'main.js', absWorkingDir: repo, external: ['electron'], metafile: true,
@@ -211,6 +219,7 @@ async function main(argv, worker = false) {
     // In particular protobufjs is bundled from this checkout's lock-pinned
     // dependency closure. Missing imports reject before any output is created.
     frozen(input.toolingSourceCommit); custody.stable();
+    qualificationStage = 'qualification-package';
     const buildDirectory = path.join(candidate, `build-${randomUUID()}`); fs.mkdirSync(buildDirectory, { mode: 0o700 }); custody.directory(buildDirectory, true);
     const application = path.join(buildDirectory, 'application'); fs.mkdirSync(application, { mode: 0o700 });
     const mainBytes = bundled.outputFiles[0].contents;
@@ -253,6 +262,7 @@ async function main(argv, worker = false) {
       },
       afterSign: async context => {
         const app = path.join(context.appOutDir, 'Aglit AI.app'); copiedResources(path.join(app, 'Contents/Resources'), admitted);
+        qualificationStage = 'qualification-notarize';
         await notarizer.module.notarize({ appPath: app, keychainProfile, tool: 'notarytool' });
         c.native('/usr/bin/xcrun', ['stapler', 'validate', app], 60000);
         c.need(c.native('/usr/sbin/spctl', ['--status']) === 'assessments enabled');
@@ -291,7 +301,10 @@ async function commandLine() {
     await supervision.sendWorkerResult(await main(argv.slice(0, 4), true));
   } else process.stdout.write(JSON.stringify(await main(argv)) + '\n');
 }
-if (require.main === module) commandLine().catch(() => {
+if (require.main === module) commandLine().catch(async error => {
+  if (process.argv.at(-1) === '--worker') {
+    await require('./build-supervision.cjs').reportBuildFailure(error, qualificationStage, 'worker');
+  }
   process.stderr.write('Native factory qualification build rejected; original inputs and owned partial outputs are preserved.\n'); process.exitCode = 1;
 });
 module.exports = { main, options };
