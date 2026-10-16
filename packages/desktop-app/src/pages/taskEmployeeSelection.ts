@@ -80,3 +80,23 @@ export function resolveTaskHeaderSelectedDeviceId(input: {
     input.fallbackDeviceId
   );
 }
+
+export const EMPLOYEE_CHAT_LOADING_TIMEOUT_MS = 8000;
+
+export type EmployeeChatLoadStatus = 'idle' | 'loading' | 'timeout' | 'error';
+
+/** Discard stale employee-load requests when the selected task or employee changes. */
+export function resolveEmployeeChatLoadStatus(input: {
+  enabled: boolean;
+  ready: boolean;
+  error?: boolean;
+  timedOut: boolean;
+  requestId: number;
+  latestRequestId: number;
+}): EmployeeChatLoadStatus {
+  if (!input.enabled || input.requestId !== input.latestRequestId) return 'idle';
+  if (input.ready) return 'idle';
+  if (input.error) return 'error';
+  if (input.timedOut) return 'timeout';
+  return 'loading';
+}

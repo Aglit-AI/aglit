@@ -27,7 +27,7 @@ export function TimelinePreviewViewport({
     if (!content) return;
     // Start static previews at the beginning. Only an executing tool follows new
     // output; the larger dialog owns interactive history scrolling.
-    const isStreaming = execution.toolExecutionContext?.status === 'executing';
+    const isStreaming = execution.toolExecutionContext?.status === 'executing' && !execution.isError;
     const alignOutput = (followLatest: boolean) => {
       // Set inner scroll areas first, then align their containing thumbnail.
       const viewports = [...content.querySelectorAll<HTMLElement>('div, pre')].reverse();
@@ -36,7 +36,9 @@ export function TimelinePreviewViewport({
         if (viewport.clientHeight <= 0) continue;
         const overflow = getComputedStyle(viewport).overflowY;
         if (overflow === 'auto' || overflow === 'scroll' || overflow === 'hidden') {
-          viewport.scrollTop = followLatest ? viewport.scrollHeight : 0;
+          // Hidden containers are clipping shells, not output scrollers. Following
+          // their bottom scrolls the command and its top padding behind the edge.
+          viewport.scrollTop = followLatest && overflow !== 'hidden' ? viewport.scrollHeight : 0;
         }
       }
     };
@@ -61,7 +63,7 @@ export function TimelinePreviewViewport({
       content.removeEventListener('load', scheduleFollow, true);
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [execution.id, execution.toolExecutionContext?.status]);
+  }, [execution.id, execution.isError, execution.toolExecutionContext?.status]);
   return (
     <>
       <div
