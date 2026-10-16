@@ -1,0 +1,164 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
+import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
+import { validateLocalMacGuestOptions, type LocalMacGuestOptions } from './local-mac-guest';
+
+// Administrative enrollment is deliberately outside the customer profile and
+// renderer contract. A claimed managed ID or an ambient environment flag cannot
+// authorize adoption. Missing enrollment follows fresh setup; invalid enrollment
+// fails closed, without creating a replacement VM.
+const enrollmentFile = '/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json';
+const adopted = new WeakSet<CustomerGuestActivation>();
+export const isManagedMacGuestActivation = (activation: CustomerGuestActivation): boolean => adopted.has(activation);
+
+interface Enrollment {
+  kind: 'aglit-managed-mac-host-enrollment-v1';
+  uid: number;
+  physicalHostUuid: string;
+  vmConfigSha256: string;
+  deviceId: string;
+  devicePublicKey: string;
+  options: LocalMacGuestOptions;
+}
+const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+const stamp = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.mode, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
+function fileBytes(file: string, uid: number, limit: number, privateFile = false): Buffer {
+  const before = fs.lstatSync(file);
+  if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.uid !== uid ||
+      before.size < 1 || before.size > limit || (before.mode & (privateFile ? 0o077 : 0o022)) !== 0 ||
+      fs.realpathSync(file) !== file) throw new Error('Original managed enrollment custody required');
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    if (stamp(fs.fstatSync(fd)) !== stamp(before)) throw new Error('Managed enrollment changed');
+    const bytes = fs.readFileSync(fd);
+    if (stamp(fs.fstatSync(fd)) !== stamp(before) || stamp(fs.lstatSync(file)) !== stamp(before))
+      throw new Error('Managed enrollment changed');
+    return bytes;
+  } finally { fs.closeSync(fd); }
+}
+function native(command: string, args: string[]): string {
+  const result = spawnSync(command, args, { encoding: 'utf8', timeout: 12000, maxBuffer: 65536, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' } });
+  if (result.error || result.status !== 0) throw new Error('Original managed host native verification failed');
+  return result.stdout.trim();
+}
+function hardwareUuid(): string {
+  const text = native('/usr/sbin/ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']);
+  const matches = [...text.matchAll(/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"/g)];
+  if (matches.length !== 1) throw new Error('Original physical host identity unavailable');
+  return matches[0][1].toUpperCase();
+}
+
+/** Native-only adapter for the original enrolled VM. Never installs, replaces,
+ * starts, stops, clones or reassigns an employee VM or its desktop runtime. */
+export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
+  private constructor(private readonly enrollment: Readonly<Enrollment>, private readonly enrollmentSha256: string,
+    readonly tartExecutable: string, private readonly assertRuntime: () => void) {}
+
+  static open(assertRuntime: () => void): ManagedMacGuestAuthority | undefined {
+    assertRuntime();
+    if (process.platform !== 'darwin') return undefined;
+    // lstat differentiates an absent enrollment from a broken/symlinked one.
+    try { fs.lstatSync(enrollmentFile); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw error; }
+    for (let directory = path.dirname(enrollmentFile); directory !== '/'; directory = path.dirname(directory)) {
+      const stat = fs.lstatSync(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== 0 || (stat.mode & 0o022) !== 0)
+        throw new Error('Administrative managed enrollment required');
+    }
+    const bytes = fileBytes(enrollmentFile, 0, 32768);
+    const value = JSON.parse(bytes.toString('utf8')) as Enrollment;
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        Object.keys(value).sort().join(',') !== 'deviceId,devicePublicKey,kind,options,physicalHostUuid,uid,vmConfigSha256' ||
+        value.kind !== 'aglit-managed-mac-host-enrollment-v1' || value.uid !== process.getuid?.() ||
+        typeof value.physicalHostUuid !== 'string' || !/^[A-Fa-f0-9-]{36}$/.test(value.physicalHostUuid) ||
+        value.physicalHostUuid.toUpperCase() !== hardwareUuid() ||
+        typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId) ||
+        typeof value.vmConfigSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.vmConfigSha256) ||
+        typeof value.devicePublicKey !== 'string' || value.devicePublicKey.length > 8192)
+      throw new Error('Original registered host and managed device binding required');
+    const key = createPublicKey(value.devicePublicKey);
+    if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
+      throw new Error('Registered managed device RSA public key required');
+    const options = Object.freeze(validateLocalMacGuestOptions(value.options));
+    const candidates = [path.join(os.homedir(), 'Applications/tart.app'), '/Applications/tart.app'];
+    const bundle = candidates.find(candidate => {
+      try {
+        if (fs.realpathSync(candidate) !== candidate) return false;
+        native('/usr/bin/codesign', ['--verify', '--strict', '--deep', '-R',
+          '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', candidate]);
+        return true;
+      } catch { return false; }
+    });
+    if (!bundle) throw new Error('Existing official Tart application required for managed adoption');
+    return new ManagedMacGuestAuthority(Object.freeze({ ...value, options }), digest(bytes), path.join(bundle, 'Contents/MacOS/tart'), assertRuntime);
+  }
+
+  get options(): Readonly<LocalMacGuestOptions> { return this.enrollment.options; }
+
+  private assertBinding(): void {
+    this.assertRuntime();
+    const enrollment = this.enrollment;
+    if (digest(fileBytes(enrollmentFile, 0, 32768)) !== this.enrollmentSha256 ||
+        enrollment.uid !== process.getuid?.())
+      throw new Error('Managed host enrollment revoked');
+    const config = path.join(os.homedir(), '.tart/vms', enrollment.options.vmId, 'config.json');
+    if (digest(fileBytes(config, enrollment.uid, 65536)) !== enrollment.vmConfigSha256)
+      throw new Error('Original managed VM configuration changed');
+    for (const file of [enrollment.options.sshIdentityFile, enrollment.options.sshKnownHostsFile])
+      fileBytes(file, enrollment.uid, 65536, true);
+  }
+
+  async resolve(options: Readonly<LocalMacGuestOptions>): Promise<CustomerGuestActivation> {
+    this.assertBinding();
+    if (JSON.stringify(validateLocalMacGuestOptions(options)) !== JSON.stringify(this.options))
+      throw new Error('Original enrolled managed VM required');
+    let closed = false;
+    const assertLive = async () => { if (closed) throw new Error('Managed view detached'); this.assertBinding(); };
+    const activation: CustomerGuestActivation = {
+      options: this.options, assertLive, close: async () => { closed = true; }, onRevoked: () => () => {},
+      ownedVm: {
+        privateAddress: async signal => {
+          await assertLive(); if (signal.aborted) throw new Error('Managed view cancelled');
+          native('/usr/bin/codesign', ['--verify', '--strict', '--deep', '-R',
+            '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', path.resolve(this.tartExecutable, '../../..')]);
+          const metadata = JSON.parse(native(this.tartExecutable, ['get', options.vmId, '--format', 'json']));
+          if (metadata?.Running !== true) throw new Error('Start the original managed VM before opening its desktop');
+          const address = native(this.tartExecutable, ['ip', options.vmId]);
+          if (net.isIP(address) !== 4 || !(address.startsWith('192.168.') || address.startsWith('10.')))
+            throw new Error('Original managed VM private address unavailable');
+          return address;
+        },
+        stopOriginal: async () => {}, // Adoption owns the viewer, never the employee's lifetime.
+      },
+      install: async (sshArgs, destination, signal) => {
+        await assertLive();
+        if (JSON.stringify(sshArgs) !== JSON.stringify(customerGuestSshOptions(options)))
+          throw new Error('Original managed SSH custody required');
+        const address = await activation.ownedVm!.privateAddress(signal);
+        if (destination !== `${options.sshUser}@${address}`) throw new Error('Original managed guest destination required');
+        const challenge = Buffer.from('aglit-managed-host-adoption-v1\n' + this.enrollment.deviceId + '\n' + randomBytes(32).toString('hex'));
+        const signature = await new Promise<Buffer>((resolve, reject) => {
+          const child = spawn('/usr/bin/ssh', [...sshArgs, destination,
+            '/usr/bin/openssl dgst -sha256 -sign "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"'],
+          { stdio: ['pipe', 'pipe', 'ignore'], signal });
+          const chunks: Buffer[] = []; let size = 0;
+          const timer = setTimeout(() => child.kill(), 12000);
+          child.stdout.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 8192) child.kill(); else chunks.push(chunk); });
+          child.once('error', () => { clearTimeout(timer); reject(new Error('Managed device identity verification failed')); });
+          child.once('close', code => { clearTimeout(timer); code === 0 && size <= 8192 ? resolve(Buffer.concat(chunks)) : reject(new Error('Managed device identity verification failed')); });
+          child.stdin.on('error', () => {}); child.stdin.end(challenge);
+        });
+        if (!verify('RSA-SHA256', challenge, this.enrollment.devicePublicKey, signature))
+          throw new Error('Guest does not possess the registered managed device identity');
+        await assertLive();
+      },
+    };
+    adopted.add(activation);
+    return Object.freeze(activation);
+  }
+}

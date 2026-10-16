@@ -10,6 +10,7 @@ import { mountCustomerSetup } from './customer-setup-main';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { startCustomerGuestModelSelection } from './customer-guest-model-selection';
 import { LocalMacGuestController } from './local-mac-guest';
+import { ManagedMacGuestAuthority } from './customer-managed-mac-adoption';
 import type { CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 
 /** Fixed signed host controller. The guest supervisor owns application/provider code.
@@ -47,7 +48,8 @@ async function startController() {
   window.webContents.on('will-navigate', (event, target) => { if (target !== entry) event.preventDefault(); });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
-  let authority: CustomerGuestAuthority | undefined;
+  const managed = ManagedMacGuestAuthority.open(assertRuntime);
+  let authority: CustomerGuestAuthority | undefined = managed;
   let guestWindow: BrowserWindow | undefined;
   const controller = new LocalMacGuestController(() => {}, { resolve: options => {
     if (!authority) throw new Error('Original native guest enrollment required'); return authority.resolve(options);
@@ -70,7 +72,7 @@ async function startController() {
     try { await owned.loadURL(active.url); owned.show(); return { success: true, ...active.status }; }
     catch { await stopGuest(); throw new Error('Original mini computer window unavailable'); }
   };
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && !managed) {
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
     setup = mountCustomerSetup({ storage, accounts, window: () => window.isDestroyed() ? null : window, origin,
@@ -80,6 +82,7 @@ async function startController() {
         if (current.state !== 'enrolled' || current.vmId !== active.vmId || active.state === 'stopped') return false;
         guestWindow.show(); guestWindow.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
+  } else if (managed) { /* Native administrative adoption never mounts fresh setup. */
   } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin });
   else throw new Error('Supported native host required');
   let closing: Promise<void> | undefined, quitting = false;
@@ -105,14 +108,14 @@ async function startController() {
     { label: 'Aglit AI', submenu: [{ role: 'about' }, { role: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
       { label: 'Show mini computer', click: () => { if (guestWindow && !guestWindow.isDestroyed()) { guestWindow.show(); guestWindow.focus(); } } },
-      { label: 'Setup and settings', click: () => { if (!window.isDestroyed()) { window.show(); window.focus(); } } },
-      { label: 'Stop mini computer', click: () => { void stopOriginal().catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
+      { label: 'Setup and settings', visible: !managed, click: () => { if (!window.isDestroyed()) { window.show(); window.focus(); } } },
+      { label: managed ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { void stopOriginal().catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
     ] }, { role: 'editMenu' }, { role: 'windowMenu' },
   ]));
-  app.on('activate', () => { if (!window.isDestroyed()) { window.show(); window.focus(); } });
+  app.on('activate', () => { if (managed) { if (guestWindow && !guestWindow.isDestroyed()) { guestWindow.show(); guestWindow.focus(); } else void openGuest(managed.options).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
   app.on('window-all-closed', () => app.quit());
-  app.on('second-instance', () => { if (!window.isDestroyed()) { window.show(); window.focus(); } });
-  try { await window.loadURL(entry); window.show(); }
+  app.on('second-instance', () => { if (managed) { if (guestWindow && !guestWindow.isDestroyed()) { guestWindow.show(); guestWindow.focus(); } return; } if (!window.isDestroyed()) { window.show(); window.focus(); } });
+  try { if (managed) await openGuest(managed.options); else { await window.loadURL(entry); window.show(); } }
   catch { await cleanup(); throw new Error('Local setup could not open'); }
 }
 void startController().catch(() => { dialog.showErrorBox('Aglit setup unavailable', 'The installed controller or its verified guest baseline could not be opened.'); app.exit(1); });

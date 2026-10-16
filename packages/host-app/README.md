@@ -25,3 +25,54 @@ attaches its viewer rather than rebooting it or opening the global VM manager.
 Detaching that viewer leaves the VM running. This native viewer remains separate
 from the host application's window; embedding the Windows desktop is a further
 controller integration step.
+Managed Mac adoption uses a separate administrative enrollment at
+`/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json`.
+The file and every parent must be root-owned, canonical and not writable by
+other users. Provision it only from the current authoritative device registry
+while operating on that device's original physical host. The application has no
+renderer action, environment override or public endpoint that creates enrollment.
+Its closed schema is:
+
+```json
+{
+  "kind": "aglit-managed-mac-host-enrollment-v1",
+  "uid": 501,
+  "physicalHostUuid": "<native IOPlatformUUID of the assigned physical host>",
+  "vmConfigSha256": "<SHA-256 of the existing original Tart config.json>",
+  "deviceId": "<registry device ID>",
+  "devicePublicKey": "<registry-selected PEM RSA public key>",
+  "options": {
+    "vmId": "<existing registered Tart VM name>",
+    "sshUser": "<existing guest user>",
+    "sshIdentityFile": "<absolute host-user-owned private SSH identity path>",
+    "sshKnownHostsFile": "<absolute host-user-owned private known-hosts path>",
+    "guestApiPort": 49117
+  }
+}
+```
+
+Values above are placeholders, not deployable enrollment. SSH trust uses the
+fixed alias `aglit-guest-<vmId>` and strict host-key checking; enroll the existing
+verified key through the administrative rollout rather than scanning and trusting
+an unknown key. Public registry metadata is not authentication by itself: native
+administrative custody, physical/config binding, SSH custody and a fresh challenge
+signed by the guest's existing device key must all pass before the local viewer
+can connect. An invalid enrollment fails closed instead of offering replacement
+setup. The host app never copies the device private key or guest account files.
+
+```mermaid
+flowchart LR
+  Enrollment[Administrative enrollment on original host] --> Native[Verify owner, physical UUID and original VM config]
+  Native --> SSH[Verify existing SSH trust and live device-key challenge]
+  SSH --> Viewer[Open existing guest desktop through private local connection]
+  Viewer --> Detach[Close viewer and tunnel; retain employee VM and runtime]
+```
+
+Adoption requires the original VM already running and an existing signed official
+Tart application in the user's Applications directory or `/Applications`.
+It never installs a guest app over the managed runtime, starts a replacement VM,
+changes identities, stops the original VM, or imports provider accounts. Existing
+runtime authentication still applies inside the viewer. Fresh customer account
+import remains in the independent first-run flow. Fleet enrollment, live viewer
+compatibility and Windows managed adoption remain rollout/acceptance gates;
+source implementation alone does not establish migration success.
