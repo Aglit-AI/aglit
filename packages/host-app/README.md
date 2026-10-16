@@ -76,3 +76,33 @@ runtime authentication still applies inside the viewer. Fresh customer account
 import remains in the independent first-run flow. Fleet enrollment, live viewer
 compatibility and Windows managed adoption remain rollout/acceptance gates;
 source implementation alone does not establish migration success.
+
+Existing managed Windows Hyper-V guests have separate native administrator
+enrollment. `scripts/managed/enroll-windows-hyperv.ps1` takes the exact reviewed
+registry file/hash, registered device ID and existing local runtime user. It
+requires the registry's physical-host DNS to resolve to this computer, selects
+only the original named Hyper-V VM, and binds its native GUID and this physical
+computer's hardware identity. It grants no Hyper-V or guest access and carries
+no password. It refuses to replace an existing enrollment.
+
+The protected record is stored at `%ProgramData%\Aglit AI Host Controller\managed\host-vm-enrollment.json`.
+SYSTEM and Administrators retain write access; the selected existing runtime
+SID receives read access to this new record only. The host adapter checks that
+protection, host/user binding and live original VM before opening its native
+Hyper-V viewer. Users still need their existing Hyper-V viewing permissions.
+Unavailable enrollment must block adoption instead of creating a replacement VM.
+
+```mermaid
+flowchart LR
+  Registry[Reviewed registry bytes] --> Admin[Native administrator enrollment]
+  Host[Original physical host and Hyper-V VM] --> Admin
+  Admin --> Record[Protected host and VM binding]
+  Record --> Read[Read-only native controller admission]
+  Read --> Viewer[Original running VM viewer]
+```
+
+Host enrollment is not guest runtime authentication or completed migration.
+The adapter returns `runtimeReady: false` and `guestTransportAvailable: false`;
+no guest API or account access follows from a device ID or this enrollment.
+Authenticated embedded viewing and guest runtime acceptance remain separate
+integration steps. Controller or viewer detach never stops this existing VM.

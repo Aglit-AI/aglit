@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Administrator-enrolled original Windows Hyper-V guest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "hostBinding", "originalHostDns", "runtimeSid", "vmId", "vmName", "deviceId", "publicKeyFingerprint", "registrySha256"],
+  "properties": {
+    "kind": {"const": "aglit-managed-windows-hyperv-enrollment-v1"},
+    "hostBinding": {"type": "string", "pattern": "^customer-windows:[a-f0-9]{64}$"},
+    "originalHostDns": {"type": "string", "pattern": "^[a-z0-9-]+\\.tail[a-z0-9]+\\.ts\\.net$"},
+    "runtimeSid": {"type": "string", "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"},
+    "vmId": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"},
+    "vmName": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"},
+    "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
+    "publicKeyFingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "registrySha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}
