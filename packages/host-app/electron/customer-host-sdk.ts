@@ -53,6 +53,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     if(streaming&&(typeof action.id!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(action.id)||streams.has(action.id)||streams.size>=8))throw new Error('Bounded native stream required');
     if(pending.size>=16)throw new Error('Native product requests busy');
     const prepared=await prepare(event,action.request),id=action.id as string;
+    if(pending.size>=16||streaming&&(streams.has(id)||streams.size>=8))throw new Error('Native product transport busy');
     if(streaming&&prepared.operation.method!=='GET')throw new Error('Read-only native event stream required');
     return new Promise((resolve,reject)=>{
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
@@ -84,6 +85,6 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     });
   });
   const revoke=()=>{for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();};
-  deps.window().webContents.on('did-start-navigation',()=>revoke());
+  deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
   return {revoke,dispose:()=>{closed=true;revoke();ipcMain.removeHandler(channel);}};
 }
