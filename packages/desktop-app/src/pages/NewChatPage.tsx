@@ -183,18 +183,19 @@ const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undef
 const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 8;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
 const DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
-const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit.mobile.composer-draft.v1';
+const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit.mobile.composer-draft.v2';
 
 const buildMobileComposerDraftStorageKey = (
+  accountScopeKey: string | null,
   deviceId: string | null
 ): string | null => {
+  const normalizedAccount = accountScopeKey?.trim();
   const normalizedDeviceId = deviceId?.trim();
-  if (!normalizedDeviceId) {
+  if (!normalizedAccount || !normalizedDeviceId) {
     return null;
   }
-  return `${MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX}:${encodeURIComponent(
-    normalizedDeviceId
-  )}`;
+  // Legacy device-only buckets have no account owner and must not be reassigned.
+  return `${MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX}:${encodeURIComponent(normalizedAccount)}:${encodeURIComponent(normalizedDeviceId)}`;
 };
 
 const readMobileComposerDraft = (storageKey: string | null): string => {
@@ -2577,10 +2578,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const mobileComposerDraftStorageKey = React.useMemo(
     () =>
       buildMobileComposerDraftStorageKey(
+        submissionAccount,
         routeDeviceId ?? remoteScopeDeviceId
       ),
     [
       mobileEmbedRevision,
+      submissionAccount,
       remoteScopeDeviceId,
       routeDeviceId,
     ]
@@ -2588,32 +2591,50 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [draft, setDraft] = React.useState(() =>
     readMobileComposerDraft(mobileComposerDraftStorageKey)
   );
-  const mobileComposerDraftStorageKeyRef = React.useRef<string | null>(null);
+  const mobileDraftScopeRef = React.useRef({
+    key: mobileComposerDraftStorageKey, generation: 0, revision: 0, value: draft,
+  });
+  if (mobileDraftScopeRef.current.key !== mobileComposerDraftStorageKey) {
+    const restoredDraft = readMobileComposerDraft(mobileComposerDraftStorageKey);
+    mobileDraftScopeRef.current = {
+      key: mobileComposerDraftStorageKey,
+      generation: mobileDraftScopeRef.current.generation + 1,
+      revision: 0,
+      value: restoredDraft,
+    };
+    // Reset before commit so the previous account's text cannot paint or persist in this scope.
+    setDraft(restoredDraft);
+  } else if (mobileDraftScopeRef.current.value !== draft) {
+    mobileDraftScopeRef.current.value = draft;
+    mobileDraftScopeRef.current.revision += 1;
+  }
+  const [mobileDraftReadyGeneration, setMobileDraftReadyGeneration] = React.useState<number | null>(null);
   React.useEffect(() => {
-    if (mobileComposerDraftStorageKeyRef.current !== mobileComposerDraftStorageKey) {
-      mobileComposerDraftStorageKeyRef.current = mobileComposerDraftStorageKey;
-      const storedDraft = readMobileComposerDraft(mobileComposerDraftStorageKey);
-      if (storedDraft || !mobileComposerDraftStorageKey) {
-        setDraft(storedDraft);
-        return;
-      }
-      void requestMobileComposerDraftFromNative(mobileComposerDraftStorageKey).then(
-        restoredDraft => {
-          if (
-            mobileComposerDraftStorageKeyRef.current === mobileComposerDraftStorageKey &&
-            restoredDraft !== null
-          ) {
-            setDraft(restoredDraft);
-          }
-        }
-      );
+    const { generation, revision } = mobileDraftScopeRef.current;
+    if (!mobileComposerDraftStorageKey || readMobileComposerDraft(mobileComposerDraftStorageKey)) {
+      setMobileDraftReadyGeneration(generation);
       return;
     }
+    let cancelled = false;
+    void requestMobileComposerDraftFromNative(mobileComposerDraftStorageKey).then(restoredDraft => {
+      if (cancelled || mobileDraftScopeRef.current.generation !== generation) return;
+      if (mobileDraftScopeRef.current.revision === revision && restoredDraft !== null) {
+        setDraft(restoredDraft);
+      }
+      setMobileDraftReadyGeneration(generation);
+    });
+    return () => { cancelled = true; };
+  }, [mobileComposerDraftStorageKey]);
+  React.useEffect(() => {
+    // Do not overwrite native-only saved text with the empty initial composer while restoring.
+    // A new user edit owns this scope immediately and supersedes any delayed restore.
+    if (mobileDraftReadyGeneration !== mobileDraftScopeRef.current.generation &&
+      mobileDraftScopeRef.current.revision === 0) return;
     persistMobileComposerDraft(mobileComposerDraftStorageKey, draft);
     if (mobileComposerDraftStorageKey) {
       persistMobileComposerDraftToNative(mobileComposerDraftStorageKey, draft);
     }
-  }, [draft, mobileComposerDraftStorageKey]);
+  }, [draft, mobileComposerDraftStorageKey, mobileDraftReadyGeneration]);
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
     'idle' | 'starting' | 'ready' | 'error'
@@ -6151,21 +6172,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   React.useEffect(() => {
-    mobileComposerDraftStorageKeyRef.current = mobileComposerDraftStorageKey;
-    const storedDraft = readMobileComposerDraft(mobileComposerDraftStorageKey);
-    if (storedDraft || !mobileComposerDraftStorageKey) {
-      setDraft(storedDraft);
-    } else {
-      const requestedStorageKey = mobileComposerDraftStorageKey;
-      void requestMobileComposerDraftFromNative(requestedStorageKey).then(restoredDraft => {
-        if (
-          mobileComposerDraftStorageKeyRef.current === requestedStorageKey &&
-          restoredDraft !== null
-        ) {
-          setDraft(restoredDraft);
-        }
-      });
-    }
     setDraftSessionId(null);
     setQueuedMessages([]);
     draftSessionPromiseRef.current = null;
