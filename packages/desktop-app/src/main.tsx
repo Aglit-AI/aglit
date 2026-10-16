@@ -1,3 +1,4 @@
+import {customerHostBridge} from './api/customer-host-transport';
 import { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
@@ -36,8 +37,8 @@ import { useThemeStore } from './stores/themeStore';
 // even though that branch never renders App, which can get the host killed
 // before it answers a viewer offer on constrained managed VMs.
 const App = lazy(() => import('./App'));
-const CustomerSetupEntry = lazy(() => import('./components/setup/CustomerSetupEntry').then(module => ({
-  default: module.CustomerSetupEntry,
+const CustomerHostConsolePage = lazy(() => import('./components/setup/CustomerHostConsolePage').then(module => ({
+  default: module.CustomerHostConsolePage,
 })));
 const RemoteDesktopWebRtcHostProvider = lazy(() =>
   import('./components/chat/RemoteDesktopWebRtcHost').then(module => ({
@@ -263,10 +264,12 @@ root.render(
             <div data-testid="remote-desktop-webrtc-host-surface" />
           </RemoteDesktopWebRtcHostProvider>
         </Suspense>
-      ) : !isRemotePageMode && window.location.pathname === '/setup/local-employee' &&
-        Boolean((window as unknown as { electronAPI?: { customerSetup?: unknown } }).electronAPI?.customerSetup) ? (
+      ) : (window.location.pathname === '/setup/local-employee'||
+        (window.location.origin==='https://console.aglit.ai'&&customerHostBridge()&&
+          !startupSearchParams.has('cloud')&&startupSearchParams.get('login')!=='1'&&
+          !window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/'))) ? (
         <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center">Loading setup…</div>}>
-          <CustomerSetupEntry />
+          <CustomerHostConsolePage />
         </Suspense>
       ) : isTwoFactorMode ? (
         <BrowserRouter>

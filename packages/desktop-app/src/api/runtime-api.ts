@@ -1,3 +1,4 @@
+import {isCustomerHostGuestView,customerHostResponse} from './customer-host-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
@@ -891,6 +892,7 @@ const detectContext = (locationOverride?: {
   if (typeof window === 'undefined') {
     return 'desktop';
   }
+  if(isCustomerHostGuestView())return 'desktop';
 
   const runtime = getRemoteRuntime();
   if (runtime.enabled) {
@@ -1990,6 +1992,11 @@ const makeRequest = async <T>(
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
+  if(context==='desktop'&&isCustomerHostGuestView()){
+    const response=await customerHostResponse(method,path,body,{signal:options?.signal});
+    if(!response.ok)throw Object.assign(new Error('Mini computer request failed ('+response.status+')'),{status:response.status});
+    return (response.status===204?undefined:await response.json()) as T;
+  }
   const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));
   if (path.split('?')[0].endsWith('/assets/read') && options?.skipRemoteEncryption) {
@@ -2668,6 +2675,7 @@ const makeRawRequest = async (
   retryState?: RuntimeRequestRetryState
 ): Promise<Response> => {
   throwIfRequestAborted(options?.signal);
+  if(context==='desktop'&&isCustomerHostGuestView())return customerHostResponse(method,path,body,{signal:options?.signal,stream:Object.entries(options?.headers??{}).some(([key,value])=>key.toLowerCase()==='accept'&&String(value).includes('text/event-stream'))});
   if (context === 'desktop' && ((method === 'POST' && /^\/terminal\/sessions\/[^/]+\/stream(?:\?|$)/.test(path)) || (method === 'GET' && /^\/(?:system\/)?setup\/terminal\/[^/]+\/stream(?:\?|$)/.test(path)))) {
     if (body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0)) throw new Error('Terminal stream body must be empty');
     return fetchLocalTerminalStream(path, options?.signal);

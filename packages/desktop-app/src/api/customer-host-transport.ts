@@ -1,0 +1,56 @@
+import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
+
+import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
+type HostBridge={getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
+let localView=false;
+/** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
+export const isCustomerHostGuestView=()=>localView&&Boolean(customerHostBridge());
+export function customerHostBridge():HostBridge|null {
+ const bridge=typeof window!=='undefined'?(window as unknown as {electronAPI?:{customerHost?:HostBridge}}).electronAPI?.customerHost:null;
+ return bridge&&['getConnectionState','request','openStream'].every(key=>typeof bridge[key as keyof HostBridge]==='function')?bridge:null;
+}
+export async function enterCustomerHostGuestView():Promise<boolean>{
+ const bridge=customerHostBridge();if(!bridge)return false;const state=await bridge.getConnectionState();
+ if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable'].includes(state.state))throw Error('Native mini computer state unavailable');
+ localView=state.state==='ready';return localView;
+}
+export function leaveCustomerHostGuestView(){localView=false;}
+function operation(method:string,path:string,body:unknown):NativeRequest {
+ const target=new URL(path,'http://native-guest.invalid');
+ if(!path.startsWith('/')||target.origin!=='http://native-guest.invalid'||target.hash||path.length>32768)throw Error('Scoped native runtime operation required');
+ const pathname=target.pathname.startsWith('/api/')?target.pathname.slice(4):target.pathname;
+ const matched=matchRoute(method.toUpperCase(),pathname);
+ if(!matched||!RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk'))throw Error('Native SDK operation unavailable');
+ const query:Record<string,string|string[]>={};for(const key of new Set(target.searchParams.keys())){const values=target.searchParams.getAll(key);query[key]=values.length===1?values[0]:values;}
+ return{version:1,operationId:matched.operationId,pathParams:matched.params,query,...(body===undefined?{}:{body})};
+}
+function responseHeaders(value:Record<string,string>):Headers {
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([key,v])=>!['content-type','cache-control'].includes(key.toLowerCase())||typeof v!=='string'||v.length>1024||/[\r\n]/.test(v)))throw Error('Closed native response headers required');
+ return new Headers(value);
+}
+function bytes(value:string,maximum:number):Uint8Array {
+ if(typeof value!=='string'||value.length>Math.ceil(maximum/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))throw Error('Bounded native response required');
+ const raw=atob(value);if(raw.length>maximum)throw Error('Native response budget exceeded');return Uint8Array.from(raw,c=>c.charCodeAt(0));
+}
+export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean}={}):Promise<Response>{
+ const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge)throw Error('Original native mini computer unavailable');
+ if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const request=operation(method,path,body);
+ if(!options.stream){const result=await bridge.request(request);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
+  if(!result||Object.keys(result).sort().join(',')!=='bodyBase64,headers,status'||!Number.isInteger(result.status)||result.status<200||result.status>599)throw Error('Native runtime response unavailable');
+  return new Response([204,205,304].includes(result.status)?null:bytes(result.bodyBase64,8*1024*1024).buffer as ArrayBuffer,{status:result.status,headers:responseHeaders(result.headers)});
+ }
+ let controller:ReadableStreamDefaultController<Uint8Array>,unsubscribe:(()=>void)|undefined,ended=false,opened=false;
+ let resolve!:(response:Response)=>void,reject!:(error:Error)=>void;
+ const response=new Promise<Response>((ok,fail)=>{resolve=ok;reject=fail;});
+ const stop=(error?:Error)=>{if(ended)return;ended=true;clearTimeout(timer);options.signal?.removeEventListener('abort',abort);unsubscribe?.();if(error){controller.error(error);if(!opened)reject(error);}else{controller.close();if(!opened)reject(Error('Native stream ended before opening'));}};
+ const abort=()=>stop(new DOMException('Cancelled','AbortError'));
+ const readable=new ReadableStream<Uint8Array>({start(value){controller=value;},cancel(){stop(new DOMException('Cancelled','AbortError'));}},{highWaterMark:256*1024,size:value=>value.byteLength});
+ const timer=setTimeout(()=>stop(Error('Native stream unavailable')),30000);
+ options.signal?.addEventListener('abort',abort,{once:true});
+ void bridge.openStream(request,event=>{if(ended)return;try{
+  if(event.type==='open'){if(opened||!Number.isInteger(event.status)||event.status<200||event.status>599)throw Error();opened=true;clearTimeout(timer);resolve(new Response(readable,{status:event.status,headers:responseHeaders(event.headers)}));}
+  else if(event.type==='data'){if(!opened||(controller.desiredSize??0)<=0)throw Error();controller.enqueue(bytes(event.bytesBase64,65536));}
+  else if(event.type==='end')stop();else stop(Error('Native stream interrupted'));
+ }catch{stop(Error('Native stream response rejected'));}}).then(close=>{unsubscribe=close;if(ended)close();}).catch(()=>stop(Error('Native stream unavailable')));
+ return response;
+}

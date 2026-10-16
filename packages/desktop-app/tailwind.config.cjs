@@ -3,7 +3,8 @@ module.exports = {
   content: [
     "./index.html",
     "./src/**/*.{ts,tsx,js,jsx}",
-    "../shared-ui/src/**/*.{ts,tsx,js,jsx}"
+    "../shared-ui/src/**/*.{ts,tsx,js,jsx}",
+    "../host-setup-shared/src/ui/**/*.{ts,tsx,js,jsx}"
   ],
   darkMode: 'class', // Enable class-based dark mode
   theme: { 
