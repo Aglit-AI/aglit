@@ -2303,7 +2303,7 @@ export class RuntimeGenerationSupervisor {
       source = verified.manifest.source;
       record = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${relative}`);
       childRecord = verified.manifest.files.find((file: { path: string }) => file.path === `dist-electron/desktop-app/${childRelative}`);
-      rootCustody = holdRuntimeCustody(root, PathManager.getUserDataPath());
+      rootCustody = await holdRuntimeCustody(root, PathManager.getUserDataPath());
       assertRootCurrent = () => rootCustody!.assertCurrent();
     } else {
       // The first worker is admitted by the immutable manifest of this executing
@@ -3639,7 +3639,7 @@ export class RuntimeGenerationSupervisor {
     );
     const generationLogs = getGenerationLogPaths(id);
     fs.mkdirSync(path.dirname(generationLogs.stdoutPath), { recursive: true });
-    const runtimeCustody = productionRuntime ? holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
+    const runtimeCustody = productionRuntime ? await holdRuntimeCustody(productionRuntime.root, PathManager.getUserDataPath()) : undefined;
     let child: ChildProcess;
     try {
       const customerEnvironment = await this.getCustomerGuestService()?.environment();
@@ -6305,7 +6305,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         supervisor: {
           ...clonePublicState(this.state),
           capabilities: {
-            runtimeReleaseVersion: 0,
+            runtimeReleaseVersion: runtimeReleasePublicKey ? 1 : 0,
             twoRuntimeGenerationLimitVersion: 1,
             preservesUnpromotedCandidates: true,
             protectsInFlightPromotionFromReaping: true,

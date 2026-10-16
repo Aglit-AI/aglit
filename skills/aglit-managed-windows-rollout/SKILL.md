@@ -78,6 +78,14 @@ After deploy, use `aglit-remote-qa` against the stable scoped URL and verify cha
 
 For rejected guest credentials, use [SSH deployment and cleanup](../aglit-deploy-device-identity/references/ssh-deployment-and-cleanup.md). Preserve the registered host SSH account, check existing enrolled guest recovery access, and pass canonical account and identity roots into frozen deployments before asking the user to repair access.
 
+Before repeating a PowerShell Direct credential probe, inspect the registered VM's
+heartbeat, integration services and current network address. `Running` with
+`LostCommunication` across those services and no address does not prove a password
+failure. Preserve active work and use existing enrolled recovery access. Native
+runtime ACL qualification must also distinguish elevated Administrators ownership
+from the runtime user's SID; use only disposable owned fixtures to check rejection,
+handle-held rename denial and release, without weakening the live profile guard.
+
 ## Recovery checks
 
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.

@@ -2,6 +2,9 @@ param(
   [switch]$CandidateReadiness,
   [switch]$ResolveCredentialOnly,
   [string]$PipelineControlBase64,
+  [string]$PipelineRuntimeArchivePath,
+  [string]$PipelineRuntimeJobId,
+  [string]$PipelineRuntimeSha256,
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = '',
@@ -79,6 +82,37 @@ if ($PipelineControlBase64) {
   if ($PipelineControlBase64.Length -gt 64000 -or $PipelineControlBase64 -notmatch '^[A-Za-z0-9+/=]+$') {
     throw 'Invalid pipeline guest control payload'
   }
+  if ($PipelineRuntimeArchivePath) {
+    if ($PipelineRuntimeJobId -notmatch '^[A-Za-z0-9._-]{1,128}$' -or $PipelineRuntimeSha256 -notmatch '^[a-f0-9]{64}$') { throw 'Bound runtime transfer required' }
+    $expected = Join-Path ([IO.Path]::GetTempPath()) ('aglit-pipeline-runtime-' + $PipelineRuntimeJobId + '\release.runtime.gz')
+    $item = Get-Item -LiteralPath $PipelineRuntimeArchivePath -Force
+    if ($item.FullName -ine $expected -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -gt 134217728 -or (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant() -cne $PipelineRuntimeSha256) { throw 'Runtime host archive mismatch' }
+    $session = New-PSSession -VMName $VmName -Credential $cred
+    try {
+      $destination = Invoke-Command -Session $session -ArgumentList $PipelineRuntimeJobId -ScriptBlock {
+        param($JobId)
+        $profile = Join-Path $env:APPDATA 'Aglit AI'
+        $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        foreach ($dir in @($profile, (Join-Path $profile 'deploy'), (Join-Path $profile 'deploy\pipeline-incoming'))) {
+          if (-not (Test-Path -LiteralPath $dir)) {
+            $acl = New-Object Security.AccessControl.DirectorySecurity
+            $acl.SetOwner($owner); $acl.SetAccessRuleProtection($true,$false)
+            foreach ($who in @($owner,(New-Object Security.Principal.SecurityIdentifier('S-1-5-18')))) { $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($who,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))) }
+            [IO.Directory]::CreateDirectory($dir,$acl) | Out-Null
+          }
+          $i=Get-Item -LiteralPath $dir -Force
+          if (-not $i.PSIsContainer -or ($i.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Private runtime directory required' }
+          $a=Get-Acl -LiteralPath $dir
+          if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $owner.Value){throw 'Original runtime profile required'}
+          foreach($rule in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) { if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($owner.Value,'S-1-5-18','S-1-5-32-544')){throw 'Private runtime ACL required'} }
+        }
+        $target=Join-Path $profile ('deploy\pipeline-incoming\' + $JobId + '.runtime.gz')
+        if(Test-Path -LiteralPath $target){throw 'Runtime incoming artifact already exists'}
+        $target
+      }
+      Copy-Item -LiteralPath $item.FullName -Destination $destination -ToSession $session -ErrorAction Stop
+    } finally { Remove-PSSession -Session $session }
+  } elseif ($PipelineRuntimeJobId -or $PipelineRuntimeSha256) { throw 'Incomplete runtime transfer' }
   Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $PipelineControlBase64 -ScriptBlock {
     param($EncodedControl)
     $node = Get-Command node.exe -ErrorAction SilentlyContinue
