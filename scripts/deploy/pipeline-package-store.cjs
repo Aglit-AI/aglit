@@ -42,7 +42,9 @@ async function acquireStore({ store, jobId, authorize = async () => {}, stopped 
 }
 async function allocation(directory) {
   if (process.platform === 'win32') throw Error('Pipeline allocated-byte accounting requires a native Windows adapter');
-  const { stdout: output } = await execFile('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 60000, maxBuffer: 4096 });
+  // Native lanes can contain millions of files. A concurrent build can make
+  // allocated-byte accounting exceed one minute without changing the budget.
+  const { stdout: output } = await execFile('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 180000, maxBuffer: 4096 });
   const match = output.match(/^(\d+)\s/);
   if (!match || !Number.isSafeInteger(Number(match[1]) * 1024)) throw Error('Pipeline allocation unavailable');
   return Number(match[1]) * 1024;
