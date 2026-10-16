@@ -1190,6 +1190,9 @@ const toWorkspaceBrandingScope = (workspace: AglitWorkspace): ChatDialogWorkspac
 export type RemoteChatInitialSurface = 'desktop' | 'terminal' | 'file-editor';
 
 interface RemoteChatPageProps {
+  /** Local submitted content only; never authorizes history or dispatch. */
+  localSubmissionPreview?: React.ReactNode;
+  onLocalSubmissionResolved?: () => void;
   initialSurface?: RemoteChatInitialSurface;
   initialSessionContext?: string | null;
   publicStreamSessionIdOverride?: string | null;
@@ -1288,7 +1291,15 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
     !scope.authReady
   );
 
+  useEffect(() => {
+    if (resolution !== 'loading' && authorizedHistory.current?.key === key) {
+      props.onLocalSubmissionResolved?.();
+    }
+  }, [resolution, key, props.onLocalSubmissionResolved]);
+
   if (identifier) {
+    if (resolution === 'loading' && scope.authReady && props.localSubmissionPreview)
+      return <>{props.localSubmissionPreview}</>;
     if (resolution === 'loading') return (
       <RemoteChatLoadingState key={key} onRetry={() => setRetryRevision(value => value + 1)} />
     );

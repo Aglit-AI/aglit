@@ -28,6 +28,7 @@ import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   getRetryableLaunchDraft,
+  matchesRemoteNewChatLaunchScope,
   useRemoteNewChatLaunchStore,
 } from '../../../stores/remoteNewChatLaunchStore';
 import {
@@ -232,9 +233,15 @@ const MiniChat = memo(function MiniChat({
   >(null);
   const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const [hydrationError, setHydrationError] = useState<string | null>(null);
-  const pendingLaunch = useRemoteNewChatLaunchStore(
-    state => state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId)
-  );
+  const pendingLaunch = useRemoteNewChatLaunchStore(state => {
+    const launch = state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId);
+    return matchesRemoteNewChatLaunchScope(launch, {
+      sessionId: chat.sessionId,
+      deviceId: chat.deviceId,
+      agentId: chat.agentId,
+      accountScopeKey,
+    }) ? launch : null;
+  });
   const hydrationScopeKey = JSON.stringify([
     chat.deviceId ?? null,
     chat.sessionId,
