@@ -112,7 +112,10 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         (managed ? !Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name) : !['p1_task','p1_chat','p1_approvals'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     const toolAction=payload.params.arguments.action;
-    if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)&&!validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
+    if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)){
+      if(['workspaceId','workspace_id','defaultWorkspaceId','default_workspace_id','_defaultWorkspaceId','strict_workspace_scope'].some(key=>Object.prototype.hasOwnProperty.call(payload.params.arguments,key))||
+         !validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
+    }
     // Metrics disclose this authenticated device only; synthetic MCP readiness has no chat.
     // Other managed tools still require canonical persisted session/task scope below.
     managedDeviceMetrics=!!managed&&payload.params.name==='p1_system'&&toolAction==='computer_metrics';
