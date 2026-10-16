@@ -47,7 +47,7 @@ function writePublication({root,file,jobId,source,startedAt,verifiedAt,workers:c
 }
 function readPublication(file,context){return verifyPublication(JSON.parse(readRegular(file,true)),context);}
 function publicationSettlement({workspace,sourceRoot,job,completion,resourceReceipt}){
- if(job.resourceId!=='public-worker'||completion?.job?.state!=='succeeded')return null;
+ if(job.listenerUpdateOnly||job.resourceId!=='public-worker'||completion?.job?.state!=='succeeded')return null;
  const bytes=readRegular(path.join(workspace.outputs,'resource-receipt.json'),true),receipt=JSON.parse(bytes),digest=hash(bytes),ack=completion.job;
  if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!=='public-worker'||ack.id!==job.id||ack.sha!==job.sha||ack.resourceId!=='public-worker'||resourceReceipt?.receiptDigest!==digest||ack.resourceReceipt?.receiptDigest!==digest)throw Error('Acknowledged original publication receipt changed');
  verifyPublication(receipt.publicationProof,{root:sourceRoot,jobId:job.id,source:job.sha,createdAt:job.createdAt});

@@ -22,6 +22,14 @@ function run(executable, args, options = {}) {
   if (fs.realpathSync(lane.source) !== fs.realpathSync(process.cwd()) || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() !== job.sha) throw Error('Pipeline build source mismatch');
   const owner = JSON.parse(fs.readFileSync(path.join(lane.lane, '.build-lock', 'owner.json'), 'utf8'));
   if (owner.jobId !== job.id || owner.source !== job.sha) throw Error('Pipeline build lock mismatch');
+  if(resourceId==='public-worker'){
+    const authorization=await require('./pipeline-release-authorize.cjs').authorizePipelineListenerPreparation();
+    if(authorization.listenerUpdateOnly===true){
+      const outputs=require('./pipeline-build-workspace.cjs').buildWorkspace(authorization,job.id).outputs;
+      if(authorization.authorized!==false||authorization.listenerPreparationAuthorized!==true||authorization.sourceSha!==job.sha||command.length!==4||command[0]!==process.execPath||command[1]!=='scripts/deploy/pipeline-resource-release.cjs'||command[2]!=='public-worker'||command[3]!==outputs)throw Error('Original fixed listener preparation command required');
+      await run(command[0],command.slice(1));return;
+    }
+  }
   // Worker publication compiles web code; desktop native lifecycle hooks are
   // unrelated and can strand dependency installation before compilation.
   let restore=()=>{};
