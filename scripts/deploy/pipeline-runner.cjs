@@ -556,7 +556,7 @@ async function execute(job){
     await authorize();
     await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-cleanup-'+job.id,'--wait-ms','240000','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--cleanup-only'],{env:{AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_WORK_DIR:buildWorkspace(config,job.id).cache}});
    }
-   if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--admission']);
+   if(job.action==='build')await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
    if(job.action!=='build'&&releaseState(job.releaseId)===artifacts&&!useMarker){
     await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--pin',job.releaseId,job.id,String(process.pid)]);
     useMarker=path.join(artifacts,'uses',job.id+'.json');
@@ -577,6 +577,13 @@ async function execute(job){
     env.AGLIT_DEPLOY_WORK_DIR=pipelineLane.cache;
     // The common executor prepares dependencies under the existing heavy build lease.
     const capacityGrant=consumeEmergencyBuildCapacityGrant(job,c.workspace);
+    // Honor the exact one-use Sev0 grant before the routine retention floor.
+    // Collection still runs; ordinary builds retain their configured floor.
+    if(!capacityGrant)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath,'--admission']);
+    else {
+     const disk=fs.statfsSync(artifacts);
+     if(disk.bavail*disk.bsize<EMERGENCY_BUILD_FLOOR_BYTES)throw Error('Insufficient disk headroom for authorized emergency build');
+    }
     if(capacityGrant){
      env.AGLIT_PIPELINE_BUILD_JOB_ID=job.id;
      env.AGLIT_PIPELINE_BUILD_SHA=job.sha;
