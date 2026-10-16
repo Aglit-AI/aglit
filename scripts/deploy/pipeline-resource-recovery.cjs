@@ -4,7 +4,7 @@
 // can fail independently of a previously existing Apple build.
 const fs=require('node:fs'),path=require('node:path');
 const {execFileSync,spawnSync}=require('node:child_process');
-const {parseEnv}=require('node:util');
+const {parseEnv,isDeepStrictEqual}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
 const {pipelineRoot}=require('./pipeline-build-lane.cjs');
 
@@ -45,7 +45,7 @@ function inspectPublicWorker(config,job){
     const original=path.join(api,'src',input);
     const sourceStat=fs.lstatSync(original);
     if(!sourceStat.isFile()||sourceStat.isSymbolicLink()||fs.realpathSync(original)!==original)return false;
-    if(input.endsWith('.json')&&!fs.readFileSync(file).equals(fs.readFileSync(original)))return false;
+    if(input.endsWith('.json')&&!isDeepStrictEqual(JSON.parse(fs.readFileSync(file,'utf8')),JSON.parse(fs.readFileSync(original,'utf8'))))return false;
    }
    return true;
   };
