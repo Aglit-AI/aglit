@@ -6717,7 +6717,7 @@ ${toolsList}
       timestamp: Date;
       metadata?: Record<string, unknown>;
     }
-  ): Promise<void> {
+  ): Promise<ReturnType<typeof appendSessionTimelineEntry>> {
     const sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
       agentId,
@@ -6786,6 +6786,7 @@ ${toolsList}
           console.warn('[ChatHistoryService] Failed to sync chat task latest update:', error);
         });
     }
+    return persistedMessage;
   }
 
   private isDuplicateHistoryReplay(entry: ConversationLogEntry): boolean {

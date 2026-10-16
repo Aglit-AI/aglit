@@ -1833,7 +1833,7 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
-    await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+    const persistedMessage = await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
       content: message,
       timestamp: new Date(),
       metadata: {
@@ -1877,7 +1877,7 @@ export class ChatTool extends ChatInvocationTool {
       container.resolve(PendingUserMessageService).queue(sessionId, nativeMessage, {
         displayMessage: message,
         source: passiveCoordination ? 'agent_coordination' : 'send_message_follow_up',
-        idempotencyKey: clientMessageId || undefined,
+        idempotencyKey: clientMessageId || `${sessionId}:timeline:${persistedMessage.sequence}`,
       });
       console.log(
         `⏱️ [ChatTool] Routed follow-up into active provider session ${sessionId} (${message.length} chars)`

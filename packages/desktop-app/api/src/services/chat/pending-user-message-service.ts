@@ -22,6 +22,8 @@ export interface PendingUserMessageEntry {
   displayMessage?: string;
   source?: string;
   idempotencyKey?: string;
+  /** Transport identity, distinct from a caller-supplied retry key. */
+  generatedIdempotencyKey?: boolean;
   queuedAt?: number;
   nativeDelivery?: NativeUserDelivery;
 }
@@ -265,7 +267,7 @@ export class PendingUserMessageService {
     const queued = this.pendingMessages.get(sessionId) ?? [];
     const normalizedQueuedMessage = normalizePendingMessage(trimmed);
     const duplicateQueued = queued.some(entry => {
-      if (options?.idempotencyKey || entry.idempotencyKey) {
+      if (options?.idempotencyKey || (entry.idempotencyKey && !entry.generatedIdempotencyKey)) {
         return entry.idempotencyKey === options?.idempotencyKey;
       }
       if (normalizePendingMessage(entry.message) !== normalizedQueuedMessage) {
@@ -292,9 +294,10 @@ export class PendingUserMessageService {
       message: trimmed,
       displayMessage: options?.displayMessage,
       source: options?.source,
-      idempotencyKey:
-        options?.idempotencyKey ??
-        (this.usesNativeUserInput(sessionId) ? crypto.randomUUID() : undefined),
+      // Input can be queued before its provider registers native delivery.
+      // Assign its identity at enqueue, independent of provider activation.
+      idempotencyKey: options?.idempotencyKey ?? crypto.randomUUID(),
+      generatedIdempotencyKey: !options?.idempotencyKey,
       queuedAt,
     } satisfies PendingUserMessageEntry;
     if (this.durableStore.enabled) {

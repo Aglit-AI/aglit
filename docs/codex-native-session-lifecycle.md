@@ -53,6 +53,16 @@ boundary through the generated config. An already running process keeps its curr
 until that boundary. Caller CLI overrides of `developer_instructions` are rejected so they cannot
 replace the current agent instructions or fixed handoff policy.
 
+Delegated `p1_chat` send continuations persist their user turn before enqueuing native
+input. When no caller retry ID is supplied, the send mailbox identity is
+`<sessionId>:timeline:<persistedSequence>`, referencing that saved turn. Timeline append and
+`ChatHistoryService.logUserMessage` return the saved entry so delivery cannot lose its identity
+while the native provider is still starting. Queue continuations retain their existing durable
+dispatch message ID. Caller retry IDs retain their existing behavior.
+The mailbox keeps the full attributed message until the native item confirms its identity and
+exact content. Historical unkeyed entries still fail closed and remain pending; this change does
+not rewrite them or prove adoption by the original managed task run.
+
 Provider workspace artifacts may still use a legacy global session directory, but MCP tool requests
 must persist their timeline and tool-use records to the existing agent-scoped chat directory. The
 MCP bridge therefore treats an explicit legacy path as a workspace hint, not chat ownership, when
@@ -87,6 +97,14 @@ Provider subprocess exit after a completed turn does not terminate the native co
 thread remains resumable until its provider state is removed or becomes unavailable.
 
 ## Bounded native history loading
+
+New pending input receives a durable transport identity when it is queued, even before
+the provider registers native delivery. That identity survives a fresh mailbox reader;
+native acknowledgement still requires the exact identity and full original content.
+Caller-supplied retry keys retain their explicit retry semantics. Generated transport
+identities preserve the existing content/source/display deduplication for keyless callers.
+This does not migrate historical keyless records or infer whether uncertain historical
+input was submitted or delivered; the conservative recovery checks remain in force.
 
 The app-server transport resumes the same native thread with `excludeTurns: true`.
 Native model context compression does not remove the persisted audit transcript;
