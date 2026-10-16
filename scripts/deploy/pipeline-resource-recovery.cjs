@@ -59,7 +59,11 @@ function inspectPublicWorker(config,job){
   if(root===legacy&&fs.readdirSync(root).join(',')!=='source')return false;
   const ss=fs.lstatSync(source);if(!ss.isDirectory()||ss.isSymbolicLink()||fs.realpathSync(source)!==source)return false;
   if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
-  execFileSync('git',['diff','--quiet','HEAD'],{cwd:source,timeout:5000});
+  // Preparation regenerates tracked contracts/UI before tsc. Preserve those
+  // exact output paths; every authored source edit still prevents recovery.
+  const changed=execFileSync('git',['diff','--name-only','-z','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).split('\0').filter(Boolean);
+  const generated=name=>name==='packages/pipeline/data/generated-enterprise-workspaces.json'||name==='packages/public-api-client/src/generated-routes.ts'||name.startsWith('packages/public-api/remote-access-dist/');
+  if(changed.some(name=>job.resourceId!=='public-worker'||!generated(name)))return false;
   for(const name of ['payload','outputs','resource-receipt.json','packages/web-app/dist','packages/web-app/dist-app']){
    try{fs.lstatSync(path.join(source,name));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
