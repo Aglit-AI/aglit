@@ -28,7 +28,7 @@ function directory(dir) {
 function git(repo, args, env = process.env) {
   return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 }).trim();
 }
-async function checkout(config, source, sha, run) {
+async function checkout(config, source, sha, run, { hostApp = false } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
@@ -97,7 +97,7 @@ async function checkout(config, source, sha, run) {
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
   git(source, ['update-ref', 'refs/pipeline/source', sha]);
   const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json'], sourceEnvironment));
-  const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
+  const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
   execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
@@ -136,7 +136,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
-    await checkout(config, paths.source, job.sha, run);
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller' });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       pnpm_config_store_dir: paths.store, npm_config_store_dir: paths.store,
@@ -152,10 +152,10 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // space reserve merely because dependency installation can be skipped.
   assertFreeSpace(lane.store);
   const packages = { testflight: 'mobile-app', 'google-play': 'mobile-app', website: 'web-app', 'web-app': 'web-app' };
-  const packageName = deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
+  const packageName = job.deploymentTarget === 'host-controller' ? 'host-app' : deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
-  const filters = deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
+  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...'] : deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
   const pm = nativePackageManager('pnpm');
   const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 4096 }).trim();
   const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion }));

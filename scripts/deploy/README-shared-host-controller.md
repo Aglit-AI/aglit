@@ -50,7 +50,28 @@ The existing authenticated Build/Canary/Promote path selects the explicit
 production workflow and post-canary QA gates remain authoritative. An omitted
 target continues to deploy guest desktop artifacts as before.
 
-Runner configuration `hostControllerUpdates` contains source-only producer
+Runner configuration `hostControllerProducers` connects Build to the ordinary
+customer producer. Its closed entries use `pipeline-host-producer.schema.json`:
+exact `sourceCommit`, native `platform`, allowed original `deviceIds`, and pinned
+public `inputs` (`path` and `sha256`). Mac additionally requires the existing
+public `publisherIdentity` and Keychain `notaryProfile` name. Credentials never
+belong in this configuration. The native producer requires qualified factory,
+restore helper, guest baseline and fleet exclusions; it cannot generate those
+qualification results from flags. Windows requires its actual baseline/archive
+and the existing explicit unsigned policy. Mixed-platform target sets require
+separate native builds.
+
+Build uses an exclusive persistent host-app source lane, frozen dependencies
+filtered to host-app, the ordinary controller compiler and customer builder, and
+the ordinary Mac DMG packager. It records compilation, packaging, total time and
+actual installer bytes. Mac signing, notarization and Gatekeeper remain required.
+Failed outputs are preserved; no guest or host is changed by Build. A configured
+producer takes precedence over pre-produced bindings and fails closed rather than
+silently falling back to an older installer. Deployment continues to consume only
+the sealed ordinary installer. Routine VM runtime updates use their separate path
+and do not rebuild the host.
+
+For already-produced ordinary artifacts, `hostControllerUpdates` contains
 bindings using `pipeline-host-controller-update.schema.json`. Each binding has
 `kind`, an operator label `releaseId`, `sourceCommit`, authorized original
 `deviceIds`, and `installers.mac`/`installers.win` with absolute `manifestPath`,
