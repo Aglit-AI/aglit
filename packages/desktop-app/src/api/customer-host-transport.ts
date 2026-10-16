@@ -1,6 +1,6 @@
 import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
 
-import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
+import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 type HostBridge={openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
 /** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
@@ -9,11 +9,12 @@ export function customerHostBridge():HostBridge|null {
  const bridge=typeof window!=='undefined'?(window as unknown as {electronAPI?:{customerHost?:HostBridge}}).electronAPI?.customerHost:null;
  return bridge&&['getConnectionState','request','openStream'].every(key=>typeof bridge[key as keyof HostBridge]==='function')?bridge:null;
 }
-export async function enterCustomerHostGuestView():Promise<boolean>{
- const bridge=customerHostBridge();if(!bridge)return false;const state=await bridge.getConnectionState();
- if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable'].includes(state.state))throw Error('Native mini computer state unavailable');
- localView=state.state==='ready';return localView;
+export async function readCustomerHostConnectionState():Promise<CustomerHostConnectionState['state']>{
+ const bridge=customerHostBridge();if(!bridge){localView=false;return 'unavailable';}const state=await bridge.getConnectionState();
+ if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable'].includes(state.state)){localView=false;throw Error('Native mini computer state unavailable');}
+ localView=state.state==='ready';return state.state;
 }
+export async function enterCustomerHostGuestView():Promise<boolean>{return await readCustomerHostConnectionState()==='ready';}
 export function leaveCustomerHostGuestView(){localView=false;}
 function operation(method:string,path:string,body:unknown):NativeRequest {
  const target=new URL(path,'http://native-guest.invalid');
