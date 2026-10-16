@@ -10,7 +10,7 @@ export function parseObservation(value: unknown): PipelineObservation {
   strictObject(value,['deviceId','checkedAt','status','reason','computerMetrics','health']);
   if(value.computerMetrics!==undefined)parseComputerMetrics(value.computerMetrics);
   const health=value.health!==undefined?parseDeviceHealth(value.health):undefined;
-  if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||!['available','unavailable','not-configured'].includes(String(value.status))||!['none','inventory-endpoint-missing','host-key-rejected','ssh-authentication-failed','device-identity-mismatch','transport-timeout','guest-control-failed','collector-not-configured'].includes(String(value.reason))||
+  if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||!['available','unavailable','not-configured'].includes(String(value.status))||!['none','inventory-endpoint-missing','host-key-rejected','ssh-authentication-failed','device-identity-mismatch','transport-timeout','guest-control-failed','collector-not-configured','windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable'].includes(String(value.reason))||
     (value.status==='available'?value.reason!=='none':value.status==='not-configured'?value.reason!=='collector-not-configured':['none','collector-not-configured'].includes(String(value.reason))))throw Error('Invalid observation');
   return {...value,...(health?{health}:{})} as PipelineObservation;
 }
@@ -34,10 +34,26 @@ export function pipelineCleanupCompleted(job: components['schemas']['PipelineJob
     completion.state==='failed'&&completion.reason==='disk-below-minimum'&&completion.diskFreeBytes<completion.minimumFreeBytes;
 }
 export const idPattern = /^[A-Za-z0-9._-]{1,128}$/;
+export function sdkReadinessUnknown(checkedAt:number):components['schemas']['PipelineSdkReadiness'] {
+  return {checkedAt,state:'unknown',transport:'unknown',reason:'probe-unavailable',durationMs:0};
+}
+export function parseSdkReadiness(value:unknown):components['schemas']['PipelineSdkReadiness'] {
+  strictObject(value,['checkedAt','state','transport','reason','durationMs']);
+  if(!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||
+    !Number.isSafeInteger(value.durationMs)||Number(value.durationMs)<0||Number(value.durationMs)>120000||
+    !['ready','blocked','unknown'].includes(String(value.state))||!['unix','pipe','xpc','unknown'].includes(String(value.transport))||
+    !['none','configuration-missing','configuration-invalid','configuration-changed','endpoint-unavailable','auth-denied','timeout','protocol-invalid','transport-unsupported','probe-unavailable'].includes(String(value.reason))||
+    (value.state==='ready'?(value.reason!=='none'||value.transport==='unknown'):value.reason==='none')||
+    value.state==='unknown'&&!['configuration-changed','transport-unsupported','probe-unavailable'].includes(String(value.reason))||
+    value.state==='blocked'&&['configuration-changed','transport-unsupported','probe-unavailable'].includes(String(value.reason)))throw Error('Invalid SDK readiness');
+  return value as components['schemas']['PipelineSdkReadiness'];
+}
 export function parseDeviceHealth(value:unknown):components['schemas']['PipelineDeviceHealth'] {
-  strictObject(value,['checkedAt','supervisorReachable','guardedRollback','supervisorPid','activeGenerationId','generationId','healthCheckedAt','mainHealthy','remoteHealthy','publicAliasCheckedAt','publicAliasHealthy','publicAliasGenerationId','state','reason']);
+  strictObject(value,['checkedAt','supervisorReachable','guardedRollback','supervisorPid','activeGenerationId','generationId','healthCheckedAt','mainHealthy','remoteHealthy','publicAliasCheckedAt','publicAliasHealthy','publicAliasGenerationId','sdk','state','reason']);
   // Older listeners do not probe the public alias. Accept their payload during
   // rollout, but downgrade their loopback-only green result to unknown.
+  if(!Object.hasOwn(value,'sdk'))value.sdk=sdkReadinessUnknown(Number(value.checkedAt));
+  parseSdkReadiness(value.sdk);
   const legacyAliasFieldsMissing=!Object.hasOwn(value,'publicAliasCheckedAt')||!Object.hasOwn(value,'publicAliasHealthy')||!Object.hasOwn(value,'publicAliasGenerationId');
   if(legacyAliasFieldsMissing){value.publicAliasCheckedAt=null;value.publicAliasHealthy=null;value.publicAliasGenerationId=null;if(value.state==='healthy'){value.state='unknown';value.reason='public-alias-probe-failed';}}
   if(!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.supervisorReachable!=='boolean'||typeof value.guardedRollback!=='boolean'||

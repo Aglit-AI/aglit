@@ -189,6 +189,21 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               const publicAlias=aliasVerified?'verified · '+(health?.publicAliasGenerationId||'revision unavailable'):health?.publicAliasHealthy===false&&aliasFresh?'failed':health?.publicAliasHealthy===true&&aliasFresh?'revision mismatch':'unknown';
               append(d,element('p',healthFresh?'App '+shownHealth+' · Public route '+publicAlias+' · Controller '+(health.supervisorReachable?'reachable':'unavailable')+' · Main '+(health.mainHealthy===null?'unknown':health.mainHealthy?'healthy':'failed')+' · Remote '+(health.remoteHealthy===null?'unknown':health.remoteHealthy?'healthy':'failed'):'Health unknown · '+(health?'Last sample '+new Date(health.checkedAt).toLocaleString():'No health sample received'),healthFresh&&shownHealth==='unhealthy'?'device-issue':'muted'));
               if(healthFresh&&shownHealth!=='healthy')append(d,element('small',shownHealth==='unknown'?'Fresh public-route verification is missing or stale.':health.reason.replace(/-/g,' ')));
+              const sdk=health?.sdk;const sdkFresh=!!healthFresh&&!!sdk&&fresh(sdk.checkedAt);
+              const sdkReady=sdkFresh&&sdk.state==='ready'&&sdk.reason==='none';
+              const sdkReasons:Record<string,string>={
+                'configuration-missing':'The original device has no published SDK configuration. Inspect its existing controller publisher.',
+                'configuration-invalid':'The original SDK publication is invalid. Repair its existing publisher; do not select another endpoint.',
+                'configuration-changed':'The SDK publication changed during the probe. Refresh the device before judging readiness.',
+                'endpoint-unavailable':'The configured native SDK endpoint is unavailable. Inspect the original active publisher.',
+                'auth-denied':'The configured native SDK endpoint rejected its credential. Repair the original controller publication.',
+                'timeout':'The configured native SDK handshake timed out. Inspect the existing runtime before retrying any work.',
+                'protocol-invalid':'The configured endpoint did not return a valid SDK handshake. Inspect its original publication.',
+                'transport-unsupported':'The configured XPC transport has no handshake-only probe. No alternate transport was tried.',
+                'probe-unavailable':'The loaded collector has not verified native SDK authentication.'
+              };
+              append(d,element('p',sdkReady?'Native SDK · Authenticated handshake accepted · '+sdk.transport+' · '+sdk.durationMs+' ms':sdkFresh?'Native SDK · '+sdk.state+' · '+sdkReasons[sdk.reason]:'Native SDK · Unknown · Refresh the device to obtain a current handshake.',sdkReady?'muted':'device-issue'));
+              append(d,element('small','SDK readiness is diagnostic and does not change deployment job success. After collector adoption, require explicit post-install acceptance: authenticated handshake, audited tool execution and loaded fixes.'));
               const storedMetrics=inv&&'computerMetrics' in inv?inv.computerMetrics:undefined;
               const observedMetrics=observation?.computerMetrics;
               const m=observedMetrics&&(!storedMetrics||observedMetrics.sampledAt>storedMetrics.sampledAt)?observedMetrics:storedMetrics;
@@ -205,7 +220,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
                 append(capacity,element('p',!isFresh?'Capacity is stale. Refresh before judging deployment readiness.':m.diskFreeBytes===null?'Free disk unavailable · Fresh capacity is required.':low?'Below 50 GB cleanup target · '+bytes(50e9-m.diskFreeBytes)+' shortfall. Deployment capacity is checked separately.':'50 GB cleanup target met. Deployment capacity is checked separately.',low||!isFresh?'capacity-issue':'muted'));
               }else append(capacity,element('p','Capacity unavailable · Fresh capacity is required.','muted'));
 
-              const reasons:Record<string,string>={'inventory-endpoint-missing':'Supervisor inventory endpoint is missing. The running controller needs an update.','host-key-rejected':'Registered host key verification failed.','ssh-authentication-failed':'SSH authentication failed.','device-identity-mismatch':'Device identity verification failed.','transport-timeout':'Device inventory probe timed out.','guest-control-failed':'Guest supervisor could not be inspected.','collector-not-configured':'This device has no collector connection. No health or runtime count is assumed.'};
+              const reasons:Record<string,string>={'inventory-endpoint-missing':'Supervisor inventory endpoint is missing. The running controller needs an update.','host-key-rejected':'Registered host key verification failed.','ssh-authentication-failed':'SSH authentication failed.','device-identity-mismatch':'Device identity verification failed.','transport-timeout':'Device inventory probe timed out.','guest-control-failed':'Guest supervisor could not be inspected.','collector-not-configured':'This device has no collector connection. No health or runtime count is assumed.','windows-vm-not-running':'The original Windows VM is not running. Recover it on its registered physical host.','windows-vm-integration-unavailable':'The original Windows VM integration service is unavailable. Recover its host/guest connection before trying guest SDK actions.','windows-vm-preflight-unavailable':'The original Windows VM preflight could not be verified. Inspect its registered host; no credential retry or alternate guest is assumed.'};
               if(observation&&observation.reason!=='none')append(d,element('p',reasons[observation.reason]+' Last attempt '+new Date(observation.checkedAt).toLocaleString()+'.','device-issue'));
               if(hasInventory)append(d,element('small',(known?'Observed ':'Last successful inventory ')+new Date(inv.observedAt).toLocaleString()+(!known?' · Current runtime state is unknown; revisions, counts and PIDs may have changed.':'')));
               else append(d,element('small','No successful inventory received.'));
