@@ -1,3 +1,4 @@
+import { admitCustomerGuestConsole } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
@@ -52,5 +53,11 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     next();
     return;
   }
-  requireLocalSdkHttpAuthorization(req, res, next);
+  requireLocalSdkHttpAuthorization(req, res, error => {
+    if (error) { next(error); return; }
+    // Local enrollment scope is enforced before handlers, never by claimed UI IDs.
+    void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(() => {
+      if (!req.aborted && !res.destroyed && !res.writableEnded) next();
+    }).catch(() => { if (!res.headersSent) res.status(403).json({ error: 'customer_guest_console_scope_denied' }); else res.destroy(); });
+  });
 };

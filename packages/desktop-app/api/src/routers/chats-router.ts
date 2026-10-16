@@ -1,3 +1,5 @@
+import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
+import { isAuthenticatedLocalSdkRequest } from '../services/sdk/local-sdk-authorization';
 import { resolveInitSessionAgentId } from '../services/chat/session-init-agent-resolver';
 import {
   BACKGROUND_MESSAGE_AUTHOR_HEADER,
@@ -223,6 +225,7 @@ export const buildProviderStreamForwardHeaders = (req: Request): Record<string, 
     Accept: 'text/event-stream',
   };
 
+  if(isAuthenticatedLocalSdkRequest(req))copyStringHeader(req,headers,'x-aglit-sdk-authorization','x-aglit-sdk-authorization');
   copyStringHeader(req, headers, 'authorization', 'Authorization');
   copyStringHeader(req, headers, 'x-aglit-authorization', 'x-aglit-authorization');
   copyStringHeader(req, headers, 'x-aglit-user-token', 'x-aglit-user-token');
@@ -572,6 +575,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         agentId: string | undefined
       ): boolean => {
         if (!sessionId) return false;
+        const localScope=customerGuestConsoleReceipt(req);
+        if(localScope)return Boolean(agentId&&localScope.canReadSession(sessionId,agentId));
         const scope = remoteReq.authorizedSessionEventScope;
         if (!scope) return !remoteReq.remoteUser && !remoteReq.remoteSession;
         return (
@@ -1514,9 +1519,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         : null;
 
     if (!wantsSse && sessionIdFromBody) {
-      const targetUrl = `${getLocalMainServerUrl()}/chats/${encodeURIComponent(
-        normalizedAgentId
-      )}/stream`;
+      const targetUrl = customerGuestConsoleReceipt(req) ? `${getLocalMainServerUrl()}/chats/stream` : `${getLocalMainServerUrl()}/chats/${encodeURIComponent(normalizedAgentId)}/stream`;
 
       const authorTicket = retainBackgroundMessageAuthor(
         { agentId: normalizedAgentId, sessionId: sessionIdFromBody, body: req.body ?? {} },
@@ -1680,11 +1683,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         activeSessionMap
       );
 
+      const localScope=customerGuestConsoleReceipt(req);
+      await localScope?.assertCurrent();
       res.json({
         success: true,
-        summaries,
+        summaries:localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)):summaries,
         totalCount: result.totalCount,
-        defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap),
+        defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
         lastScanTime: result.lastScanTime?.toISOString(),
         hasMore: result.hasMore,
       });

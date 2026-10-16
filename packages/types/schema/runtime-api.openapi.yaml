@@ -2197,6 +2197,7 @@ paths:
   /chats/{sessionId}/viewed-update:
     get:
       operationId: getChatViewedUpdate
+      security: [{ localSdk: [] }]
       summary: Read participant viewed state without acknowledging updates
       description: Consolidated middleware authorizes the exact session and derives the participant.
         Identifiers never establish access.
@@ -2224,6 +2225,7 @@ paths:
           description: Revision or authenticated participant changed
     post:
       operationId: updateChatViewedUpdate
+      security: [{ localSdk: [] }]
       summary: Explicitly view or close the current meaningful update
       description:
         Only direct participant interaction may acknowledge. Prefetch, hydration, background
@@ -2519,6 +2521,7 @@ paths:
   /chats/init:
     post:
       operationId: initSession
+      security: [{ localSdk: [] }]
       summary: Initialize a new chat session
       tags: [Session]
       requestBody:
@@ -2607,6 +2610,7 @@ paths:
   /chats/{sessionId}:
     get:
       operationId: getChat
+      security: [{ localSdk: [] }]
       summary: Get chat history and details
       tags: [Session]
       parameters:
@@ -2684,6 +2688,7 @@ paths:
   /chats/{sessionId}/proactive-example-phrases:
     post:
       operationId: getSessionProactiveExamplePhrases
+      security: [{ localSdk: [] }]
       summary: Generate proactive example phrases for an existing session
       tags: [Session]
       parameters:
@@ -2721,6 +2726,7 @@ paths:
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
+      security: [{ localSdk: [] }]
       summary: Stop a running chat session
       tags: [Session]
       parameters:
@@ -2755,6 +2761,7 @@ paths:
   /chats/{sessionId}/agent-mode:
     patch:
       operationId: updateAgentMode
+      security: [{ localSdk: [] }]
       summary: Update agent mode settings for a session
       tags: [Session]
       x-remote-access: true
@@ -2787,6 +2794,7 @@ paths:
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
+      security: [{ localSdk: [] }]
       summary: Update voice mode for a session
       tags: [Session]
       parameters:
@@ -2820,6 +2828,7 @@ paths:
   /chats/{sessionId}/pending-message:
     get:
       operationId: getPendingMessage
+      security: [{ localSdk: [] }]
       summary: Get pending user message for a session
       tags: [Session]
       parameters:
@@ -2844,6 +2853,7 @@ paths:
           description: Pending message not found
     post:
       operationId: queuePendingMessage
+      security: [{ localSdk: [] }]
       summary: Queue a pending user message for a session
       tags: [Session]
       parameters:
@@ -3027,6 +3037,7 @@ paths:
   /chats/{sessionId}/events/stream:
     get:
       operationId: sessionEventsStream
+      security: [{ localSdk: [] }]
       summary: SSE stream for session events
       description: |
         Server-Sent Events stream for real-time session updates.
@@ -3056,6 +3067,7 @@ paths:
   /agents/{agentId}/chat-config:
     get:
       operationId: getAgentChatConfig
+      security: [{ localSdk: [] }]
       summary: Get agent chat configuration
       tags: [Agents]
       parameters:
@@ -3418,6 +3430,7 @@ paths:
   /chats/{sessionId}/live-streams/devices:
     get:
       operationId: listEmployeeStreamDevices
+      security: [{ localSdk: [] }]
       summary: List assigned devices and desktop participants in this chat
       description:
         Requires consolidated authenticated employee device access. Internal assignment scope
@@ -3476,6 +3489,7 @@ paths:
   /chats/{sessionId}/live-streams/desktop/start:
     post:
       operationId: startDesktopLiveStream
+      security: [{ localSdk: [] }]
       summary: Start desktop live stream
       description: |
         Start an interactive desktop display stream for the session.
@@ -3541,6 +3555,7 @@ paths:
   /chats/{sessionId}/live-streams/desktop/stop:
     post:
       operationId: stopDesktopLiveStream
+      security: [{ localSdk: [] }]
       summary: Stop desktop live stream
       description: |
         Stop a running desktop display stream when the client intentionally
@@ -3684,6 +3699,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
     post:
       operationId: createRemoteDesktopWebRtcSession
+      security: [{ localSdk: [] }]
       summary: Create a remote desktop WebRTC signaling session
       description: Registered device targets require deviceId, code-owned assignment, and screen
         capability validated within the server-resolved team scope by consolidated authorization.
@@ -3742,6 +3758,7 @@ paths:
                 type: object
     get:
       operationId: listRemoteDesktopWebRtcSessions
+      security: [{ localSdk: [] }]
       summary: List remote desktop WebRTC signaling sessions
       tags: [Session]
       parameters:
@@ -3766,6 +3783,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-video:
     get:
       operationId: getRegisteredDeviceWebRtcVideo
+      security: [{ localSdk: [] }]
       summary: Stream continuous native video for an authorized registered device
       description: |
         The consolidated boundary validates the exact persisted signaling target before opening
@@ -3819,6 +3837,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-frame:
     get:
       operationId: getRegisteredDeviceWebRtcFrame
+      security: [{ localSdk: [] }]
       summary: Capture the exact registered screen bound to a WebRTC session
       description:
         Consolidated authorization validates workspace, employee assignment, primary laptop,
@@ -3874,6 +3893,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/input:
     post:
       operationId: submitRemoteDesktopWebRtcInput
+      security: [{ localSdk: [] }]
       summary: Submit remote desktop WebRTC input events
       tags: [Session]
       parameters:
@@ -3899,6 +3919,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/clipboard:
     get:
       operationId: getRemoteDesktopWebRtcClipboard
+      security: [{ localSdk: [] }]
       summary: Read the remote desktop text clipboard
       tags: [Session]
       parameters:
@@ -3932,6 +3953,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
     post:
       operationId: setRemoteDesktopWebRtcOffer
+      security: [{ localSdk: [] }]
       summary: Submit WebRTC offer SDP
       tags: [Session]
       parameters:
@@ -3971,6 +3993,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
     post:
       operationId: setRemoteDesktopWebRtcAnswer
+      security: [{ localSdk: [] }]
       summary: Submit WebRTC answer SDP
       tags: [Session]
       parameters:
@@ -4010,6 +4033,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
     post:
       operationId: addRemoteDesktopWebRtcIceCandidate
+      security: [{ localSdk: [] }]
       summary: Submit WebRTC ICE candidate
       tags: [Session]
       parameters:
@@ -4050,6 +4074,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
     get:
       operationId: getRemoteDesktopWebRtcEvents
+      security: [{ localSdk: [] }]
       summary: Poll WebRTC signaling events
       tags: [Session]
       parameters:
@@ -4098,6 +4123,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}:
     get:
       operationId: getRemoteDesktopWebRtcSession
+      security: [{ localSdk: [] }]
       summary: Get a remote desktop WebRTC signaling session
       tags: [Session]
       parameters:
@@ -4125,6 +4151,7 @@ paths:
                 type: object
     delete:
       operationId: deleteRemoteDesktopWebRtcSession
+      security: [{ localSdk: [] }]
       summary: Delete a remote desktop WebRTC signaling session
       description: Authenticated scoped deletion is idempotent. An absent signaling session succeeds
         because it cannot retain an input lease. An existing session belonging to another chat or
@@ -4202,6 +4229,7 @@ paths:
     get:
       x-remote-access: true
       operationId: getLiveStreamState
+      security: [{ localSdk: [] }]
       deprecated: true
       summary: Retired filename-bearing live stream URL; use readSessionAsset
       tags: [Session]
@@ -4231,6 +4259,7 @@ paths:
     get:
       x-remote-access: true
       operationId: getAgentSessionAsset
+      security: [{ localSdk: [] }]
       deprecated: true
       summary: Retired asset URL; use readSessionAsset
       description: |
@@ -4340,6 +4369,7 @@ paths:
     get:
       x-remote-access: true
       operationId: getSessionAsset
+      security: [{ localSdk: [] }]
       summary: Get a session asset (screenshot, trace, etc.)
       tags: [Session]
       parameters:
@@ -4731,3 +4761,259 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EmergencyKillSwitchResponse'
+
+  /agents:
+    get:
+      operationId: listAgents
+      summary: List locally authorized agent metadata
+      description: Private local SDK operator access. Enrolled customer guests return only their persisted configured agent; request IDs cannot widen that scope.
+      security: [{ localSdk: [] }]
+      responses:
+        '200':
+          description: Locally authorized agent metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, agents]
+                properties:
+                  success: { type: boolean }
+                  agents: { type: array, items: { type: object } }
+  /agents/{agentId}:
+    get:
+      operationId: getAgent
+      summary: Read locally authorized agent metadata
+      security: [{ localSdk: [] }]
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/AgentId' }
+      responses:
+        '200':
+          description: Locally authorized agent metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, agent]
+                properties:
+                  success: { type: boolean }
+                  agent: { type: object }
+
+  /chats/stream:
+    post:
+      operationId: providerStreamPublic
+      security: [{ localSdk: [] }]
+      summary: SSE stream for LLM provider responses (agent determined by API key)
+      description: >
+        Server-Sent Events stream for LLM provider responses.
+
+        The target agent is supplied explicitly by the caller in the request
+        body.
+
+        Uses POST to include session context in the request body.
+      tags:
+        - Streaming
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - agentId
+              properties:
+                agentId:
+                  type: string
+                  description: Target agent identifier for the provider stream
+                query:
+                  type: string
+                  description: User message sent to the provider stream
+                message:
+                  type: string
+                  description: User message sent to the provider stream
+                sessionId:
+                  type: string
+                  description: The chat session ID
+                queuedMessageId: { type: string }
+                voiceMode:
+                  type: boolean
+                  description: Whether the session is running in voice mode
+                attachments:
+                  type: array
+                  description: Optional message attachments
+                  items:
+                    type: object
+                    additionalProperties: true
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+
+  /chats:
+    get:
+      operationId: listChats
+      security: [{ localSdk: [] }]
+      summary: List an authorized page of chats
+      tags:
+        - Management
+      parameters:
+        - name: agentId
+          in: query
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: remoteAuthUserEmail
+          in: query
+          schema:
+            type: string
+            format: email
+            description: Filter chats to sessions launched by this authenticated remote user email
+        - name: includeHidden
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: List of chats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessions:
+                    deprecated: true
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId:
+                          type: string
+                          format: uuid
+                          description: Chat session identifier
+                        agentId:
+                          type: string
+                          description: Agent identifier
+                          example: root-agent
+                        title:
+                          type: string
+                        createdAt:
+                          type: string
+                          format: date-time
+                        updatedAt:
+                          type: string
+                          format: date-time
+                        messageCount:
+                          type: integer
+                        status:
+                          type: string
+                          enum:
+                            - active
+                            - stopped
+                            - completed
+                            - error
+                      required:
+                        - sessionId
+                        - agentId
+                  total:
+                    type: integer
+                    deprecated: true
+                  summaries:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, agentId]
+                      additionalProperties: true
+                      properties:
+                        id:
+                          type: string
+                        agentId:
+                          type: string
+                  totalCount:
+                    type: integer
+                    minimum: 0
+                  hasMore:
+                    type: boolean
+                required:
+                  - success
+                  - summaries
+                  - totalCount
+                  - hasMore
+
+  /chats/active:
+    get:
+      operationId: activeChatsStream
+      security: [{ localSdk: [] }]
+      summary: SSE stream for active session updates
+      description: Private enrolled guest or key-bound managed local operator stream. Every delivered session must match the current persisted agent/device scope.
+      tags:
+        - Streaming
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+        '403':
+          description: Missing or unauthorized session-event scope
+
+  /session-live-streams/sessions/{sessionId}:
+    get:
+      operationId: getSessionLiveStreams
+      security: [{ localSdk: [] }]
+      summary: Get real-time session stream data (terminal, browser, desktop)
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session live stream data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                  snapshots:
+                    type: object
+        '400':
+          description: Missing required parameters
+        '500':
+          description: Server error

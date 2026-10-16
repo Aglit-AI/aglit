@@ -54,7 +54,9 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     if(pending.size>=16)throw new Error('Native product requests busy');
     const prepared=await prepare(event,action.request),id=action.id as string;
     if(pending.size>=16||streaming&&(streams.has(id)||streams.size>=8))throw new Error('Native product transport busy');
-    if(streaming&&prepared.operation.method!=='GET')throw new Error('Read-only native event stream required');
+    if(streaming&&prepared.operation.method!=='GET' && !(prepared.operation.method==='POST' &&
+      ['providerStreamPublic','streamTerminalSessionPublicPost'].includes((action.request as CustomerHostRequest).operationId)))throw new Error('Declared native event stream required');
+    if(streaming && (action.request as CustomerHostRequest).operationId==='streamTerminalSessionPublicPost' && prepared.body!==undefined)throw new Error('Empty terminal stream body required');
     return new Promise((resolve,reject)=>{
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
       const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
