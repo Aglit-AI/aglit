@@ -23,7 +23,7 @@ const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
 let activeBuild,pipelineCache,pipelineLane;
-const { acquireLane, pipelineRoot, checkout: checkoutReleaseTooling } = require('./pipeline-build-lane.cjs');
+const { acquireLane, installDependencies } = require('./pipeline-build-lane.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -344,10 +344,8 @@ function sourceEnvironment(job, workspace, source) {
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
- const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
- if(fs.existsSync(workspace.source)&&fs.existsSync(legacySource))throw Error('Ambiguous candidate source; preserve both for inspection');
- const oldBuildSource=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',releaseId,'source');
- let source=fs.existsSync(workspace.legacySource)?workspace.legacySource:fs.existsSync(oldBuildSource)?oldBuildSource:fs.existsSync(legacySource)?legacySource:workspace.source;
+ const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),payload=path.join(dir,'payload');
+ let source;
  if(job.action==='build'){
   if(!job.sourceBranch){
    await run('git',['fetch','origin','master']);
@@ -359,7 +357,11 @@ async function candidate(job){
   pipelineLane=await acquireLane({config,job,run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
   source=pipelineLane.source;
  }
- if(job.action!=='build'&&!fs.existsSync(source))await checkoutReleaseTooling(config,source,job.sha,run);
+ if(job.action!=='build'){
+  // Artifact identity stays release-specific; tooling and dependency links do not.
+  pipelineLane=await acquireLane({config,job:{...job,resourceId:'deployment-tools'},run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
+  source=pipelineLane.source;
+ }
  if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()!==job.sha)throw Error('Candidate tooling revision mismatch');
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
  const receipt=path.join(payload,'receipt.json');
@@ -534,10 +536,7 @@ async function execute(job){
    }
    const c=await candidate(job);await authorize();
    if(job.action!=='build'){
-    // Retention may have reclaimed the completed build's dependency links. Restore
-    // the frozen deploy-tool closure without compiling or signing the installer again.
-    const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
-    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts','--os',process.platform,'--cpu',process.arch,'--network-concurrency','4','--store-dir',path.join(pipelineRoot(config),'shared','package-store'),'--filter','@aglit-ai/desktop-app...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+    await installDependencies({lane:c.lane,job,run,runtime:true,deployment:true,authorize,stopped:()=>stopping});
    }
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
    const env={...c.provenance,AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
@@ -641,7 +640,9 @@ async function execute(job){
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
+ let closeTooling=()=>{};
  try{
+  closeTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config);
   if(buildMode)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
@@ -654,7 +655,7 @@ async function execute(job){
   const retainIdleCandidates=async()=>{
    if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;
    lastRetentionAt=Date.now();
-   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
+   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
   };
   const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
   let sourceTimer,retentionTimer;
@@ -677,5 +678,5 @@ async function execute(job){
    if(process.argv.includes('--once'))break;
   }
   }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
- }finally{runnerConnection?.close();fs.closeSync(fd);fs.unlinkSync(lock);}
+ }finally{runnerConnection?.close();try{closeTooling();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});

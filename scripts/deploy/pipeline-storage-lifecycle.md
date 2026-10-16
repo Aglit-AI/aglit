@@ -1,0 +1,45 @@
+# Persistent Pipeline storage
+
+Build targets keep their own source/index and dependency links in one ABI-specific
+lane. Deployment commands now use `deployment-tools/<ABI>/source`, locked for the
+whole command, instead of creating `release-tooling/<release>/source`. Archives,
+signed installers and admission receipts remain release-specific in the artifact root.
+
+A dependency fingerprint covers package manifests, lockfile, package manager, Node,
+platform, architecture, filters and lifecycle-script mode. Matching installs skip pnpm.
+Before a cold install the old receipt is removed; a successful install receives a new
+receipt only after capacity verification. All updated writers share a private package
+store lock. Unknown locks are preserved, including after interruption. A store lock
+must be reconciled with its original owner and children, never cleared by age/PID alone.
+
+On macOS, cold dependency installs measure allocated bytes before and after installation:
+100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
+16 GiB of filesystem free space. These are admission limits, not filesystem quotas:
+a single in-flight operation can exceed them, and protected old data can prevent future
+cold installs. Existing artifact admission floors continue to apply. Warm dependency
+hits avoid these recursive measurements. Windows retains its existing artifact admission
+checks; persistent-root allocation limits require a native Windows accounting adapter.
+
+The existing idle listener invokes retention under its canonical heavy lease, using
+helpers shipped alongside that listener. No extra scheduler is installed. Once per day,
+when no lane has an active or uncertain lock, supported `pnpm store prune` retires
+unreferenced download data. Before/after allocation and actual net free bytes are saved
+in `shared/retention.json`. It never deletes the compiler or durable Nx cache. See
+[pnpm store](https://pnpm.io/cli/store); future branch switches can re-download retired
+packages. Older writers must be drained before adopting this shared lock protocol.
+
+Runner snapshots in `release-tooling/runner-<sha>/source` register private lifecycle
+receipts and per-process runtime pins. Clean listener shutdown records completion and
+removes only its own pin. Crashes retain protection. Snapshot retirement keeps the two
+newest registered sources and configured runtime roots. It preserves snapshots with
+unknown ownership, unfinished runtime pins, dirty/untracked/unknown ignored content,
+service selectors, native process/open-file references or lane Git-object dependencies.
+Only clean merged sources with durable recovery are removed, at most four per pass,
+under an exclusive lifecycle lock with fresh native and owner checks. Small ownership,
+completion and helper records remain outside the removed source as an audit trail.
+
+Historical unregistered snapshots and legacy checkouts are not adopted by filename,
+size or age. Their existing owner-aware migration/purge remains separate. A failed
+inventory or missing provenance defers retirement; it is never a deletion fallback.
+Do not claim live enforcement from a PR or copied files: verify the installed listener
+revision, a dependency-hit log and fresh retention evidence after safe adoption.

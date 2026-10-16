@@ -15,6 +15,15 @@ async function api(body){
  return response.json();
 }
 (async()=>{
+ const {nativePackageManager}=require('./native-package-manager.cjs');
+ const {pipelineRoot}=require('./pipeline-build-lane.cjs');
+ const store=path.join(pipelineRoot(config),'shared','package-store');
+ if(fs.existsSync(store))await require('./pipeline-package-store.cjs').retireStore({store,pm:nativePackageManager('pnpm'),run:async(executable,args,options)=>{
+  const result=spawnSync(executable,args,{encoding:'utf8',timeout:options.timeout,maxBuffer:256000});
+  if(result.error||result.status!==0)throw Error('Supported pnpm store retirement failed; no deletion fallback');
+  process.stdout.write(result.stdout||'');
+ }});
+ require('./pipeline-tooling-retention.cjs').retireTooling(config);
  const {jobs}=await api({action:'retention-candidates'});
  if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid retention candidates');
  const root=path.join(config.stateDirectory,'automatic-retention');
@@ -33,7 +42,7 @@ async function api(body){
   if(owner.jobId!==job.jobId||owner.sha!==job.sha||owner.action!=='build'||owner.status!=='failed'||owner.authority!=='authenticated-pipeline-runner'||owner.evidence!==endpoint+'#'+job.jobId||typeof owner.observedAt!=='number'||Math.abs(Date.now()/1000-owner.observedAt)>60)throw Error('Invalid retention authorization');
   const observation=path.join(root,Date.now()+'-'+job.jobId+'.json');
   fs.writeFileSync(observation,JSON.stringify(owner)+'\n',{flag:'wx',mode:0o600});
-  const result=spawnSync('python3',[path.join(config.repo,'scripts/deploy/pipeline-failed-candidate-retention.py'),'--repo',config.repo,'--state-directory',config.stateDirectory,'--owner-observation',observation,'--apply'],{encoding:'utf8',timeout:240000,maxBuffer:256000});
+  const result=spawnSync('python3',[path.join(__dirname,'pipeline-failed-candidate-retention.py'),'--repo',config.repo,'--state-directory',config.stateDirectory,'--owner-observation',observation,'--apply'],{encoding:'utf8',timeout:240000,maxBuffer:256000});
   // Guard refusals are recorded by the canonical collector and never bypassed.
   if(result.error)throw Error('Retention collector unavailable');
   process.stdout.write(result.stdout||'');
