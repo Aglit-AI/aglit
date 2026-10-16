@@ -13,6 +13,9 @@ const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const { snapshotRemoteUi, verifyRemoteUi } = require('./verify-remote-ui.cjs');
+const {workerBinding,writePublication}=require('../../../../scripts/deploy/pipeline-public-worker-publication.cjs');
+const publicationFile=process.env.AGLIT_PIPELINE_PUBLICATION_PROOF;
+const publicationStartedAt=Date.now(),nativePublications=[];
 
 const WRANGLER_COMMAND = 'pnpm';
 const WRANGLER_BASE_ARGS = ['exec', 'wrangler'];
@@ -93,15 +96,21 @@ function loadDotEnvLocal() {
 function runCommand(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     console.log(`\n> ${command} ${args.join(' ')}\n`);
-
+    const {publicationBinding,...spawnOptions}=options;
     const child = spawn(command, args, {
       stdio: 'inherit',
       ...SPAWN_SHELL_OPTIONS,
-      ...options,
+      ...spawnOptions,
+      ...(publicationBinding?{stdio:['inherit','pipe','inherit']}:{}),
     });
-
+    let nativeOutput='';
+    if(publicationBinding)child.stdout.on('data',bytes=>{process.stdout.write(bytes);nativeOutput=(nativeOutput+bytes.toString()).slice(-16000);});
     child.on('close', code => {
       if (code === 0) {
+        if(publicationBinding){
+          const id='([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})';
+          nativePublications.push({...publicationBinding,exitCode:0,completedAt:Date.now(),versionId:nativeOutput.match(new RegExp('Current Version ID:\\s*'+id,'i'))?.[1]?.toLowerCase()??null,deploymentId:nativeOutput.match(new RegExp('Deployment ID:\\s*'+id,'i'))?.[1]?.toLowerCase()??null});
+        }
         resolve();
       } else {
         reject(new Error(`${command} exited with code ${code}`));
@@ -114,7 +123,9 @@ function runCommand(command, args, options = {}) {
 
 async function runWrangler(args, options = {}) {
   await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
-  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], options);
+  const config=args[args.indexOf('--config')+1];
+  const publicationBinding=publicationFile&&args[0]==='deploy'?workerBinding(path.resolve(__dirname,'../../../..'),config):undefined;
+  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], {...options,publicationBinding});
 }
 
 /**
@@ -187,6 +198,7 @@ async function uploadAPNsSecrets() {
 }
 
 async function main() {
+  if(publicationFile&&(!path.isAbsolute(publicationFile)||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY==='1'))throw Error('Complete original Pipeline publication proof required');
   const uiSnapshot = snapshotRemoteUi(path.resolve(__dirname, '../../remote-access-dist'));
   const heavyDeployReleaseSignal = String(
     process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || ''
@@ -252,9 +264,11 @@ async function main() {
   }
 
   await verifyRemoteUi(uiSnapshot);
+  const uiVerifiedAt=Date.now();
 
   console.log('\n[2/2] Uploading APNs push notification secrets...\n');
   await uploadAPNsSecrets();
+  if(publicationFile)writePublication({root:path.resolve(__dirname,'../../../..'),file:publicationFile,jobId:process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID,source:process.env.AGLIT_DEPLOY_SOURCE_REVISION,startedAt:publicationStartedAt,verifiedAt:uiVerifiedAt,workers:nativePublications,uiAssets:uiSnapshot});
 
   console.log('\n' + '='.repeat(60));
   console.log('DEPLOYMENT COMPLETE');
