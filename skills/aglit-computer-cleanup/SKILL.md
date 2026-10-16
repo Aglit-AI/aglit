@@ -44,8 +44,8 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
   forced reboot. An Aglit app updater is not an OS updater. Report missing supported
   capability without claiming installation; never use an install-all shortcut.
 
-For the explicitly user-requested deploy-time merged-worktree cleanup, the desktop
-launcher may use `scripts/deploy/prune-merged-worktrees.py --apply --fetch` under its
+For an explicitly user-requested merged-worktree purge, including a scoped manual
+folder purge, use `scripts/deploy/prune-merged-worktrees.py --apply --fetch` under the owning
 deploy lock without inferring canonical task completion. This is the user's specific
 merge-based disposal policy, separate from daily maintenance ownership admission.
 Require ancestry in freshly fetched `origin/master`, clean Git state, native
