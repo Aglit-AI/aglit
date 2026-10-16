@@ -84,7 +84,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     const activeLabel=document.activeElement?.getAttribute('aria-label');
     const expanded=new Set(Array.from(document.querySelectorAll<HTMLDetailsElement>('details[data-panel][open]')).map(d=>d.dataset.panel));
     const selectedSha=(sourceRoot.querySelector('select') as HTMLSelectElement|null)?.value;
-    const selections=new Map((Array.from(document.querySelectorAll('#flows select[aria-label]')) as unknown as HTMLSelectElement[]).map(s=>[s.getAttribute('aria-label')!,s.value]));
+    const selections=new Map((Array.from(document.querySelectorAll('#flows select[aria-label], #source select[aria-label]')) as unknown as HTMLSelectElement[]).map(s=>[s.getAttribute('aria-label')!,s.value]));
     const restoreSelection=(s:HTMLSelectElement)=>{const value=selections.get(s.getAttribute('aria-label')!);if(value!==undefined&&Array.from(s.options).some(o=>o.value===value))s.value=value;};
     const root=document.querySelector('#flows')!;root.replaceChildren();sourceRoot.replaceChildren();
     const finishRender=()=>{
@@ -96,9 +96,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     for(const commit of source?.commits||[]){const option=element('option',commit.sha.slice(0,12)+' · '+commit.message) as HTMLOptionElement;option.value=commit.sha;append(select,option);}
     if(selectedSha&&Array.from(select.options).some(o=>o.value===selectedSha))select.value=selectedSha;
     append(sourceRoot,element('p',source?.headSha?'Latest on master · '+source.headSha.slice(0,12):'GitHub is not connected. No revision or deployment status is assumed.'),select);
-    const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded'&&!Object.values(j.build?.modes||{}).includes('runtime'));
+    const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded');
     const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
-    const releaseLabel=(release:Job)=>(release.deploymentTarget==='host-controller'?'Host controller · ':'Guest desktop · ')+(release.sha?.slice(0,12)||release.id)+' · '+Object.keys(release.build?.modes||{}).map(p=>p==='mac'?'macOS':p==='win'?'Windows':p).join(' + ');
+    const releaseLabel=(release:Job)=>(release.deploymentTarget==='host-controller'?'Host controller · ':'Guest desktop · ')+(release.sha?.slice(0,12)||release.id)+(release.buildMode==='managed-runtime'?' · VM runtime':release.buildMode==='managed-shell'?' · VM shell':' · Native installer')+' · '+Object.keys(release.build?.modes||{}).map(p=>p==='mac'?'macOS':p==='win'?'Windows':p).join(' + ');
     const canaryVerified=(releaseId:string)=>{const release=releases.find(r=>r.id===releaseId);const platforms=Object.keys(release?.build?.modes||{});const devices=data.teams.find(t=>t.channel==='canary')!.devices.filter(d=>platforms.includes(d.platform));return !!release&&devices.length>0&&devices.every(d=>{
       const job=data.jobs.find(j=>j.action==='canary'&&j.deviceIds.includes(d.deviceId)&&(j.deploymentTarget??'guest-desktop')===(release.deploymentTarget??'guest-desktop')),result=job?.results?.[d.deviceId];
       if(release.deploymentTarget==='host-controller'){
@@ -163,9 +163,13 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               restoreSelection(buildTarget);
               const buildComponent=document.createElement('select');buildComponent.setAttribute('aria-label','Installer component');
               for(const [value,label]of [['guest-desktop','Guest desktop'],['host-controller','Host controller · shared customer installer']]){const option=element('option',label) as HTMLOptionElement;option.value=value;append(buildComponent,option);}restoreSelection(buildComponent);
-              const build=button('Build selected revision',async()=>command({action:'build',sha:select.selectedOptions[0]?.dataset.sha||select.value,deviceId:buildTarget.value,deploymentTarget:buildComponent.value as 'guest-desktop'|'host-controller'}));
-              const updateBuild=()=>{build.disabled=!source?.commits.length||!buildTarget.value;};buildTarget.addEventListener('change',updateBuild);updateBuild();build.className='primary';
-              append(sourceRoot,buildComponent,buildTarget,element('small','Builds the selected platform without deploying. Requires its native builder.'),build);
+              const mode=document.createElement('select');mode.setAttribute('aria-label','Desktop build mode');
+              for(const [value,label]of [['managed-shell','Managed VM shell'],['managed-runtime','Managed VM runtime'],['native','Standard native installer']]){const option=element('option',label) as HTMLOptionElement;option.value=value;append(mode,option);}restoreSelection(mode);
+              const baseline=document.createElement('select');baseline.setAttribute('aria-label','Native baseline release');
+              const updateBaseline=()=>{const previous=baseline.value;baseline.replaceChildren();const platform=team.devices.find(d=>d.deviceId===buildTarget.value)?.platform;for(const r of releases.filter(r=>r.deploymentTarget!=='host-controller'&&r.buildMode!=='managed-runtime'&&platform&&r.build?.modes[platform]==='full')){const option=element('option',releaseLabel(r)) as HTMLOptionElement;option.value=r.id;append(baseline,option);}if(Array.from(baseline.options).some(o=>o.value===previous))baseline.value=previous;restoreSelection(baseline);baseline.style.display=mode.value==='managed-runtime'?'':'none';};
+              const build=button('Build selected revision',async()=>command({action:'build',sha:select.selectedOptions[0]?.dataset.sha||select.value,deviceId:buildTarget.value,deploymentTarget:buildComponent.value as 'guest-desktop'|'host-controller',buildMode:mode.value as 'native'|'managed-shell'|'managed-runtime',...(mode.value==='managed-runtime'?{baselineReleaseId:baseline.value}:{})}));
+              const updateBuild=()=>{const host=buildComponent.value==='host-controller';if(host)mode.value='native';mode.disabled=host;updateBaseline();build.disabled=!source?.commits.length||!buildTarget.value||mode.value==='managed-runtime'&&!baseline.value;};buildTarget.addEventListener('change',updateBuild);mode.addEventListener('change',updateBuild);buildComponent.addEventListener('change',updateBuild);updateBuild();build.className='primary';
+              append(sourceRoot,buildComponent,buildTarget,mode,baseline,element('small','Host controller uses the shared customer installer. Mac VM shells stay signed and skip notarization. Runtime builds update signed application code outside the installed shell; native changes require a new shell. Builds never deploy.'),build);
             }
 
             const teamPanel=element('details',undefined,'team-panel') as HTMLDetailsElement;teamPanel.dataset.panel=flow.id+'-'+channel+'-team';teamPanel.open=expanded.has(teamPanel.dataset.panel);const teamSummary=element('summary');teamSummary.setAttribute('aria-label',team.name+' agents');append(teamSummary,element('strong',team.name),element('span',team.devices.length+(team.devices.length===1?' device':' devices'),'status'));append(teamPanel,teamSummary);append(card,teamPanel);const teamBody=element('div',undefined,'team-body');append(teamPanel,teamBody);

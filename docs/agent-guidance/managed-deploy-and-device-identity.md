@@ -110,3 +110,5 @@ The operator's commit listing prefers the fresh native observation, including it
 exact per-revision capabilities. A direct GitHub listing is only an informational
 fallback when that observation is unavailable; it cannot infer release capability.
 Do not discard native capabilities merely because a server GitHub token exists.
+
+Pipeline managed guest shell/runtime modes and their native/public boundaries are documented in [managed VM releases](../architecture/pipeline-managed-runtime.md). The host app retains VM setup/adoption ownership; direct runtime artifacts never restore Git update feeds.

@@ -19,7 +19,9 @@ function identity(options) {
       typeof options.releaseId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(options.releaseId) ||
       !['mac', 'win'].includes(options.platform) ||
       options.allowUnsignedWindows !== undefined && typeof options.allowUnsignedWindows !== 'boolean' ||
-      options.allowUnsignedWindows === true && options.platform !== 'win') throw Error('Invalid release admission identity or policy');
+      options.allowUnsignedWindows === true && options.platform !== 'win' ||
+      options.allowUnnotarizedManagedMac !== undefined && typeof options.allowUnnotarizedManagedMac !== 'boolean' ||
+      options.allowUnnotarizedManagedMac === true && options.platform !== 'mac') throw Error('Invalid release admission identity or policy');
   return path.resolve(options.stateDirectory);
 }
 function directory(filename, create = false) {
@@ -111,14 +113,16 @@ function nativeCommand(program, args, label, options = {}) {
   if (result.error || result.status !== 0) throw Error(label + ' failed');
   return result;
 }
-function nativeAdmission(prepared, platform, allowUnsignedWindows) {
+function nativeAdmission(prepared, platform, allowUnsignedWindows, allowUnnotarizedManagedMac) {
   const app = prepared.payload.sourceApp;
   if (platform === 'mac') {
     const display = nativeCommand('/usr/bin/codesign', ['--display', '--verbose=4', app], 'Mac signing identity verification');
-    if (!/Authority=Developer ID Application:/.test(display.stderr) || !/flags=.*runtime/.test(display.stderr)) {
-      throw Error('Mac Developer ID and hardened runtime are required');
+    const flags=[...display.stderr.matchAll(/^CodeDirectory .*?flags=0x([a-f0-9]+)/gmi)];
+    if (!/^Authority=Developer ID Application:/m.test(display.stderr) || !/^TeamIdentifier=8DVJD3J343$/m.test(display.stderr) || flags.length!==1 || !(parseInt(flags[0][1],16)&0x10000)) {
+      throw Error('Aglit Developer ID and hardened runtime are required');
     }
-    // Shared validation already verifies codesign, Gatekeeper and compiled provenance.
+    if(allowUnnotarizedManagedMac)return 'signed-managed-vm';
+    // Public/native installer admission still requires Apple's ticket.
     nativeCommand('/usr/bin/xcrun', ['stapler', 'validate', app], 'Mac notarization ticket verification');
     return 'notarized';
   }
@@ -134,7 +138,7 @@ function nativeAdmission(prepared, platform, allowUnsignedWindows) {
   return admission;
 }
 async function readAdmittedRelease(options) {
-  fields(options, ['stateDirectory', 'releaseId', 'platform', 'source', 'parentReceiptDigest', 'allowUnsignedWindows']);
+  fields(options, ['stateDirectory', 'releaseId', 'platform', 'source', 'parentReceiptDigest', 'allowUnsignedWindows', 'allowUnnotarizedManagedMac']);
   const state = identity(options); stateRoot(state);
   if (!/^[a-f0-9]{40}$/.test(options.source || '') || !/^[a-f0-9]{64}$/.test(options.parentReceiptDigest || '')) throw Error('Invalid expected admission binding');
   const root = path.join(state, 'admitted-releases'), release = path.join(root, options.releaseId), target = path.join(release, options.platform);
@@ -142,7 +146,7 @@ async function readAdmittedRelease(options) {
   for (const name of [root, release, target]) directory(name);
   const receipt = readReceipt(path.join(target, 'receipt.json')).value;
   fields(receipt, RECEIPT_KEYS);
-  const allowed = options.platform === 'mac' ? ['notarized'] : options.allowUnsignedWindows === true ? ['authenticode', 'unsigned-explicit'] : ['authenticode'];
+  const allowed = options.platform === 'mac' ? options.allowUnnotarizedManagedMac === true ? ['notarized','signed-managed-vm'] : ['notarized'] : options.allowUnsignedWindows === true ? ['authenticode', 'unsigned-explicit'] : ['authenticode'];
   if (Object.keys(receipt).length !== RECEIPT_KEYS.length || receipt.version !== 1 || receipt.platform !== options.platform ||
       receipt.source !== options.source || receipt.parentReceiptDigest !== options.parentReceiptDigest ||
       receipt.archive !== path.join(target, 'release.zip') || !/^[a-f0-9]{64}$/.test(receipt.sha256 || '') ||
@@ -159,7 +163,7 @@ async function readAdmittedRelease(options) {
   return receipt;
 }
 function admitRelease(options) {
-  fields(options, ['stateDirectory', 'releaseId', 'platform', 'archive', 'sha256', 'allowUnsignedWindows', 'verifyOnly']);
+  fields(options, ['stateDirectory', 'releaseId', 'platform', 'archive', 'sha256', 'allowUnsignedWindows', 'allowUnnotarizedManagedMac', 'verifyOnly']);
   const state = identity(options); stateRoot(state);
   if (typeof options.archive !== 'string' || !path.isAbsolute(options.archive) || !options.archive.toLowerCase().endsWith('.zip') ||
       !/^[a-f0-9]{64}$/.test(options.sha256 || '') || options.verifyOnly !== undefined && typeof options.verifyOnly !== 'boolean') throw Error('Admission requires an absolute standard ZIP and expected SHA-256');
@@ -181,9 +185,9 @@ function admitRelease(options) {
     const archive = path.join(staging, 'release.zip'); copyArchive(options.archive, archive, options.sha256);
     prepared = require('./shared-release-payload.cjs').prepareSharedReleasePayload({
       archive, sha256: options.sha256, source: candidate.source, platform: options.platform,
-      allowUnsignedWindows: options.allowUnsignedWindows === true,
+      allowUnsignedWindows: options.allowUnsignedWindows === true, allowUnnotarizedManagedMac: options.allowUnnotarizedManagedMac === true,
     });
-    const admission = nativeAdmission(prepared, options.platform, options.allowUnsignedWindows === true);
+    const admission = nativeAdmission(prepared, options.platform, options.allowUnsignedWindows === true, options.allowUnnotarizedManagedMac === true);
     if (readReceipt(candidate.filename).digest !== candidate.parentReceiptDigest) throw Error('Candidate receipt changed during admission');
     if (hashArchive(archive) !== options.sha256) throw Error('Staged archive changed during admission');
     const receipt = { version: 1, platform: options.platform, source: candidate.source, parentReceiptDigest: candidate.parentReceiptDigest,
@@ -204,7 +208,7 @@ function admitRelease(options) {
 }
 function parseOptions(args) {
   const values = { '--state-directory': 'stateDirectory', '--release-id': 'releaseId', '--platform': 'platform', '--archive': 'archive', '--sha256': 'sha256' };
-  const switches = { '--allow-unsigned-windows': 'allowUnsignedWindows', '--verify-only': 'verifyOnly' };
+  const switches = { '--allow-unsigned-windows': 'allowUnsignedWindows', '--verify-only': 'verifyOnly', '--allow-signed-managed-mac': 'allowUnnotarizedManagedMac' };
   const options = {};
   for (let index = 0; index < args.length; index++) {
     const flag = args[index], key = values[flag] || switches[flag];

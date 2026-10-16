@@ -185,7 +185,7 @@ for (const pattern of [
 if (process.platform === 'darwin') {
   config.files.push(
     '!**/node_modules/gl/deps/linux{,-arm64}/**',
-    '!**/node_modules/**/prebuilds/{linux,win32}-*.node',
+    '!**/node_modules/**/prebuilds/{linux,linuxmusl,win32}-*.node',
     '!**/node_modules/**/vendor/ripgrep/*-linux/**',
     '!**/node_modules/@img/sharp-{linux,linuxmusl,win32}-*/**',
     '!**/node_modules/@img/sharp-libvips-{linux,linuxmusl,win32}-*/**'
