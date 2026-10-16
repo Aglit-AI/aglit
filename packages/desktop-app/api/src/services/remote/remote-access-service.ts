@@ -1,3 +1,4 @@
+import { resolveDevelopmentSquadRoutingDeviceId } from './development-squad-routing-identity';
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
 import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type {
@@ -887,6 +888,8 @@ export class RemoteAccessService extends EventEmitter {
 
   /** The routing identity used by registration, chat provenance, and external links. */
   public async getRegisteredDeviceId(): Promise<string> {
+    const developmentDeviceId = resolveDevelopmentSquadRoutingDeviceId(this.storageManager.userDataPath);
+    if (developmentDeviceId) return developmentDeviceId;
     const systemSettingsService = await this.resolveSystemSettingsService();
     const rawManagedOverrides = getManagedRemoteAccessDeviceOverrides();
     const managedOverrides: ReturnType<typeof getManagedRemoteAccessDeviceOverrides> =
