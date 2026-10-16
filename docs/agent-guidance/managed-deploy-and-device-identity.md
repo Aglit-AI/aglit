@@ -85,3 +85,8 @@ changes policy or acquires/releases a build lease. Use it to verify a new adapte
 while preserving a live older listener's workers, then adopt the listener after
 those workers drain. Its reported capabilities bind the exact observed source,
 not the observer checkout; unsupported state-service contracts omit new fields.
+
+The operator's commit listing prefers the fresh native observation, including its
+exact per-revision capabilities. A direct GitHub listing is only an informational
+fallback when that observation is unavailable; it cannot infer release capability.
+Do not discard native capabilities merely because a server GitHub token exists.

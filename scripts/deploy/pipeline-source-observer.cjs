@@ -20,6 +20,7 @@ function createSourceObserver({config,buildPlatform,api}){
     if(observed.iosReviewSubmissionSupported===true)commits[0].iosReviewSubmission=iosReviewSourceCapability;
     await api({action:'source',source:{...source,checkedAt:Date.now(),commits}});
    }
+   return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability};
   };
  return reportSource;
 }
@@ -34,7 +35,7 @@ if(require.main===module){
    const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Source observation denied');return response.json();
   };
-  await createSourceObserver({config,buildPlatform:'mac',api})();
-  console.log('Exact GitHub source capabilities observed; no build lease changed');
+  const observed=await createSourceObserver({config,buildPlatform:'mac',api})();
+  console.log(JSON.stringify({...observed,buildLeaseChanged:false}));
  })().catch(()=>{console.error('Source observation unavailable; release gates unchanged');process.exitCode=1;});
 }
