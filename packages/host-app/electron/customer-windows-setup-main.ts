@@ -18,6 +18,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   window(): BrowserWindow | null;
   origin: string;
   onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
+  onGuestDisconnected?:()=>Promise<void>;
 }) {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
@@ -194,7 +195,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
       return result;
     }
-    if (fields.action === 'stop-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.stopVm(); }
+    if (fields.action === 'stop-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; await deps.onGuestDisconnected?.(); return setup.stopVm(); }
     throw new Error('Windows setup step unavailable');
   });
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
