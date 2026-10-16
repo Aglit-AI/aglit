@@ -1,4 +1,5 @@
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
+import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
@@ -72,6 +73,7 @@ import {
   disableSessionOverlay,
   sweepOrphanOverlayWindows,
   pruneInactiveSessionOverlays,
+  isSessionOverlayVoiceWebContents,
 } from './session-overlay';
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
@@ -9459,6 +9461,11 @@ async function initializeServices() {
 
                 // Voice WebSocket endpoint
                 if (pathname === '/voice/ws') {
+                  const admission = admitLocalSdkVoiceUpgrade(request);
+                  if (admission !== 101) {
+                    socket.end(`HTTP/1.1 ${admission} ${admission === 401 ? 'Unauthorized' : 'Bad Request'}\r\nConnection: close\r\n\r\n`);
+                    return;
+                  }
                   wss.handleUpgrade(request, socket, head, (ws: any) => {
                     wss.emit('connection', ws, request);
                   });
@@ -11590,6 +11597,38 @@ if (shouldRunRuntimeSupervisor) {
 
       // Spoof origin as aglit.ai for Cloudflare Analytics
       session.defaultSession.webRequest.onBeforeSendHeaders((details: any, callback: any) => {
+        // A browser WebSocket cannot set private SDK headers. Bind only the fixed local voice
+        // endpoint to our original product main frame or a registered chat overlay frame.
+        try {
+          const target = new URL(details.url);
+          const port = Number(process.env.SERVER_PORT || 49117);
+          const localVoiceTarget = details.resourceType === 'webSocket' &&
+            target.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(target.hostname) &&
+            target.port === String(port) && target.pathname === '/voice/ws';
+          if (localVoiceTarget) {
+            for (const key of Object.keys(details.requestHeaders)) {
+              if (key.toLowerCase() === 'x-aglit-sdk-authorization') delete details.requestHeaders[key];
+            }
+            const contents = require('electron').webContents.fromId(details.webContentsId);
+            const frame = details.frame;
+            const owned = contents && !contents.isDestroyed() && (
+              mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents ||
+              isSessionOverlayVoiceWebContents(contents)
+            );
+            const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
+            const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`,
+              ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
+            const current = frame ? new URL(frame.url) : null;
+            if (owned && details.method === 'GET' && frame === contents.mainFrame && current &&
+                origins.has(current.origin) && current.href === contents.getURL() &&
+                !current.username && !current.password && !current.searchParams.has('aglitRemoteDesktopHost') &&
+                !target.username && !target.password && !target.hash) {
+              Object.assign(details.requestHeaders, getLocalSdkAuthorizationHeaders());
+            }
+          }
+        } catch {
+          // No credential is injected when the owned frame or local runtime is unavailable.
+        }
         if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
           details.requestHeaders['Content-Type'] = 'application/json';
           details.requestHeaders['Origin'] = 'https://aglit.ai';

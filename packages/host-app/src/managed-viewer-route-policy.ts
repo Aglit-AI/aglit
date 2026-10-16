@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "c8cc0ece2433542f24e80008c2ca9981d52725750b2275824fffe68efff51f09",
-  "packages/types/schema/runtime-api.openapi.yaml": "bb3ff02ef3dd9b7c86a1e5e697dfff1e46844d7e5997ce1db11e797fd4648b36",
+  "packages/types/schema/runtime-api.openapi.yaml": "fb12c63d305194686c7166dd5806906b860d06dcfe97bbf3fb7bc3b921699570",
   "packages/types/schema/remote-api.openapi.yaml": "165086461a03afe35f37f0132c53ff80d55394eaa0f251bf3e6b09fbfe678fc6",
   "scripts/sync/sync-runtime-api.js": "6f56ff845a5bb2783f6f488018dcd0ef7303117d3d8c19727c5c87e3a9cd657c",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
@@ -697,6 +697,13 @@ const routes = [
     "params": [
       "windowId"
     ],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "connectVoiceWebSocket",
+    "method": "GET",
+    "expressPath": "/voice/ws",
+    "params": [],
     "sdkSecured": true
   },
   {
