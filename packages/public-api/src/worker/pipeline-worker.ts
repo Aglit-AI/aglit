@@ -39,7 +39,10 @@ pipelineApp.get('/pipeline', c => {
 });
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
 pipelineApp.get('/api/pipeline/commits', async c => {
-  if(!c.env.PIPELINE_GITHUB_TOKEN)return state(c,'source');
+  // Native source observations include exact adapter capabilities; a direct
+  // GitHub listing alone cannot authorize store actions.
+  const observed=await state(c,'source');
+  if(observed.ok||!c.env.PIPELINE_GITHUB_TOKEN)return observed;
   try { const commits=await (await github(c.env,'/commits?sha=master&per_page=20')).json() as {sha:string;html_url:string;commit:{message:string;committer:{date:string}}}[];
     const runtimeBranches: {name:string;sha:string}[]=[];
     return c.json({branch:'master',headSha:commits[0]?.sha ?? null,checkedAt:Date.now(),runtimeBranches,commits:commits.map(commit=>({sha:commit.sha,message:commit.commit.message.split('\n')[0],committedAt:commit.commit.committer.date,url:commit.html_url}))});

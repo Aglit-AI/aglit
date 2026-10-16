@@ -1,0 +1,41 @@
+'use strict';
+// Source observations never claim a release or acquire/release a build lease.
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+function createSourceObserver({config,buildPlatform,api}){
+ let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false;
+ const reportSource=async()=>{
+   const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
+   const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
+   if(buildPlatform==='mac'&&pairedSourceSha!==commits[0].sha){
+    // Admit this capability only from the exact selected source, not the runner version.
+    const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+commits[0].sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
+    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');pairedSourceSha=commits[0].sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;pairedSourceSha=undefined;}
+   }
+   const runtimeBranches=[];
+   const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
+   // Publish the legacy shape first so an older API can still admit its own update.
+   const observed=await api({action:'source',source});
+   if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
+    commits[0].pairedMobileRelease=pairedSourceCapability;
+    if(observed.iosReviewSubmissionSupported===true)commits[0].iosReviewSubmission=iosReviewSourceCapability;
+    await api({action:'source',source:{...source,checkedAt:Date.now(),commits}});
+   }
+   return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability};
+  };
+ return reportSource;
+}
+module.exports={createSourceObserver};
+if(require.main===module){
+ (async()=>{
+  if(process.argv.length!==2||process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Mac source observer required');
+  const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
+  if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.buildCredentialPath)||!path.isAbsolute(config.ingressCredentialPath))throw Error('Existing source observer configuration required');
+  const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim(),ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
+  const api=async body=>{
+   const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+   if(!response.ok)throw Error('Source observation denied');return response.json();
+  };
+  const observed=await createSourceObserver({config,buildPlatform:'mac',api})();
+  console.log(JSON.stringify({...observed,buildLeaseChanged:false}));
+ })().catch(()=>{console.error('Source observation unavailable; release gates unchanged');process.exitCode=1;});
+}
