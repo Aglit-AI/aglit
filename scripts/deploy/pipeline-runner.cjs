@@ -399,7 +399,7 @@ async function execute(job){
   }finally{heartbeatPending=false;}
  },15000);
  const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
- const results=[],maintenance=[];let useMarker;
+ const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   if(['build','resource-release'].includes(job.action)){
@@ -455,6 +455,36 @@ async function execute(job){
    return;
   }
   let build;
+  if(job.deploymentTarget==='host-controller'){
+   const host=require('./pipeline-host-controller-update.cjs');
+   const binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
+   await authorize();
+   // These are the same customer producer artifacts, never guest runtime ZIPs.
+   // Native publisher/OS admission runs on the original host before replacement.
+   const admitted={};for(const platform of Object.keys(binding.installers))admitted[platform]=await host.admitHostControllerInstaller(binding,platform,config.allowUnsignedWindows===true);
+   if(job.action==='build'){
+    const sealed=await host.sealHostControllerRelease(config.stateDirectory,job,binding,admitted,config.allowUnsignedWindows===true);await authorize();
+    const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version}]));
+    build={receiptDigest:sealed.receiptDigest,packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
+    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],build});return;
+   }
+   hostControllerReceipts=[];const originalGuests={};
+   for(const id of job.deviceIds){
+    await authorize();const device=registered[id];originalGuests[id]=await deviceInventory(id);
+    const receipt=await require('./pipeline-host-controller-transport.cjs').installPipelineHostController({job,id,device,artifact:admitted[device.platform],run,authorize,stateDirectory:config.stateDirectory});
+    hostControllerReceipts.push(receipt);logger.log('Installed shared host controller for '+id+' at '+receipt.sourceCommit+'; guest runtime acceptance remains separate');
+   }
+   // Renew every successful host observation after serial installation.
+   // These are read-only native admissions, not another installation attempt.
+   hostControllerReceipts=await Promise.all(hostControllerReceipts.map(receipt=>receipt.refresh()));
+   const preservedGuests=await Promise.all(job.deviceIds.map(id=>deviceInventory(id)));
+   for(const current of preservedGuests){const before=originalGuests[current.deviceId],oldGeneration=before.generations.find(value=>value.id===before.activeGenerationId&&value.live),newGeneration=current.generations.find(value=>value.id===current.activeGenerationId&&value.live);if(current.supervisorPid!==before.supervisorPid||current.activeGenerationId!==before.activeGenerationId||!oldGeneration||!newGeneration||oldGeneration.gitCommit!==newGeneration.gitCommit||oldGeneration.pid!==newGeneration.pid)throw Error('Original guest runtime changed during host update; inspect retained host receipts');}
+   fs.writeFileSync(path.join(config.stateDirectory,'host-controller-updates',job.id+'-guest-preservation.json'),JSON.stringify({jobId:job.id,sourceCommit:job.sha,observedAt:Date.now(),devices:preservedGuests.map(value=>({deviceId:value.deviceId,supervisorPid:value.supervisorPid,activeGenerationId:value.activeGenerationId}))}),{flag:'wx',mode:0o600});
+   await authorize();
+   // Never replace guest inventory with host source/version claims.
+   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],hostControllerReceipts});return;
+  }
+  if(job.deploymentTarget!==undefined&&job.deploymentTarget!=='guest-desktop')throw Error('Unknown Pipeline deployment target');
   if(['canary','promote'].includes(job.action)&&releaseState(job.releaseId)===artifacts){
    await authorize();
    pinRelease(config,job.releaseId,job.id,process.pid);
@@ -578,7 +608,7 @@ async function execute(job){
   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,...(build?{build}: {})});
  }catch(error){
   // A command may have changed serving state before failing. Preserve observed partial results.
-  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
+  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(hostControllerReceipts.length?{hostControllerReceipts:hostControllerReceipts.filter(receipt=>Date.now()-receipt.checkedAt<=120000)}:{}),...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
   throw error;
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);

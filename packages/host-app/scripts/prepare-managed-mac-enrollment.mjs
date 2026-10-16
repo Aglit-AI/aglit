@@ -46,9 +46,16 @@ const request = {deviceId:device.deviceId,devicePublicKey:identity.publicKey,gue
 // no passwords, OAuth, private device key or private SSH bytes are read/transferred.
 const child = spawnSync('/usr/bin/ssh',['-T','-o','BatchMode=yes','-o','ForwardAgent=no','-o','StrictHostKeyChecking=yes',
   args.get('--host-user')+'@'+host,command],{input:JSON.stringify(request),encoding:'utf8',timeout:120000,maxBuffer:65536,stdio:['pipe','pipe','pipe']});
-if (child.error || child.status !== 0) throw new Error('Original-host enrollment refused; no credential output is reported');
+if (child.error || child.status !== 0) {
+  const phases = new Set(['native-host','host-assignment','hardware','vm-config','tart-publisher','vm-state','ssh-custody','guest-identity-proof','guest-runtime-port','enrollment-record','install-parents','install-record']);
+  const classes = new Set(['ENOENT','EACCES','EPERM','EEXIST','ENOSPC','native-check-failed']);
+  let diagnostic;
+  try { diagnostic = JSON.parse(child.stderr); } catch {}
+  const classified = diagnostic && Object.keys(diagnostic).length === 2 && phases.has(diagnostic.phase) && classes.has(diagnostic.errorClass);
+  throw new Error('Original-host enrollment refused' + (classified ? ': ' + diagnostic.phase + '/' + diagnostic.errorClass : '; no credential output is reported'));
+}
 const result = JSON.parse(child.stdout);
-if (result.installed !== request.install || result.enrollment?.deviceId !== device.deviceId || result.enrollment?.options?.vmId !== device.vmName)
+if (result.installed !== request.install || result.enrollment?.deviceId !== device.deviceId || result.enrollment?.options?.vmId !== device.vmName || typeof result.enrollment?.vmDirectory !== 'string' || !path.posix.isAbsolute(result.enrollment.vmDirectory))
   throw new Error('Native enrollment result differs from reviewed registry selection');
 const fd = fs.openSync(output,fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_WRONLY|fs.constants.O_NOFOLLOW,0o600);
 try { fs.writeFileSync(fd,JSON.stringify(result,null,2)+'\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }

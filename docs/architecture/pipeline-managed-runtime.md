@@ -7,6 +7,13 @@ their registered physical host, device key, accounts, profiles and native shell.
 
 Pipeline desktop builds have three explicit modes:
 
+Select the deployment component separately. **Host app** admits the ordinary
+shared customer installer and updates the original physical host through its
+authenticated native handoff. It never reports the installed host source as a
+guest generation. **VM app** uses the native, managed-shell or managed-runtime
+mode below. Host builds reject managed VM modes and native-baseline inputs;
+VM runtime baselines reject host installer candidates.
+
 | Mode | Artifact | macOS admission |
 | --- | --- | --- |
 | `native` | Existing standard installer ZIP | Aglit Developer ID, hardened runtime, strict signature, Gatekeeper and notarization ticket |
@@ -33,6 +40,9 @@ Source classification rejects native, dependency, controller and packaging chang
 before runtime compilation. Final compiled controller and publisher comparison is
 mandatory even if the source classifier permits an update. Failure requires an
 explicit new shell build; there is no silent native rebuild or unsigned fallback.
+Changes confined to the separate host, mobile, public API or web applications do
+not invalidate a VM shell. Shared dependencies and the root lockfile remain native
+boundaries, and the compiled comparison still verifies the actual shipped closure.
 
 ```mermaid
 flowchart LR

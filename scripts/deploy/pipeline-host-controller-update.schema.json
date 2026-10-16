@@ -1,0 +1,14 @@
+{
+ "$schema":"https://json-schema.org/draft/2020-12/schema",
+ "title":"Explicit Pipeline shared host installer release binding",
+ "type":"object","additionalProperties":false,
+ "required":["kind","releaseId","sourceCommit","deviceIds","installers"],
+ "properties":{
+  "kind":{"const":"aglit-pipeline-host-controller-update-v1"},
+  "releaseId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
+  "sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},
+  "deviceIds":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-f0-9]{16}$"}},
+  "installers":{"type":"object","additionalProperties":false,"minProperties":1,"properties":{"mac":{"$ref":"#/$defs/installer"},"win":{"$ref":"#/$defs/installer"}}}
+ },
+ "$defs":{"installer":{"type":"object","additionalProperties":false,"required":["manifestPath","manifestSha256","installerPath"],"properties":{"manifestPath":{"type":"string","minLength":1},"manifestSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"installerPath":{"type":"string","minLength":1}}}}
+}

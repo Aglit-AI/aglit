@@ -21,6 +21,7 @@ interface Enrollment {
   kind: 'aglit-managed-mac-host-enrollment-v1';
   uid: number;
   physicalHostUuid: string;
+  vmDirectory: string;
   vmConfigSha256: string;
   deviceId: string;
   devicePublicKey: string;
@@ -74,11 +75,13 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
     const bytes = fileBytes(enrollmentFile, 0, 32768);
     const value = JSON.parse(bytes.toString('utf8')) as Enrollment;
     if (!value || typeof value !== 'object' || Array.isArray(value) ||
-        Object.keys(value).sort().join(',') !== 'deviceId,devicePublicKey,kind,options,physicalHostUuid,uid,vmConfigSha256' ||
+        Object.keys(value).sort().join(',') !== 'deviceId,devicePublicKey,kind,options,physicalHostUuid,uid,vmConfigSha256,vmDirectory' ||
         value.kind !== 'aglit-managed-mac-host-enrollment-v1' || value.uid !== process.getuid?.() ||
         typeof value.physicalHostUuid !== 'string' || !/^[A-Fa-f0-9-]{36}$/.test(value.physicalHostUuid) ||
         value.physicalHostUuid.toUpperCase() !== hardwareUuid() ||
         typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId) ||
+        typeof value.vmDirectory !== 'string' || value.vmDirectory.length < 2 || value.vmDirectory.length > 4096 ||
+        !path.isAbsolute(value.vmDirectory) || path.resolve(value.vmDirectory) !== value.vmDirectory || /[\x00-\x1f\x7f]/.test(value.vmDirectory) ||
         typeof value.vmConfigSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(value.vmConfigSha256) ||
         typeof value.devicePublicKey !== 'string' || value.devicePublicKey.length > 8192)
       throw new Error('Original registered host and managed device binding required');
@@ -107,9 +110,29 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
     if (digest(fileBytes(enrollmentFile, 0, 32768)) !== this.enrollmentSha256 ||
         enrollment.uid !== process.getuid?.())
       throw new Error('Managed host enrollment revoked');
-    const config = path.join(os.homedir(), '.tart/vms', enrollment.options.vmId, 'config.json');
+    // Tart may retain its registered VM name as a user-owned directory alias.
+    // Admit only that exact native alias resolving to the administratively pinned
+    // original directory; never relax canonical/no-symlink checks on config files.
+    const alias = path.join(os.homedir(), '.tart/vms', enrollment.options.vmId);
+    const before = fs.lstatSync(alias);
+    if (before.uid !== enrollment.uid || !(before.isDirectory() || before.isSymbolicLink()) ||
+        (before.isDirectory() && (before.mode & 0o022) !== 0) ||
+        fs.realpathSync(alias) !== enrollment.vmDirectory)
+      throw new Error('Original managed VM directory alias changed');
+    const directory = fs.lstatSync(enrollment.vmDirectory);
+    if (!directory.isDirectory() || directory.isSymbolicLink() || directory.uid !== enrollment.uid ||
+        (directory.mode & 0o022) !== 0 || fs.realpathSync(enrollment.vmDirectory) !== enrollment.vmDirectory)
+      throw new Error('Original canonical managed VM directory required');
+    const config = path.join(enrollment.vmDirectory, 'config.json');
     if (digest(fileBytes(config, enrollment.uid, 65536)) !== enrollment.vmConfigSha256)
       throw new Error('Original managed VM configuration changed');
+    const after = fs.lstatSync(alias), afterDirectory = fs.lstatSync(enrollment.vmDirectory);
+    if (before.dev !== after.dev || before.ino !== after.ino || before.uid !== after.uid || before.mode !== after.mode ||
+        before.isSymbolicLink() !== after.isSymbolicLink() || before.isDirectory() !== after.isDirectory() ||
+        fs.realpathSync(alias) !== enrollment.vmDirectory || fs.realpathSync(enrollment.vmDirectory) !== enrollment.vmDirectory ||
+        afterDirectory.dev !== directory.dev || afterDirectory.ino !== directory.ino ||
+        afterDirectory.uid !== directory.uid || afterDirectory.mode !== directory.mode || !afterDirectory.isDirectory())
+      throw new Error('Original managed VM directory custody changed');
     for (const file of [enrollment.options.sshIdentityFile, enrollment.options.sshKnownHostsFile])
       fileBytes(file, enrollment.uid, 65536, true);
   }

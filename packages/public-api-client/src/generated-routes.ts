@@ -882,7 +882,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","pairedMobileRelease","compileOnly","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","buildMode","baselineReleaseId","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
+    requestBodyKeys: ["action","pairedMobileRelease","compileOnly","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
@@ -906,7 +906,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","platform","jobId","expectedUpdatedAt","completions","source","observations","results","lease","success","error","resourceReceipt","build","reconciliation","maintenance"],
+    requestBodyKeys: ["action","platform","jobId","expectedUpdatedAt","completions","source","observations","results","lease","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance"],
   },
   '/pipeline/runner/connection': {
     pathTemplate: '/pipeline/runner/connection',
