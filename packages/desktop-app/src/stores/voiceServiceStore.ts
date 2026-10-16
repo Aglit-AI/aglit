@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 /**
  * Singleton Voice Service Store
  *
@@ -716,6 +717,7 @@ function computePcmEnergy(pcmData: Int16Array): number {
 }
 
 async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<string> {
+  if(isCustomerHostGuestView())throw new Error('Voice is not available in this host app yet. You can still type messages and control your mini computer.');
   // Build the WebSocket path based on context
   const wsPath = '/voice/ws';
 
