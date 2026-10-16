@@ -70,7 +70,14 @@ export class FileSearchTool {
       throw new Error('Arguments must be an object.');
     }
 
-    const allowedKeys = new Set(['action', 'pattern', 'file_pattern', 'path', 'glob', 'type', 'case_sensitive', 'max_results', 'offset', 'context_lines', 'hidden', 'windowId']);
+    const allowedKeys = new Set([
+      'action', 'pattern', 'file_pattern', 'path', 'glob', 'type', 'case_sensitive',
+      'max_results', 'offset', 'context_lines', 'hidden', 'windowId',
+      // The parent p1_file tool validates these execution-envelope fields before
+      // delegating. Keep them on the call for audit attribution.
+      '__userInitiated', 'x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score',
+      'x_aglit_ai_set_chat_title',
+    ]);
     for (const key of Object.keys(args)) {
       if (!allowedKeys.has(key)) throw new Error(`Unknown search input: ${key}`);
     }
