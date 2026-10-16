@@ -958,6 +958,17 @@ const routes = [
   }
 ] as const;
 
+/** Closed native product facade. Account/bootstrap/OAuth authority is never a UI capability. */
+export function customerHostOperation(operationId: string, params: Record<string,string>): {method:string;path:string} {
+  const route=routes.find(item=>item.operationId===operationId);
+  if(!route||!route.sdkSecured||/^\/(?:remote-access|customer-guest|oauth|auth|local-model-accounts)(?:\/|$)/.test(route.expressPath))throw new Error('Native product operation unavailable');
+  const keys=Object.keys(params).sort();
+  if(keys.join(',')!==[...route.params].sort().join(','))throw new Error('Exact operation parameters required');
+  let target:string=route.expressPath;
+  for(const key of route.params){const value=params[key];if(typeof value!=='string'||!value||value==='.'||value==='..'||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Invalid operation parameter');target=target.replace(':'+key,encodeURIComponent(value));}
+  return {method:route.method,path:target};
+}
+
 /** Canonical matchRoute order/Express matching; remote credentials never enter this bridge. */
 export function managedViewerSdkSecured(method: string, target: string): boolean {
   if (target.startsWith('/remote-access/')) return false;

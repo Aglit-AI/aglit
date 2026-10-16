@@ -12,12 +12,8 @@ Team migration must adopt each existing VM on its registered physical host and p
 
 Guest desktop archives are released independently from the notarized host app. Windows host packages do not bundle a guest ZIP. Private validation stages a signed selected-release envelope and admitted archive in the native private profile; the host-pinned public trust resource is `customer-guest-release-trust.json`. Guest source/version/hash may change independently from the host’s version. Legacy descriptors remain readable; a private release is never downloaded anonymously and credentials never enter the renderer.
 
-Opening a Windows mini computer uses VirtualBox's detachable frontend for the
-exact VM in the controller's private custody directory. Reopening a running VM
-attaches its viewer rather than rebooting it or opening the global VM manager.
-Detaching that viewer leaves the VM running. This native viewer remains separate
-from the host application's window; embedding the Windows desktop is a further
-controller integration step.
+After native VM readiness, the same host window opens the full existing Console chat, tasks and controllable-stream UI. A versioned operation-ID facade admits only authoritative local SDK operations and exact path parameter keys. It keeps all guest credentials in main, rechecks the native owner and trusted main frame, bounds responses/event streams, and revokes in-flight work on navigation or disconnect. Account/bootstrap/OAuth routes are excluded from this product facade. Cloud authentication continues through the ordinary Console flow. If Console is offline, the window displays the authenticated existing guest UI through its private connection instead. Source integration does not by itself qualify the native device/stream behavior.
+
 Managed Mac adoption uses a separate administrative enrollment at
 `/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json`.
 The file and every parent must be root-owned, canonical and not writable by

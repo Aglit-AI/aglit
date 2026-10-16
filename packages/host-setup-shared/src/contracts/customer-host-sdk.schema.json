@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Native Console guest SDK facade v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "action": {
+          "const": "state"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "request"
+      ],
+      "properties": {
+        "action": {
+          "const": "request"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "operationId",
+            "pathParams",
+            "query"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "operationId": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "pathParams": {
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "query": {
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 16384
+                  },
+                  {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 16384
+                    }
+                  }
+                ]
+              }
+            },
+            "body": {}
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "id",
+        "request"
+      ],
+      "properties": {
+        "action": {
+          "const": "open-stream"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9-]{16,64}$"
+        },
+        "request": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "operationId",
+            "pathParams",
+            "query"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "operationId": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "pathParams": {
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "type": "string",
+                "maxLength": 4096
+              }
+            },
+            "query": {
+              "type": "object",
+              "maxProperties": 100,
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 16384
+                  },
+                  {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string",
+                      "maxLength": 16384
+                    }
+                  }
+                ]
+              }
+            },
+            "body": {}
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "id"
+      ],
+      "properties": {
+        "action": {
+          "const": "close-stream"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9-]{16,64}$"
+        }
+      }
+    }
+  ]
+}
