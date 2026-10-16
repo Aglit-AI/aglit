@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {createHash,createPublicKey} from 'node:crypto';
+import {isIP} from 'node:net';
 import {spawn,type ChildProcess} from 'node:child_process';
 import {isCustomerHostRuntime} from './customer-host-runtime';
 import {readCustomerWindowsNativeFacts} from './customer-windows-native';
@@ -8,11 +10,23 @@ import {runCustomerWindowsVerification} from './customer-windows-guest-custody';
 export interface CustomerManagedWindowsHyperVEnrollment {
  kind:'aglit-managed-windows-hyperv-enrollment-v1';hostBinding:string;originalHostDns:string;
  runtimeSid:string;vmId:string;vmName:string;deviceId:string;publicKeyFingerprint:string;registrySha256:string;
+ transport?:Readonly<CustomerManagedWindowsGuestTransport>;
 }
+interface GuestTransportIdentity {
+ guestSid:string;guestHardwareId:string;guestNodePath:string;guestNodeSha256:string;devicePublicKey:string;
+}
+export interface CustomerManagedWindowsSshTransport extends GuestTransportIdentity {
+ kind:'existing-pinned-ssh-v1';guestAddress:string;sshUser:string;sshHostKeyAlias:string;
+ sshIdentityFile:string;sshIdentitySha256:string;sshKnownHostsFile:string;sshKnownHostsSha256:string;
+}
+export interface CustomerManagedWindowsDirectTransport extends GuestTransportIdentity {
+ kind:'existing-powershell-direct-v1';credentialFile:string;credentialSha256:string;
+}
+export type CustomerManagedWindowsGuestTransport=CustomerManagedWindowsSshTransport|CustomerManagedWindowsDirectTransport;
 export interface CustomerManagedWindowsHyperVState {
  enrollment:Readonly<CustomerManagedWindowsHyperVEnrollment>;
  state:'host-enrolled';power:'running'|'stopped'|'other';
- runtimeReady:false;guestTransportAvailable:false;
+ runtimeReady:false;guestTransportAvailable:boolean;
 }
 const inspect=String.raw`
 $ErrorActionPreference='Stop'
@@ -26,9 +40,11 @@ foreach($path in @($parent,$directory,$file)){
  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @('S-1-5-32-544','S-1-5-18',$sid) -or ($rule.IdentityReference.Value -eq $sid -and ([int]$rule.FileSystemRights -band 0xD0116))){throw 'Protected host enrollment access required'}}
 }
 $st=Get-Item -LiteralPath $file -Force
-if($st.PSIsContainer -or $st.Length -lt 1 -or $st.Length -gt 4096){throw 'Bounded native host enrollment required'}
+if($st.PSIsContainer -or $st.Length -lt 1 -or $st.Length -gt 32768){throw 'Bounded native host enrollment required'}
 $record=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json
-if((@($record.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName' -or $record.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $record.runtimeSid -cne $sid -or $record.hostBinding -cne $r.hostBinding){throw 'Original physical host and runtime user required'}
+$keys=@($record.PSObject.Properties.Name|Sort-Object)-join ','
+if($keys -cne 'deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName' -and $keys -cne 'deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,transport,vmId,vmName'){throw 'Closed administrator enrollment required'}
+if($record.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $record.runtimeSid -cne $sid -or $record.hostBinding -cne $r.hostBinding){throw 'Original physical host and runtime user required'}
 if($record.vmId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' -or $record.vmName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$'){throw 'Exact enrolled Hyper-V VM required'}
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=New-Object Security.Principal.WindowsPrincipal($identity)
@@ -36,10 +52,50 @@ $operators=New-Object Security.Principal.SecurityIdentifier('S-1-5-32-578')
 if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and !$principal.IsInRole($operators)){[Console]::Write('existing-hyperv-permission-required');exit}
 $vm=@(Get-VM -Id ([guid]$record.vmId))
 if($vm.Count -ne 1 -or $vm[0].Name -cne $record.vmName){throw 'Original registered Hyper-V VM unavailable'}
+if($record.transport){
+ $t=$record.transport
+ $transportKeys=@($t.PSObject.Properties.Name|Sort-Object)-join ','
+ if($t.kind -ceq 'existing-pinned-ssh-v1'){
+  if($transportKeys -cne 'devicePublicKey,guestAddress,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind,sshHostKeyAlias,sshIdentityFile,sshIdentitySha256,sshKnownHostsFile,sshKnownHostsSha256,sshUser'){throw 'Closed existing guest transport required'}
+  $addresses=@(Get-VMNetworkAdapter -VM $vm[0]|ForEach-Object {$_.IPAddresses})
+  if($addresses -cnotcontains $t.guestAddress){throw 'Pinned guest address is not on the original VM'}
+  $files=@(@($t.sshIdentityFile,$t.sshIdentitySha256),@($t.sshKnownHostsFile,$t.sshKnownHostsSha256))
+ }elseif($t.kind -ceq 'existing-powershell-direct-v1'){
+  if($transportKeys -cne 'credentialFile,credentialSha256,devicePublicKey,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind'){throw 'Closed existing guest transport required'}
+  $files=@(,@($t.credentialFile,$t.credentialSha256))
+ }else{throw 'Explicit existing guest transport required'}
+ foreach($pair in $files){
+  $p=[string]$pair[0];$st=Get-Item -LiteralPath $p -Force;$acl=Get-Acl -LiteralPath $p
+  if(!$p -or ![IO.Path]::IsPathRooted($p) -or [IO.Path]::GetFullPath($p) -ine $p -or $st.PSIsContainer -or ($st.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $st.Length -lt 1 -or $st.Length -gt 65536 -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Existing private guest SSH files required'}
+  foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Existing private guest SSH access required'}}
+  for($at=Split-Path -Parent $p;$at;$at=Split-Path -Parent $at){$dir=Get-Item -LiteralPath $at -Force;if(!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical existing guest SSH path required'}}
+  if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pair[1]){throw 'Existing pinned guest SSH bytes changed'}
+ }
+}
 $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
 [pscustomobject]@{enrollment=$record;power=$power}|ConvertTo-Json -Compress -Depth 4
 `;
 const recordKeys='deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName';
+const transportKeys='devicePublicKey,guestAddress,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind,sshHostKeyAlias,sshIdentityFile,sshIdentitySha256,sshKnownHostsFile,sshKnownHostsSha256,sshUser';
+export function validateCustomerManagedWindowsTransport(value:unknown,fingerprint:string):Readonly<CustomerManagedWindowsGuestTransport>{
+ const t=value as CustomerManagedWindowsGuestTransport;
+ const nativePath=(v:unknown):v is string=>typeof v==='string'&&v.length<=4096&&/^[A-Za-z]:\\/.test(v)&&path.win32.normalize(v)===v&&!/[\x00-\x1f\x7f"<>|?*]/.test(v);
+ if(!t||typeof t!=='object'||Array.isArray(t)||!nativePath(t.guestNodePath)||path.win32.basename(t.guestNodePath).toLowerCase()!=='node.exe'||
+  !/^S-1-5-21-(\d+-){3}\d+$/.test(t.guestSid)||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(t.guestHardwareId)||
+  !/^[a-f0-9]{64}$/.test(t.guestNodeSha256)||
+  typeof t.devicePublicKey!=='string'||t.devicePublicKey.length>8192)throw new Error('Closed existing guest SSH enrollment required');
+ if(t.kind==='existing-pinned-ssh-v1'){
+  if(Object.keys(t).sort().join(',')!==transportKeys||isIP(t.guestAddress)!==4||! /^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(t.guestAddress)||
+   !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(t.sshUser)||! /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(t.sshHostKeyAlias)||
+   !nativePath(t.sshIdentityFile)||!nativePath(t.sshKnownHostsFile)||![t.sshIdentitySha256,t.sshKnownHostsSha256].every(v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)))throw new Error('Closed existing guest SSH enrollment required');
+ }else if(t.kind==='existing-powershell-direct-v1'){
+  if(Object.keys(t).sort().join(',')!=='credentialFile,credentialSha256,devicePublicKey,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind'||!nativePath(t.credentialFile)||! /^[a-f0-9]{64}$/.test(t.credentialSha256))throw new Error('Closed existing PowerShell Direct enrollment required');
+ }else throw new Error('Explicit existing guest transport required');
+ const key=createPublicKey(t.devicePublicKey);
+ if(key.asymmetricKeyType!=='rsa'||(key.asymmetricKeyDetails?.modulusLength??0)<2048||createHash('sha256').update(key.export({format:'der',type:'spki'})).digest('hex')!==fingerprint)
+  throw new Error('Registered original guest public key required');
+ return Object.freeze({...t});
+}
 /** Read-only adoption of an administrator-enrolled original VM. No guest authority is inferred. */
 export async function readCustomerManagedWindowsHyperV():Promise<CustomerManagedWindowsHyperVState|null>{
  if(process.platform!=='win32'||!isCustomerHostRuntime())throw new Error('Installed Windows host controller required');
@@ -52,8 +108,10 @@ export async function readCustomerManagedWindowsHyperV():Promise<CustomerManaged
  if(raw==='existing-hyperv-permission-required')throw new Error('Existing Hyper-V operator or elevated administrator access required; host enrollment grants no VM permissions');
  const value=JSON.parse(raw) as {enrollment:CustomerManagedWindowsHyperVEnrollment;power:CustomerManagedWindowsHyperVState['power']};
  const v=value?.enrollment;
- if(!value||Object.keys(value).sort().join(',')!=='enrollment,power'||!v||Object.keys(v).sort().join(',')!==recordKeys||v.kind!=='aglit-managed-windows-hyperv-enrollment-v1'||v.runtimeSid!==facts.sid||v.hostBinding!==facts.hostBinding||!/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding)||!/^S-1-5-21-(\d+-){3}\d+$/.test(v.runtimeSid)||!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$/.test(v.vmName)||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v.vmId)||!/^[a-f0-9]{16}$/.test(v.deviceId)||!/^([a-z0-9-]+)\.tail[a-z0-9]+\.ts\.net$/.test(v.originalHostDns)||![v.publicKeyFingerprint,v.registrySha256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||!['running','stopped','other'].includes(value.power))throw new Error('Closed original managed host enrollment required');
- return{enrollment:Object.freeze({...v}),state:'host-enrolled',power:value.power,runtimeReady:false,guestTransportAvailable:false};
+ const keys=v&&Object.keys(v).sort().join(',');
+ if(!value||Object.keys(value).sort().join(',')!=='enrollment,power'||!v||(keys!==recordKeys&&keys!=='deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,transport,vmId,vmName')||v.kind!=='aglit-managed-windows-hyperv-enrollment-v1'||v.runtimeSid!==facts.sid||v.hostBinding!==facts.hostBinding||!/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding)||!/^S-1-5-21-(\d+-){3}\d+$/.test(v.runtimeSid)||!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$/.test(v.vmName)||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v.vmId)||!/^[a-f0-9]{16}$/.test(v.deviceId)||!/^([a-z0-9-]+)\.tail[a-z0-9]+\.ts\.net$/.test(v.originalHostDns)||![v.publicKeyFingerprint,v.registrySha256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||!['running','stopped','other'].includes(value.power))throw new Error('Closed original managed host enrollment required');
+ const transport=v.transport===undefined?undefined:validateCustomerManagedWindowsTransport(v.transport,v.publicKeyFingerprint);
+ return{enrollment:Object.freeze({...v,...(transport?{transport}:{})}),state:'host-enrolled',power:value.power,runtimeReady:false,guestTransportAvailable:!!transport};
 }
 
 const ownedViewers=new Set<{child:ChildProcess;pid:number;executable:string;sid:string;creationTicks?:string;closed:boolean}>();
