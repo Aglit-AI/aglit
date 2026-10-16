@@ -35,10 +35,19 @@ async function checkout(config, source, sha, run) {
   directory(path.dirname(source));
   if (!fs.existsSync(source)) {
     // A regular local clone owns its index/config; no Git worktree registration.
-    // Resolve the common Git directory explicitly: cloning a linked checkout
-    // can invoke upload-pack and materialize a full multi-GB history per lane.
-    // The integration repository remains the durable owner of merged source.
-    await run('git', ['clone', '--shared', '--no-checkout', '--', commonDirectory, source], { capture: true });
+    // Git ignores local/shared clone optimization for a shallow source and
+    // transfers its entire available history. Initialize an independent index
+    // with an explicit alternate instead; merged history remains owned by the
+    // durable integration repository, never by a disposable build checkout.
+    if (/[\r\n]/.test(commonDirectory)) throw Error('Invalid shared Git object path');
+    await run('git', ['init', '--', source], { capture: true });
+    fs.writeFileSync(path.join(source, '.git', 'objects', 'info', 'alternates'), path.join(commonDirectory, 'objects') + '\n', { flag: 'wx', mode: 0o600 });
+    const shallow = path.join(commonDirectory, 'shallow');
+    if (fs.existsSync(shallow)) fs.copyFileSync(shallow, path.join(source, '.git', 'shallow'), fs.constants.COPYFILE_EXCL);
+    git(source, ['remote', 'add', 'origin', repository]);
+    git(source, ['config', 'remote.origin.promisor', 'true']);
+    git(source, ['config', 'remote.origin.partialclonefilter', 'blob:none']);
+    git(source, ['update-ref', 'refs/pipeline/source', sha]);
     fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
     git(source, ['config', 'core.hooksPath', '/dev/null']);
     const profile = JSON.parse(git(config.repo, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
