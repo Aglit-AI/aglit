@@ -177,6 +177,8 @@ export class LocalMacGuestController {
 
   private generation = 0;
   private activation: CustomerGuestActivation | null = null;
+  // Retain native custody until close succeeds, including startup-failure cleanup.
+  private cleanupActivation: CustomerGuestActivation | null = null;
   private unsubscribe: (() => void) | null = null;
   private authorizationTimer: NodeJS.Timeout | null = null;
   private checkingAuthorization = false;
@@ -233,7 +235,11 @@ export class LocalMacGuestController {
     } catch (error) {
       // Resolve may finish after Stop, or return unusable enrollment. The controller
       // has not adopted this capability yet, so its ordinary stop path cannot close it.
-      await activation.close();
+      try { await activation.close(); }
+      catch (closeError) {
+        this.cleanupActivation = activation;
+        throw closeError;
+      }
       throw error;
     }
     this.activation = activation;
@@ -266,7 +272,7 @@ export class LocalMacGuestController {
     ) {
       throw new Error('Local guest control is available only on unmanaged macOS hosts');
     }
-    if (this.pending || this.stopping || (this.guestProcess && this.status.state === 'error') || !['stopped', 'error', 'recovering'].includes(this.status.state)) {
+    if (this.pending || this.stopping || this.cleanupActivation || (this.guestProcess && this.status.state === 'error') || !['stopped', 'error', 'recovering'].includes(this.status.state)) {
       throw new Error('Guest is already starting or running');
     }
     const options = validateLocalMacGuestOptions(input);
@@ -623,7 +629,8 @@ export class LocalMacGuestController {
     this.authorizationTimer = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
-    const activation = this.activation;
+    const activation = this.cleanupActivation ?? this.activation;
+    this.cleanupActivation = activation;
     if(activation)closeManagedViewerAuthorization(activation);this.viewerAuthorized=false;
     this.activation = null;
     this.cancellation?.abort();
@@ -641,5 +648,6 @@ export class LocalMacGuestController {
     this.socketDirectory = null;
     this.token?.fill(0); this.token = null;
     await activation?.close();
+    if (this.cleanupActivation === activation) this.cleanupActivation = null;
   }
 }
