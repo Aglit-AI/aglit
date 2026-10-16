@@ -44,7 +44,7 @@ import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
-import { container, inject, singleton } from 'tsyringe';
+import { container, delay, inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
 import {
@@ -1073,7 +1073,7 @@ export class ChatHistoryService {
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('LiveStreamControllerService')
     private liveStreamController: LiveStreamControllerService,
-    @inject(PausedToolService) private pausedToolService: PausedToolService,
+    @inject(delay(() => PausedToolService)) private pausedToolService: PausedToolService,
     @inject(TaskService) private taskService: TaskService,
     @inject(PerformanceMetricsService) private performanceMetrics?: PerformanceMetricsService
   ) {}
