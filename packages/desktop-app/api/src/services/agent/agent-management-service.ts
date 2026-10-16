@@ -5530,15 +5530,18 @@ export class AgentManagementService {
           });
         };
 
-        if (sessionPath) {
-          await this.logPendingApproval(
-            agentId,
-            toolName,
-            argsWithPreview,
-            pendingEntry,
-            sessionPath
-          );
+        // A pending card must have its original durable execution before registration.
+        // Propagate persistence failures instead of publishing an unresolvable approval.
+        if (!sessionPath) {
+          throw new Error('Cannot request tool approval without a durable session path.');
         }
+        await this.logPendingApproval(
+          agentId,
+          toolName,
+          argsWithPreview,
+          pendingEntry,
+          sessionPath
+        );
 
         this.toolApprovalService.registerPendingApproval(pendingEntry);
         // Install the execution-owner waiter before publishing the approval card or awaiting
@@ -9935,12 +9938,13 @@ export class AgentManagementService {
     const sessionId = pendingEntry.sessionId ?? null;
     try {
       if (!sessionPath) {
-        return;
+        throw new Error('Cannot persist tool approval without a durable session path.');
       }
 
-      // Skip tool-use logging for hidden sessions to save disk space
+      // Preserve hidden-session logging policy, but never publish an approval whose
+      // original execution is deliberately omitted from durable storage.
       if (sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
-        return;
+        throw new Error('Cannot request durable tool approval in a hidden session.');
       }
 
       const toolLogEntry = {
@@ -10016,6 +10020,7 @@ export class AgentManagementService {
       // Approval UI state is emitted through tool_* events only.
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
+      throw error;
     }
   }
 
