@@ -1,3 +1,4 @@
+import type { components } from '@aglit-ai/types/generated/runtime-api-types';
 import crypto from 'crypto';
 import fs from 'fs';
 import net from 'net';
@@ -684,6 +685,10 @@ const startLocalSdkServerWithConflictRecovery = (
       }
 
       try {
+        // Preserve the actual validation response only on this existing authenticated
+        // tool route. It is a pre-execution rejection, never a tool audit record.
+        const toolRoute = request.method === 'POST' &&
+          /^\/agents\/[^/?]+\/tools\/execute$/.test(request.path);
         const result = await BaseRouter.handleApiRequest(
           {
             method: request.method,
@@ -692,9 +697,36 @@ const startLocalSdkServerWithConflictRecovery = (
             params: request.params,
             headers: request.headers,
           },
-          { isIpc: true }
+          { isIpc: true, ...(toolRoute ? { allowError: true } : {}) }
         );
-        sendPayload(socket, { id: requestId, ok: true, result });
+        if (toolRoute && Number.isInteger(result?.statusCode) && 'body' in result) {
+          const { statusCode, body } = result;
+          if (statusCode >= 400) {
+            // Match BaseRouter's legacy error string; existing SDK callers still reject.
+            const detail = typeof body?.error === 'string' ? body.error :
+              typeof body?.error?.message === 'string' ? body.error.message :
+              typeof body?.message === 'string' ? body.message :
+              body?.error ? JSON.stringify(body.error) : 'Unknown error';
+            const validation = statusCode < 500 && body?.jsonrpc === '2.0' &&
+              typeof body.id === 'string' && body.id === request.body?.id &&
+              request.body?.method === 'tools/call' &&
+              body.error?.code === -32602 && typeof body.error.message === 'string' &&
+              typeof body.error.data?.action === 'string' &&
+              body.error.data.action === request.body?.params?.arguments?.action &&
+              Array.isArray(body.error.data?.issues) &&
+              Array.isArray(body.error.data?.unknownFields) &&
+              Buffer.byteLength(JSON.stringify(body)) <= 65536;
+            const validationRejection = validation ? { statusCode, body } as
+              components['schemas']['LocalSdkIpcValidationRejection'] : undefined;
+            sendPayload(socket, { id: requestId, ok: false,
+              error: `HTTP ${statusCode}: ${detail}`,
+              ...(validationRejection ? { validationRejection } : {}) });
+          } else {
+            sendPayload(socket, { id: requestId, ok: true, result: body });
+          }
+        } else {
+          sendPayload(socket, { id: requestId, ok: true, result });
+        }
       } catch (error) {
         const messageText = error instanceof Error ? error.message : String(error);
         sendPayload(socket, { id: requestId, ok: false, error: messageText });

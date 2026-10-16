@@ -9,11 +9,7 @@ export const featureSteps = ['terminal-open','terminal-view','search-paths','sea
 type PublicAcceptance = components['schemas']['PipelineFeatureAcceptance'];
 export type Acceptance = PublicAcceptance & { lease: string|null; leaseExpiresAt: number };
 type Gate = Acceptance['gates'][typeof featureNames[number]];
-export type FeatureRecord = {
-  executionId:string; toolName:string; action:string; agentId:string; sessionId:string;
-  state:'absent'|'pending'|'completed'|'failed'; approvalPending:boolean; output:string;
-  exitCode:number|null; resultSuccess:boolean; matchCount:number; unknownRejected:boolean; toolReason:string;
-};
+export type FeatureRecord = components['schemas']['PipelineFeatureObservation']['records'][number];
 export type FeatureObservation = {
   checkedAt:number; deviceId:string; physicalHost:string; sourceCommit:string; generationId:string;
   deviceFingerprint:string; packageSha256:string|null;
@@ -50,11 +46,28 @@ export function parseFeatureObservation(value:unknown):FeatureObservation {
   if(Object.keys(value).length!==14||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.generationId!=='string'||!idPattern.test(value.generationId)||typeof value.deviceFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(value.deviceFingerprint)||value.packageSha256!==null&&(typeof value.packageSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.packageSha256))||!['ready','blocked','unknown'].includes(String(value.sdkState))||typeof value.sdkReason!=='string'||value.sdkReason.length>100||!['ready','missing','paused'].includes(String(value.scopeState))||['agentId','taskId','sessionId'].some(k=>value[k]!==null&&(typeof value[k]!=='string'||!idPattern.test(value[k] as string)))||!Array.isArray(value.records)||value.records.length>featureSteps.length)throw Error('Bounded original-guest feature observation required');
   if(value.scopeState==='ready'&&['agentId','taskId','sessionId'].some(k=>!value[k]))throw Error('Canonical original task/chat binding required');
   for(const r of value.records){
-    strictObject(r,['executionId','toolName','action','agentId','sessionId','state','approvalPending','output','exitCode','resultSuccess','matchCount','unknownRejected','toolReason']);
-    if(Object.keys(r).length!==13||typeof r.executionId!=='string'||!idPattern.test(r.executionId)||['toolName','action','agentId','sessionId'].some(k=>typeof r[k]!=='string'||!idPattern.test(r[k] as string))||!['absent','pending','completed','failed'].includes(String(r.state))||['approvalPending','resultSuccess','unknownRejected'].some(k=>typeof r[k]!=='boolean')||typeof r.output!=='string'||r.output.length>4096||r.exitCode!==null&&!Number.isSafeInteger(r.exitCode)||!Number.isSafeInteger(r.matchCount)||Number(r.matchCount)<0||Number(r.matchCount)>200||typeof r.toolReason!=='string'||r.toolReason.length>200)throw Error('Closed audited execution observation required');
+    strictObject(r,['executionId','toolName','action','agentId','sessionId','state','approvalPending','output','exitCode','resultSuccess','matchCount','unknownRejected','toolReason','rejectionProof']);
+    if(Object.keys(r).length!==14||typeof r.executionId!=='string'||!idPattern.test(r.executionId)||['toolName','action','agentId','sessionId'].some(k=>typeof r[k]!=='string'||!idPattern.test(r[k] as string))||!['absent','pending','completed','failed','rejected'].includes(String(r.state))||['approvalPending','resultSuccess','unknownRejected'].some(k=>typeof r[k]!=='boolean')||typeof r.output!=='string'||r.output.length>4096||r.exitCode!==null&&!Number.isSafeInteger(r.exitCode)||!Number.isSafeInteger(r.matchCount)||Number(r.matchCount)<0||Number(r.matchCount)>200||typeof r.toolReason!=='string'||r.toolReason.length>200)throw Error('Closed audited execution observation required');
+    if((r.state==='rejected')!==(r.rejectionProof!==null)||r.unknownRejected!==(r.state==='rejected'))throw Error('Preflight rejection must be separate from executed audits');
+    if(r.rejectionProof!==null&&(typeof r.rejectionProof!=='object'||JSON.stringify(r.rejectionProof).length>65536))throw Error('Bounded actual preflight response required');
   }
   if(new Set(value.records.map(r=>r.executionId)).size!==value.records.length)throw Error('Duplicate audited execution');
   return value as FeatureObservation;
+}
+function validatePreflightProof(proof:NonNullable<FeatureRecord['rejectionProof']>,current:Acceptance,o:FeatureObservation):void {
+  strictObject(proof,['kind','deploymentId','releaseId','releaseReceiptDigest','deviceId','sourceCommit','generationId','generationPid','executionId','agentId','taskId','sessionId','planCreatedAt','attemptedAt','requestDigest','receivedAt','response']);
+  const expected={kind:'aglit-feature-preflight-rejection-v1',deploymentId:current.deploymentId,releaseId:current.releaseId,releaseReceiptDigest:current.releaseReceiptDigest,deviceId:current.deviceId,sourceCommit:current.sourceCommit,generationId:current.generationId,executionId:current.steps['search-unknown'].executionId,agentId:o.agentId,taskId:o.taskId,sessionId:o.sessionId,planCreatedAt:current.createdAt,attemptedAt:current.steps['search-unknown'].attemptedAt};
+  if(Object.keys(proof).length!==17||Object.entries(expected).some(([k,v])=>(proof as Record<string,unknown>)[k]!==v)||!Number.isSafeInteger(proof.generationPid)||proof.generationPid<1||typeof proof.requestDigest!=='string'||!/^[a-f0-9]{64}$/.test(proof.requestDigest)||!Number.isSafeInteger(proof.receivedAt)||proof.attemptedAt<current.createdAt||proof.receivedAt<proof.attemptedAt||proof.receivedAt>o.checkedAt+5000)throw Error('Preflight response differs from original feature plan');
+  const response=proof.response;strictObject(response,['statusCode','body']);
+  if(Object.keys(response).length!==2||!Number.isInteger(response.statusCode)||response.statusCode<400||response.statusCode>499)throw Error('Actual SDK validation response required');
+  const body=response.body;strictObject(body,['jsonrpc','id','error']);
+  const e=body.error;strictObject(e,['code','message','data']);
+  const d=e.data;strictObject(d,['action','issues','unknownFields','schemaLookup','requiredFields','allowedFields']);
+  if(Object.keys(body).length!==3||body.jsonrpc!=='2.0'||body.id!==proof.executionId||Object.keys(e).length!==3||e.code!==-32602||typeof e.message!=='string'||e.message.length>4096||d.action!=='search_paths'||!Array.isArray(d.unknownFields)||d.unknownFields.length!==1||d.unknownFields[0]!=='unknown_contract_probe'||!Array.isArray(d.issues)||d.issues.length!==1)throw Error('Exact unknown-input validation rejection required');
+  const issue=d.issues[0];strictObject(issue,['path','code','message']);
+  if(Object.keys(issue).length!==3||issue.path!=='unknown_contract_probe'||issue.code!=='unknown_field'||issue.message!=='is not allowed'||['requiredFields','allowedFields'].some(k=>{const v=d[k as 'requiredFields'|'allowedFields'];return v!==undefined&&(!Array.isArray(v)||v.length>200||v.some(x=>typeof x!=='string'||x.length>4096));}))throw Error('Unknown input issue differs');
+  const lookup=d.schemaLookup;strictObject(lookup,['tool','arguments']);const args=lookup.arguments;strictObject(args,['action','tool_name','tool_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score']);
+  if(Object.keys(lookup).length!==2||Object.keys(args).length!==5||lookup.tool!=='p1_system'||args.action!=='view_action_input_schema'||args.tool_name!=='p1_file'||args.tool_action!=='search_paths'||args.x_aglit_ai_tool_reason!=='Checking tool inputs'||args.x_aglit_ai_risk_score!==0)throw Error('Validation schema identity differs');
 }
 export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.now()):Acceptance {
   const o=parseFeatureObservation(raw),next=structuredClone(current);
@@ -73,7 +86,11 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
       const step=featureSteps.find(s=>current.steps[s].executionId===r.executionId);
       if(!step||r.agentId!==o.agentId||r.sessionId!==o.sessionId||r.toolName!==(step.startsWith('terminal')?'p1_terminal':'p1_file')||r.action!==({'terminal-open':'open','terminal-view':'view','terminal-close':'close','search-paths':'search_paths','search-content':'search_content','search-unknown':'search_paths'}[step])||r.toolReason!=='Verify the existing Pipeline feature workflow')throw Error('Audited execution differs from persisted plan');
       if(current.steps[step].phase==='prepared'&&r.state!=='absent')throw Error('Execution was not admitted by the persisted feature owner');
-      if(r.state==='completed'||r.state==='failed')next.steps[step].phase='observed';
+      if(r.state==='rejected'){
+        if(step!=='search-unknown'||!r.rejectionProof||r.approvalPending||r.exitCode!==null||r.resultSuccess||r.matchCount!==0||r.output!=='')throw Error('Preflight rejection cannot claim execution');
+        validatePreflightProof(r.rejectionProof,current,o);
+      }
+      if(r.state==='completed'||r.state==='failed'||r.state==='rejected')next.steps[step].phase='observed';
     }
     function outcome(names:typeof featureSteps[number][],kind:'audited-terminal'|'file-search') {
       const rs=names.map(n=>records.get(current.steps[n].executionId)),ids=names.map(n=>current.steps[n].executionId);
@@ -85,8 +102,8 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
         const ok=rs.every(r=>r!.state==='completed'&&r!.resultSuccess)&&view.output.split('\n').includes(marker)&&view.output.split('\n').includes('COMMAND_EXIT_STATUS=0')&&view.exitCode===0;
         next.gates[kind]=gate(ok?'verified':'failed',ok?'none':'evidence-mismatch',o.checkedAt,ids,view.output,view.exitCode);
       }else{
-        const ok=rs[0]!.state==='completed'&&rs[0]!.resultSuccess&&rs[0]!.matchCount>0&&rs[1]!.state==='completed'&&rs[1]!.resultSuccess&&rs[1]!.matchCount>0&&rs[2]!.state==='failed'&&rs[2]!.unknownRejected;
-        next.gates[kind]=gate(ok?'verified':'failed',ok?'none':'evidence-mismatch',o.checkedAt,ids);
+        const ok=rs[0]!.state==='completed'&&rs[0]!.resultSuccess&&rs[0]!.matchCount>0&&rs[1]!.state==='completed'&&rs[1]!.resultSuccess&&rs[1]!.matchCount>0&&rs[2]!.state==='rejected'&&rs[2]!.unknownRejected&&!!rs[2]!.rejectionProof;
+        next.gates[kind]=gate(ok?'verified':'failed',ok?'none':'evidence-mismatch',o.checkedAt,ids,ok?'Unknown input rejected before tool execution (JSON-RPC -32602)':'');
       }
     }
     outcome(['terminal-open','terminal-view','terminal-close'],'audited-terminal');outcome(['search-paths','search-content','search-unknown'],'file-search');
