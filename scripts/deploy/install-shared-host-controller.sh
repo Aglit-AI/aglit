@@ -105,9 +105,9 @@ quiesce(){
  [ -d "$descriptorParent" ] && [ ! -L "$descriptorParent" ] && [ "$(/usr/bin/stat -f %u "$descriptorParent")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptorParent")" = 700 ] || fail 'Private live update owner unavailable'
  [ -f "$descriptor" ] && [ ! -L "$descriptor" ] && [ "$(/usr/bin/stat -f %u "$descriptor")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptor")" = 600 ] && [ "$(/usr/bin/stat -f %l "$descriptor")" = 1 ] && [ "$(/usr/bin/stat -f %z "$descriptor")" -le 4096 ] || fail 'Private update owner required'
  descriptorHash=$(hash "$descriptor")
- ownerKeys=$(/usr/bin/plutil -convert xml1 -o - "$descriptor" | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
+ ownerKeys=$(/usr/bin/plutil -convert xml1 -o - "$descriptor" 2>/dev/null | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
  [ "$ownerKeys" = 'capability,endpoint,executable,installedSource,instanceId,kind,owner,pid,uid,' ] || fail 'Closed native update owner required'
- ownerKey(){ /usr/bin/plutil -extract "$1" raw -o - "$descriptor"; }
+ ownerKey(){ /usr/bin/plutil -extract "$1" raw -o - "$descriptor" 2>/dev/null; }
  [ "$(ownerKey kind)" = aglit-host-update-owner-v1 ] && [ "$(ownerKey installedSource)" = "$oldSource" ] && [ "$(ownerKey executable)" = "$expectedExecutable" ] && [ "$(ownerKey owner.uid)" = "$(/usr/bin/id -u)" ] || fail 'Original installed update owner required'
  pid=$(ownerKey pid); unset aglit_update_capability; aglit_update_capability=$(ownerKey capability); instance=$(ownerKey instanceId); endpoint=$(ownerKey endpoint)
  printf '%s' "$pid" | /usr/bin/grep -Eq '^[1-9][0-9]{0,8}$' || fail 'Live native host process required'

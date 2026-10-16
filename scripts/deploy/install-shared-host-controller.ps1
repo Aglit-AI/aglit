@@ -60,7 +60,7 @@ function Prepare-InstalledHostUpdate {
  }
  $item=Get-Item -LiteralPath $descriptor -Force;if($item.PSIsContainer -or $item.Length -lt 1 -or $item.Length -gt 4096){throw 'Bounded private update owner required'}
  $descriptorHash=(Get-FileHash -LiteralPath $descriptor -Algorithm SHA256).Hash
- $d=Get-Content -LiteralPath $descriptor -Raw|ConvertFrom-Json
+ try{$d=Get-Content -LiteralPath $descriptor -Raw|ConvertFrom-Json}catch{throw 'Private native update owner malformed'}
  if((@($d.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'broker,capability,endpoint,executable,installedSource,instanceId,kind,owner,pid' -or (@($d.owner.PSObject.Properties.Name)-join ',') -cne 'sid' -or (@($d.broker.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'creationTicks,executable,pid' -or $d.kind -cne 'aglit-host-update-owner-v1' -or $d.owner.sid -cne $sid -or $d.installedSource -cne $oldEntry.sourceCommit -or $d.executable -ine $expectedExecutable -or $d.pid -isnot [long] -and $d.pid -isnot [int] -or $d.pid -lt 1 -or $d.pid -gt 2147483647 -or $d.capability -cnotmatch '^[a-f0-9]{64}$' -or $d.instanceId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' -or $d.endpoint -cnotmatch '^\\\\\.\\pipe\\aglit-host-update-[a-f0-9]{64}$'){throw 'Closed original installed update owner required'}
  foreach($value in @($d.capability,$d.endpoint,$d.executable,$d.installedSource,$d.instanceId,$d.owner.sid,$d.broker.executable,$d.broker.creationTicks)){if($value -isnot [string]){throw 'Typed native update owner required'}}
  if($d.broker.creationTicks -cnotmatch '^[0-9]{1,19}$'){throw 'Native broker creation identity required'}
