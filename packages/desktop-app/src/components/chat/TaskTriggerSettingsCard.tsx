@@ -171,7 +171,7 @@ export function TaskTriggerSettingsView({
 
   const nextRun =
     task.nextRunAt && Number.isFinite(Date.parse(task.nextRunAt))
-      ? formatNextRunLocalTime(task.nextRunAt)
+      ? `${formatNextRunLocalTime(task.nextRunAt)} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
   const summary =
     activeTriggers.some(trigger => trigger.type === 'time')
@@ -179,21 +179,6 @@ export function TaskTriggerSettingsView({
       : activeTriggers.length === 1
       ? describeTaskTrigger(activeTriggers[0])
       : `${activeTriggers.length} active triggers`;
-
-  const scheduledTrigger = activeTriggers.find(trigger => trigger.type === 'time');
-  let nextRunSummary: string | null = null;
-  if (scheduledTrigger && task.nextRunAt) {
-    const timezone = scheduledTrigger.timezone?.trim() || 'UTC';
-    try {
-      nextRunSummary = `${new Intl.DateTimeFormat('en-US', {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-        timeZone: timezone,
-      }).format(new Date(task.nextRunAt))} ${timezone}`;
-    } catch {
-      nextRunSummary = new Date(task.nextRunAt).toISOString();
-    }
-  }
 
   return (
     <>
@@ -207,11 +192,6 @@ export function TaskTriggerSettingsView({
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-white">Scheduled task</span>
           <span className="mt-1 block break-words text-xs text-neutral-300">{summary}</span>
-          {nextRunSummary ? (
-            <span className="mt-1 block break-words text-xs text-neutral-300">
-              Next run: {nextRunSummary}
-            </span>
-          ) : null}
         </span>
         <span className="chat-dialog-action-theme shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold !border-white !bg-white !text-black">
           Review

@@ -2951,6 +2951,15 @@ export class TaskSchedulerService {
               (persistedRun?.status === 'failed' &&
                 this.isRuntimeInterruptionFailure(persistedRun));
             if (task?.status === 'active' && persistedRun && recoverableProjection) {
+              if (persistedRun.status === 'failed') {
+                const retryAt = await this.getAutomaticFailureRetryAt(
+                  task,
+                  persistedRun,
+                  new Date()
+                );
+                if (!retryAt || retryAt.getTime() > Date.now()) continue;
+              }
+              if ((await readTaskProviderLimitCooldown()).active) continue;
               const recoveryAdmission = reserveAutomaticProviderStart({
                 source: 'stale-recovery',
                 reservationId: `task-scheduler:${run.id}:generation-recovery:${run.attempt + 1}`,
@@ -3025,6 +3034,11 @@ export class TaskSchedulerService {
             (latestRun.status === 'running' ||
               (latestRun.status === 'failed' && this.isRuntimeInterruptionFailure(latestRun)))
           ) {
+            if (latestRun.status === 'failed') {
+              const retryAt = await this.getAutomaticFailureRetryAt(task, latestRun, new Date());
+              if (!retryAt || retryAt.getTime() > Date.now()) continue;
+            }
+            if ((await readTaskProviderLimitCooldown()).active) continue;
             const resumed = await this.durableRuntime.resume(run.id);
             appendTaskSchedulerDebugLog('durable_runtime.interrupted_run_requeued', {
               taskId: run.taskId,
@@ -3164,6 +3178,10 @@ export class TaskSchedulerService {
           run.sessionId,
           run.taskId
         );
+        if (!recoveredProviderPid && task && recoverableProviderFailure && persistedRun) {
+          const retryAt = await this.getAutomaticFailureRetryAt(task, persistedRun, new Date());
+          if (!retryAt || retryAt.getTime() > Date.now()) continue;
+        }
         if (
           task &&
           !recoveredProviderPid &&
@@ -3229,6 +3247,8 @@ export class TaskSchedulerService {
           // claiming/requeueing it on every scheduler tick.
           continue;
         }
+        // Re-read after awaited recovery checks; adopting a live owner needs no new start.
+        if (!recoveredProviderPid && (await readTaskProviderLimitCooldown()).active) continue;
         const recoveryAdmission = recoveredProviderPid
           ? null
           : reserveAutomaticProviderStart({
@@ -6109,11 +6129,7 @@ export class TaskSchedulerService {
       let nextRun: Date | null = null;
       if (!task.trigger || task.trigger.length === 0) {
         const explicitNextRunAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
-        if (
-          explicitNextRunAt &&
-          Number.isFinite(explicitNextRunAt.getTime()) &&
-          explicitNextRunAt <= now
-        ) {
+        if (explicitNextRunAt && Number.isFinite(explicitNextRunAt.getTime())) {
           dueCandidates.push({
             taskId: task.id,
             ticketId: task.ticketId,
@@ -6190,7 +6206,7 @@ export class TaskSchedulerService {
         continue;
       }
 
-      if (providerLimitCooldownActive && !isP0) {
+      if (providerLimitCooldownActive) {
         dueCandidates[dueCandidates.length - 1].reason = 'provider_limit_cooldown';
         continue;
       }
@@ -6282,6 +6298,20 @@ export class TaskSchedulerService {
         continue;
       }
 
+      // Triggerless P0 admission is an initial scheduling request, not permission to replay a
+      // failed prompt every tick. Inspect the canonical failure after live-owner/terminal gates.
+      // Explicit runTaskNow requests remain on their separate manual admission path.
+      if (!launchTask.trigger?.length) {
+        const latestRun = await this.getLatestTaskRun(launchTask.id);
+        if (latestRun?.status === 'failed') {
+          const retryAt = await this.getAutomaticFailureRetryAt(launchTask, latestRun, now);
+          if (!retryAt || retryAt > now) {
+            dueCandidates[dueCandidates.length - 1].reason = 'automatic_failure_retry_held';
+            continue;
+          }
+        }
+      }
+
       try {
         await this.assertTaskAgentAvailable(launchTask);
       } catch (error) {
@@ -6292,6 +6322,13 @@ export class TaskSchedulerService {
           agentId: getConfiguredTaskAgentId(launchTask) ?? null,
           error: error instanceof Error ? error.message : String(error),
         });
+        continue;
+      }
+
+      // Failure classification earlier in this tick (or during an awaited launch check)
+      // can establish a cooldown after the candidate-loop snapshot was read.
+      if ((await readTaskProviderLimitCooldown()).active) {
+        dueCandidates[dueCandidates.length - 1].reason = 'provider_limit_cooldown';
         continue;
       }
 
@@ -7357,6 +7394,39 @@ export class TaskSchedulerService {
       text.includes('provider lifecycle did not finalize unresolved todos') ||
       text.includes('task todos are still unresolved')
     );
+  }
+
+  private async getAutomaticFailureRetryAt(
+    task: Task,
+    failure: TaskRunDetail,
+    now: Date
+  ): Promise<Date | null> {
+    const hold = await this.shouldHoldAutomaticTaskRetry(task, failure);
+    if (hold.hold) {
+      await this.taskService.updateTask(task.id, { nextRunAt: null, status: 'paused' });
+      appendTaskSchedulerDebugLog('task.retry.held', {
+        taskId: task.id,
+        latestRunId: failure.id,
+        reason: hold.reason,
+      });
+      return null;
+    }
+    // Anchor backoff to the failed occurrence, not the polling time. Persist the deadline so
+    // restart and durable recovery cannot shorten it, or move it forward on every tick.
+    const failedAtMs = Date.parse(failure.finishedAt ?? failure.startedAt ?? '');
+    const existingMs = Date.parse(task.nextRunAt ?? '');
+    const failureRetryMs = Number.isFinite(failedAtMs)
+      ? failedAtMs + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS
+      : Number.isFinite(existingMs)
+        ? existingMs
+        : now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS;
+    const retryAt = new Date(
+      Math.max(failureRetryMs, Number.isFinite(existingMs) ? existingMs : 0)
+    );
+    if (task.nextRunAt !== retryAt.toISOString()) {
+      await this.taskService.updateTask(task.id, { nextRunAt: retryAt.toISOString() });
+    }
+    return retryAt;
   }
 
   private async shouldHoldAutomaticTaskRetry(
@@ -8529,18 +8599,12 @@ export class TaskSchedulerService {
           }
           const existingRetryAt = task.nextRunAt ? new Date(task.nextRunAt) : null;
           if (existingRetryAt && Number.isFinite(existingRetryAt.getTime())) {
-            if (getTaskPriority(task) !== 'p0' && existingRetryAt.getTime() > now.getTime()) {
-              return existingRetryAt;
-            }
             if (existingRetryAt.getTime() > now.getTime()) {
-              await this.taskService.updateTask(task.id, { nextRunAt: now.toISOString() });
+              return existingRetryAt;
             }
             return now;
           }
-          const retryAt = new Date(
-            now.getTime() +
-              (getTaskPriority(task) === 'p0' ? 0 : DEFAULT_TASK_FAILURE_RETRY_DELAY_MS)
-          );
+          const retryAt = new Date(now.getTime() + DEFAULT_TASK_FAILURE_RETRY_DELAY_MS);
           await this.taskService.updateTask(task.id, {
             nextRunAt: retryAt.toISOString(),
             status: 'active',
