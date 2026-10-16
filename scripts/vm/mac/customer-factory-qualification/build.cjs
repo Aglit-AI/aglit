@@ -24,7 +24,11 @@ function frozen(commit) {
 }
 function isolatedTool(name, fixedVersion) {
   const requireDesktop = createRequire(path.join(desktop, 'package.json'));
-  const metadata = fs.realpathSync(requireDesktop.resolve(`${name}/package.json`));
+  // Package exports may intentionally hide package.json (notarize/asar). Read
+  // metadata through the admitted own-checkout link, and bind the actual entry.
+  const metadata = fs.realpathSync(path.join(desktop, 'node_modules', name, 'package.json'));
+  const moduleEntry = fs.realpathSync(requireDesktop.resolve(name));
+  c.need(moduleEntry.startsWith(path.dirname(metadata) + path.sep));
   const dependencyRoot = path.join(repo, 'node_modules'); const dependencyStat = fs.lstatSync(dependencyRoot);
   c.need(dependencyStat.isDirectory() && !dependencyStat.isSymbolicLink() && dependencyStat.uid === process.getuid() &&
     !(dependencyStat.mode & 0o022) && fs.realpathSync(dependencyRoot) === dependencyRoot);
