@@ -1,3 +1,5 @@
+import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
+import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
 import { customerVmHostHttpBoundary, isCustomerVmOnlyHost } from '../api/src/middleware/customer-vm-host-boundary';
@@ -8286,6 +8288,9 @@ async function initializeServices() {
       );
       expressApp.use(express.json({ limit: '50mb' }));
       expressApp.use(express.urlencoded({ extended: true, limit: '50mb' }));
+      // Match standalone guest admission before all local HTTP routers. IPC remains separate.
+      expressApp.use(runtimeApiAuthorization);
+      expressApp.use('/', createCustomerGuestConsoleRouter());
 
       // Log request bodies for POST/PUT requests (after body parsing) - only in debug mode
       if (DEBUG_LOGS) {

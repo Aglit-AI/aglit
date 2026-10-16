@@ -1,3 +1,4 @@
+import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 import {
   hasAuthenticatedEmployeeTaskDelegation,
 } from './middleware/employee-task-delegation-auth';
@@ -1754,6 +1755,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
+  // Native SDK routes stay on the existing authenticated loopback surface.
+  app.use('/', mountLoopbackOnly(createCustomerGuestConsoleRouter()));
   app.use('/chats', mountLoopbackOnly(loopbackChatsRouter));
   app.use('/chats', mountLoopbackOnly(proxyLoopbackChatsRoute));
   app.use('/workspaces', mountLoopbackOnly(workspaceRouter));
