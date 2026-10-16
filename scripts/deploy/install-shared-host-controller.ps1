@@ -99,7 +99,7 @@ public static class AglitHostUpdatePipePeer {
    if($timer.ElapsedMilliseconds -ge 20000){throw 'Native update acknowledgement timed out'}
   }
   if(!$ended -or $size -gt 4096){throw 'Bounded native update acknowledgement required'}
-  $ack=$encoding.GetString($buffer,0,$size)|ConvertFrom-Json
+  try{$ack=$encoding.GetString($buffer,0,$size)|ConvertFrom-Json}catch{throw 'Native acknowledgement malformed'}
   if((@($ack.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'instanceId,installedSource,kind,pid,requestId,status' -or $ack.kind -cne 'aglit-host-update-ack-v1' -or $ack.status -cne 'quiescent' -or $ack.installedSource -cne $d.installedSource -or $ack.instanceId -cne $d.instanceId -or $ack.requestId -cne $requestId -or $ack.pid -ne $d.pid){throw 'Native quiescence not acknowledged'}
   $pipe.Dispose();$pipe=$null
   if(!$mainProcess.WaitForExit(20000)){throw 'Original host process did not exit; update stopped'}
