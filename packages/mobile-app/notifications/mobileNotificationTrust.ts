@@ -4,6 +4,14 @@ import {
   getManagedDeviceIdentityFingerprint,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as SecureStore from 'expo-secure-store';
+import { logPushDiagnostic } from './mobilePushRegistration';
+import { API_BASE_URL } from '../config/mobileRuntimeConfig';
+import { APP_VERSION } from '../config/mobileAppConstants';
+
+const trustReceipt = (check: string, outcome: string) => {
+  void logPushDiagnostic({ apiBaseUrl: API_BASE_URL, appVersion: APP_VERSION },
+    'notification_trust_check', { check, outcome });
+};
 import { mobileDeviceIdentityStorageKey, verifyMobileDeviceIdentitySignature } from '../utils/mobileDeviceIdentity';
 
 type TrustStore = {
@@ -28,12 +36,16 @@ const serialize = <T>(run: () => Promise<T>): Promise<T> => {
 async function hasVerifiedAnchor(input: {
   accountId: string; deviceId: string; fingerprint: string; publicKeyBase64: string;
 }): Promise<boolean> {
+  trustReceipt("anchor_read", "started");
   const pinned = getManagedDeviceIdentityFingerprint(input.deviceId) ??
     await SecureStore.getItemAsync(mobileDeviceIdentityStorageKey(input.accountId, input.deviceId));
+  trustReceipt("anchor_read", pinned ? "present" : "missing");
   const actual = await deviceIdentityFingerprint(input.publicKeyBase64, {
     sha256: bytes => Array.from(sha256(bytes), byte => byte.toString(16).padStart(2, '0')).join(''),
   });
-  return Boolean(pinned && pinned === input.fingerprint && actual === pinned);
+  const verified = Boolean(pinned && pinned === input.fingerprint && actual === pinned);
+  trustReceipt('anchor', verified ? 'verified' : 'mismatch');
+  return verified;
 }
 
 export async function verifyMobileNotificationSource(input: {
@@ -53,16 +65,33 @@ export function setVerifiedMobileNotificationTrust(input: {
   isCurrent(): boolean;
 }): Promise<boolean> {
   return serialize(async () => {
-    if (!input.store?.setNotificationTrust || !input.isCurrent()) return false;
+    if (!input.store?.setNotificationTrust) {
+      trustReceipt('bridge', 'method_unavailable');
+      return false;
+    }
+    if (!input.isCurrent()) return false;
+    trustReceipt("bridge", "available");
     if (!await hasVerifiedAnchor(input) || !input.isCurrent()) {
       return false;
     }
     const lines = input.publicKeyBase64.match(/.{1,64}/g)?.join('\n');
     if (!lines) return false;
-    const stored = await input.store.setNotificationTrust(
-      input.accountId, input.deviceId, `-----BEGIN PUBLIC KEY-----\n${lines}\n-----END PUBLIC KEY-----`
-    );
-    return stored && input.isCurrent();
+    try {
+      const stored = await input.store.setNotificationTrust(
+        input.accountId, input.deviceId, `-----BEGIN PUBLIC KEY-----\n${lines}\n-----END PUBLIC KEY-----`
+      );
+      trustReceipt('storage', stored ? 'stored' : 'returned_false');
+      return stored && input.isCurrent();
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? error.code : null;
+      const message = error instanceof Error ? error.message : '';
+      const keychainOutcome = message.includes('Cannot persist notification deny marker') ? 'deny_marker_failed' :
+        message.includes('Cannot activate notification trust') ? 'activation_failed' :
+        message.includes('Cannot persist verified notification trust') ? 'trust_write_failed' : 'keychain_error';
+      trustReceipt('storage', code === 'KEYCHAIN_ERROR' ? keychainOutcome :
+        code === 'INVALID_TRUST' ? 'invalid_trust' : 'native_error');
+      throw error;
+    }
   });
 }
 
