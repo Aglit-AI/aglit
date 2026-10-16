@@ -178,6 +178,20 @@ for (const pattern of [
   if (!config.files.includes(pattern)) config.files.push(pattern);
 }
 
+// Keep dependency exclusions in the initial string filter set. electron-builder
+// normalizes and merges later root sets before earlier sets, so adding exclusions
+// after a resource mapping can put them before node_modules/** and re-include files.
+// These payloads cannot execute on macOS; retain all target-native dependencies.
+if (process.platform === 'darwin') {
+  config.files.push(
+    '!**/node_modules/gl/deps/linux{,-arm64}/**',
+    '!**/node_modules/**/prebuilds/{linux,win32}-*.node',
+    '!**/node_modules/**/vendor/ripgrep/*-linux/**',
+    '!**/node_modules/@img/sharp-{linux,linuxmusl,win32}-*/**',
+    '!**/node_modules/@img/sharp-libvips-{linux,linuxmusl,win32}-*/**'
+  );
+}
+
 // The inlined root-workspace module eagerly reads this Markdown resource next
 // to main.js. A separate file set preserves it despite the general *.md exclusion.
 const { rootSkillRuntimeResources } = require('./scripts/utils/root-skill-runtime-resources.cjs');
@@ -328,18 +342,6 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   );
   config.files = config.files.filter(
     pattern => pattern !== '!node_modules/**/prebuilds/win32-*/**'
-  );
-}
-
-// These native payloads cannot execute on macOS. Match both direct and nested
-// dependency layouts, including prebuild .node files (not only directories).
-if (process.platform === 'darwin') {
-  config.files.push(
-    '!**/node_modules/gl/deps/linux{,-arm64}/**',
-    '!**/node_modules/**/prebuilds/{linux,win32}-*.node',
-    '!**/node_modules/**/vendor/ripgrep/*-linux/**',
-    '!**/node_modules/@img/sharp-{linux,linuxmusl,win32}-*/**',
-    '!**/node_modules/@img/sharp-libvips-{linux,linuxmusl,win32}-*/**'
   );
 }
 

@@ -77,3 +77,11 @@ inherited ignores into one function, retaining empty/null no-ignore behavior.
 For a fresh Windows VM, verify a guest reboot after interactive startup: inherited unattended AutoLogonCount can leave a healthy app at sign-in on its next boot. Use the existing credential through LSA, verify readback without printing it, remove the one-shot count and plaintext Winlogon value, and require Limited interactive app/signer startup plus live input after reconnect. Persistent login changes need explicit authorization.
 
 Use the app-equivalent Node HTTP client for the signed model preflight. A PowerShell Invoke-WebRequest 502 with signed_proxy_failed/fetch failed can differ from a passing Node request; compare bounded public transport checks before restarting a healthy signer. Never infer model readiness from its listening port.
+
+For Electron dependency exclusions, keep negative patterns in the initial string
+file set before resource mappings. The pinned builder normalizes later root file
+sets ahead of the initial set, which can let a broad node_modules inclusion undo
+later exclusions. Qualify the normalized builder matcher and inspect the actual
+unsigned package/ASAR before claiming payload reduction; plain glob matching
+against an earlier ZIP does not prove the builder applied a filter. Preserve any
+in-flight signed build and validate the correction in the next Pipeline job.
