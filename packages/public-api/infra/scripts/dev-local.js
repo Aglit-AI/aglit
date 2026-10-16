@@ -100,6 +100,7 @@ warnIfGmailDelegatedUserLooksLikeSenderAlias();
 
 // Worker configurations - use production wrangler.toml files but with local/remote mode
 // Each worker needs a unique port AND inspector port to avoid conflicts
+function readOwnedDevPort(name, fallback) { const raw = process.env[name]; if (raw === undefined || raw === '') return fallback; if (!/^[0-9]+$/.test(raw)) throw new Error('Invalid development port: ' + name); const port = Number(raw); if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid development port: ' + name); return port; }
 const WORKERS = [
   {
     name: 'public-api',
@@ -108,14 +109,14 @@ const WORKERS = [
       process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787',
       10
     ),
-    inspectorPort: 9229,
+    inspectorPort: readOwnedDevPort('AGLIT_LOCAL_PUBLIC_API_INSPECTOR_PORT', 9229),
     color: '\x1b[36m', // cyan
   },
   {
     name: 'subdomain-proxy',
     config: 'wrangler-subdomain-proxy.toml',
-    port: 8789,
-    inspectorPort: 9230,
+    port: readOwnedDevPort('AGLIT_LOCAL_SUBDOMAIN_UPSTREAM_PORT', 8789),
+    inspectorPort: readOwnedDevPort('AGLIT_LOCAL_SUBDOMAIN_INSPECTOR_PORT', 9230),
     color: '\x1b[35m', // magenta
   },
 ];
@@ -124,7 +125,7 @@ const LOCAL_SUBDOMAIN_PROXY_PORT = Number.parseInt(
   process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788',
   10
 );
-const LOCAL_SUBDOMAIN_UPSTREAM_PORT = 8789;
+const LOCAL_SUBDOMAIN_UPSTREAM_PORT = readOwnedDevPort('AGLIT_LOCAL_SUBDOMAIN_UPSTREAM_PORT', 8789);
 const LOCAL_PUBLIC_API_PORT = Number.parseInt(
   process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787',
   10
@@ -829,6 +830,8 @@ function isRemoteSurfaceReferrer(referrer) {
     const url = new URL(referrer);
     const pathname = normalizeProxyPathname(url.pathname);
     return (
+      pathname === '/chats' ||
+      pathname.startsWith('/chats/') ||
       pathname.startsWith('/employees/') ||
       pathname.startsWith('/remote-access/') ||
       isKnownLocalDesktopViteImporter(url.href)
@@ -1461,7 +1464,7 @@ function resolveWorkerConfigPath(worker) {
   let source = fs.readFileSync(configPath, 'utf8');
   let changed = false;
 
-  const localSource = prepareLocalWorkerConfig(source, isolateLocalKv);
+  const localSource = prepareLocalWorkerConfig(source, isolateLocalKv, DEFAULT_LOCAL_APP_HOST);
   if (localSource !== source) {
     source = localSource;
     changed = true;
@@ -2096,14 +2099,19 @@ function startLocalSubdomainHostProxy() {
     upstreamHeaders['x-forwarded-host'] = forwardedHost;
     upstreamHeaders['x-original-host'] = originalHost;
     upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
-    const shouldNamespaceDesktopViteResponse =
+    const isAuthenticatedChatDocumentShell =
       isLocalAppProxyHost &&
-      upstreamTarget.port === LOCAL_DESKTOP_VITE_PORT &&
-      (Boolean(remotePrefixedViteAssetPath) ||
-        requestPathname === '/remote-access' ||
-        (requestPathname.startsWith('/remote-access/') &&
-          !requestPathname.startsWith('/remote-access/api/')) ||
-        /^\/employees\/[^/]+(?:\/|$)/.test(requestPathname));
+      upstreamTarget.port === LOCAL_PUBLIC_API_PORT &&
+      Boolean(resolveChatDocumentShellPath(req.url, req.headers, req.method));
+    const shouldNamespaceDesktopViteResponse =
+      isAuthenticatedChatDocumentShell ||
+      (isLocalAppProxyHost &&
+        upstreamTarget.port === LOCAL_DESKTOP_VITE_PORT &&
+        (Boolean(remotePrefixedViteAssetPath) ||
+          requestPathname === '/remote-access' ||
+          (requestPathname.startsWith('/remote-access/') &&
+            !requestPathname.startsWith('/remote-access/api/')) ||
+          /^\/employees\/[^/]+(?:\/|$)/.test(requestPathname)));
     if (shouldNamespaceDesktopViteResponse) {
       delete upstreamHeaders['accept-encoding'];
       delete upstreamHeaders['Accept-Encoding'];
@@ -2161,6 +2169,32 @@ function startLocalSubdomainHostProxy() {
             req.url.startsWith('/@fs') ||
             req.url.startsWith('/remote-access/@fs'));
         const responseHeaders = sanitizeLocalProxyResponseHeaders(upstreamResponse.headers);
+        if (
+          isLocalAppProxyHost &&
+          LOCAL_APP_PUBLIC_PROTOCOL === 'https' &&
+          upstreamTarget.host === '127.0.0.1' &&
+          upstreamTarget.port === LOCAL_PUBLIC_API_PORT &&
+          typeof responseHeaders.location === 'string'
+        ) {
+          try {
+            const location = new URL(responseHeaders.location);
+            // Wrangler maps worker URL headers to its internal HTTP listener origin.
+            // Restore only that exact transport origin; keep auth and other destinations intact.
+            if (
+              location.origin === `http://127.0.0.1:${LOCAL_PUBLIC_API_PORT}` &&
+              !location.username &&
+              !location.password
+            ) {
+              const publicOrigin = new URL(canonicalAppOrigin);
+              location.protocol = publicOrigin.protocol;
+              location.host = publicOrigin.host;
+              location.port = publicOrigin.port;
+              responseHeaders.location = location.href;
+            }
+          } catch {
+            // Relative or malformed destinations retain the upstream response unchanged.
+          }
+        }
         if (shouldLogViteAssetResponse) {
           // Vite may expose an optimized dependency URL while it is still replacing the
           // corresponding chunk. Its normal one-year immutable header is safe when talking to
@@ -2189,7 +2223,10 @@ function startLocalSubdomainHostProxy() {
             `${color}[subdomain-host-proxy]${RESET} vite asset response ${req.url} <- http://${upstreamTarget.host}:${upstreamTarget.port}${upstreamPath} status=${upstreamResponse.statusCode || 0} content-type=${normalizedContentType || 'unknown'}`
           );
         }
-        if (!shouldNamespaceDesktopViteResponse || req.method === 'HEAD') {
+        const chatShellIsHtml = String(upstreamResponse.headers['content-type'] || '')
+          .toLowerCase().includes('text/html');
+        if (!shouldNamespaceDesktopViteResponse || req.method === 'HEAD' ||
+          (isAuthenticatedChatDocumentShell && !chatShellIsHtml)) {
           res.writeHead(upstreamResponse.statusCode || 502, responseHeaders);
           upstreamResponse.pipe(res);
           return;

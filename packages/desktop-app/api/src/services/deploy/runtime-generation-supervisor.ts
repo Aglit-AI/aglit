@@ -3694,7 +3694,10 @@ export class RuntimeGenerationSupervisor {
           ? {
               AGLIT_REMOTE_TUNNELS_ENABLED: '0',
               AGLIT_TUNNEL_PROVIDER: 'disabled',
-              AGLIT_SKIP_LOCAL_WINDOW: '1',
+              // An explicitly requested DEV shell stays inside the same local profile.
+              AGLIT_SKIP_LOCAL_WINDOW:
+                process.env.AGLIT_DEV_CREATE_LOCAL_WINDOW === '1' &&
+                process.env.AGLIT_SKIP_LOCAL_WINDOW !== '1' ? '0' : '1',
               AGLIT_REMOTE_PUBLIC_CHAT_ENABLED: String(
                 getRemoteInfraConfig().features.publicChatEnabled
               ),
