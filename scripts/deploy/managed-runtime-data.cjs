@@ -46,6 +46,9 @@ import subprocess
 import sys
 import tempfile
 
+def stamp(info):
+    return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_mode, info.st_uid)
+
 root = os.path.expanduser(os.path.join('~/Library/Application Support', sys.argv[1]))
 raw = base64.b64decode(os.environ['AGLIT_MANAGED_RUNTIME_DATA_B64'], validate=True)
 data = json.loads(raw)
@@ -86,9 +89,9 @@ try:
         handle.flush()
         os.fsync(handle.fileno())
     current_key = os.lstat(key)
-    if (current_key.st_dev, current_key.st_ino, current_key.st_mtime_ns, current_key.st_ctime_ns, current_key.st_size, current_key.st_mode, current_key.st_uid) != (key_stat.st_dev, key_stat.st_ino, key_stat.st_mtime_ns, key_stat.st_ctime_ns, key_stat.st_size, key_stat.st_mode, key_stat.st_uid) or os.lstat(root)[:3] != root_stat[:3]:
+    if stamp(current_key) != stamp(key_stat) or os.lstat(root)[:3] != root_stat[:3]:
         raise RuntimeError('Managed runtime custody changed during installation')
-    if os.path.lexists(file) != (previous is not None) or previous is not None and os.lstat(file) != previous:
+    if os.path.lexists(file) != (previous is not None) or previous is not None and stamp(os.lstat(file)) != stamp(previous):
         raise RuntimeError('Managed runtime data changed during installation')
     os.replace(temporary, file)
 finally:
