@@ -9,6 +9,7 @@ const {digestPath}=require('./pipeline-artifacts.cjs');
 const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace,artifactRoot}=require('./pipeline-build-workspace.cjs');
 const {saveManifest,pinRelease}=require('./pipeline-artifact-retention.cjs');
+const {beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle}=require('./pipeline-resource-lifecycle.cjs');
 const {boundedLog}=require('./pipeline-bounded-log.cjs');
 const {classifyPipelineCommandFailure}=require('./pipeline-command-failure.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
@@ -24,7 +25,7 @@ const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'in
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
-let activeBuild,pipelineCache,pipelineLane;
+let activeBuild,activeResource,pipelineCache,pipelineLane;
 const { acquireLane, installDependencies } = require('./pipeline-build-lane.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
@@ -68,6 +69,20 @@ function run(exe,args,options={}){
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
   const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
+  // Keep the exact ChildProcess occurrence until its native close event. An
+  // error event or recycled PID cannot settle resource custody.
+  const resource=activeResource;
+  if(resource&&child.pid){
+   const pid=child.pid;let occurrenceId;
+   const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{
+    try{if(occurrenceId)recordResourceChild(resource.workspace,pid,false,{kind:'native-child-close',occurrenceId,pid,exitCode,signal});}
+    catch{resource.trackingFailed=true;logger.error('Resource child close evidence deferred; original artifacts preserved');}
+    finally{resource.childClosures.delete(closed);resolve();}
+   }));
+   resource.childClosures.add(closed);
+   try{occurrenceId=recordResourceChild(resource.workspace,pid,true);}
+   catch{resource.trackingFailed=true;logger.error('Resource child custody unavailable; original artifacts preserved');}
+  }
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   if(options.inputFile){const stream=fs.createReadStream(options.inputFile);stream.on('error',()=>child.kill());child.stdin.on('error',()=>stream.destroy());stream.pipe(child.stdin);}
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
@@ -432,6 +447,10 @@ async function execute(job){
  let closeJobTooling;
  const completeJob=async body=>{
   const result=await api(body);
+  if(activeResource&&typeof body.success==='boolean'){
+   try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:null});}
+   catch{activeResource.trackingFailed=true;logger.error('Resource completion evidence unconfirmed; original artifacts preserved');}
+  }
   if(body.success===true&&closeJobTooling){
    try{closeJobTooling();closeJobTooling=undefined;}catch{logger.error('Completed job tooling pin retained; lifecycle finalization deferred');}
   }
@@ -471,8 +490,10 @@ async function execute(job){
   if(job.action==='resource-release'){
    if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId))throw Error('Invalid native resource release');
    await authorize();
-   const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+   const workspace=beginResourceLifecycle(config,job);
+   activeResource={workspace,childClosures:new Set(),trackingFailed:false};
    pipelineLane=await acquireLane({config,job,run,authorize,outputs:workspace.outputs});
+   recordResourceLane(workspace,pipelineLane);
    const source=pipelineLane.source;
    // The exclusive lane owns its refs. Never race another worker's fetch in
    // the shared operator repository before entering this custody boundary.
@@ -484,6 +505,7 @@ async function execute(job){
    fs.mkdirSync(workspace.outputs,{recursive:true,mode:0o700});
    const env={...sourceEnvironment(job,workspace,source),NX_DAEMON:'false',AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:pipelineLane.cache,NX_CACHE_DIRECTORY:path.join(workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
    try{
+    markResourcePublicationPending(workspace);
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),job.resourceId,process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:source,env});
     await authorize();
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
@@ -687,7 +709,22 @@ async function execute(job){
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
   if(pipelineCache){const cache=pipelineCache;pipelineCache=undefined;await cache.close().catch(()=>logger.error('Job-local cache finalization deferred; durable artifacts preserved'));}
-  if(pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();}
+  let resourceSettled=true;
+  if(activeResource?.childClosures.size){
+   let timer;
+   resourceSettled=await Promise.race([Promise.allSettled([...activeResource.childClosures]).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),5000);})]);
+   clearTimeout(timer);
+   if(!resourceSettled){
+    stopping=true;runnerConnection?.close();
+    logger.error('Resource native child close unresolved; source lane and original custody retained, further claims fenced');
+   }
+  }
+  if(resourceSettled&&pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();}
+  if(resourceSettled&&activeResource){
+   const resource=activeResource;activeResource=undefined;
+   try{if(resource.trackingFailed)throw Error('Resource lifecycle custody incomplete');finishResourceLifecycle(resource.workspace);}
+   catch{logger.error('Resource finalization deferred; original outcome and artifacts preserved');}
+  }
   logger.log(JSON.stringify({pipelineJobTiming:{jobId:job.id,source:job.sha,action:job.action,phase:'execution-total',elapsedMs:Date.now()-jobStartedAt}}));
   try{
   if(useMarker)fs.unlinkSync(useMarker);
