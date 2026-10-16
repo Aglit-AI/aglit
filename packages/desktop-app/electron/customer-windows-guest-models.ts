@@ -60,6 +60,18 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
    finally{if(accountHome&&custody.verifyProtectedLocalAccountHome(accountHome))custody.removeAccountLease(accountHome);}
   }
  })();
+ let pendingModel:Promise<void>=Promise.resolve();
+ const acquireModel=async(signal:AbortSignal)=>{
+  const previous=pendingModel;let release!:()=>void;
+  const turn=new Promise<void>(resolve=>{release=resolve;});pendingModel=previous.then(()=>turn);
+  const wait=AbortSignal.any([signal,lifetime.signal,AbortSignal.timeout(120000)]);
+  let rejectWait!:()=>void;
+  const cancelled=new Promise<never>((_,reject)=>{rejectWait=()=>reject(new Error('Model account wait cancelled'));});
+  wait.addEventListener('abort',rejectWait,{once:true});
+  try{if(wait.aborted)throw new Error('Model account wait cancelled');await Promise.race([previous,cancelled]);if(wait.aborted)throw new Error('Model account wait cancelled');return release;}
+  catch(error){release();throw error;}
+  finally{wait.removeEventListener('abort',rejectWait);}
+ };
  const pinnedSelection=JSON.stringify(selection);
  const assertOwner=async()=>{custody.assertOwner();if(closed||deps.signal.aborted)throw new Error('Original guest worker revoked');const current=custody.read(selectionFile,4096);try{if(JSON.stringify(JSON.parse(current.toString('utf8')))!==pinnedSelection)throw new Error('Original selected account changed');}finally{current.fill(0);}};
  deps.signal.addEventListener('abort',abort,{once:true});if(deps.signal.aborted)abort();
@@ -87,9 +99,22 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   const credential=custody.read(path.win32.join(home,'.codex','auth.json'),65536);if(createHash('sha256').update(credential).digest('hex')!==record.sha256){credential.fill(0);throw new Error('Native browser account changed');}return credential;
  };
  if(browserAccountId){const proof=browserCredential();proof.fill(0);browser=createCustomerNativeBrowserAuthority({ownerId:owner.installationId,accountId:browserAccountId,signal:lifetime.signal,assertLive:async()=>{custody.assertOwner();if(closed)throw new Error('Windows browser worker revoked');},assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:browserCredential});}
- const rotate=(updated:Buffer)=>{custody.assertOwner();if(!accountFile||!receiptFile||!receipt)throw new Error('Actual model credential custody required');custody.replacePrivate(accountFile,updated);const next=Buffer.from(JSON.stringify({...receipt,sha256:createHash('sha256').update(updated).digest('hex')}));try{custody.replacePrivate(receiptFile,next);}finally{next.fill(0);}};
+ const currentAccount=()=>{
+  custody.assertOwner();if(!accountFile||!receiptFile||!receipt)throw new Error('Actual model credential custody required');
+  const receiptBytes=custody.read(receiptFile,4096);let current:Record<string,unknown>;
+  try{current=JSON.parse(receiptBytes.toString('utf8'));}finally{receiptBytes.fill(0);}
+  if(!current||Object.keys(current).sort().join(',')!==Object.keys(receipt).sort().join(',')||Object.keys(receipt).some(key=>key!=='sha256'&&current[key]!==receipt![key])||typeof current.sha256!=='string'||!/^[a-f0-9]{64}$/.test(current.sha256))throw new Error('Original selected account receipt changed');
+  const credential=custody.read(accountFile,65536);try{if(createHash('sha256').update(credential).digest('hex')!==current.sha256)throw new Error('Selected guest credential changed');return{current,credential};}catch(error){credential.fill(0);throw error;}
+ };
+ const rotate=(updated:Buffer)=>{
+  const original=currentAccount();original.credential.fill(0);
+  if(!updated.length||updated.length>65536)throw new Error('Bounded refreshed credential required');
+  custody.replacePrivate(accountFile!,updated);
+  const next=Buffer.from(JSON.stringify({...original.current,sha256:createHash('sha256').update(updated).digest('hex')}));
+  try{custody.replacePrivate(receiptFile!,next);}finally{next.fill(0);}
+ };
  gemini=selection.provider==='gemini'?createCustomerWindowsGeminiInference({root:custody.directory(deps.profile,'windows-gemini-inference'),node:deps.nodePath,workerPath:deps.geminiWorkerPath,ownerId:owner.installationId,model:selection.model,custody,
-  assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:()=>{if(!accountFile)throw new Error('Actual Gemini credential required');return custody.read(accountFile,65536);},rotateCredential:rotate}):undefined;
+  assertOwner:async()=>{custody.assertOwner();},authorizeGuestSession:async sessionId=>{await authorize(sessionId);return{ownerId:owner.installationId,sessionId};},credential:()=>currentAccount().credential,rotateCredential:rotate}):undefined;
  const handle=(req:IncomingMessage,res:ServerResponse)=>{const life=new AbortController();res.once('close',()=>life.abort());return(async()=>{
   await deps.admitBrokerRequest(req);await assertOwner();const count=(name:string)=>req.rawHeaders.filter((_,i)=>i%2===0&&req.rawHeaders[i].toLowerCase()===name).length;
   if(req.method==='GET'&&req.url==='/health'){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({kind:'customer-windows-guest-model-worker-v1',installationId:owner.installationId,vmId:owner.vmId,enrollmentRevision:owner.enrollmentRevision,provider:selection.provider,accountId:selection.accountId,model:selection.model}));return;}
@@ -105,7 +130,12 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
   const requestPath=['/v1/responses','/backend-api/codex/responses'].includes(req.url??'')?'/v1/responses':req.url==='/v1/chat/completions'?'/v1/chat/completions':null;
   if(req.method!=='POST'||!requestPath||count('x-aglit-session-id')!==1||typeof req.headers['x-aglit-session-id']!=='string'){res.writeHead(403);res.end();return;}
   const sessionId=req.headers['x-aglit-session-id'];await authorize(sessionId);const chunks:Buffer[]=[];let size=0;for await(const chunk of req){size+=chunk.length;if(size>1048576){res.writeHead(413);res.end();return;}chunks.push(chunk);}
-  const body=Buffer.concat(chunks);if(JSON.parse(body.toString('utf8')).model!==selection.model)throw Error();await authorize(sessionId);
+  const body=Buffer.concat(chunks);
+  let releaseModel:(()=>void)|undefined;
+  try{
+  releaseModel=await acquireModel(life.signal);
+  if(JSON.parse(body.toString('utf8')).model!==selection.model)throw Error();await authorize(sessionId);
+  const original=currentAccount();original.credential.fill(0);
   if(gemini){try{const result=await gemini.dispatch(sessionId,requestPath,body,life.signal);try{const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=result.response.headers.get(name);if(value)headers[name]=value;}res.writeHead(result.response.status,headers);if(result.response.body)await pipeline(Readable.fromWeb(result.response.body as any),res);else res.end();}finally{await result.release();}}finally{body.fill(0);}return;}
   const id=randomUUID();grants.set(id,{ownerId:owner.installationId,sessionId,accountId:selection.accountId,provider:selection.provider as 'codex'|'grok',model:selection.model,expiresAt:Date.now()+240000});
   let prepared:Awaited<ReturnType<LocalInferenceDispatch['prepare']>>|undefined;
@@ -113,6 +143,7 @@ export async function createCustomerWindowsGuestModelWorker(deps:{profile:string
    const response=await fetch('http://127.0.0.1:'+address.port+requestPath,{method:'POST',headers:{...prepared.headers,'content-type':'application/json'},body:new Uint8Array(prepared.body),signal:AbortSignal.any([prepared.signal,life.signal])});
    const headers:Record<string,string>={};for(const name of ['content-type','cache-control']){const value=response.headers.get(name);if(value)headers[name]=value;}res.writeHead(response.status,headers);if(response.body)await pipeline(Readable.fromWeb(response.body as any),res);else res.end();
   }finally{prepared?.release();dispatch!.revoke(id);grants.delete(id);if(accountHome){const updated=custody.read(path.win32.join(accountHome,'auth.json'),65536);try{rotate(updated);}finally{updated.fill(0);}}body.fill(0);}
+  }finally{releaseModel?.();body.fill(0);}
  })().catch(()=>{if(!res.headersSent)res.writeHead(503);res.end();});};
  let checking=false;recheck=setInterval(()=>{if(checking||closed||!grants.size)return;checking=true;void(async()=>{custody.assertOwner();for(const [id,grant]of grants){try{if(grant.expiresAt<=Date.now())throw Error();await authorize(grant.sessionId);}catch{dispatch!.revoke(id);grants.delete(id);}}})().catch(()=>close()).finally(()=>{checking=false;});},1000);recheck.unref();
  starting=(async()=>{if(inference)await new Promise<void>((resolve,reject)=>{inference!.once('error',()=>reject(new Error('Windows guest model transport unavailable')));inference!.listen(0,'127.0.0.1',resolve);});})();await starting;await assertOwner();

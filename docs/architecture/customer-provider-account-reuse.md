@@ -41,3 +41,17 @@ on the Claude Code CLI harness. Native browser access still needs its selected
 ChatGPT/Codex account and guest-local vendor onboarding. Installing an app or
 copying an OAuth record is not evidence that model inference or browser control
 works; those require end-to-end acceptance on the actual VM.
+
+## Windows custody and refresh
+
+Windows imports are serialized per host controller to preserve the DPAPI account
+index. A protected account reference must still appear in the original VM's
+index before its credential can be read. Discovery, copy consent and guest-copy
+wiring live in `customer-windows-setup-main.ts`; no Aglit login is required.
+
+Guest model requests share a bounded, cancellation-aware per-account queue. This
+keeps Codex credential leases from racing OAuth refresh across chats. Every model
+request, Gemini credential read and refresh verifies the current guest receipt
+and its file hash, preserving fixed account/VM/native owner bindings while allowing
+only the credential hash to change. Claude Code continues to own its separate
+vendor credential refresh; this model worker only brokers its browser authority.
