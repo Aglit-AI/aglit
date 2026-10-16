@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Independent signed guest archive descriptor",
+  "description": "Separately versioned guest software. No host source/version equality, embedded host runtime, Git feed, account or readiness authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "platform",
+    "arch",
+    "sourceCommit",
+    "version",
+    "url",
+    "bytes",
+    "sha256",
+    "publisherTeamId",
+    "bundleId",
+    "baselineFingerprint"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-native-guest-archive-v2"
+    },
+    "platform": {
+      "const": "darwin"
+    },
+    "arch": {
+      "const": "arm64"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 65536,
+      "maximum": 4294967296
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "publisherTeamId": {
+      "const": "8DVJD3J343"
+    },
+    "bundleId": {
+      "const": "ai.aglit.desktop"
+    },
+    "baselineFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  }
+}
