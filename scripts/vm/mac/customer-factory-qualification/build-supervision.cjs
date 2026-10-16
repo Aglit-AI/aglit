@@ -31,7 +31,7 @@ function diagnostic(error,stage,component) {
     if (found && known.includes(found[1]) && found[1] !== 'unknown') { sourceFunction = found[1]; sourceLine = Number(found[2]); break; }
   }
   const result = { kind: diagnosticSchema.properties.kind.const, component, stage,
-    errorClass: ['ENOENT','EACCES','ENOTDIR','ESRCH'].includes(error?.code) ? error.code : error instanceof Error ? 'guard' : 'other', sourceFunction, sourceLine };
+    errorClass: ['ENOENT','EACCES','EPERM','ENOTDIR','ESRCH'].includes(error?.code) ? error.code : error instanceof Error ? 'guard' : 'other', sourceFunction, sourceLine };
   if (!diagnosticFrame(result)) throw new Error('Closed native build failure classification required');
   return result;
 }
@@ -187,7 +187,14 @@ function context(value) {
 function closedFrame(value, kind) { return value && typeof value === 'object' && !Array.isArray(value) && value.kind === kind; }
 function groupExists(group) {
   if (group.retired) return false;
-  try { process.kill(-group.id,0); return true; } catch (error) { need(error.code === 'ESRCH'); group.retired = true; return false; }
+  try { process.kill(-group.id,0); return true; } catch (error) {
+    // Darwin can report EPERM while an owned signing process group contains a
+    // privileged helper. This is evidence of a live group, never of settlement.
+    // Keep observing it; actual termination still requires native permission.
+    if (error.code === 'EPERM') return true;
+    if (error.code !== 'ESRCH') throw error;
+    group.retired = true; return false;
+  }
 }
 function signalGroup(group, signal) {
   if (group.retired) return;
@@ -198,7 +205,10 @@ function signalGroup(group, signal) {
       group.retired = true; throw failure();
     }
   }
-  try { process.kill(-group.id,signal); } catch (error) { need(error.code === 'ESRCH'); group.retired = true; }
+  try { process.kill(-group.id,signal); } catch (error) {
+    if (error.code !== 'ESRCH') throw error;
+    group.retired = true;
+  }
 }
 const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
 async function settleGroup(group, terminate) {

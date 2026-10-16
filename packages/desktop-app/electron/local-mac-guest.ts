@@ -166,6 +166,7 @@ export const assertGuestPublishingPreflight = (env: Record<string, string>): voi
 export class LocalMacGuestController {
   private status: LocalMacGuestStatus = { mode: 'local', state: 'stopped' };
   private tunnel: ChildProcess | null = null;
+  private tunnelSettlement: Promise<void> | null = null;
   private guestProcess: ChildProcess | null = null;
   private proxy: http.Server | null = null;
   private readonly connections = new Set<net.Socket>();
@@ -390,6 +391,7 @@ export class LocalMacGuestController {
       ],
       { stdio: 'ignore' }
     );
+    this.tunnelSettlement = new Promise<void>(resolve => { this.tunnel!.once('close', () => resolve()); });
     this.tunnel.on('error', error => {
       tunnelError = error;
     });
@@ -537,6 +539,20 @@ export class LocalMacGuestController {
     this.authorizationTimer.unref();
     this.setStatus({ mode: 'remote', state: 'ready', vmId: options.vmId });
     return { status: this.getStatus(), url: `http://127.0.0.1:${port}/`, token };
+  }
+
+  /** Update-only detach; never adopts fresh factory VM lifetime semantics. */
+  async detachManagedForUpdate(): Promise<void> {
+    if (this.activation && !isManagedMacGuestActivation(this.activation))
+      throw new Error('Fresh mini computer cannot detach for a host update');
+    await this.stop();
+    const settlement = this.tunnelSettlement;
+    if (settlement) {
+      let timer: NodeJS.Timeout | undefined;
+      try { await Promise.race([settlement, new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Original managed guest connection remains busy')), 8000);
+      })]); } finally { if (timer) clearTimeout(timer); }
+    }
   }
 
   async stop(vmId?: string): Promise<LocalMacGuestStatus> {

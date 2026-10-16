@@ -1,0 +1,48 @@
+# Pipeline host controller updates
+
+Pipeline distinguishes the host controller installer from the desktop runtime in
+its VM. Commands explicitly select `deploymentTarget: host-controller` on build,
+canary and promote. Omission preserves existing guest desktop behavior. A host
+release cannot be deployed through an implicit guest command, and guest releases
+cannot be promoted as host installers.
+
+The shared customer installer is the only admitted host package. The native build
+adapter admits an existing producer output and seals its immutable source commit,
+installer SHA-256, platform and installed version in `build.hostControllerInstallers`.
+This admission does not assert that a native compilation or fleet rollout ran.
+The runner binds that sealed build to the original registered physical target.
+It verifies installed host entry/signature and retained enrollment/VM before
+reporting a closed `hostControllerReceipts` completion. Windows remains explicitly
+unsigned under the existing release decision; its receipt never claims a verified
+publisher signature. Mac admission requires the notarized Developer ID path.
+
+```mermaid
+flowchart LR
+  Source[Selected master revision] --> Artifact[Shared customer installer]
+  Artifact --> Seal[Immutable Pipeline build binding]
+  Seal --> Gates[Existing policy / workflows / QA / time gates]
+  Gates --> Host[Original registered physical host]
+  Host --> Receipt[Source / installer / native host admission receipt]
+  Receipt --> HostState[Host deployment record]
+  Host --> Preserved[Existing VM / enrollment preserved]
+  Preserved --> Sanity[Independent guest sanity]
+  Sanity --> Promotion[Host production promotion gate]
+```
+
+Host receipts are persisted separately on the bounded existing job record. They
+never replace a guest generation, invent a guest source revision, or assert desktop,
+model-account or browser acceptance. Host canary promotion requires matching
+installer receipts for the applicable Squad platform and a later successful guest
+sanity job. Guest health rollback continues selecting only guest deployment jobs.
+
+Authentication, operator checks, runner credential scopes, leases, idempotency,
+disabled transition switches, automatic cleanup/sanity workflows, manual QA and
+time gates stay on their existing authoritative paths. Native adapters still own
+measured host capacity and actual install validation. The host path does not reset
+guest permissions. Host rollback/reconciliation is unavailable until a separately
+bound native host recovery receipt exists; guest generation reconciliation must
+never be used to settle a host installation.
+
+The source schema is `packages/types/schema/public-api.openapi.yaml`. Existing
+schema generation materializes ignored API types during builds; no new endpoint,
+manual generated client contract or independent permission surface is introduced.

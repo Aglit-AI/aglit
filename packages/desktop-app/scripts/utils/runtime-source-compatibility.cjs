@@ -6,6 +6,12 @@ const APPLICATION_ROOTS = [
   'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
   'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/',
 ];
+// Separate applications are not desktop runtime dependencies. Their lockfile or
+// shared-package changes are still classified below; final controller/publisher
+// byte comparison remains mandatory for every runtime archive.
+const INDEPENDENT_APPLICATION_ROOTS = [
+  'packages/host-app/', 'packages/mobile-app/', 'packages/public-api/', 'packages/web-app/',
+];
 const NATIVE_FORMAT = /\.(?:swift|c|cc|cpp|cxx|h|hh|hpp|m|mm|rs|plist|entitlements|rc|manifest|asm|s|def|vcxproj|node|exe|dll|dylib|so|a|lib|p12|pfx)$/i;
 const IMMUTABLE_BOUNDARY = /(?:^|\/)(?:native|bin)(?:\/|$)|native|runtime-supervisor|runtime-generation-supervisor|runtime-bootstrap|persistent-desktop-publisher|services\/deploy\/|codex-native-preflight/;
 const HOST_OR_HELPER = /^packages\/desktop-app\/electron\/customer-(?:host-|setup-|local-|tart-|mac-|windows-|guest-(?:native-|local-owner|restore-|custody))/;
@@ -35,6 +41,7 @@ function changedSourceNeedsNativeRelease(name) {
       /^packages\/desktop-app\/electron-builder/.test(name)) return true;
   // Unrelated documentation/operations source does not enter the app payload.
   if (!name.startsWith('packages/')) return false;
+  if (INDEPENDENT_APPLICATION_ROOTS.some(root => name.startsWith(root))) return false;
   if (!APPLICATION_ROOTS.some(root => name.startsWith(root)) && !GUEST_MODEL_PROXY_IMPLEMENTATION.has(name)) return true;
   return NATIVE_FORMAT.test(name) || IMMUTABLE_BOUNDARY.test(name) ||
     (HOST_OR_HELPER.test(name) && !GUEST_WORKER_IMPLEMENTATION.test(name)) ||
