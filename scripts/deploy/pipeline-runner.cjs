@@ -23,7 +23,7 @@ const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
 let activeBuild,pipelineCache,pipelineLane;
-const { acquireLane, pipelineRoot, checkout: checkoutReleaseTooling } = require('./pipeline-build-lane.cjs');
+const { acquireLane, installDependencies } = require('./pipeline-build-lane.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -344,10 +344,8 @@ function sourceEnvironment(job, workspace, source) {
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
- const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),legacySource=path.join(dir,'source'),payload=path.join(dir,'payload');
- if(fs.existsSync(workspace.source)&&fs.existsSync(legacySource))throw Error('Ambiguous candidate source; preserve both for inspection');
- const oldBuildSource=path.join(path.dirname(config.stateDirectory),'builds','pipeline','jobs',releaseId,'source');
- let source=fs.existsSync(workspace.legacySource)?workspace.legacySource:fs.existsSync(oldBuildSource)?oldBuildSource:fs.existsSync(legacySource)?legacySource:workspace.source;
+ const dir=path.join(job.action==='build'?artifacts:releaseState(releaseId),'candidates',releaseId),workspace=buildWorkspace(config,releaseId),payload=path.join(dir,'payload');
+ let source;
  if(job.action==='build'){
   if(!job.sourceBranch){
    await run('git',['fetch','origin','master']);
@@ -359,7 +357,11 @@ async function candidate(job){
   pipelineLane=await acquireLane({config,job,run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
   source=pipelineLane.source;
  }
- if(job.action!=='build'&&!fs.existsSync(source))await checkoutReleaseTooling(config,source,job.sha,run);
+ if(job.action!=='build'){
+  // Artifact identity stays release-specific; tooling and dependency links do not.
+  pipelineLane=await acquireLane({config,job:{...job,resourceId:'deployment-tools'},run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
+  source=pipelineLane.source;
+ }
  if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim()!==job.sha)throw Error('Candidate tooling revision mismatch');
  if(!fs.existsSync(path.join(source,'scripts/deploy/pipeline-artifacts.cjs')))throw Error('Candidate predates pipeline artifact support');
  const receipt=path.join(payload,'receipt.json');
@@ -386,6 +388,14 @@ function runnerOperationState(targetJobId,targetAction){
 }
 async function execute(job){
  const jobStartedAt=Date.now();
+ let closeJobTooling;
+ const completeJob=async body=>{
+  const result=await api(body);
+  if(body.success===true&&closeJobTooling){
+   try{closeJobTooling();closeJobTooling=undefined;}catch{logger.error('Completed job tooling pin retained; lifecycle finalization deferred');}
+  }
+  return result;
+ };
  let lostLease=false,heartbeatPending=false,executionFinished=false,lastConfirmedLease=Date.now();
  const heartbeat=setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
@@ -402,6 +412,8 @@ async function execute(job){
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
  const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  await authorize();
+  closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
   if(['build','resource-release'].includes(job.action)){
    await authorize();
    try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value));}
@@ -412,7 +424,7 @@ async function execute(job){
    await authorize();
    const raw=await run(process.execPath,[path.join(__dirname,'pipeline-resource-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:60000});
    const reconciliation=JSON.parse(raw);
-   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
    return;
   }
   if(job.action==='resource-release'){
@@ -436,7 +448,7 @@ async function execute(job){
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
     if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
     const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence};
-    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,resourceReceipt});
+    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,resourceReceipt});
    }finally{fs.rmSync(authorization,{force:true});}
    return;
   }
@@ -451,7 +463,7 @@ async function execute(job){
    maintenance.push(receipt);
    // Acceptance records a task launch. Capacity and actual cleanup completion
    // remain independently observed; do not invent an inventory result here.
-   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenance});
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenance});
    return;
   }
   let build;
@@ -466,7 +478,7 @@ async function execute(job){
     const sealed=await host.sealHostControllerRelease(config.stateDirectory,job,binding,admitted,config.allowUnsignedWindows===true);await authorize();
     const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version}]));
     build={receiptDigest:sealed.receiptDigest,packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
-    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],build});return;
+    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],build});return;
    }
    hostControllerReceipts=[];const originalGuests={};
    for(const id of job.deviceIds){
@@ -482,7 +494,7 @@ async function execute(job){
    fs.writeFileSync(path.join(config.stateDirectory,'host-controller-updates',job.id+'-guest-preservation.json'),JSON.stringify({jobId:job.id,sourceCommit:job.sha,observedAt:Date.now(),devices:preservedGuests.map(value=>({deviceId:value.deviceId,supervisorPid:value.supervisorPid,activeGenerationId:value.activeGenerationId}))}),{flag:'wx',mode:0o600});
    await authorize();
    // Never replace guest inventory with host source/version claims.
-   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],hostControllerReceipts});return;
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],hostControllerReceipts});return;
   }
   if(job.deploymentTarget!==undefined&&job.deploymentTarget!=='guest-desktop')throw Error('Unknown Pipeline deployment target');
   if(['canary','promote'].includes(job.action)&&releaseState(job.releaseId)===artifacts){
@@ -515,7 +527,7 @@ async function execute(job){
    }
    // Default probes are read-only. Explicit legacy verification uses preserving controller guards; no process is terminated.
    const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:initialRunnerState==='idle'?runnerOperationState(job.targetJobId,job.reconciliationTargetAction):initialRunnerState,devices};
-   await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation});
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation});
    return;
   }
   if(job.action==='build'&&job.buildMode==='managed-runtime'){await authorize();pinRelease(config,job.baselineReleaseId,job.id,process.pid);useMarker=path.join(artifacts,'uses',job.id+'.json');}
@@ -534,10 +546,7 @@ async function execute(job){
    }
    const c=await candidate(job);await authorize();
    if(job.action!=='build'){
-    // Retention may have reclaimed the completed build's dependency links. Restore
-    // the frozen deploy-tool closure without compiling or signing the installer again.
-    const pm=require('./native-package-manager.cjs').nativePackageManager('pnpm');
-    await run(process.execPath,['scripts/dev/low-resource-run.js','--',pm.executable,...pm.args,'install','--prefer-offline','--frozen-lockfile','--ignore-scripts','--os',process.platform,'--cpu',process.arch,'--network-concurrency','4','--store-dir',path.join(pipelineRoot(config),'shared','package-store'),'--filter','@aglit-ai/desktop-app...'],{cwd:c.source,timeout:240000,env:{CI:'true'}});
+    await installDependencies({lane:c.lane,job,run,runtime:true,deployment:true,authorize,stopped:()=>stopping});
    }
    const args=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--pipeline-standard-archive','--no-pull','--no-bump','--skip-checks','--skip-public-api-remote-access-deploy','--skip-startup-cleanup'];
    const env={...c.provenance,AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_PIPELINE_CANDIDATE_DIR:c.payload,AGLIT_DEPLOY_STARTUP_CLEANUP_DONE:'1',AGLIT_DEPLOY_WORK_DIR:c.workspace.cache,NX_CACHE_DIRECTORY:path.join(c.workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_MANAGED_PREFER_DELTA_TRANSFER:config.preferDeltaTransfers===false?'0':'1'};
@@ -605,10 +614,10 @@ async function execute(job){
   if (results.length) {
    for (let i=0;i<results.length;i++) results[i]=await deviceInventory(results[i].deviceId);
   }
-  await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,...(build?{build}: {})});
+  await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results,...(build?{build}: {})});
  }catch(error){
   // A command may have changed serving state before failing. Preserve observed partial results.
-  if(!lostLease)await api({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(hostControllerReceipts.length?{hostControllerReceipts:hostControllerReceipts.filter(receipt=>Date.now()-receipt.checkedAt<=120000)}:{}),...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
+  if(!lostLease)await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:false,results,...(hostControllerReceipts.length?{hostControllerReceipts:hostControllerReceipts.filter(receipt=>Date.now()-receipt.checkedAt<=120000)}:{}),...(maintenance.length?{maintenance}:{}),error:String(error.message||'Runner command failed').slice(0,500)}).catch(()=>{});
   throw error;
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
@@ -641,7 +650,9 @@ async function execute(job){
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
+ let closeTooling=()=>{};
  try{
+  closeTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config);
   if(buildMode)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
@@ -654,7 +665,7 @@ async function execute(job){
   const retainIdleCandidates=async()=>{
    if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;
    lastRetentionAt=Date.now();
-   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
+   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
   };
   const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
   let sourceTimer,retentionTimer;
@@ -677,5 +688,5 @@ async function execute(job){
    if(process.argv.includes('--once'))break;
   }
   }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
- }finally{runnerConnection?.close();fs.closeSync(fd);fs.unlinkSync(lock);}
+ }finally{runnerConnection?.close();try{closeTooling();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});

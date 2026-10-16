@@ -1,0 +1,143 @@
+'use strict';
+// Only snapshots registered by this lifecycle may retire. Historical snapshots
+// without completion evidence remain protected, regardless of their age or size.
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { pipelineRoot } = require('./pipeline-build-lane.cjs');
+const git = (source, args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: source, encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+function read(file) {
+  const s = fs.lstatSync(file);
+  if (!s.isFile() || s.isSymbolicLink() || s.size > 32768 || (s.mode & 0o077) || process.getuid && s.uid !== process.getuid()) throw Error('Unsafe tooling lifecycle evidence');
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+function write(file, value) {
+  const temporary = file + '.' + process.pid + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(value) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, file);
+}
+function snapshot(config, source) {
+  const parent = path.dirname(source), name = path.basename(parent), root = path.join(pipelineRoot(config), 'release-tooling');
+  if (path.basename(source) !== 'source' || path.dirname(parent) !== root || !/^runner-[a-f0-9]{40}$/.test(name) || fs.realpathSync(source) !== source) throw Error('Unknown runner tooling layout');
+  const sha = name.slice(7), owner = read(path.join(parent, 'source-owner.json'));
+  if (!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config, source, owner) || git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Unknown runner tooling owner');
+  return { parent, source, sha, file: path.join(parent, 'lifecycle.json'), uses: path.join(parent, 'runtime-uses') };
+}
+function lifecycleLock(parent) {
+  const lock = path.join(parent, '.lifecycle-lock');
+  fs.mkdirSync(lock, { mode: 0o700 });
+  return () => fs.rmdirSync(lock);
+}
+function registerTooling(config, source = path.resolve(__dirname, '../..'), jobId) {
+  if (!source.startsWith(path.join(pipelineRoot(config), 'release-tooling') + path.sep)) return () => {};
+  const s = snapshot(config, source), unlock = lifecycleLock(s.parent);
+  try {
+  // Creation is exclusive; an existing completion receipt is never overwritten
+  // by a process arriving during another runtime's shutdown.
+  try { fs.writeFileSync(s.file, JSON.stringify({ version: 1, source, sha: s.sha, createdAt: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  const receipt = read(s.file);
+  if (receipt.version !== 1 || receipt.source !== source || receipt.sha !== s.sha) throw Error('Tooling lifecycle identity mismatch');
+  fs.mkdirSync(s.uses, { recursive: true, mode: 0o700 });
+  const stat = fs.lstatSync(s.uses);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077)) throw Error('Unsafe tooling use directory');
+  const pin = path.join(s.uses, process.pid + '-' + crypto.randomUUID() + '.json');
+  const bytes = JSON.stringify({ version: 1, pid: process.pid, source, startedAt: Date.now(), ...(jobId ? { jobId } : {}) });
+  fs.writeFileSync(pin, bytes, { flag: 'wx', mode: 0o600 });
+  return () => {
+    const unlock = lifecycleLock(s.parent);
+    try {
+    if (fs.readFileSync(pin, 'utf8') !== bytes) throw Error('Tooling runtime pin changed; preserved');
+    // Persist completion before dropping this exact process pin. A crash at
+    // either step conservatively protects the snapshot.
+    write(s.file, { ...receipt, completedAt: Date.now() });
+    fs.unlinkSync(pin);
+    } finally { unlock(); }
+  };
+  } finally { unlock(); }
+}
+function retireTooling(config) {
+  if (process.platform !== 'darwin') return;
+  const root = path.join(pipelineRoot(config), 'release-tooling');
+  if (!fs.existsSync(root)) return;
+  if (fs.realpathSync(root) !== root) throw Error('Unsafe tooling root');
+  const names = fs.readdirSync(root);
+  if (names.length > 128) throw Error('Tooling inventory exceeded its bound');
+  const ledger = [], candidates = [];
+  for (const name of names) {
+    try {
+      const s = snapshot(config, path.join(root, name, 'source')), receipt = read(s.file);
+      if (receipt.version !== 1 || receipt.source !== s.source || receipt.sha !== s.sha || !Number.isSafeInteger(receipt.createdAt)) throw Error('Unknown lifecycle receipt');
+      const useStat = fs.lstatSync(s.uses);
+      if (!useStat.isDirectory() || useStat.isSymbolicLink() || (useStat.mode & 0o077) || process.getuid && useStat.uid !== process.getuid()) throw Error('Unknown runtime pin directory');
+      candidates.push({ ...s, receipt });
+    } catch { ledger.push({ name, disposition: 'protected', reason: 'unknown ownership or lifecycle' }); }
+  }
+  candidates.sort((a, b) => b.receipt.createdAt - a.receipt.createdAt);
+  const pins = [config.repo, config.runnerDependencyRoot, config.operatorConfigRoot, path.resolve(__dirname, '../..')].filter(Boolean);
+  // Include installed service selectors, even when their process is stopped.
+  const agents = path.join(require('node:os').homedir(), 'Library', 'LaunchAgents');
+  const selectors = fs.existsSync(agents) ? fs.readdirSync(agents).filter(n => /^ai\.aglit\.pipeline.*\.plist$/.test(n)) : [];
+  if (selectors.length > 32) throw Error('Pipeline selector inventory exceeded its bound');
+  let references = selectors.map(n => execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', path.join(agents, n)], { encoding: 'utf8', timeout: 5000, maxBuffer: 128000 })).join('\n');
+  // Full bounded native inventories: any failure defers every deletion.
+  references += execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
+  references += execFileSync('/usr/sbin/lsof', ['-n', '-P', '-Fn'], { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  // Historical snapshots may own Git objects needed by another snapshot,
+  // including one whose lifecycle is unknown. Inspect their exact owner markers
+  // and actual alternates before retiring any shared object repository.
+  for (const name of names) {
+    const parent = path.join(root, name), marker = path.join(parent, 'source-owner.json');
+    if (fs.existsSync(marker)) references += JSON.stringify(read(marker));
+    const alternate = path.join(parent, 'source', '.git', 'objects', 'info', 'alternates');
+    if (fs.existsSync(alternate)) {
+      const stat = fs.lstatSync(alternate);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32768) throw Error('Unknown snapshot Git alternate');
+      for (const line of fs.readFileSync(alternate, 'utf8').split('\n').filter(Boolean)) references += path.resolve(path.dirname(path.dirname(alternate)), line);
+    }
+  }
+  // Source-owner records also pin Git alternates used by reusable build lanes.
+  function owners(directory, depth = 0) {
+    if (depth > 3) return;
+    const entries = fs.readdirSync(directory, { withFileTypes: true });
+    if (entries.length > 256) throw Error('Lane owner inventory exceeded its bound');
+    for (const entry of entries) {
+      const file = path.join(directory, entry.name);
+      if (entry.name === 'source-owner.json') references += JSON.stringify(read(file));
+      else if (entry.isDirectory() && !['source', 'cache', 'shared', 'release-tooling', '.git'].includes(entry.name)) owners(file, depth + 1);
+      else if (entry.isSymbolicLink()) throw Error('Unknown lane reference');
+    }
+  }
+  owners(pipelineRoot(config));
+  let retired = 0;
+  for (const [index, s] of candidates.entries()) {
+    let reason;
+    if (retired >= 4) reason = 'bounded retirement batch complete';
+    else if (index < 2) reason = 'current and previous registered snapshot';
+    else if (!Number.isSafeInteger(s.receipt.completedAt) || fs.readdirSync(s.uses).length) reason = 'active, interrupted or incomplete runtime';
+    else if (pins.some(p => p === s.source || p.startsWith(s.parent + path.sep)) || references.includes(s.parent)) reason = 'runtime, selector, open-file or Git-object pin';
+    else {
+      // Retain source with any edits, untracked files or unknown ignored data.
+      const status = git(s.source, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching']);
+      const safe = status.split('\n').filter(Boolean).every(row => row.startsWith('!! ') && /^(?:node_modules\/|packages\/[^/]+\/node_modules\/)$/.test(row.slice(3)));
+      try { git(config.repo, ['merge-base', '--is-ancestor', s.sha, 'origin/master']); } catch { reason = 'commit lacks durable merged recovery'; }
+      if (!safe) reason = 'dirty or unknown source content';
+    }
+    if (reason) { ledger.push({ name: path.basename(s.parent), disposition: 'protected', reason }); continue; }
+    // Revalidate all mutable evidence before the exact deletion. Keep receipts,
+    // credential-helper code and unknown siblings as the permanent audit trail.
+    const unlock = lifecycleLock(s.parent);
+    try {
+    snapshot(config, s.source);
+    const status = git(s.source, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching']);
+    if (!status.split('\n').filter(Boolean).every(row => row.startsWith('!! ') && /^(?:node_modules\/|packages\/[^/]+\/node_modules\/)$/.test(row.slice(3)))) throw Error('Tooling source changed; retirement deferred');
+    const fresh = execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 }) + execFileSync('/usr/sbin/lsof', ['-n', '-P', '-Fn'], { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (fresh.includes(s.parent)) throw Error('Fresh native tooling reference; retirement deferred');
+    if (fs.readdirSync(s.uses).length || JSON.stringify(read(s.file)) !== JSON.stringify(s.receipt)) throw Error('Tooling owner changed; retirement deferred');
+    fs.rmSync(s.source, { recursive: true });
+    retired++;
+    ledger.push({ name: path.basename(s.parent), disposition: 'retired' });
+    } finally { unlock(); }
+  }
+  console.log(JSON.stringify({ pipelineToolingRetirement: ledger }));
+  return ledger;
+}
+module.exports = { registerTooling, retireTooling };

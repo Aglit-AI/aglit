@@ -1,0 +1,103 @@
+'use strict';
+// One shared download store, serialized across native lanes and idle retirement.
+// Unknown/interrupted locks are evidence, never permission to remove a lock.
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const execFile = require('node:util').promisify(require('node:child_process').execFile);
+const GiB = 1024 ** 3;
+function privateDirectory(directory) {
+  for (let p = directory; ; p = path.dirname(p)) {
+    if (fs.existsSync(p)) { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink()) throw Error('Unsafe Pipeline store path'); }
+    if (p === path.dirname(p)) break;
+  }
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const s = fs.lstatSync(directory);
+  if ((s.mode & 0o077) || process.getuid && s.uid !== process.getuid()) throw Error('Pipeline store must be owner-private');
+}
+function storeRoot(store) {
+  if (!path.isAbsolute(store) || path.basename(store) !== 'package-store' || path.basename(path.dirname(store)) !== 'shared') throw Error('Invalid Pipeline package store');
+  return path.dirname(path.dirname(store));
+}
+async function acquireStore({ store, jobId, authorize = async () => {}, stopped = () => false, wait = true }) {
+  storeRoot(store); privateDirectory(path.dirname(store)); privateDirectory(store);
+  const lock = path.join(path.dirname(store), '.package-store-lock'), owner = path.join(lock, 'owner.json');
+  const bytes = JSON.stringify({ version: 1, jobId, pid: process.pid, nonce: crypto.randomUUID(), startedAt: Date.now() });
+  const started = Date.now();
+  for (;;) {
+    if (stopped()) throw Error('Pipeline store operation stopped');
+    await authorize();
+    try { fs.mkdirSync(lock, { mode: 0o700 }); break; }
+    catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      if (!wait || Date.now() - started > 600000) throw Error('Pipeline package store occupied; existing owner preserved');
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  fs.writeFileSync(owner, bytes, { flag: 'wx', mode: 0o600 });
+  let closed = false;
+  return () => {
+    if (closed) return;
+    if (fs.lstatSync(lock).isSymbolicLink() || fs.lstatSync(owner).isSymbolicLink() || fs.readFileSync(owner, 'utf8') !== bytes) throw Error('Pipeline store owner changed; lock preserved');
+    fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
+  };
+}
+async function allocation(directory) {
+  if (process.platform === 'win32') throw Error('Pipeline allocated-byte accounting requires a native Windows adapter');
+  const { stdout: output } = await execFile('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 60000, maxBuffer: 4096 });
+  const match = output.match(/^(\d+)\s/);
+  if (!match || !Number.isSafeInteger(Number(match[1]) * 1024)) throw Error('Pipeline allocation unavailable');
+  return Number(match[1]) * 1024;
+}
+function assertIdleLanes(root) {
+  // Lane layout is target[/platform]/ABI. Never traverse sources or caches.
+  let inspected = 0;
+  function visit(directory, depth) {
+    if (++inspected > 256) throw Error('Pipeline lane inventory exceeded its bound');
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.name === '.build-lock') throw Error('Pipeline lane occupied or uncertain; retirement deferred');
+      if (entry.isSymbolicLink()) throw Error('Unknown Pipeline lane link; retirement deferred');
+      if (entry.isDirectory() && depth < 3 && !['source', 'cache', 'shared', 'release-tooling', '.git'].includes(entry.name)) visit(path.join(directory, entry.name), depth + 1);
+    }
+  }
+  visit(root, 0);
+}
+async function capacity(store) {
+  const root = storeRoot(store);
+  const rootBytes = await allocation(root), storeBytes = await allocation(store), disk = fs.statfsSync(root);
+  // Deliberately separate from the stronger job-specific artifact admission floor.
+  const value = { version: 1, observedAt: Date.now(), rootBytes, storeBytes, freeBytes: disk.bavail * disk.bsize,
+    rootLimitBytes: 100 * GiB, storeLimitBytes: 20 * GiB, minimumFreeBytes: 16 * GiB };
+  value.admitted = value.rootBytes < value.rootLimitBytes && value.storeBytes < value.storeLimitBytes && value.freeBytes >= value.minimumFreeBytes;
+  return value;
+}
+async function assertCapacity(store) {
+  // Windows continues to use its existing native artifact admission gate until
+  // allocated-byte accounting is available; never silently claim a measured cap.
+  if (process.platform === 'win32') return;
+  const value = await capacity(store);
+  console.log(JSON.stringify({ pipelineStorage: value }));
+  if (!value.admitted) throw Error('Pipeline storage budget exceeded; retire verified obsolete data before a new dependency install');
+}
+async function retireStore({ store, run, pm }) {
+  // Run only inside the existing idle listener's canonical machine-heavy lease.
+  const receipt = path.join(path.dirname(store), 'retention.json');
+  if (fs.existsSync(receipt)) {
+    const stat = fs.lstatSync(receipt);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32768 || (stat.mode & 0o077)) throw Error('Unsafe store retirement receipt');
+    const previous = JSON.parse(fs.readFileSync(receipt, 'utf8'));
+    if (Number.isSafeInteger(previous.after?.observedAt) && Date.now() - previous.after.observedAt < 86400000) return;
+  }
+  assertIdleLanes(storeRoot(store));
+  const close = await acquireStore({ store, jobId: 'idle-retention', wait: false });
+  try {
+    assertIdleLanes(storeRoot(store));
+    const before = await capacity(store);
+    await run(pm.executable, [...pm.args, 'store', 'prune', '--store-dir', store], { timeout: 240000 });
+    const after = await capacity(store);
+    const report = { version: 1, before, after, netFreeBytes: after.freeBytes - before.freeBytes };
+    const file = path.join(path.dirname(store), 'retention.json'), temporary = file + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temporary, JSON.stringify(report) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, file);
+    console.log(JSON.stringify({ pipelineStoreRetirement: report }));
+    return report;
+  } finally { close(); }
+}
+module.exports = { acquireStore, capacity, assertCapacity, retireStore, assertIdleLanes };
