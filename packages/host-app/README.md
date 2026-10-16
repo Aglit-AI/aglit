@@ -68,7 +68,7 @@ compatibility and Windows managed adoption remain rollout/acceptance gates;
 source implementation alone does not establish migration success.
 
 Existing managed Windows Hyper-V guests have separate native administrator
-enrollment. `scripts/managed/enroll-windows-hyperv.ps1` takes the exact reviewed
+enrollment. `packages/host-app/scripts/managed/enroll-windows-hyperv.ps1` takes the exact reviewed
 registry file/hash, registered device ID and existing local runtime user. It
 requires the registry's physical-host DNS to resolve to this computer, selects
 only the original named Hyper-V VM, and binds its native GUID and this physical
