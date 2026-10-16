@@ -355,6 +355,7 @@ const path = require("path");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
 const repoRoot = process.env.ROOT_DIR || process.cwd();
 const targets = data.guestTargets || [];
+const runtimeData = require(path.join(repoRoot, "scripts/deploy/managed-runtime-data.cjs"));
 // Explicit bootstrap only: never copy login.keychain or change the default keychain.
 const signingKeychainPath = process.env.AGLIT_MANAGED_SIGNING_KEYCHAIN_PATH;
 let signingKeychainBase64;
@@ -376,6 +377,8 @@ for (const target of targets) {
     process.env.DEMO_CLEAN_REPLACEMENT_VERIFIED === "1";
   const deviceId = typeof target.deviceId === "string" ? target.deviceId.trim() : "";
   if (!deviceId) continue;
+  target.runtimeDataBase64 = runtimeData.runtimeDataBase64(repoRoot, deviceId);
+  target.runtimeDataSeedScriptBase64 = runtimeData.seedScriptBase64;
   if (signingKeychainBase64) {
     target.signingKeychainBase64 = signingKeychainBase64;
     target.signingKeychainPassword = process.env.AGLIT_MANAGED_SIGNING_KEYCHAIN_PASSWORD || "admin";
@@ -400,9 +403,16 @@ process.stdout.write(Buffer.from(JSON.stringify(targets), "utf8").toString("base
 '
 )"
 HOST_TARGETS_B64="$(
-  printf '%s' "$resolved_host_json" | node -e '
+  printf '%s' "$resolved_host_json" | ROOT_DIR="$ROOT_DIR" node -e '
 const fs = require("fs");
+const path = require("path");
 const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const repoRoot = process.env.ROOT_DIR;
+const runtimeData = require(path.join(repoRoot, "scripts/deploy/managed-runtime-data.cjs"));
+for (const target of data.hostTargets || []) {
+  target.runtimeDataBase64 = runtimeData.runtimeDataBase64(repoRoot, target.deviceId);
+  target.runtimeDataSeedScriptBase64 = runtimeData.seedScriptBase64;
+}
 process.stdout.write(Buffer.from(JSON.stringify(data.hostTargets || []), "utf8").toString("base64"));
 '
 )"
@@ -1772,6 +1782,10 @@ def seed_identity(target):
     with open(key_path, 'wb') as handle:
         handle.write(base64.b64decode(private_key))
     os.chmod(key_path, 0o600)
+    seed_env = dict(os.environ, AGLIT_MANAGED_RUNTIME_DATA_B64=target['runtimeDataBase64'])
+    subprocess.run(['python3', '-', 'Aglit AI'],
+                   input=base64.b64decode(target['runtimeDataSeedScriptBase64']),
+                   env=seed_env, check=True, timeout=30)
 
 
 def find_tart_binary():
@@ -2077,6 +2091,10 @@ def seed_identity(target):
     with open(key_path, 'wb') as handle:
         handle.write(base64.b64decode(private_key))
     os.chmod(key_path, 0o600)
+    seed_env = dict(os.environ, AGLIT_MANAGED_RUNTIME_DATA_B64=target['runtimeDataBase64'])
+    subprocess.run(['python3', '-', 'Aglit AI'],
+                   input=base64.b64decode(target['runtimeDataSeedScriptBase64']),
+                   env=seed_env, check=True, timeout=30)
 
 
 def find_tart_binary():
@@ -6545,6 +6563,13 @@ def seed_guest_device_identity(vm_name, guest):
         device_identity_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
         secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
+    )
+    tart_python(
+        vm_name,
+        [app_support_name],
+        base64.b64decode(guest['runtimeDataSeedScriptBase64']),
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+        secret_env={'AGLIT_MANAGED_RUNTIME_DATA_B64': guest['runtimeDataBase64']},
     )
 
 def seed_guest_signing_keychain(vm_name, guest):
@@ -11911,6 +11936,13 @@ def seed_guest_device_identity(vm_name, guest):
         device_identity_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
         secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
+    )
+    tart_python(
+        vm_name,
+        [app_support_name],
+        base64.b64decode(guest['runtimeDataSeedScriptBase64']),
+        timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+        secret_env={'AGLIT_MANAGED_RUNTIME_DATA_B64': guest['runtimeDataBase64']},
     )
 
 def seed_guest_signing_keychain(vm_name, guest):
