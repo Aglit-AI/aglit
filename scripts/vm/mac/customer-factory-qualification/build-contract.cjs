@@ -139,4 +139,4 @@ function signedHelper(file, noEntitlements = false) {
       { input: entitlements, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 1024 });
   }
 }
-module.exports = { need, reject, sha, buildInput, materialInput, result, Custody, native, signedHelper, publisher };
+module.exports = { need, reject, sha, parse, buildInput, materialInput, result, Custody, native, signedHelper, publisher };
