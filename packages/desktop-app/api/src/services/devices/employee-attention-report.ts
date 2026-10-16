@@ -17,7 +17,7 @@ import { getPublicApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { TaskService } from '../task/task-service';
 import { getTaskDefinitionAgentId } from '../task/task-definition-contract';
-import { getDeviceId } from '../remote/remote-access-service';
+import { getLocalSessionDeviceId } from '../chat/session-config-utils';
 import { getAgentSessionPath } from '../chat/session-path-resolver';
 import { employeeReportContext } from '../chat/employee-report-context';
 import { appendSessionTimelineEntry, readRecentSessionTimelineEntriesAsync } from '../chat/session-timeline-log';
@@ -207,7 +207,7 @@ export async function sendEmployeeAttentionReport(
     const deviceId =
       process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim() ||
       process.env.AGLIT_MANAGED_DEVICE_ID?.trim() ||
-      getDeviceId();
+      getLocalSessionDeviceId();
     const assignments = await getManagedWorkspaceDeviceAssignments(storage, teamId);
     const employee = assignments.find(entry => entry.employeeId === scope.employeeId);
     const manager = assignments.find(entry => entry.employeeId === scope.managerEmployeeId);
