@@ -1,3 +1,4 @@
+import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
@@ -16,6 +17,7 @@ const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install
 export function mountCustomerWindowsFirstPartySetup(deps: {
   window(): BrowserWindow | null;
   origin: string;
+  onGuestReady?:(connection:CustomerHostProductConnection)=>Promise<void>;
 }) {
   const entry = new URL('/setup/local-employee', deps.origin).href;
   let closed = false;
@@ -186,11 +188,20 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'create-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.createVm(); }
     if (fields.action === 'open-vm-setup') return setup.openVm();
     if (fields.action === 'enroll-windows-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.enrollVm(); }
-    if (fields.action === 'activate-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.activateVm(); }
+    if (fields.action === 'activate-vm') {
+      validationEpoch++; nativeValidation = undefined; validationVmId = undefined;
+      const result=await setup.activateVm();const state=await setup.getState();assertWindow();
+      if(deps.onGuestReady&&['installed','ready'].includes(state.vm.configuration?.state??''))await deps.onGuestReady(await(await setup.getConnection()).openProductUi());
+      return result;
+    }
     if (fields.action === 'stop-vm') { validationEpoch++; nativeValidation = undefined; validationVmId = undefined; return setup.stopVm(); }
     throw new Error('Windows setup step unavailable');
   });
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
-  return { platform: 'windows' as const, dispose };
+  return { platform: 'windows' as const, dispose, openReadyProductUi:async()=>{
+    assertRuntime();const state=await setup.getState();
+    if(!['installed','ready'].includes(state.vm.configuration?.state??''))return null;
+    return(await setup.getConnection()).openProductUi();
+  } };
 }
