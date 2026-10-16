@@ -3771,6 +3771,7 @@ components:
             action:
               type: string
               const: build
+            deploymentTarget: { type: string, enum: [guest-desktop, host-controller], description: Explicit host installer deployment; omission preserves guest desktop behavior. }
             sourceBranch:
               type: string
               pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$'
@@ -3799,6 +3800,7 @@ components:
             action:
               type: string
               const: canary
+            deploymentTarget: { type: string, enum: [guest-desktop, host-controller], description: Explicit host installer deployment; omission preserves guest desktop behavior. }
             deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             resetPermissions: { type: boolean, default: false }
             requestId:
@@ -3817,6 +3819,7 @@ components:
             action:
               type: string
               const: promote
+            deploymentTarget: { type: string, enum: [guest-desktop, host-controller], description: Explicit host installer deployment; omission preserves guest desktop behavior. }
             deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
             resetPermissions: { type: boolean, default: false }
             requestId:
@@ -4166,6 +4169,10 @@ components:
               type: string
               maxLength: 500
             resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
+            hostControllerReceipts:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineHostControllerReceipt' }
             build: &a1
               type: object
               additionalProperties: false
@@ -4174,6 +4181,13 @@ components:
                 - packages
                 - modes
               properties:
+                hostControllerInstallers:
+                  type: object
+                  additionalProperties: false
+                  minProperties: 1
+                  properties:
+                    mac: { $ref: '#/components/schemas/PipelineHostControllerInstaller' }
+                    win: { $ref: '#/components/schemas/PipelineHostControllerInstaller' }
                 receiptDigest:
                   type: string
                   pattern: ^[a-f0-9]{64}$
@@ -4328,6 +4342,35 @@ components:
         version: { type: string }
         build: { type: string }
         checkedAt: { type: integer }
+    PipelineHostControllerInstaller:
+      type: object
+      additionalProperties: false
+      required: [sourceCommit, installerSha256, installedVersion]
+      properties:
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        installerSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        installedVersion: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+    PipelineHostControllerReceipt:
+      type: object
+      additionalProperties: false
+      required: [kind, jobId, deviceId, physicalHost, sourceCommit, platform, checkedAt, installerSha256, installedVersion, nativeSignatureAdmitted, hostEntryAdmitted, enrollmentPreserved, vmPreserved, guestRuntimeModified, desktopVerified, modelAccountsVerified]
+      properties:
+        kind: { type: string, const: aglit-host-controller-install-receipt-v1 }
+        jobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        physicalHost: { type: string, pattern: '^[a-z0-9-]+\.tailnet\.ts\.net$' }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        platform: { type: string, enum: [mac, win] }
+        checkedAt: { type: integer, minimum: 1 }
+        installerSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        installedVersion: { type: string, pattern: '^\d+\.\d+\.\d+$' }
+        nativeSignatureAdmitted: { type: string, enum: [notarized-developer-id, explicit-unsigned-windows] }
+        hostEntryAdmitted: { type: boolean, const: true }
+        enrollmentPreserved: { type: boolean, const: true }
+        vmPreserved: { type: boolean, const: true }
+        guestRuntimeModified: { type: boolean, const: false }
+        desktopVerified: { type: boolean, const: false }
+        modelAccountsVerified: { type: boolean, const: false }
     PipelineJob:
       type: object
       additionalProperties: false
@@ -4341,6 +4384,10 @@ components:
         - state
         - actor
       properties:
+        deploymentTarget: { type: string, enum: [guest-desktop, host-controller] }
+        hostControllerReceipts:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineHostControllerReceipt' }
         sourceBranch: { type: string, readOnly: true, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
         flowId: { type: string, enum: [public-api, mobile, web] }
         resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
