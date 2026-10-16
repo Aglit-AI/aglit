@@ -113,12 +113,6 @@ import {
 import { openWindowedChat } from '../components/employeeChatLinkNavigation';
 import { buildRemoteChatReturnRoute } from '../utils/remoteChatReturnRoute';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
-import {
-  consumeTaskEmployeeVisitReset,
-  resolveTaskEmployeeSelectionId,
-  resolveTaskHeaderSelectedDeviceId,
-  taskEmployeeVisitKey,
-} from './taskEmployeeSelection';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
