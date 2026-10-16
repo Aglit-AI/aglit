@@ -35,11 +35,14 @@ async function checkout(config, source, sha, run) {
   directory(path.dirname(source));
   if (!fs.existsSync(source)) {
     // A regular local clone owns its index/config; no Git worktree registration.
-    await run('git', ['clone', '--local', '--no-checkout', '--', config.repo, source], { capture: true });
+    // Resolve the common Git directory explicitly: cloning a linked checkout
+    // can invoke upload-pack and materialize a full multi-GB history per lane.
+    // The integration repository remains the durable owner of merged source.
+    await run('git', ['clone', '--shared', '--no-checkout', '--', commonDirectory, source], { capture: true });
     fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
     git(source, ['config', 'core.hooksPath', '/dev/null']);
     const profile = JSON.parse(git(config.repo, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
-    const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
+    const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
     execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   } else {
     directory(source);
