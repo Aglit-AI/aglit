@@ -63,9 +63,11 @@ function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
   const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
-  if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>128000))return reject(Error('Guest transport input exceeds limit'));
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
+  if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
+  if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
+  if(options.inputFile){const stream=fs.createReadStream(options.inputFile);stream.on('error',()=>child.kill());child.stdin.on('error',()=>stream.destroy());stream.pipe(child.stdin);}
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
   child.stderr.on('data',data=>{if(!options.capture)runnerLog.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
   if(!options.capture)child.stdout.on('data',data=>runnerLog.write(data));
@@ -91,10 +93,25 @@ function trustedDevices(){
   result[id]={...registered,connection};
  }return result;
 }
+function managedWindowsCredential(id){
+ const root=config.operatorConfigRoot||config.repo;
+ const configured=process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT;
+ const roots=configured?[configured]:['packages/pipeline/secrets','packages/managed-devices/secrets'].map(p=>path.join(root,p)).filter(p=>fs.existsSync(p));
+ if(roots.length>1)throw Error('Select the existing managed device secret root explicitly');
+ if(!roots.length)return null;
+ const filename=path.join(roots[0],'accounts',id,'accounts.json');
+ if(!fs.existsSync(filename))return null;
+ const stat=fs.lstatSync(filename);
+ if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>1048576||process.platform!=='win32'&&(stat.mode&0o077))throw Error('Protected assigned Windows credential required');
+ const value=JSON.parse(fs.readFileSync(filename,'utf8')),system=value.accounts?._localSystem?.providers?.system;
+ if(value.deviceId!==id||!system||typeof system.username!=='string'||!system.username.trim()||typeof system.password!=='string'||!system.password||system.password.length>16000)throw Error('Assigned Windows credential binding unavailable');
+ return {username:system.username.trim(),password:system.password};
+}
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
  if(job?.action==='runtime-update')throw Error('GitHub runtime updates are retired; deploy an admitted native installer');
- const input={action:job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+ const input={action:job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(job?.action==='managed-runtime'?{jobId:job.id,source:job.sha,archiveSha256:job.runtimeArtifact.sha256,baselineFingerprint:job.runtimeArtifact.baseline.fingerprint}:{}),
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(path.resolve(__dirname,'../..'))}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
@@ -123,20 +140,31 @@ async function deviceInventory(id,job){
    device.connection.physicalHost==='allens-windows.tailnet.ts.net'&&
    ['inventory','metrics'].includes(input.action);
   if(!localAgle&&!localEglitBuild)throw Error('Local control is restricted to registered native builder scope');
+  if(input.action==='managed-runtime')input.localArchive=job.runtimeArtifact.archive;
   const result=await control(input);if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
  }
  if(device.connection.transport==='hyper-v'){
-  const probe=fs.readFileSync(path.join(config.repo,'scripts/deploy/probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
+  const probe=fs.readFileSync(path.join(__dirname,'probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
   if(!probe.includes('$PipelineControlBase64'))throw Error('Hyper-V pipeline transport unavailable');
   if(!/^[A-Za-z0-9._-]+$/.test(device.connection.vmName))throw Error('Invalid registered VM name');
   const innerCompressed=require('node:zlib').gzipSync(Buffer.from(script,'utf8')).toString('base64');
   const transportEncoded=Buffer.from("eval(require('node:zlib').gunzipSync(Buffer.from('"+innerCompressed+"','base64')).toString())").toString('base64');
-  const hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser 'User' -ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json') -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
+  const assigned=managedWindowsCredential(id);
+  let hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser $pipelineScope.guestUser "+(assigned?"-GuestPassword $pipelineScope.guestPassword":"-ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json')")+" -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
   // Carry trusted code on encrypted SSH stdin. Putting the growing native
   // control service in argv exceeded Windows' shell limit before execution.
-  const bootstrap='& ([scriptblock]::Create([Console]::In.ReadToEnd()))';
+  const bootstrap="& { try { $pipelineScope=[Console]::In.ReadToEnd()|ConvertFrom-Json; & ([scriptblock]::Create($pipelineScope.script)) } catch { [Console]::Error.Write('Registered Windows guest control failed'); exit 1 } }";
   command='powershell.exe -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
-  transportInput=hostScript+'\n';
+  if(input.action==='managed-runtime'){
+   // The existing PowerShell Direct adapter carries private artifact bytes on
+   // encrypted SSH stdin, then copies them into the original guest session.
+   await deviceInventory(id);
+   const archive=job.runtimeArtifact.archive,stat=fs.lstatSync(archive);
+   if(!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)throw Error('Invalid Windows runtime transfer');
+   const prefix="$ErrorActionPreference='Stop'; $root=Join-Path ([IO.Path]::GetTempPath()) 'aglit-pipeline-runtime-"+job.id+"'; if(Test-Path -LiteralPath $root){throw 'Runtime transfer already exists'}; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User; $acl=New-Object Security.AccessControl.DirectorySecurity; $acl.SetOwner($sid); $acl.SetAccessRuleProtection($true,$false); $acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))); [IO.Directory]::CreateDirectory($root,$acl)|Out-Null; $archive=Join-Path $root 'release.runtime.gz'; [IO.File]::WriteAllBytes($archive,[Convert]::FromBase64String('";
+   hostScript=prefix+fs.readFileSync(archive).toString('base64')+"')); "+hostScript+" -PipelineRuntimeArchivePath $archive -PipelineRuntimeJobId '"+job.id+"' -PipelineRuntimeSha256 '"+input.archiveSha256+"'";
+  }
+  transportInput=JSON.stringify({script:hostScript,guestUser:assigned?.username||'User',...(assigned?{guestPassword:assigned.password}:{})})+'\n';
  }
  if(device.connection.transport==='tart'){
   const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
@@ -158,7 +186,7 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,timeout:['rollback','maintenance'].includes(input.action)?240000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,runtimeTransfer:input.action==='managed-runtime'&&device.connection.transport==='hyper-v',...(input.action==='managed-runtime'&&device.connection.transport==='tart'?{inputFile:job.runtimeArtifact.archive}:{}),timeout:['managed-runtime','rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
  if(result.deviceId!==id)throw Error('Device result mismatch');return verifyPublicAlias(id,result);
@@ -326,7 +354,7 @@ async function candidate(job){
    git(['merge-base','--is-ancestor',job.sha,'origin/master']);
   }
   fs.mkdirSync(dir,{recursive:true});fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
-  fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
+  fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',buildMode:job.buildMode||'native',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
   activeBuild=workspace;
   pipelineLane=await acquireLane({config,job,run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
   source=pipelineLane.source;
@@ -340,7 +368,7 @@ async function candidate(job){
  return {source,payload,receipt,workspace,provenance,lane:pipelineLane};
 }
 function admittedArchive(job,platform){
- return readAdmittedRelease({stateDirectory:releaseState(job.releaseId),releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true});
+ return readAdmittedRelease({stateDirectory:releaseState(job.releaseId),releaseId:job.releaseId,platform,source:job.sha,parentReceiptDigest:job.receiptDigest,allowUnsignedWindows:platform==='win'&&config.allowUnsignedWindows===true,allowUnnotarizedManagedMac:platform==='mac'&&job.buildMode==='managed-shell'});
 }
 function runnerOperationState(targetJobId,targetAction){
  try{
@@ -460,6 +488,7 @@ async function execute(job){
    await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation});
    return;
   }
+  if(job.action==='build'&&job.buildMode==='managed-runtime'){await authorize();pinRelease(config,job.baselineReleaseId,job.id,process.pid);useMarker=path.join(artifacts,'uses',job.id+'.json');}
   if(['build','canary','promote'].includes(job.action)){
    // Run guarded cleanup once for both builds and artifact-only deployments.
    // Collection precedes the worktree disk-headroom gate and archive dispatch.
@@ -499,6 +528,16 @@ async function execute(job){
      env.AGLIT_PIPELINE_BUILD_OVERRIDE_LEDGER=capacityGrant.ledgerPath;
      env.AGLIT_PIPELINE_EMERGENCY_BUILD_CAPACITY_OVERRIDE=JSON.stringify(capacityGrant.audit);
     }
+    if(job.buildMode==='managed-runtime'){
+     const input=path.join(c.workspace.root,'runtime-build-input.json');
+     fs.writeFileSync(input,JSON.stringify({job:{id:job.id,sha:job.sha,buildMode:job.buildMode,baselineReleaseId:job.baselineReleaseId,baselineSource:job.baselineSource,baselineBuildMode:job.baselineBuildMode,baselineReceiptDigest:job.baselineReceiptDigest},payload:c.payload,outputs:c.workspace.outputs}),{flag:'wx',mode:0o600});
+     env.AGLIT_PIPELINE_RUNTIME_BUILD_INPUT=input;
+     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-runtime-build-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),'desktop',process.execPath,'scripts/deploy/pipeline-managed-runtime.cjs'],{cwd:c.source,env});
+     await require('./pipeline-managed-runtime.cjs').readManagedRuntime(c.payload,job,nativePlatform,config);
+    }else{
+     // Enroll only a public verification key. The private key never enters native build output.
+     if(config.runtimeRelease){const key=require('./pipeline-managed-runtime.cjs').releaseKey(config);env.AGLIT_RUNTIME_RELEASE_PUBLIC_KEY=key.publicKey;env.AGLIT_BUILD_RUNTIME_RELEASE='1';}
+    if(job.buildMode==='managed-shell'){if(!config.runtimeRelease)throw Error('Managed VM shell requires the protected Pipeline runtime release key');args.push('--pipeline-managed-shell');}
     const unsignedWindows=nativePlatform==='win'&&config.allowUnsignedWindows===true;
     if(nativePlatform==='win'&&!unsignedWindows)env.AGLIT_FORCE_WIN_SIGN='1';
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-build-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),'desktop',process.execPath,...args,'--build-only','--os',nativePlatform,unsignedWindows?'--no-sign':'--sign'],{cwd:c.source,env});
@@ -506,9 +545,10 @@ async function execute(job){
     await authorize();
     // Native admission ran inside the frozen child with its exact build dependencies.
     // Its asynchronous archive read keeps this runner's lease heartbeats live.
-    await readAdmittedRelease({stateDirectory:artifacts,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true});
+    await readAdmittedRelease({stateDirectory:artifacts,releaseId:job.id,platform:nativePlatform,source:job.sha,parentReceiptDigest:crypto.createHash('sha256').update(fs.readFileSync(c.receipt)).digest('hex'),allowUnsignedWindows:nativePlatform==='win'&&config.allowUnsignedWindows===true,allowUnnotarizedManagedMac:nativePlatform==='mac'&&job.buildMode==='managed-shell'});
     // The admitted archive is retained outside disposable build scratch.
     // Retention keeps this admitted build and disposes older or failed payloads.
+    }
     saveManifest(c.workspace,{...JSON.parse(fs.readFileSync(c.workspace.manifest,'utf8')),state:'admitted',admittedAt:Date.now()});
     const baselinePath=path.join(config.stateDirectory,'last-build-sha');const baseline=fs.existsSync(baselinePath)?fs.readFileSync(baselinePath,'utf8').trim():null;
     const files=baseline&&/^[a-f0-9]{40}$/.test(baseline)?git(['diff','--name-only',baseline,job.sha,'--','packages']):git(['ls-tree','--name-only',job.sha+':packages']);
@@ -517,13 +557,19 @@ async function execute(job){
     fs.writeFileSync(baselinePath,job.sha);
    }else{
     // Validate every target's admitted archive before the first installation.
+    if(job.buildMode==='managed-runtime'){
+     const runtimes=Object.fromEntries(await Promise.all([...new Set(job.deviceIds.map(id=>registered[id].platform))].map(async platform=>[platform,await require('./pipeline-managed-runtime.cjs').readManagedRuntime(c.payload,job,platform,config)])));
+     for(const id of job.deviceIds){await authorize();results.push(await deviceInventory(id,{...job,action:'managed-runtime',runtimeArtifact:runtimes[registered[id].platform]}));}
+    }else{
     const archives=Object.fromEntries(await Promise.all([...new Set(job.deviceIds.map(id=>registered[id].platform))].map(async platform=>[platform,await admittedArchive(job,platform)])));
     for(const id of job.deviceIds){
      await authorize();const platform=registered[id].platform,archive=archives[platform];
      const releaseArgs=['packages/desktop-app/scripts/deploy.js','--managed-rollout','--no-pull','--managed-release-archive',archive.archive,'--managed-release-sha256',archive.sha256,'--managed-release-source',job.sha,'--os',platform,'--managed-device',id];
+     if(archive.admission==='signed-managed-vm')releaseArgs.push('--managed-release-signed-mac-vm');
      if(archive.admission==='unsigned-explicit'){logger.log('Using explicitly admitted unsigned Windows installer '+archive.sha256);releaseArgs.push('--managed-release-allow-unsigned-windows');}
      await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-deploy-'+job.id,'--wait-ms','240000','--',process.execPath,...releaseArgs],{cwd:c.source,env});results.push(await deviceInventory(id));
     }
+   }
    }
   }else for(const id of job.deviceIds){await authorize();results.push(await deviceInventory(id,job));}
   if (results.length) {

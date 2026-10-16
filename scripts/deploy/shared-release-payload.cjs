@@ -64,9 +64,11 @@ function hashFile(filename) {
 
 function validateSharedReleaseOptions(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options) ||
-      Object.keys(options).some(key => !['archive', 'sha256', 'source', 'platform', 'allowUnsignedWindows'].includes(key)) ||
+      Object.keys(options).some(key => !['archive', 'sha256', 'source', 'platform', 'allowUnsignedWindows', 'allowUnnotarizedManagedMac'].includes(key)) ||
       (options.allowUnsignedWindows !== undefined && typeof options.allowUnsignedWindows !== 'boolean') ||
       (options.allowUnsignedWindows && options.platform !== 'win') ||
+      (options.allowUnnotarizedManagedMac !== undefined && typeof options.allowUnnotarizedManagedMac !== 'boolean') ||
+      (options.allowUnnotarizedManagedMac && options.platform !== 'mac') ||
       typeof options.archive !== 'string' || !path.isAbsolute(options.archive) ||
       !options.archive.toLowerCase().endsWith('.zip') ||
       typeof options.sha256 !== 'string' || typeof options.source !== 'string' ||
@@ -126,7 +128,12 @@ function prepareSharedReleasePayload(options) {
     const app = path.join(extracted, 'Aglit AI.app');
     assertNoPrivateAsarState(path.join(app, 'Contents/Resources/app.asar'));
     command('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
-    command('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+    if(!options.allowUnnotarizedManagedMac)command('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+    if(options.allowUnnotarizedManagedMac){
+      const result=spawnSync('/usr/bin/codesign',['--display','--verbose=4',app],{encoding:'utf8',timeout:15000,maxBuffer:65536});
+      const flags=[...(result.stderr||'').matchAll(/^CodeDirectory .*?flags=0x([a-f0-9]+)/gmi)];
+      if(result.status!==0||!/^Authority=Developer ID Application:/m.test(result.stderr)||!/^TeamIdentifier=8DVJD3J343$/m.test(result.stderr)||flags.length!==1||!(parseInt(flags[0][1],16)&0x10000))throw Error('Signed managed Mac VM publisher or hardened runtime mismatch');
+    }
     const plist = path.join(app, 'Contents', 'Info.plist');
     if (command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', plist]) !== 'ai.aglit.desktop') {
       throw new Error('Shared Mac app identity mismatch');

@@ -59,16 +59,16 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
 }
 export function parsePipelineCommand(value: unknown): PipelineCommand {
-  strictObject(value, ['action', 'requestId', 'sourceBranch', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController', 'flowId', 'resourceId', 'resumeFromJobId', 'pairedMobileRelease', 'submitForReview']);
+  strictObject(value, ['action', 'requestId', 'buildMode', 'baselineReleaseId', 'sourceBranch', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController', 'flowId', 'resourceId', 'resumeFromJobId', 'pairedMobileRelease', 'submitForReview']);
   const fields: Record<string, string[]> = {
-    'resource-release': ['sha','flowId','resourceId','channel','resumeFromJobId','expectedUpdatedAt','pairedMobileRelease','submitForReview'], cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId','sourceBranch'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
+    'resource-release': ['sha','flowId','resourceId','channel','resumeFromJobId','expectedUpdatedAt','pairedMobileRelease','submitForReview'], cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId','sourceBranch','buildMode','baselineReleaseId'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
   if (typeof value.action !== 'string' || !Object.hasOwn(fields, value.action) || typeof value.requestId !== 'string' || !idPattern.test(value.requestId)) throw new Error('Invalid command');
   const allowed = ['action', 'requestId', ...fields[value.action]];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw new Error('Unknown action inputs');
-  for (const key of fields[value.action].filter(key => !['submitForReview','pairedMobileRelease','sourceBranch','resumeFromJobId','force','resetPermissions','expectedUpdatedAt','verifyLegacyController','platform'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
+  for (const key of fields[value.action].filter(key => !['buildMode','baselineReleaseId','submitForReview','pairedMobileRelease','sourceBranch','resumeFromJobId','force','resetPermissions','expectedUpdatedAt','verifyLegacyController','platform'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
     if (typeof value[key] !== 'string' || !(key === 'sha' ? /^[a-f0-9]{40}$/ : idPattern).test(value[key] as string)) throw new Error('Invalid ' + key);
   }
   if ((['sanity','maintenance'].includes(String(value.action)) || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
@@ -78,6 +78,8 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   if(value.action==='resource-release'&&(value.resumeFromJobId!==undefined||value.expectedUpdatedAt!==undefined)&&(value.resourceId!=='testflight'||typeof value.resumeFromJobId!=='string'||!idPattern.test(value.resumeFromJobId)||!Number.isSafeInteger(value.expectedUpdatedAt)||Number(value.expectedUpdatedAt)<1))throw Error('Invalid retained archive resume');
   if(value.pairedMobileRelease!==undefined&&(typeof value.pairedMobileRelease!=='boolean'||value.action!=='resource-release'||value.flowId!=='mobile'||!['testflight','google-play'].includes(String(value.resourceId))))throw Error('Invalid paired mobile release');
   if(value.submitForReview!==undefined&&(typeof value.submitForReview!=='boolean'||value.action!=='resource-release'||value.flowId!=='mobile'||value.resourceId!=='testflight'||value.channel!=='canary'||value.pairedMobileRelease===true))throw Error('Review-only submission requires an iOS staging release');
+  if(value.buildMode!==undefined&&!['native','managed-shell','managed-runtime'].includes(String(value.buildMode)))throw Error('Invalid build mode');
+  if(value.buildMode==='managed-runtime'?(typeof value.baselineReleaseId!=='string'||!idPattern.test(value.baselineReleaseId)):value.baselineReleaseId!==undefined)throw Error('Managed runtime requires exactly one native baseline');
   if(value.sourceBranch!==undefined)throw Error('GitHub code-only builds are retired; select a master installer revision');
   if (value.platform !== undefined && (typeof value.platform !== 'string' || !['mac','win'].includes(value.platform))) throw new Error('Invalid build platform');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');

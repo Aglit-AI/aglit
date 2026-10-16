@@ -3770,6 +3770,15 @@ components:
             action:
               type: string
               const: build
+            buildMode:
+              type: string
+              enum: [native, managed-shell, managed-runtime]
+              default: native
+              description: Managed runtime builds sign application code separately and retain the selected native shell unchanged. Never publishes a Git feed.
+            baselineReleaseId:
+              type: string
+              pattern: '^[A-Za-z0-9._-]{1,128}$'
+              description: Required only for managed-runtime. Successful native build whose enrolled key and immutable native bytes must match the installed shell.
             sourceBranch:
               type: string
               pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$'
@@ -4337,6 +4346,11 @@ components:
         - state
         - actor
       properties:
+        buildMode: { type: string, enum: [native, managed-shell, managed-runtime], readOnly: true }
+        baselineReleaseId: { type: string, readOnly: true }
+        baselineBuildMode: { type: string, enum: [native, managed-shell], readOnly: true }
+        baselineSource: { type: string, pattern: '^[a-f0-9]{40}$', readOnly: true }
+        baselineReceiptDigest: { type: string, pattern: '^[a-f0-9]{64}$', readOnly: true }
         sourceBranch: { type: string, readOnly: true, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
         flowId: { type: string, enum: [public-api, mobile, web] }
         resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }

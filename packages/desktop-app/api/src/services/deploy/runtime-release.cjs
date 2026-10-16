@@ -45,7 +45,7 @@ function regularFile(file, limit = MAX_BYTES) {
   } finally { fs.closeSync(fd); }
 }
 function privateDirectory(directory, strict = false) {
-  if (process.platform === 'win32') throw Error('Windows runtime admission requires qualified native ACL and held-handle custody');
+  if (process.platform === 'win32') { require('./runtime-release-windows-custody.cjs').verify(directory,directory); return fs.lstatSync(directory); }
   const stat = fs.lstatSync(directory);
   if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & (strict ? 0o077 : 0o022) ||
       fs.realpathSync(directory) !== directory) throw Error('Runtime directory must belong to the original private OS profile');
@@ -57,6 +57,7 @@ function privateDirectory(directory, strict = false) {
 }
 function privateRuntimeTree(root, profileRoot) {
   if (!profileRoot || !path.isAbsolute(profileRoot) || !path.isAbsolute(root)) throw Error('Original runtime profile confinement required');
+  if(process.platform==='win32'){require('./runtime-release-windows-custody.cjs').verify(root,profileRoot,{tree:true});return;}
   privateDirectory(profileRoot, true);
   let ancestor = path.dirname(profileRoot);
   for (;;) {
@@ -85,24 +86,25 @@ function privateSubdirectory(profileRoot, directory) {
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw Error('Runtime staging is outside its original profile');
   let current = profileRoot;
   for (const part of relative.split(path.sep)) { current = path.join(current, part);
-    if (!fs.existsSync(current)) fs.mkdirSync(current, { mode: 0o700 });
-    privateDirectory(current);
+    if(process.platform==='win32')require('./runtime-release-windows-custody.cjs').verify(current,profileRoot,{create:!fs.existsSync(current)});
+    else {if (!fs.existsSync(current)) fs.mkdirSync(current, { mode: 0o700 });privateDirectory(current);}
   }
   return current;
 }
-function holdRuntimeCustody(root, profileRoot) {
+async function holdRuntimeCustody(root, profileRoot) {
   privateRuntimeTree(root, profileRoot);
-  const files = [root, path.join(root, MANIFEST), path.join(root, 'package.json'), path.join(root, ENTRY)];
+  const native=process.platform==='win32'?await require('./runtime-release-windows-custody.cjs').hold(root,profileRoot):undefined;
+  const files = [...(native?[]:[root]), path.join(root, MANIFEST), path.join(root, 'package.json'), path.join(root, ENTRY)];
   const held = []; let closed = false;
   try {
     for (const file of files) { const before = fs.lstatSync(file), fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
       held.push({ file, fd, stat: fs.fstatSync(fd) });
       if (identity(before) !== identity(held[held.length - 1].stat)) throw Error('Runtime custody changed');
     }
-    return { assertCurrent() { if (closed) throw Error('Runtime custody is closed'); privateRuntimeTree(root, profileRoot);
+    return { assertCurrent() { if (closed) throw Error('Runtime custody is closed'); native?.assertCurrent(); if(!native)privateRuntimeTree(root, profileRoot);
       for (const item of held) if (identity(fs.fstatSync(item.fd)) !== identity(item.stat) || identity(fs.lstatSync(item.file)) !== identity(item.stat)) throw Error('Runtime named/held identity changed before launch');
-    }, close() { if (!closed) { closed = true; for (const item of held) fs.closeSync(item.fd); } } };
-  } catch (error) { for (const item of held) fs.closeSync(item.fd); throw error; }
+    }, close() { if (!closed) { closed = true; for (const item of held) fs.closeSync(item.fd); native?.close(); } } };
+  } catch (error) { for (const item of held) fs.closeSync(item.fd); native?.close(); throw error; }
 }
 function publicKey(value) {
   if (typeof value !== 'string' || !value.trim()) throw Error('Runtime updates require a compiled release verification key');
@@ -204,7 +206,8 @@ async function packRuntimeRelease(options) {
     expandedBytes: total, baselineFingerprint: manifest.baselineFingerprint };
 }
 async function inspectArchive(archive, key) {
-  const decoded = await gunzip(regularFile(archive), { maxOutputLength: MAX_BYTES + 2 * 1024 * 1024 + 4 });
+  const archiveBytes=regularFile(archive);
+  const decoded = await gunzip(archiveBytes, { maxOutputLength: MAX_BYTES + 2 * 1024 * 1024 + 4 });
   if (decoded.length < 5) throw Error('Truncated runtime archive');
   const length = decoded.readUInt32BE(0);
   if (!length || length > 2 * 1024 * 1024 || decoded.length < 4 + length) throw Error('Invalid runtime header');
@@ -217,7 +220,7 @@ async function inspectArchive(archive, key) {
     return { ...file, data: bytes };
   });
   if (offset !== decoded.length) throw Error('Unexpected runtime archive bytes');
-  return { envelope, envelopeBytes, files };
+  return { envelope, envelopeBytes, files, archiveSha256:sha(archiveBytes) };
 }
 function verifyRuntimeDirectory(root, key, baseline, nativeRoot, profileRoot) {
   privateRuntimeTree(root, profileRoot);

@@ -882,7 +882,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","pairedMobileRelease","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
+    requestBodyKeys: ["action","pairedMobileRelease","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","buildMode","baselineReleaseId","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
