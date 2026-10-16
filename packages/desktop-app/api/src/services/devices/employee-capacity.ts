@@ -24,6 +24,11 @@ import type { ToolExecutionContext } from '../tool/tool-provider-types';
 export async function readEmployeeCapacity(
   scope: EmployeeCapacityScope
 ): Promise<P1EmployeeCapacityAvailable> {
+  return readLocalEmployeeCapacity(scope.agentId);
+}
+
+/** Internal snapshot only after the caller validates its installed team/device actor. */
+export async function readLocalEmployeeCapacity(agentId: string): Promise<P1EmployeeCapacityAvailable> {
   const runs = await container.resolve(DurableTaskRuntimeStore).listCapacityRuns(500);
   const service = container.resolve(TaskService);
   const tasks = [];
@@ -32,7 +37,7 @@ export async function readEmployeeCapacity(
     const task = await service.getTaskForExecution(id);
     if (
       !task ||
-      getTaskDefinitionAgentId(task) !== scope.agentId
+      getTaskDefinitionAgentId(task) !== agentId
     )
       continue;
     tasks.push({

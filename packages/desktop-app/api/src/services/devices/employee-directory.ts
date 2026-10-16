@@ -10,7 +10,7 @@ import {
   getManagedWorkspaceDeviceAssignments,
   getManagedWorkspaceAgent,
 } from '../workspace/workspace-service';
-import { fetchEmployeeCapacity } from './employee-capacity';
+import { fetchEmployeeCapacity, readLocalEmployeeCapacity } from './employee-capacity';
 import {
   resolveEmployeeDeviceInventory,
   selectEmployeeDirectoryAssignments,
@@ -132,6 +132,13 @@ export async function listManagedEmployees(
     }
   }
   // One bounded fan-out, never a recurring UI poll or a provider launch.
+  const selfCapacity = includeCapacity
+    ? await readLocalEmployeeCapacity(self.agentId).catch(() => ({
+        status: 'unavailable',
+        observed_at: new Date().toISOString(),
+        advisory: 'Local capacity is unknown because a fresh native metrics snapshot was unavailable.',
+      }))
+    : undefined;
   const capacities = includeCapacity
     ? await Promise.all(
         teammates.map(report =>
@@ -182,7 +189,7 @@ export async function listManagedEmployees(
   return {
     success: true,
     action: 'list',
-    self: await describe(self),
+    self: { ...(await describe(self)), ...(includeCapacity ? { capacity: selfCapacity } : {}) },
     employees: [],
     teammates: teammateEntries,
   };
