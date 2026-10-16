@@ -90,7 +90,11 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useWorkspace } from '../hooks/useWorkspace';
 import { useWorkspaceBranding, useWorkspaceThemeStyle } from '../hooks/useWorkspaceBranding';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
-import { hasRemoteNewChatLaunchContent, useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
+import {
+  hasRemoteNewChatLaunchContent,
+  matchesRemoteNewChatLaunchScope,
+  useRemoteNewChatLaunchStore,
+} from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -1471,6 +1475,7 @@ function ResolvedRemoteChatPage({
     });
   })();
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId);
+  const launchAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
   const pendingLaunchState = useRemoteNewChatLaunchStore(
     state => state.pendingBySessionId[sessionIdParam?.trim() || '']
   );
@@ -4985,7 +4990,17 @@ function ResolvedRemoteChatPage({
     const pendingLaunch = useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId);
     // Only retry a failed handoff while its chat is actually visible. An initial
     // dispatch remains owned by NewChatPage, including across route navigation.
-    if (!pendingLaunch || pendingLaunch.dispatchState !== 'retryable' || document.hidden) {
+    if (
+      !pendingLaunch ||
+      pendingLaunch.dispatchState !== 'retryable' ||
+      document.hidden ||
+      !matchesRemoteNewChatLaunchScope(pendingLaunch, {
+        sessionId: normalizedSessionId,
+        deviceId: remoteRouteDeviceId,
+        accountScopeKey: launchAccountScopeKey,
+        agentId: authenticatedScopeAgentId || agent?.id || agentId,
+      })
+    ) {
       return;
     }
     if (pendingRemoteNewChatLaunchSessionIdRef.current === normalizedSessionId) {
@@ -5137,6 +5152,9 @@ function ResolvedRemoteChatPage({
     agent?.id,
     agentId,
     appendConversationMessage,
+    authenticatedScopeAgentId,
+    launchAccountScopeKey,
+    remoteRouteDeviceId,
     initialSessionSnapshot?.messages,
     isAuthenticated,
     notifyRemoteChatSessionChanged,
@@ -6183,11 +6201,32 @@ function ResolvedRemoteChatPage({
     hasMainContent &&
     !isInitialSessionSnapshotReady
   );
+  const hasQueuedRemoteNewChatLaunch = useMemo(() => {
+    const normalizedSessionId = sessionIdParam?.trim();
+    return Boolean(normalizedSessionId && matchesRemoteNewChatLaunchScope(
+      pendingLaunchState ?? useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId),
+      {
+        sessionId: normalizedSessionId,
+        deviceId: remoteRouteDeviceId,
+        accountScopeKey: launchAccountScopeKey,
+        agentId: authenticatedScopeAgentId || remoteRouteAgentId,
+      }
+    ));
+  }, [
+    authenticatedScopeAgentId,
+    launchAccountScopeKey,
+    pendingLaunchState,
+    remoteNewChatLaunchGateVersion,
+    remoteRouteAgentId,
+    remoteRouteDeviceId,
+    sessionIdParam,
+  ]);
   const showSessionLoading = Boolean(
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
-    !hasInitialSessionData
+    !hasInitialSessionData &&
+    !hasQueuedRemoteNewChatLaunch
   );
   const suppressEmbeddedLoadingChrome = embeddedPanel || isMobileEmbed || detectMobileEmbed();
   const canUseEmbeddedInitialContent = Boolean(
@@ -6212,15 +6251,6 @@ function ResolvedRemoteChatPage({
     isAuthenticated,
   });
   const showBootstrapLoading = bootstrapLoading !== null;
-  const hasQueuedRemoteNewChatLaunch = useMemo(() => {
-    const normalizedSessionId =
-      typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
-        ? sessionIdParam.trim()
-        : null;
-    return Boolean(
-      normalizedSessionId && useRemoteNewChatLaunchStore.getState().peekLaunch(normalizedSessionId)
-    );
-  }, [pendingLaunchState, remoteNewChatLaunchGateVersion, sessionIdParam]);
   const isProcessingRemoteNewChatLaunch = Boolean(
     sessionIdParam &&
     (hasQueuedRemoteNewChatLaunch || processingRemoteNewChatLaunchSessionId === sessionIdParam)

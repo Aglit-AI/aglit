@@ -5,6 +5,8 @@ import type { SendMessageAttachmentInput } from '../api/runtime-api';
 export type PendingRemoteNewChatLaunch = {
   sessionId: string;
   agentId: string | null;
+  deviceId?: string | null;
+  accountScopeKey?: string | null;
   message: string;
   attachments?: SendMessageAttachmentInput[] | null;
   clientMessageId: string | null;
@@ -19,6 +21,27 @@ export const getRetryableLaunchDraft = (
 export const hasRemoteNewChatLaunchContent = (
   launch: Pick<PendingRemoteNewChatLaunch, 'message' | 'attachments'>
 ): boolean => Boolean(launch.message.trim() || launch.attachments?.length);
+
+// Presentation and retry state must remain in the selected account/device context.
+const normalizeLaunchScopeId = (value: string | null | undefined): string | null =>
+  typeof value === 'string' ? value.trim() || null : null;
+
+export const matchesRemoteNewChatLaunchScope = (
+  launch: PendingRemoteNewChatLaunch | null | undefined,
+  scope: {
+    sessionId: string;
+    deviceId?: string | null;
+    accountScopeKey?: string | null;
+    agentId?: string | null;
+  }
+): boolean => Boolean(
+  launch &&
+  normalizeLaunchScopeId(scope.sessionId) &&
+  normalizeLaunchScopeId(launch.sessionId) === normalizeLaunchScopeId(scope.sessionId) &&
+  normalizeLaunchScopeId(launch.deviceId) === normalizeLaunchScopeId(scope.deviceId) &&
+  normalizeLaunchScopeId(launch.accountScopeKey) === normalizeLaunchScopeId(scope.accountScopeKey) &&
+  normalizeLaunchScopeId(launch.agentId) === normalizeLaunchScopeId(scope.agentId)
+);
 
 type RemoteNewChatLaunchState = {
   pendingBySessionId: Record<string, PendingRemoteNewChatLaunch>;

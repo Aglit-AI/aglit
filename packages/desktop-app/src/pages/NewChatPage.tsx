@@ -122,7 +122,10 @@ import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
-import { useRemoteNewChatLaunchStore } from '../stores/remoteNewChatLaunchStore';
+import {
+  matchesRemoteNewChatLaunchScope,
+  useRemoteNewChatLaunchStore,
+} from '../stores/remoteNewChatLaunchStore';
 import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
@@ -1676,6 +1679,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
           {
             sessionId: input.sessionId,
             agentId: input.agentId,
+            deviceId:
+              input.deviceId?.trim() ||
+              useRemoteRouteStore.getState().deviceId ||
+              useRemoteScopeStore.getState().deviceId ||
+              null,
+            accountScopeKey: useWebChatDockStore.getState().accountScopeKey,
             message: trimmedMessage,
             attachments: attachments ?? null,
             clientMessageId,
@@ -2267,9 +2276,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
   if (concreteRouteSessionId && !isConcreteChatRuntimePending) {
     mountedConcreteChatRuntimeSessionRef.current = concreteRouteSessionId;
   }
+  const launchAccountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const pendingConcreteChatLaunch = useRemoteNewChatLaunchStore(state =>
+    concreteRouteSessionId ? state.pendingBySessionId[concreteRouteSessionId] : null
+  );
+  const hasScopedOptimisticConcreteChatSurface = Boolean(
+    concreteRouteSessionId && matchesRemoteNewChatLaunchScope(
+      pendingConcreteChatLaunch ??
+        useRemoteNewChatLaunchStore.getState().peekLaunch(concreteRouteSessionId),
+      {
+        sessionId: concreteRouteSessionId,
+        deviceId: effectiveRemoteDeviceId,
+        accountScopeKey: launchAccountScopeKey,
+        agentId: sessionLaunchAgentId || primaryAssistantId,
+      }
+    )
+  );
   const shouldShowConcreteChatRuntimeLoading = Boolean(
     isConcreteChatRuntimePending &&
-    mountedConcreteChatRuntimeSessionRef.current !== concreteRouteSessionId
+    mountedConcreteChatRuntimeSessionRef.current !== concreteRouteSessionId &&
+    !hasScopedOptimisticConcreteChatSurface
   );
   const shouldShowWorkspaceLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteDeviceId;
@@ -3971,6 +3997,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
           launchStore.setPendingLaunch({
             sessionId: trimmedSessionId,
             agentId: trimmedAgentId,
+            deviceId: effectiveRemoteDeviceId,
+            accountScopeKey: useWebChatDockStore.getState().accountScopeKey,
             message: '',
             attachments: null,
             clientMessageId: null,
