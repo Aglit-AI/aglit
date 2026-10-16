@@ -298,8 +298,12 @@ export class DurablePendingUserMessageStore {
     if (this.hasDeliveredKey(sessionId, entry.idempotencyKey)) return false;
     const normalizedMessage = normalizePendingMessage(entry.message);
     const duplicate = this.readQueuedEntries(sessionId).some(candidate => {
-      if (entry.idempotencyKey || candidate.entry.idempotencyKey) {
-        return candidate.entry.idempotencyKey === entry.idempotencyKey;
+      const suppliedKey = entry.generatedIdempotencyKey ? undefined : entry.idempotencyKey;
+      const candidateKey = candidate.entry.generatedIdempotencyKey
+        ? undefined
+        : candidate.entry.idempotencyKey;
+      if (suppliedKey || candidateKey) {
+        return candidateKey === suppliedKey;
       }
       return (
         normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
@@ -308,6 +312,11 @@ export class DurablePendingUserMessageStore {
       );
     });
     if (duplicate) return false;
+    // Direct durable-store callers also queue before native activation. Persist
+    // the identity once; never invent delivery evidence for historical records.
+    if (!entry.idempotencyKey) {
+      entry = { ...entry, idempotencyKey: crypto.randomUUID(), generatedIdempotencyKey: true };
+    }
     const fileName = entry.idempotencyKey
       ? `key-${this.idempotencyHash(entry.idempotencyKey)}.json`
       : `${String(entry.queuedAt ?? Date.now()).padStart(13, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
