@@ -587,6 +587,7 @@ export const useWebRtcLiveStreamViewer = ({
   speakerAudioEnabled = false,
   viewerMicrophoneEnabled = false,
   webAuthnEnabled = false,
+  webAuthnGeneration = 0,
   attachWebAuthnPeer,
   restartNonce,
   remoteRuntimeAuthReady,
@@ -2791,6 +2792,7 @@ export const useWebRtcLiveStreamViewer = ({
     isCurrentWebRtcInstance,
     isTerminalWebRtcHostError,
     webAuthnEnabled,
+    webAuthnGeneration,
     attachWebAuthnPeer,
     restartNonce,
     remoteRuntimeAuthReady,
@@ -2986,6 +2988,7 @@ export const useWebRtcLiveStreamViewer = ({
   useEffect(() => {
     const nextTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
+      webAuthnGeneration,
       agentId,
       browserInteractionWindowId,
       browserTabId,
@@ -3024,6 +3027,7 @@ export const useWebRtcLiveStreamViewer = ({
     stopWebRtcViewer({ reason: 'viewer-target-changed' });
   }, [
     webAuthnEnabled,
+    webAuthnGeneration,
     agentId,
     browserInteractionWindowId,
     browserTabId,
@@ -3063,6 +3067,7 @@ export const useWebRtcLiveStreamViewer = ({
     );
     const attemptTargetKey = buildWebRtcViewerBindingKey({
       webAuthnEnabled,
+      webAuthnGeneration,
       agentId,
       browserInteractionWindowId,
       browserTabId,
@@ -3099,6 +3104,7 @@ export const useWebRtcLiveStreamViewer = ({
     );
   }, [
     webAuthnEnabled,
+    webAuthnGeneration,
     agentId,
     sessionId,
     webRtcClientActive,
