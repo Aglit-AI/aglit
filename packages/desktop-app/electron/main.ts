@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
@@ -35,7 +36,6 @@ import * as http from 'http';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
-import 'reflect-metadata';
 import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
