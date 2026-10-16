@@ -69,6 +69,12 @@ async function capacity(store) {
   value.admitted = value.rootBytes < value.rootLimitBytes && value.storeBytes < value.storeLimitBytes && value.freeBytes >= value.minimumFreeBytes;
   return value;
 }
+function assertFreeSpace(store) {
+  const root = storeRoot(store), disk = fs.statfsSync(root);
+  const freeBytes = disk.bavail * disk.bsize;
+  if (!Number.isSafeInteger(freeBytes) || freeBytes < 16 * GiB) throw Error('Pipeline disk reserve exhausted; at least 16 GiB free is required, including for cache hits');
+  return freeBytes;
+}
 async function assertCapacity(store) {
   // Windows continues to use its existing native artifact admission gate until
   // allocated-byte accounting is available; never silently claim a measured cap.
@@ -100,4 +106,4 @@ async function retireStore({ store, run, pm }) {
     return report;
   } finally { close(); }
 }
-module.exports = { acquireStore, capacity, assertCapacity, retireStore, assertIdleLanes };
+module.exports = { acquireStore, capacity, assertCapacity, retireStore, assertIdleLanes, assertFreeSpace };
