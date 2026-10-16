@@ -75,6 +75,7 @@ async function startController() {
   const openManagedWindows = (): Promise<boolean> => {
     if (updating) return Promise.reject(new Error('Host update already preparing'));
     if (!managedWindows) return Promise.reject(new Error('Original managed Windows enrollment required'));
+    if(product){window.show();window.focus();return Promise.resolve(true);}
     if (managedWindowsOpening) return managedWindowsOpening;
     managedWindowsOpening = (async () => {
       try {
@@ -141,7 +142,7 @@ async function startController() {
         window.show(); window.focus(); return true; } });
     if (!('authority' in setup)) throw new Error('Native Mac customer authority unavailable'); authority = setup.authority;
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
-  } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin, onGuestReady:async connection=>{product=connection;await showPrimary();} });
+  } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin, onGuestReady:async connection=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();product=connection;await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
   else throw new Error('Supported native host required');
   let closing: Promise<void> | undefined, quitting = false;
   const stopOriginal = async () => {
