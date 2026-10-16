@@ -3415,8 +3415,13 @@ export class TaskService {
       includeSessionMetadata: false,
       workspaceId,
     });
+    const scopedCatalogue = catalogue.filter(
+      candidate => (toTrimmedString(candidate.workspaceId) ?? undefined) === workspaceId
+    );
     const resolver = createTaskProjectResolver(
-      catalogue.some(candidate => candidate.id === task.id) ? catalogue : [...catalogue, task]
+      scopedCatalogue.some(candidate => candidate.id === task.id)
+        ? scopedCatalogue
+        : [...scopedCatalogue, task]
     );
     return resolver.project(task);
   }
