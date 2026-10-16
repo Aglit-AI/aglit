@@ -37,6 +37,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
   const [generation, setGeneration] = useState(0);
   const [state, setState] = useState<DesktopWebAuthnViewerState>(OFF);
   const sessionRef = useRef<DesktopWebAuthnViewerSession | null>(null);
+  const peerCleanupRef = useRef<(() => void) | null>(null);
   const consentRef = useRef<{ scope: string; auth: string } | null>(null);
   const currentScopeRef = useRef(scopeKey);
   currentScopeRef.current = scopeKey;
@@ -44,6 +45,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
 
   const revoke = useCallback((message: string | null = null) => {
     consentRef.current = null;
+    peerCleanupRef.current?.();
     const session = sessionRef.current;
     sessionRef.current = null;
     session?.dispose(message || 'Passkey forwarding is off.');
@@ -72,37 +74,70 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
 
   const attachPeer = useCallback((peer: RTCPeerConnection): (() => void) => {
     if (!consentIsCurrent()) return () => {};
+    peerCleanupRef.current?.();
     // Replace the private channel, canceling rather than migrating its ceremony.
     if (sessionRef.current) {
       const previous = sessionRef.current;
       sessionRef.current = null;
       previous.dispose();
     }
-    let session: DesktopWebAuthnViewerSession;
-    try {
-      session = new DesktopWebAuthnViewerSession({
-        peer,
-        isConsentCurrent: consentIsCurrent,
-        onState: next => {
-          if (sessionRef.current !== session) return;
-          setState(next);
-        },
-        onRevoked: message => {
-          if (sessionRef.current !== session) return;
-          sessionRef.current = null;
-          if (!consentIsCurrent()) {
-            consentRef.current = null;
-            setEnabled(false);
-          }
-          setState(OFF);
-        },
-      });
-      sessionRef.current = session;
-    } catch {
-      revoke('This connection could not create a private passkey channel.');
-      return () => {};
-    }
-    return () => session.dispose('Passkey forwarding stopped because its stream connection ended.');
+    let session: DesktopWebAuthnViewerSession | null = null;
+    let retired = false;
+    let retries = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const connect = (): void => {
+      retryTimer = null;
+      if (retired || !consentIsCurrent() ||
+          ['closed', 'failed'].includes(peer.connectionState) ||
+          ['closed', 'failed'].includes(peer.iceConnectionState)) return;
+      try {
+        let nextSession: DesktopWebAuthnViewerSession | undefined;
+        nextSession = new DesktopWebAuthnViewerSession({
+          peer,
+          isConsentCurrent: consentIsCurrent,
+          onState: next => {
+            if (sessionRef.current !== nextSession) return;
+            if (next.phase === 'ready') retries = 0;
+            setState(next);
+          },
+          onRevoked: () => {
+            if (sessionRef.current !== nextSession) return;
+            sessionRef.current = null;
+            setState(OFF);
+            if (!consentIsCurrent()) {
+              consentRef.current = null;
+              setEnabled(false);
+              return;
+            }
+            // Reopen only the private credential channel on this same authenticated
+            // peer. Never restart media, migrate a pending challenge or retry a key.
+            if (!retired && hasNativeWebAuthnProvider() &&
+                !['closed', 'failed'].includes(peer.connectionState) &&
+                !['closed', 'failed'].includes(peer.iceConnectionState)) {
+              const delay = Math.min(30_000, 1_000 * 2 ** Math.min(retries++, 5));
+              console.info('[security-key] private-channel-retry');
+              retryTimer = setTimeout(connect, delay);
+            }
+          },
+        });
+        session = nextSession;
+        sessionRef.current = nextSession;
+      } catch {
+        revoke('This connection could not create a private passkey channel.');
+      }
+    };
+    connect();
+    const cleanup = () => {
+      if (peerCleanupRef.current === cleanup) peerCleanupRef.current = null;
+      retired = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
+      const current = session;
+      session = null;
+      if (sessionRef.current === current) sessionRef.current = null;
+      current?.dispose('Passkey forwarding stopped because its stream connection ended.');
+    };
+    peerCleanupRef.current = cleanup;
+    return cleanup;
   }, [consentIsCurrent, revoke]);
 
   useEffect(() => {
@@ -110,6 +145,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
     if (availableForStream && hasNativeWebAuthnProvider()) enable();
     return () => {
       consentRef.current = null;
+      peerCleanupRef.current?.();
       const session = sessionRef.current;
       sessionRef.current = null;
       session?.dispose();
