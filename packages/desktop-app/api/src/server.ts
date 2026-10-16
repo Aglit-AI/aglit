@@ -23,6 +23,7 @@ import { getAllowedLocalAppOrigins } from '@aglit-ai/types';
 import { bootstrapServices, type BootstrapResult } from './bootstrap';
 import { setupCSRFMiddleware } from './middleware/csrf-middleware';
 import { runtimeApiAuthorization } from './middleware/local-sdk-http-authorization';
+import { admitLocalSdkVoiceUpgrade } from './middleware/local-sdk-voice-authorization';
 import { BaseRouter } from './utils/base-router';
 import { RouteRegistry } from './utils/route-registry';
 
@@ -683,6 +684,11 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     const pathname = url.pathname;
 
     if (pathname === '/voice/ws') {
+      const admission = admitLocalSdkVoiceUpgrade(request);
+      if (admission !== 101) {
+        socket.end(`HTTP/1.1 ${admission} ${admission === 401 ? 'Unauthorized' : 'Bad Request'}\r\nConnection: close\r\n\r\n`);
+        return;
+      }
       wss.handleUpgrade(request, socket, head, ws => {
         wss.emit('connection', ws, request);
       });
