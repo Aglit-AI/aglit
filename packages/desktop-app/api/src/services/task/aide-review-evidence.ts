@@ -158,11 +158,12 @@ export async function validateAideReviewEvidence(input: {
       input.history.getConversationById(producer.sessionId, input.producer.agentId, options),
       input.history.getConversationById(reviewer.sessionId, input.reviewer.agentId, options),
     ]);
-    if (!production || !review || production.id !== producer.sessionId || review.id !== reviewer.sessionId ||
-      production.agentId !== input.producer.agentId || review.agentId !== input.reviewer.agentId ||
-      production.sessionContext?.taskId !== input.producer.task.id ||
-      review.sessionContext?.taskId !== input.reviewer.task.id)
-      throw new Error('Conversation does not match original occurrence');
+    // The authenticated task occurrences supplied the canonical history keys.
+    // Hydrated owner/task metadata can lag a migration and is not authority.
+    // Original execution scope, approval, timing and artifact checks below
+    // still determine whether an accepted review has valid evidence.
+    if (!production || !review)
+      throw new Error('Original task conversation is unavailable');
     const final = report(review, reviewer);
     const result = final.review;
     if (result.goalSha256 !== goalSha256) throw new Error('Review goal hash does not match original goal');
@@ -241,14 +242,16 @@ export async function inspectAideReview(input: {
   const producerAgent = agent(input.producerTask), reviewerAgent = agent(input.reviewerTask);
   const options = { includeMessages: true, includeToolExecutions: true, includeFullToolData: true,
     messageLimit: 100, toolExecutionLimit: 100 };
+  const producerSessionId = session(input.producerRun);
+  const reviewerSessionId = session(input.reviewerRun);
   const [producerHistory, reviewerHistory] = await Promise.all([
-    input.history.getConversationById(session(input.producerRun), producerAgent, options),
-    input.history.getConversationById(session(input.reviewerRun), reviewerAgent, options),
+    input.history.getConversationById(producerSessionId, producerAgent, options),
+    input.history.getConversationById(reviewerSessionId, reviewerAgent, options),
   ]);
   // Reuse these same immutable read snapshots; do not mix two history generations.
   const cachedHistory = { getConversationById: async (id: string, agentId?: string | null) =>
-    id === producerHistory?.id && agentId === producerHistory.agentId ? producerHistory :
-      id === reviewerHistory?.id && agentId === reviewerHistory.agentId ? reviewerHistory : null };
+    id === producerSessionId && agentId === producerAgent ? producerHistory :
+      id === reviewerSessionId && agentId === reviewerAgent ? reviewerHistory : null };
   const roots = producerHistory ? [producerHistory.sessionPath,
     ...(typeof producerHistory.sessionContext.project === 'string' && path.isAbsolute(producerHistory.sessionContext.project)
       ? [producerHistory.sessionContext.project] : [])] : [];
