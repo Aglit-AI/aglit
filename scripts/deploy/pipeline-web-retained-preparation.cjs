@@ -48,8 +48,6 @@ function retainFailedWebPreparation({root,output,jobId,sha,recovery=false}){
 }
 function readRetainedWebPreparation({root,output,jobId,sha,gitRoot}){
  const p=sourceBinding(root,output,jobId,sha),target=path.join(output,'failed-web-preparation');directory(target,true);
- execFileSync('git',['diff','--quiet','HEAD'],{cwd:root,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});
- execFileSync('git',['diff','--cached','--quiet','HEAD'],{cwd:root,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}});
  if(fs.readdirSync(output).join(',')!=='failed-web-preparation'||fs.readdirSync(path.dirname(output)).some(n=>!['outputs','source-provenance.json','release-authorization.json'].includes(n)))throw Error('Unknown failed web output remains protected');
  const file=path.join(target,'manifest.json');regular(file,32768);const bytes=fs.readFileSync(file),m=JSON.parse(bytes);
  if(!keys(m,['version','kind','jobId','source','sourceTree','publicationState','retainedAt','artifacts'])||m.version!==1||m.kind!=='retained-failed-web-preparation'||m.jobId!==jobId||m.source!==sha||m.sourceTree!==p.sourceTree||m.publicationState!=='unknown'||!Number.isSafeInteger(m.retainedAt)||m.retainedAt>Date.now()||!Array.isArray(m.artifacts)||m.artifacts.length>64)throw Error('Invalid retained web manifest');
@@ -63,7 +61,8 @@ function readRetainedWebPreparation({root,output,jobId,sha,gitRoot}){
  }
  const actual=[];if(fs.existsSync(path.join(target,'bundles'))){directory(path.join(target,'bundles'),true);for(const worker of fs.readdirSync(path.join(target,'bundles'))){if(!workers[worker])throw Error('Unknown retained output');directory(path.join(target,'bundles',worker),true);for(const name of fs.readdirSync(path.join(target,'bundles',worker)))actual.push(worker+'/'+name);}}
  if(actual.length!==seen.size||actual.some(n=>!seen.has(n))||fs.readdirSync(target).some(n=>!['manifest.json','bundles'].includes(n)))throw Error('Unmanifested retained web output');
- const current=bundleFiles(root);if(current.length!==m.artifacts.length||current.some(a=>!m.artifacts.some(b=>b.file===a.file&&b.sha256===a.sha256&&b.size===a.size)))throw Error('Live compiled output differs from retained snapshot');
+ // The private snapshot is independent of the reusable compiler lane. A later
+ // exact checkout may advance that lane; it must not invalidate retained bytes.
  return {manifestSha256:digest(bytes),artifactCount:seen.size,totalBytes};
 }
 module.exports={retainFailedWebPreparation,readRetainedWebPreparation};

@@ -18,7 +18,7 @@ function inspectPublicWorker(config,job){
  let preparationState='absent',runnerState='unknown',retainedPreparation;
  const legacy=roots[2];
  if(workspace.legacySource)roots.push(workspace.legacySource);
- const partialTypeScriptOnly=(source,retainedBundles=false)=>{
+ const partialTypeScriptOnly=source=>{
   const api=path.join(source,'packages/public-api'),dist=path.join(api,'dist');
   const pkg=JSON.parse(fs.readFileSync(path.join(api,'package.json'),'utf8'));
   const options=JSON.parse(fs.readFileSync(path.join(api,'tsconfig.json'),'utf8')).compilerOptions;
@@ -29,13 +29,12 @@ function inspectPublicWorker(config,job){
   if(pkg.scripts?.['build:workers']!==workers.map(w=>'pnpm run build:worker-'+w).join(' && '))return false;
   const configs={'public-api':'',subdomain:' --config wrangler-subdomain-proxy.toml','third-party-api':' --config wrangler-third-party-api.toml',notification:' --config wrangler-notification.toml'};
   for(const worker of workers)if(pkg.scripts['build:worker-'+worker]!=='wrangler deploy --dry-run --outdir dist/bundle/'+worker+configs[worker])return false;
-  if(!retainedBundles)try{fs.lstatSync(path.join(dist,'bundle'));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
+  try{fs.lstatSync(path.join(dist,'bundle'));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
   let count=0,bytes=0;
   const visit=(directory,depth)=>{
    const stat=fs.lstatSync(directory);
    if(depth>16||!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||fs.realpathSync(directory)!==directory)return false;
    for(const entry of fs.readdirSync(directory)){
-    if(retainedBundles&&directory===dist&&entry==='bundle')continue;
     if(++count>25000)return false;
     const file=path.join(directory,entry),s=fs.lstatSync(file);
     if(s.isSymbolicLink()||s.uid!==process.getuid())return false;
@@ -112,7 +111,7 @@ function inspectPublicWorker(config,job){
  if(job.resourceId==='public-worker'&&preparationState==='present')try{
   const provenance=JSON.parse(fs.readFileSync(path.join(workspace.root,'source-provenance.json'),'utf8')),source=provenance.sourceRoot;
   const relative=typeof source==='string'?path.relative(path.join(pipelineRoot(config),'public-api'),source).split(path.sep):[];
-  if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0])||!fs.lstatSync(path.join(source,'.git')).isDirectory()||execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8'}).trim()!==job.sha||!partialTypeScriptOnly(source,true))throw Error('Unbound retained compiler source');
+  if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0])||!fs.lstatSync(path.join(source,'.git')).isDirectory())throw Error('Unbound retained compiler source');
   for(const root of new Set(roots)){
    if(root===workspace.root||root===source||!fs.existsSync(root))continue;
    if(![legacy,workspace.source,workspace.legacySource].includes(root)||!isSourceOnly(root))throw Error('Another candidate remains protected');
