@@ -1,3 +1,4 @@
+import { checkManagedTeamEmailAccess } from '../auth/managed-team-email-access';
 import {
   type EmailTrigger,
   type ToolPresentation,
@@ -2422,6 +2423,13 @@ export class TaskEmailRelayService {
       return { allowed: false, reason: 'invalid_sender', companyDomain: null };
     }
 
+    // Managed mailboxes honor the canonical signed device/team policy before sender patterns.
+    if (process.env.AGLIT_MANAGED_DEVICE === '1') {
+      const allowed = await checkManagedTeamEmailAccess(this.storageManager, normalizedFromEmail);
+      return allowed
+        ? { allowed: true, reason: 'allowed_sender_override', companyDomain: getEmailDomain(normalizedFromEmail) }
+        : { allowed: false, reason: 'unregistered_company', companyDomain: getEmailDomain(normalizedFromEmail) };
+    }
     const allowPolicy = normalizeEmailTriggerAllowPolicy(trigger.allowPolicy);
     if (allowPolicy === 'match_only') {
       return {
