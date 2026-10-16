@@ -3401,6 +3401,11 @@ export class TaskTool extends BaseTool {
         ...(hasToolArguments || hasRuntimeContext || hasTaskExecutionOverride
           ? {
               runtime: {
+                // The signed delegation request is the exact launch identity;
+                // model-supplied task inputs cannot select a run ID.
+                ...(args._employeeTaskDelegation
+                  ? { runId: args._employeeTaskDelegation.requestId }
+                  : {}),
                 ...(hasToolArguments ? { toolArguments } : {}),
                 ...(hasTaskExecutionOverride ? { taskExecution: runtime.taskExecution } : {}),
                 ...(hasRuntimeContext

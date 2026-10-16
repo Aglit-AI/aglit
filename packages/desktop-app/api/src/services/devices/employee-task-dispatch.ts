@@ -732,6 +732,9 @@ export async function executeEmployeeTaskOperation(
     await saveEmployeeTaskReference(storage, context.agentId, reference);
   }
   const continuationRequestId = args.action === 'continue' ? randomUUID() : undefined;
+  const runRequestId = args.action === 'run'
+    ? createHash('sha256').update(`employee-run:${context.id}`).digest('hex')
+    : undefined;
   try {
     result = await invoke(
       String(args.action),
@@ -740,28 +743,75 @@ export async function executeEmployeeTaskOperation(
         ? { creationRequestId: employeeTaskCreationRequestId(reference.delegation) }
         : continuationRequestId
           ? { deliveryRequestId: continuationRequestId }
-          : undefined
+          : runRequestId
+            ? { deliveryRequestId: runRequestId }
+            : undefined
     );
   } catch (error) {
     context.abortSignal?.throwIfAborted();
-    if (
-      !['create', 'run', 'update'].includes(String(args.action)) ||
-      (args.action === 'update' && args.parentTaskId === undefined)
-    )
-      throw error;
-    // Never repeat a mutation. Read the preallocated task after an ambiguous response.
-    try {
-      result = await invoke('get', { taskId: reference.delegation.employeeTaskId });
-    } catch (recoveryError) {
-      throw new Error(
-        `Employee task ${String(args.action)} failed and exact recovery read also failed. Operation: ${
-          error instanceof Error ? error.message : String(error)
-        }. Recovery: ${
-          recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
-        }`
-      );
+    if (runRequestId) {
+      // The destination uses this signed request ID as the durable run ID. Read
+      // that exact run after an uncertain transport result; a different run on
+      // the task may belong to another caller and cannot prove this dispatch.
+      let observed: CallToolResult;
+      try {
+        observed = await invoke('get_run', {
+          taskId: reference.delegation.employeeTaskId,
+          runId: runRequestId,
+        });
+      } catch {
+        throw new Error('Employee run response was lost and the exact execution receipt is unavailable; inspect the existing task before retrying');
+      }
+      const observedOutcome = observed._meta?.result as Record<string, unknown> | undefined;
+      const run = observedOutcome?.run as Record<string, unknown> | undefined;
+      if (observed.isError || run?.id !== runRequestId ||
+          run.taskId !== reference.delegation.employeeTaskId ||
+          typeof run.chatSessionId !== 'string' || !run.chatSessionId) {
+        throw new Error('Employee run response was lost and the exact execution receipt is unavailable; inspect the existing task before retrying');
+      }
+      result = {
+        ...observed,
+        content: [
+          { type: 'text', text: 'Recovered the exact employee run after a lost dispatch response.' },
+          ...observed.content,
+        ],
+        _meta: {
+          ...observed._meta,
+          result: {
+            success: true,
+            action: 'run',
+            status: typeof run.status === 'string' ? run.status : 'started',
+            taskId: reference.delegation.employeeTaskId,
+            runId: runRequestId,
+            sessionId: run.chatSessionId,
+            ...(observedOutcome?.durable_state
+              ? { durable_state: observedOutcome.durable_state }
+              : {}),
+            recoveredFromUncertainDispatch: true,
+          },
+        },
+      };
+      recovered = true;
+    } else {
+      if (
+        !['create', 'run', 'update'].includes(String(args.action)) ||
+        (args.action === 'update' && args.parentTaskId === undefined)
+      )
+        throw error;
+      // Never repeat a mutation. Read the preallocated task after an ambiguous response.
+      try {
+        result = await invoke('get', { taskId: reference.delegation.employeeTaskId });
+      } catch (recoveryError) {
+        throw new Error(
+          `Employee task ${String(args.action)} failed and exact recovery read also failed. Operation: ${
+            error instanceof Error ? error.message : String(error)
+          }. Recovery: ${
+            recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
+          }`
+        );
+      }
+      recovered = true;
     }
-    recovered = true;
   }
   const outcome = result._meta?.result;
   if (args.action === 'create' && !result.isError && reference.creationIntent) {
