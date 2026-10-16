@@ -4008,11 +4008,27 @@ components:
         status: { type: string, enum: [available, unavailable, not-configured] }
         reason:
           type: string
-          enum: [none, inventory-endpoint-missing, host-key-rejected, ssh-authentication-failed, device-identity-mismatch, transport-timeout, guest-control-failed, collector-not-configured]
+          enum: [none, inventory-endpoint-missing, host-key-rejected, ssh-authentication-failed, device-identity-mismatch, transport-timeout, guest-control-failed, collector-not-configured, windows-vm-not-running, windows-vm-integration-unavailable, windows-vm-preflight-unavailable]
+    PipelineSdkReadiness:
+      type: object
+      additionalProperties: false
+      description: >-
+        One bounded authentication handshake against the original device's configured native SDK
+        transport. This is separate from HTTP app health and never proves tool execution.
+        No endpoint, local path, credential, token digest or replacement transport is exposed.
+      required: [checkedAt, state, transport, reason, durationMs]
+      properties:
+        checkedAt: { type: integer, minimum: 0 }
+        state: { type: string, enum: [ready, blocked, unknown] }
+        transport: { type: string, enum: [unix, pipe, xpc, unknown] }
+        reason:
+          type: string
+          enum: [none, configuration-missing, configuration-invalid, configuration-changed, endpoint-unavailable, auth-denied, timeout, protocol-invalid, transport-unsupported, probe-unavailable]
+        durationMs: { type: integer, minimum: 0, maximum: 120000 }
     PipelineDeviceHealth:
       type: object
       additionalProperties: false
-      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, publicAliasCheckedAt, publicAliasHealthy, publicAliasGenerationId, state, reason]
+      required: [checkedAt, supervisorReachable, guardedRollback, supervisorPid, activeGenerationId, generationId, healthCheckedAt, mainHealthy, remoteHealthy, publicAliasCheckedAt, publicAliasHealthy, publicAliasGenerationId, sdk, state, reason]
       properties:
         checkedAt: { type: integer }
         supervisorReachable: { type: boolean }
@@ -4026,6 +4042,7 @@ components:
         publicAliasCheckedAt: { type: [integer, 'null'] }
         publicAliasHealthy: { type: [boolean, 'null'] }
         publicAliasGenerationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        sdk: { $ref: '#/components/schemas/PipelineSdkReadiness' }
         state: { type: string, enum: [healthy, unhealthy, starting, unknown] }
         reason: { type: string, enum: [none, main-unhealthy, remote-unhealthy, public-alias-unhealthy, public-alias-generation-mismatch, no-serving-generation, health-stale, probe-unavailable, public-alias-probe-failed] }
     PipelineReconciliation:

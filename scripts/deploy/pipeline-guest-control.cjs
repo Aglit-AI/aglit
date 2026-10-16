@@ -43,8 +43,86 @@ async function control(input) {
   }catch{}
   return metrics;
   }
+  async function sdkReadiness(){
+    const started=Date.now(),ipcDir=path.join(userData,'ipc'),configPath=path.join(ipcDir,'sdk-ipc.json');
+    let transport='unknown',raw,configuration;
+    const result=(state,reason)=>({checkedAt:Date.now(),state,transport,reason,durationMs:Math.min(120000,Math.max(0,Date.now()-started))});
+    function readPrivateConfiguration(){
+      const directory=fs.lstatSync(ipcDir);
+      if(!directory.isDirectory()||directory.isSymbolicLink()||fs.realpathSync(ipcDir)!==path.resolve(ipcDir))throw Error('Invalid private SDK directory');
+      if(process.platform==='win32'){
+        // Windows modes/UIDs do not describe ACLs. Verify the original profile's ACL locally.
+        const script="$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; foreach($p in @($env:AGLIT_PIPELINE_PRIVATE_IPC,$env:AGLIT_PIPELINE_PRIVATE_SDK_CONFIG)){ $acl=Get-Acl -LiteralPath $p; if(([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){exit 1}; foreach($rule in $acl.Access){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){exit 1}} }; [Console]::Out.Write('private')";
+        const proof=require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_PIPELINE_PRIVATE_IPC:ipcDir,AGLIT_PIPELINE_PRIVATE_SDK_CONFIG:configPath},encoding:'utf8',timeout:3000,maxBuffer:4096,windowsHide:true});
+        if(proof!=='private')throw Error('Invalid private SDK ACL');
+      }else if(directory.uid!==process.getuid()||(directory.mode&0o077)!==0)throw Error('Invalid private SDK directory');
+      const before=fs.lstatSync(configPath);
+      if(!before.isFile()||before.isSymbolicLink())throw Error('Invalid private SDK configuration');
+      const fd=fs.openSync(configPath,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW||0)|(fs.constants.O_NONBLOCK||0));
+      try{
+        const stat=fs.fstatSync(fd);
+        if(!stat.isFile()||stat.dev!==before.dev||stat.ino!==before.ino||stat.size>16384||
+          process.platform!=='win32'&&(stat.uid!==process.getuid()||(stat.mode&0o077)!==0))throw Error('Invalid private SDK configuration');
+        const bytes=Buffer.alloc(16385);let length=0,count;
+        while(length<bytes.length&&(count=fs.readSync(fd,bytes,length,bytes.length-length,null))>0)length+=count;
+        if(length>16384)throw Error('Invalid private SDK configuration');
+        return bytes.subarray(0,length).toString('utf8');
+      }finally{fs.closeSync(fd);}
+    }
+    try{raw=readPrivateConfiguration();configuration=JSON.parse(raw);}
+    catch(error){return result('blocked',error.code==='ENOENT'?'configuration-missing':'configuration-invalid');}
+    if(['unix','pipe','xpc'].includes(configuration?.transport))transport=configuration.transport;
+    if(configuration?.version!==1||transport==='unknown'||typeof configuration.token!=='string'||
+      !configuration.token.trim()||configuration.token.length>8192)return result('blocked','configuration-invalid');
+    // XPC currently has no handshake-only native capability. Never substitute its Unix fallback.
+    if(transport==='xpc')return result('unknown','transport-unsupported');
+    const endpoint=configuration.endpoint;let endpointStat;
+    if(typeof endpoint!=='string'||!endpoint||endpoint.length>2048||endpoint.includes('\0'))return result('blocked','configuration-invalid');
+    if(transport==='unix'){
+      if(process.platform==='win32'||!path.isAbsolute(endpoint)||path.dirname(endpoint)!==ipcDir||
+        !/^sdk(?:-[A-Za-z0-9._-]{1,96})?\.sock$/.test(path.basename(endpoint)))return result('blocked','configuration-invalid');
+      try{
+        const socket=fs.lstatSync(endpoint);endpointStat=socket;
+        if(!socket.isSocket()||socket.isSymbolicLink()||socket.uid!==process.getuid()||(socket.mode&0o077)!==0)return result('blocked','configuration-invalid');
+      }catch(error){return result('blocked',error.code==='ENOENT'?'endpoint-unavailable':'configuration-invalid');}
+    }else if(process.platform!=='win32'||!/^\\\\\.\\pipe\\aglit-ai-sdk-[a-f0-9]{12}(?:[a-f0-9]{4})?$/.test(endpoint))return result('blocked','configuration-invalid');
+    return new Promise(resolve=>{
+      const net=require('node:net');let socket,settled=false,connected=false,buffer='';
+      const finish=(state,reason)=>{
+        if(settled)return;settled=true;clearTimeout(timer);socket?.destroy();
+        try{if(readPrivateConfiguration()!==raw){resolve(result('unknown','configuration-changed'));return;}}
+        catch{resolve(result('unknown','configuration-changed'));return;}
+        resolve(result(state,reason));
+      };
+      const timer=setTimeout(()=>finish('blocked','timeout'),8000);
+      try{
+        socket=net.createConnection(endpoint);socket.setEncoding('utf8');
+        socket.once('connect',()=>{
+          if(settled)return;connected=true;
+          if(transport==='unix')try{
+            const directory=fs.lstatSync(ipcDir),current=fs.lstatSync(endpoint);
+            if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid()||(directory.mode&0o077)!==0||
+              fs.realpathSync(ipcDir)!==path.resolve(ipcDir)||!current.isSocket()||current.isSymbolicLink()||
+              current.dev!==endpointStat.dev||current.ino!==endpointStat.ino||current.uid!==process.getuid()||(current.mode&0o077)!==0){finish('blocked','configuration-invalid');return;}
+          }catch{finish('blocked','endpoint-unavailable');return;}
+          socket.write(JSON.stringify({type:'handshake',token:configuration.token})+'\n');
+        });
+        socket.on('data',chunk=>{
+          buffer+=chunk;if(Buffer.byteLength(buffer)>8192){finish('blocked','protocol-invalid');return;}
+          const end=buffer.indexOf('\n');if(end<0)return;
+          let reply;try{reply=JSON.parse(buffer.slice(0,end));}catch{finish('blocked','protocol-invalid');return;}
+          if(reply?.type!=='handshake'||typeof reply.ok!=='boolean'){finish('blocked','protocol-invalid');return;}
+          if(reply.ok===false){finish('blocked',reply.error==='unauthorized'?'auth-denied':reply.error==='handshake_timeout'?'timeout':'protocol-invalid');return;}
+          finish(reply.version===1?'ready':'blocked',reply.version===1?'none':'protocol-invalid');
+        });
+        socket.once('error',()=>finish('blocked','endpoint-unavailable'));
+        socket.once('close',()=>finish('blocked',connected?'protocol-invalid':'endpoint-unavailable'));
+      }catch{finish('blocked','endpoint-unavailable');}
+    });
+  }
   async function deviceHealth(){
-    const health={checkedAt:Date.now(),supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,publicAliasCheckedAt:null,publicAliasHealthy:null,publicAliasGenerationId:null,state:'unknown',reason:'probe-unavailable'};
+    const sdk=await sdkReadiness();
+    const health={checkedAt:Date.now(),sdk,supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,publicAliasCheckedAt:null,publicAliasHealthy:null,publicAliasGenerationId:null,state:'unknown',reason:'probe-unavailable'};
     try{
       const credential=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
       const endpoint=new URL(credential.httpBaseUrl);
