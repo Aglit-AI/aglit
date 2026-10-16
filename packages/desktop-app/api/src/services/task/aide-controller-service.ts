@@ -31,6 +31,9 @@ export interface AideControllerJournal extends AideTaskJournal {
   stoppedChild?: { taskId: string; runId: string; pausedUpdatedAt: string };
   failedChild?: { taskId: string; runId: string; observedUpdatedAt: string };
   continuedBlockedNodes?: Array<{ nodeId: string; authorizedAt: string }>;
+  goalRevisions?: Array<{ goal: string; goalSha256: string; definitionSha256: string;
+    criteria: AideTaskJournal['criteria']; records: AideExperimentRecord[]; intent?: Intent; reviewer?: Occurrence;
+    stoppedChild?: AideControllerJournal['stoppedChild']; failedChild?: AideControllerJournal['failedChild']; amendedAt: string }>;
 }
 
 /** All callbacks belong to the existing authenticated scheduler owner. No model can
@@ -57,8 +60,8 @@ export const aideTaskDefinitionSha256 = (task: Task): string => digest({
 });
 const definitionHash = aideTaskDefinitionSha256;
 
-/** Only actual task-dispatch entries opt into the default. Ordinary composer
- * chats have no controller admission, even when the UI projects a task for them. */
+/** A composer projection becomes executable only after the admission service
+ * persists its complete human request and changes the source atomically with its goal. */
 export function isAideTaskCandidate(task: Task): boolean {
   const node = task.sequence?.tool;
   return task.kind !== 'project' && task.source !== 'chat-session' &&
@@ -71,15 +74,15 @@ export function isAideTaskCandidate(task: Task): boolean {
 /** One durable transition per scheduler maintenance pass. Codex and native task
  * admission still execute every worker and review; there is no second daemon. */
 export class AideControllerService {
-  private readonly locks = new Map<string, Promise<unknown>>();
+  private static readonly locks = new Map<string, Promise<unknown>>();
   constructor(private readonly storage: Pick<FileStorageManager, 'get' | 'put'>) {}
 
   private async serialized<T>(runId: string, operation: () => Promise<T>): Promise<T> {
-    const prior = this.locks.get(runId) ?? Promise.resolve();
+    const prior = AideControllerService.locks.get(runId) ?? Promise.resolve();
     const current = prior.catch(() => undefined).then(operation);
-    this.locks.set(runId, current);
+    AideControllerService.locks.set(runId, current);
     try { return await current; }
-    finally { if (this.locks.get(runId) === current) this.locks.delete(runId); }
+    finally { if (AideControllerService.locks.get(runId) === current) AideControllerService.locks.delete(runId); }
   }
 
   async read(runId: string, taskId?: string): Promise<AideControllerJournal | null> {
@@ -284,6 +287,51 @@ export class AideControllerService {
       }
     });
   }
+  /** Only a persisted authenticated chat amendment may replace criteria. Existing
+   * execution leaves settle first; pauses/failures are never bypassed by a new worker. */
+  async reconcileAcceptedChatGoal(task: Task, runId: string, occurrence: AideControllerHost['occurrence'], nativeRun: AideControllerHost['run']): Promise<boolean> {
+    return this.serialized(runId, async () => {
+      const journal = await this.read(runId, task.id);
+      if (!journal || task.source !== 'aide-chat-request' || task.status !== 'active' ||
+          journal.root.sessionId !== task.chatSessionId || journal.root.agentId !== task.sequence.tool.config.agentId)
+        throw new Error('Chat goal amendment lost its canonical controller binding');
+      if (journal.definitionSha256 === definitionHash(task)) return true;
+      const children = [journal.intent, journal.reviewer,
+        ...journal.records.filter(record => !record.review && !record.generationError)];
+      for (const child of children) {
+        if (!child?.runId) continue;
+        const current = await occurrence(child.runId);
+        if (!current && child === journal.intent && !await nativeRun(child.taskId!, child.runId)) {
+          // The normal dispatcher cannot execute without its durable admission.
+          // Preserve this unadmitted intent in the revision, then supersede it.
+          continue;
+        }
+        if (!current || current.state !== 'succeeded') return false;
+        if (current.taskId !== child.taskId || current.sessionId !== child.sessionId)
+          throw new Error('Original child occurrence binding changed during goal reconciliation');
+      }
+      journal.goalRevisions = [...journal.goalRevisions ?? [], {
+        goal: journal.goal, goalSha256: journal.goalSha256, definitionSha256: journal.definitionSha256,
+        criteria: journal.criteria, records: journal.records, intent: journal.intent, reviewer: journal.reviewer,
+        stoppedChild: journal.stoppedChild, failedChild: journal.failedChild, amendedAt: new Date().toISOString(),
+      }];
+      journal.goal = aideTaskGoal(task);
+      journal.goalSha256 = digest({ goal: journal.goal, description: task.description });
+      journal.definitionSha256 = definitionHash(task);
+      journal.criteria = [{ id: 'goal', descriptionSha256: digest(journal.goal) }];
+      journal.records = [];
+      delete journal.intent;
+      delete journal.reviewer;
+      delete journal.terminal;
+      delete journal.stoppedChild;
+      delete journal.failedChild;
+      delete journal.continuedBlockedNodes;
+      delete journal.decision;
+      delete journal.hold;
+      await this.save(journal);
+      return true;
+    });
+  }
   async authorizeContinuation(runId: string, rootTaskId: string): Promise<void> {
     await this.serialized(runId, async () => {
       const journal = await this.read(runId, rootTaskId);
@@ -329,6 +377,8 @@ export class AideControllerService {
         id: item.id, title: item.hypothesis, taskId: item.taskId, runId: item.runId,
         outcome: item.review?.outcome, feedback: item.review?.feedback.slice(0, 600) ?? item.generationError,
       }))).slice(0, 8000)}`,
+      journal.goalRevisions?.length ? `Preserved prior goal revisions and exact execution receipts: ${JSON.stringify(journal.goalRevisions)}` : '',
+      journal.goalRevisions?.length ? 'The human added scope to this existing controller. Inspect the preserved original task/run evidence before acting. Reuse completed outcomes, preserve outstanding approvals and user holds, and never blindly replay a mutation or create duplicate workers.' : '',
       `Original goal SHA256: ${journal.goalSha256}`, 'Original goal:', journal.goal,
     ].filter(Boolean).join('\n\n');
   }

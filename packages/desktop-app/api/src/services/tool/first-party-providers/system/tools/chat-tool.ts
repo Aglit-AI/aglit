@@ -1,3 +1,5 @@
+import { getLocalSdkAuthorizationHeaders } from '../../../../sdk/local-sdk-authorization';
+import { ChatAideAdmissionService } from '../../../../task/chat-aide-admission-service';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 import { NATIVE_MAILBOX_CONTINUATION_PROMPT } from '../../../../chat/native-mailbox-continuation';
 import {
@@ -370,23 +372,6 @@ export class ChatTool extends ChatInvocationTool {
     if (context?.metadata?.completionProofFollowUp === true) {
       return { author: context.metadata.reviewerAuthor ?? COMPLETION_REVIEWER_AUTHOR };
     }
-    if (context?.metadata?.userInitiated === true) {
-      const remoteAuth = context.metadata.remoteAuth as { userEmail?: unknown } | undefined;
-      const authenticatedUserAuthor = createAuthenticatedUserAuthor(remoteAuth?.userEmail);
-      if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
-      // The receiving device's root-agent persona is not the external operator.
-      if (context.metadata.localSdkOperator === true) {
-        return {
-          author: {
-            kind: 'agent',
-            id: 'local-sdk-operator',
-            displayName: 'Local SDK operator',
-            role: 'operator',
-          },
-        };
-      }
-      // A delivery flag alone cannot erase a verified calling agent's identity.
-    }
     // The scheduler deliberately omits the calling agent and uses a hidden transport
     // session for initial dispatch. Preserve its canonical run provenance separately.
     const scheduledOrigin = getScheduledTaskOrigin(context);
@@ -408,6 +393,14 @@ export class ChatTool extends ChatInvocationTool {
         },
       };
     }
+    // The execution boundary installs these verified principals independently of
+    // delivery flags. Signed continuation/employee/reviewer provenance above wins.
+    if (context?.metadata?.localSdkOperator === true) {
+      return { author: { kind: 'agent', id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } };
+    }
+    const remoteAuth = context?.metadata?.remoteAuth as { userEmail?: unknown } | undefined;
+    const authenticatedUserAuthor = createAuthenticatedUserAuthor(remoteAuth?.userEmail);
+    if (authenticatedUserAuthor) return { author: authenticatedUserAuthor };
     const sourceAgentId = context?.agentId;
     if (
       !sourceAgentId ||
@@ -810,6 +803,15 @@ export class ChatTool extends ChatInvocationTool {
             )
           : false;
 
+      const controlled = await this.admitAcceptedChatRequest(message, agentId, sessionId,
+        clientMessageId || context?.id || randomUUID(), [], context);
+      if (controlled) {
+        if (!alreadyLogged) await container.resolve(ChatHistoryService).logUserMessage(sessionId, agentId, {
+          content: message, timestamp: messageTimestamp,
+          metadata: { ...authorMetadata, source: 'aide-chat-request', ...(clientMessageId ? { clientMessageId } : {}) },
+        });
+        return controlled;
+      }
       const dispatcher = getFollowUpDispatcher();
       const messageId = clientMessageId ?? randomUUID();
       const shouldWake =
@@ -1262,6 +1264,8 @@ export class ChatTool extends ChatInvocationTool {
       agentId: effectiveAgentId,
       agentName: agentConfig.name ?? effectiveAgentId,
       audioPath: resolvedPath,
+      authorMetadata: { author: await this.resolveAcceptedChatAuthor(effectiveAgentId, runSessionId, context) },
+      localSdkOperator: context?.metadata?.localSdkOperator === true,
       wakeWords,
       recordConversationAudio,
       includeInputAudio,
@@ -1338,6 +1342,36 @@ export class ChatTool extends ChatInvocationTool {
    * Create a new chat session
    * @param awaitResponse - If true, wait for the LLM response instead of fire-and-forget
    */
+  private async resolveAcceptedChatAuthor(agentId: string, sessionId: string, context?: ToolExecutionContext): Promise<import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender']> {
+    return (await this.getMessageAuthorMetadata(agentId, context, sessionId)).author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'];
+  }
+
+  private async admitAcceptedChatRequest(
+    message: string, agentId: string, sessionId: string,
+    messageId: string, attachments: readonly unknown[], context?: ToolExecutionContext
+  ): Promise<CallToolResult | null> {
+    if (this.resolveTaskRuntimeIdentity(context) || getScheduledTaskOrigin(context) ||
+        context?.metadata?.completionProofVerifier === true) return null;
+    const signedAuthor = getTaskContinuationAuthor(context) ?? getEmployeeReportAuthor(context);
+    // Signed agent provenance wins over a human account token or delivery flags.
+    if (signedAuthor?.kind === 'agent' || context?.employeeTaskDelegation) return null;
+    const author = await this.resolveAcceptedChatAuthor(agentId, sessionId, context);
+    const localOperator = context?.metadata?.localSdkOperator === true && author?.kind === 'agent' && author.id === 'local-sdk-operator';
+    if (author?.kind !== 'user' && !localOperator) {
+      if ((!author || author.kind === 'unknown') && await container.resolve(ChatAideAdmissionService).willControl(message, attachments.length > 0, agentId, sessionId))
+        throw new Error('Substantial chat work requires its authenticated sender; a delivery flag is not identity');
+      return null;
+    }
+    if (!author?.id) throw new Error('Authenticated chat sender identity is unavailable');
+    const admission = await container.resolve(ChatAideAdmissionService).accept({
+      message, agentId, sessionId, messageId, attachments,
+      ...(author.kind === 'user' ? { requestedByEmail: author.id } : {}),
+      sender: author,
+    });
+    return admission ? { content: [{ type: 'text', text: admission.message }], isError: false,
+      _meta: { ...admission, agentId, queued: true, aideController: true } } : null;
+  }
+
   private async createChat(
     args: SendMessageTextInput,
     agentId: string,
@@ -1477,6 +1511,10 @@ export class ChatTool extends ChatInvocationTool {
     // "running" after the provider has actually finished.
     clearFinalizedFlag(sessionId);
     clearClarificationFlag(sessionId);
+    const controlled = await this.admitAcceptedChatRequest(message, agentId, sessionId,
+      args.client_message_id?.trim() || context?.id || `chat:${sessionId}`,
+      [...attachmentMetadata, ...(imageAttachment ? [imageAttachment] : [])], context);
+    if (controlled) return controlled;
     // Task metadata enrichment must never block the actual chat dispatch. In particular,
     // task-list hydration can be slow during recovery; persist the user turn first and let
     // provider invocation begin while the existing task/session link resolves concurrently.
@@ -1869,6 +1907,10 @@ export class ChatTool extends ChatInvocationTool {
       clearClarificationFlag(sessionId);
     }
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
+    const controlled = await this.admitAcceptedChatRequest(message, agentId, sessionId,
+      args.client_message_id?.trim() || `${sessionId}:timeline:${persistedMessage.sequence}`,
+      [...attachmentMetadata, ...(imageAttachment ? [imageAttachment] : [])], context);
+    if (controlled) return controlled;
     const activeProviderOwnsSession = hasProviderInvocationOwnerForSession(sessionId);
     if (activeProviderOwnsSession || useDurableMailbox) {
       const clientMessageId = (
@@ -3529,6 +3571,8 @@ export class ChatTool extends ChatInvocationTool {
     agentId,
     agentName,
     audioPath,
+    authorMetadata,
+    localSdkOperator,
     wakeWords,
     recordConversationAudio,
     includeInputAudio,
@@ -3542,6 +3586,8 @@ export class ChatTool extends ChatInvocationTool {
     agentId: string;
     agentName: string;
     audioPath: string;
+    authorMetadata: Record<string, unknown>;
+    localSdkOperator: boolean;
     wakeWords: string[];
     recordConversationAudio: boolean;
     includeInputAudio: boolean;
@@ -3557,7 +3603,11 @@ export class ChatTool extends ChatInvocationTool {
   }> {
     const { pcm, sampleRate } = this.readWavPcm(audioPath);
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-    const ws = new WebSocket(`ws://localhost:${serverPort}/voice/ws`);
+    const { voiceWebSocketService } = await import('../../../../voice/voice-websocket-service');
+    const inputId = voiceWebSocketService.registerAudioInput({ agentId, sessionId, path: audioPath, localSdkOperator,
+      author: authorMetadata.author as import('../../../../task/chat-aide-admission-service').AcceptedChatRequest['sender'] });
+    const ws = new WebSocket(`ws://localhost:${serverPort}/voice/ws?acceptedAudioInput=${encodeURIComponent(inputId)}`,
+      { headers: getLocalSdkAuthorizationHeaders() });
 
     const timings: Record<string, number> = {};
     let transcript = '';
@@ -3674,6 +3724,7 @@ export class ChatTool extends ChatInvocationTool {
       await awaitCompletion;
     } finally {
       clearTimeout(hardCloseTimer);
+      voiceWebSocketService.releaseAudioInput(inputId);
       ws.close();
     }
     if (responseTimedOut) {

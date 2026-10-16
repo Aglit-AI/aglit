@@ -1,3 +1,4 @@
+import { ChatAideAdmissionService } from './chat-aide-admission-service';
 import type { TaskContinuationSender } from '../chat/task-continuation-sender';
 import { adaptNativeControl, unwrapNativeControlResult } from '@aglit-ai/sdk';
 import { cancelOrphanedDurableTaskRun } from './orphaned-task-run-cancellation';
@@ -75,7 +76,7 @@ import {
 } from './task-email-relay-service';
 import { TaskSlackRelayService } from './task-slack-relay-service';
 import { TaskService } from './task-service';
-import { AideControllerService, isAideTaskCandidate } from './aide-controller-service';
+import { AideControllerService, isAideTaskCandidate, aideTaskDefinitionSha256 } from './aide-controller-service';
 import { inspectAideReview } from './aide-review-evidence';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { isDeviceMaintenanceTask } from './default-device-tasks';
@@ -1742,7 +1743,7 @@ export class TaskSchedulerService {
     if (result.terminal === 'accepted') {
       const finishedAt = new Date();
       const currentTask = await this.taskService.getTaskForExecution(rootTask.id);
-      if (!currentTask) return true;
+      if (!currentTask || aideTaskDefinitionSha256(currentTask) !== result.definitionSha256) return true;
       const timeTrigger = getTimeTrigger(currentTask.trigger);
       const recurring = Boolean(timeTrigger && timeTrigger.frequency !== 'once');
       const next = recurring && timeTrigger ? computeNextRunAt(timeTrigger, finishedAt) : null;
@@ -1753,6 +1754,16 @@ export class TaskSchedulerService {
     } else if (persisted.summary !== summary) {
       await this.taskService.recordTaskRun(run.taskId, { ...persisted, status: 'running', summary });
     }
+    const acceptedReview = result.records.find(record => record.review?.outcome === 'accepted')?.review;
+    let artifacts: Array<{ path: string; sha256: string }> = [];
+    if (acceptedReview?.inspectionReceipt) {
+      const receipt = JSON.parse(acceptedReview.inspectionReceipt) as { proofs?: Array<{ artifactPath?: string; artifactSha256?: string }> };
+      artifacts = (receipt.proofs ?? []).flatMap(proof => typeof proof.artifactPath === 'string' && typeof proof.artifactSha256 === 'string'
+        ? [{ path: proof.artifactPath, sha256: proof.artifactSha256 }] : []);
+    }
+    await container.resolve(ChatAideAdmissionService).progress(run.taskId, run.id,
+      acceptedReview ? `${summary}\n\n${acceptedReview.feedback}` : summary,
+      result.terminal === 'accepted', artifacts);
     return true;
   }
   private readonly intervalMs: number;
@@ -5224,6 +5235,9 @@ export class TaskSchedulerService {
     const controller = await this.aideController.active(task.id);
     const controllerRun = controller ? await this.durableRuntime.get(controller.root.runId) : null;
     if (controller && (!controller.terminal || controllerRun?.state !== 'succeeded')) {
+      if (options?.runtime && (options.runtime.runId !== controller.root.runId ||
+          options.runtime.sessionId !== controller.root.sessionId))
+        throw new Error('Native continuation must preserve the original controller occurrence');
       if ((options?.triggerSource ?? 'manual') !== 'manual')
         return { runId: controller.root.runId, sessionId: controller.root.sessionId, agentId: controller.root.agentId };
       await this.assertTaskAgentAvailable(task);
@@ -6022,6 +6036,9 @@ export class TaskSchedulerService {
 
   private async tick(): Promise<void> {
     if (!(await this.canContinueAutomaticScheduling())) return;
+    await container.resolve(ChatAideAdmissionService).reconcile().catch(error => {
+      console.warn('[TaskScheduler] Preserved chat controller admission needs recovery:', error);
+    });
     await this.resumeSatisfiedWaits();
     if (this.disposed) {
       appendTaskSchedulerDebugLog('tick.disposed');
