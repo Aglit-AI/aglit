@@ -507,6 +507,34 @@ const tokensMatch = (provided: string, expected: string): boolean => {
   }
 };
 
+// New connections follow the same current private credential authority as HTTP.
+// Missing/unsafe files never fall back to a credential cached by an older generation.
+const readCurrentHandshakeToken = (configPath: string, tokenPath: string): string | null => {
+  const readPrivateJson = (filePath: string): { token?: unknown } => {
+    if (fs.lstatSync(filePath).isSymbolicLink()) throw new Error('Unsafe SDK credential file');
+    const fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile() || stat.size < 1 || stat.size > 32 * 1024 ||
+          (typeof process.getuid === 'function' &&
+            (stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0))) {
+        throw new Error('Unsafe SDK credential file');
+      }
+      const buffer = Buffer.alloc(32 * 1024 + 1);
+      const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
+      if (length !== stat.size) throw new Error('SDK credential file changed during read');
+      return JSON.parse(buffer.subarray(0, length).toString('utf8'));
+    } finally { fs.closeSync(fd); }
+  };
+  try {
+    const config = readPrivateJson(configPath);
+    const persisted = readPrivateJson(tokenPath);
+    const token = typeof config?.token === 'string' ? config.token.trim() : '';
+    return token && typeof persisted?.token === 'string' && persisted.token.trim() === token
+      ? token : null;
+  } catch { return null; }
+};
+
 export type LocalSdkServerHandle = {
   server: net.Server;
   config: LocalSdkIpcConfig;
@@ -539,6 +567,8 @@ const startLocalSdkServerWithConflictRecovery = (
     throw new Error('Local SDK IPC config missing endpoint or token.');
   }
 
+  const credentialConfigPath = process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() || resolveConfigPath();
+  const credentialTokenPath = resolveTokenPath(resolveIpcDir());
   const server = net.createServer();
   const handle: LocalSdkServerHandle = { server, config };
   let activeEndpoint = config.endpoint;
@@ -628,7 +658,8 @@ const startLocalSdkServerWithConflictRecovery = (
 
       if (!authenticated) {
         const token = typeof message?.token === 'string' ? message.token : '';
-        if (message?.type !== HANDSHAKE_TYPE || !tokensMatch(token, config.token || '')) {
+        const expectedToken = readCurrentHandshakeToken(credentialConfigPath, credentialTokenPath);
+        if (message?.type !== HANDSHAKE_TYPE || !expectedToken || !tokensMatch(token, expectedToken)) {
           sendPayload(socket, { type: HANDSHAKE_TYPE, ok: false, error: 'unauthorized' });
           socket.destroy();
           return;
