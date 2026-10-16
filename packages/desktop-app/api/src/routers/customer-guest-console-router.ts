@@ -25,6 +25,7 @@ export function createCustomerGuestConsoleRouter(){
       body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>4096)||
       body.manualActionId!==undefined&&(typeof body.manualActionId!=='string'||body.manualActionId.length>256)||action==='reject'&&body.manualActionId!==undefined)throw Error('Exact native decision required');
    const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
+   await paused.rehydratePendingApprovalsForSession(body.targetSessionId,principal.agentId);
    const original=paused.getPendingApproval(req.params.toolExecutionId);
    if(!original)throw Error('Original pending approval unavailable');
    const storage=container.resolve<FileStorageManager>('StorageManager');
@@ -58,6 +59,7 @@ export function createCustomerGuestConsoleRouter(){
   try{
    if(!principal.canReadSession(req.params.sessionId,principal.agentId))throw Error();
    await principal.assertCurrent();const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
+   await paused.rehydratePendingApprovalsForSession(req.params.sessionId,principal.agentId);
    const pendingApprovals=paused.listPendingApprovalsForSession(req.params.sessionId).filter(entry=>entry.agentId===principal.agentId);
    const pendingMessages=container.resolve(PendingUserMessageService).peekNativeUserEntries(req.params.sessionId).map(entry=>({message:entry.displayMessage??entry.message,...(entry.queuedAt!==undefined?{queuedAt:entry.queuedAt}:{})}));
    await principal.assertCurrent();return res.json({pendingMessages,pendingApprovals});
