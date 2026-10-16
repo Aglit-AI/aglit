@@ -166,10 +166,10 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const { acquireStore, assertCapacity } = require('./pipeline-package-store.cjs');
   const close = await acquireStore({ store: lane.store, jobId: job.id, authorize, stopped });
   try {
-    assertCapacity(lane.store);
+    await assertCapacity(lane.store);
     fs.rmSync(receipt, { force: true });
     await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...filters.flatMap(filter => ['--filter', filter])], { cwd: lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
-    assertCapacity(lane.store);
+    await assertCapacity(lane.store);
     const temporary = receipt + '.' + process.pid + '.tmp';
     fs.writeFileSync(temporary, JSON.stringify({ version: 1, fingerprint, source: job.sha, completedAt: Date.now() }), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, receipt);
   } finally { close(); }

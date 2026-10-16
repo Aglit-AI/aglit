@@ -26,7 +26,7 @@ function lifecycleLock(parent) {
   fs.mkdirSync(lock, { mode: 0o700 });
   return () => fs.rmdirSync(lock);
 }
-function registerTooling(config, source = path.resolve(__dirname, '../..')) {
+function registerTooling(config, source = path.resolve(__dirname, '../..'), jobId) {
   if (!source.startsWith(path.join(pipelineRoot(config), 'release-tooling') + path.sep)) return () => {};
   const s = snapshot(config, source), unlock = lifecycleLock(s.parent);
   try {
@@ -40,7 +40,7 @@ function registerTooling(config, source = path.resolve(__dirname, '../..')) {
   const stat = fs.lstatSync(s.uses);
   if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077)) throw Error('Unsafe tooling use directory');
   const pin = path.join(s.uses, process.pid + '-' + crypto.randomUUID() + '.json');
-  const bytes = JSON.stringify({ version: 1, pid: process.pid, source, startedAt: Date.now() });
+  const bytes = JSON.stringify({ version: 1, pid: process.pid, source, startedAt: Date.now(), ...(jobId ? { jobId } : {}) });
   fs.writeFileSync(pin, bytes, { flag: 'wx', mode: 0o600 });
   return () => {
     const unlock = lifecycleLock(s.parent);

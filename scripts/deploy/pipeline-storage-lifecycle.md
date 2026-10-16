@@ -30,7 +30,9 @@ packages. Older writers must be drained before adopting this shared lock protoco
 
 Runner snapshots in `release-tooling/runner-<sha>/source` register private lifecycle
 receipts and per-process runtime pins. Clean listener shutdown records completion and
-removes only its own pin. Crashes retain protection. Snapshot retirement keeps the two
+removes only its own pin. Each job has a separate pin released only after an
+acknowledged successful completion. Failed, uncertain or interrupted jobs retain
+protection even when their listener later shuts down cleanly. Crashes retain protection. Snapshot retirement keeps the two
 newest registered sources and configured runtime roots. It preserves snapshots with
 unknown ownership, unfinished runtime pins, dirty/untracked/unknown ignored content,
 service selectors, native process/open-file references or lane Git-object dependencies.

@@ -2,7 +2,7 @@
 // One shared download store, serialized across native lanes and idle retirement.
 // Unknown/interrupted locks are evidence, never permission to remove a lock.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const GiB = 1024 ** 3;
 function privateDirectory(directory) {
   for (let p = directory; ; p = path.dirname(p)) {
@@ -40,9 +40,9 @@ async function acquireStore({ store, jobId, authorize = async () => {}, stopped 
     fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
   };
 }
-function allocation(directory) {
+async function allocation(directory) {
   if (process.platform === 'win32') throw Error('Pipeline allocated-byte accounting requires a native Windows adapter');
-  const output = execFileSync('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 60000, maxBuffer: 4096 });
+  const { stdout: output } = await execFile('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 60000, maxBuffer: 4096 });
   const match = output.match(/^(\d+)\s/);
   if (!match || !Number.isSafeInteger(Number(match[1]) * 1024)) throw Error('Pipeline allocation unavailable');
   return Number(match[1]) * 1024;
@@ -60,19 +60,20 @@ function assertIdleLanes(root) {
   }
   visit(root, 0);
 }
-function capacity(store) {
-  const root = storeRoot(store), disk = fs.statfsSync(root);
+async function capacity(store) {
+  const root = storeRoot(store);
+  const rootBytes = await allocation(root), storeBytes = await allocation(store), disk = fs.statfsSync(root);
   // Deliberately separate from the stronger job-specific artifact admission floor.
-  const value = { version: 1, observedAt: Date.now(), rootBytes: allocation(root), storeBytes: allocation(store), freeBytes: disk.bavail * disk.bsize,
+  const value = { version: 1, observedAt: Date.now(), rootBytes, storeBytes, freeBytes: disk.bavail * disk.bsize,
     rootLimitBytes: 100 * GiB, storeLimitBytes: 20 * GiB, minimumFreeBytes: 16 * GiB };
   value.admitted = value.rootBytes < value.rootLimitBytes && value.storeBytes < value.storeLimitBytes && value.freeBytes >= value.minimumFreeBytes;
   return value;
 }
-function assertCapacity(store) {
+async function assertCapacity(store) {
   // Windows continues to use its existing native artifact admission gate until
   // allocated-byte accounting is available; never silently claim a measured cap.
   if (process.platform === 'win32') return;
-  const value = capacity(store);
+  const value = await capacity(store);
   console.log(JSON.stringify({ pipelineStorage: value }));
   if (!value.admitted) throw Error('Pipeline storage budget exceeded; retire verified obsolete data before a new dependency install');
 }
@@ -89,9 +90,9 @@ async function retireStore({ store, run, pm }) {
   const close = await acquireStore({ store, jobId: 'idle-retention', wait: false });
   try {
     assertIdleLanes(storeRoot(store));
-    const before = capacity(store);
+    const before = await capacity(store);
     await run(pm.executable, [...pm.args, 'store', 'prune', '--store-dir', store], { timeout: 240000 });
-    const after = capacity(store);
+    const after = await capacity(store);
     const report = { version: 1, before, after, netFreeBytes: after.freeBytes - before.freeBytes };
     const file = path.join(path.dirname(store), 'retention.json'), temporary = file + '.' + process.pid + '.tmp';
     fs.writeFileSync(temporary, JSON.stringify(report) + '\n', { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, file);
