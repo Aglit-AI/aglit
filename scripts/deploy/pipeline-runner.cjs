@@ -10,6 +10,7 @@ const {readAdmittedRelease}=require('./pipeline-release-admission.cjs');
 const {buildWorkspace,artifactRoot}=require('./pipeline-build-workspace.cjs');
 const {saveManifest,pinRelease}=require('./pipeline-artifact-retention.cjs');
 const {beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle}=require('./pipeline-resource-lifecycle.cjs');
+const {publicationSettlement}=require('./pipeline-public-worker-publication.cjs');
 const {boundedLog}=require('./pipeline-bounded-log.cjs');
 const {classifyPipelineCommandFailure}=require('./pipeline-command-failure.cjs');
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
@@ -448,7 +449,7 @@ async function execute(job){
  const completeJob=async body=>{
   const result=await api(body);
   if(activeResource&&typeof body.success==='boolean'){
-   try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:null});}
+   try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:body.success===true?publicationSettlement({workspace:activeResource.workspace,sourceRoot:activeResource.sourceRoot,job,completion:result,resourceReceipt:body.resourceReceipt}):null});}
    catch{activeResource.trackingFailed=true;logger.error('Resource completion evidence unconfirmed; original artifacts preserved');}
   }
   if(body.success===true&&closeJobTooling){
@@ -495,6 +496,7 @@ async function execute(job){
    pipelineLane=await acquireLane({config,job,run,authorize,outputs:workspace.outputs});
    recordResourceLane(workspace,pipelineLane);
    const source=pipelineLane.source;
+   activeResource.sourceRoot=source;
    // The exclusive lane owns its refs. Never race another worker's fetch in
    // the shared operator repository before entering this custody boundary.
    const gitEnv={AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE:config.githubExecutable||'gh',GIT_TERMINAL_PROMPT:'0'};
