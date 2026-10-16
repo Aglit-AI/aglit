@@ -15,8 +15,8 @@ import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 const operations = new Set([
   'startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
-  'sessionEventsStream','getChatViewedUpdate','updateChatViewedUpdate',
-  'getSessionProactiveExamplePhrases','listEmployeeStreamDevices',
+  'sessionEventsStream',
+  'getSessionProactiveExamplePhrases',
   'startDesktopLiveStream','stopDesktopLiveStream','createRemoteDesktopWebRtcSession',
   'getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame',
   'submitRemoteDesktopWebRtcInput','getRemoteDesktopWebRtcClipboard','setRemoteDesktopWebRtcOffer',

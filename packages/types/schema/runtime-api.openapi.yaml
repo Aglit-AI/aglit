@@ -2197,7 +2197,6 @@ paths:
   /chats/{sessionId}/viewed-update:
     get:
       operationId: getChatViewedUpdate
-      security: [{ localSdk: [] }]
       summary: Read participant viewed state without acknowledging updates
       description: Consolidated middleware authorizes the exact session and derives the participant.
         Identifiers never establish access.
@@ -2225,7 +2224,6 @@ paths:
           description: Revision or authenticated participant changed
     post:
       operationId: updateChatViewedUpdate
-      security: [{ localSdk: [] }]
       summary: Explicitly view or close the current meaningful update
       description:
         Only direct participant interaction may acknowledge. Prefetch, hydration, background
@@ -3433,7 +3431,6 @@ paths:
   /chats/{sessionId}/live-streams/devices:
     get:
       operationId: listEmployeeStreamDevices
-      security: [{ localSdk: [] }]
       summary: List assigned devices and desktop participants in this chat
       description:
         Requires consolidated authenticated employee device access. Internal assignment scope
