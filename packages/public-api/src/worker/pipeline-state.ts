@@ -1,3 +1,4 @@
+import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps, type Acceptance } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { pipelineWakeChannels } from './pipeline-runner-wake';
 import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery';
@@ -54,6 +55,11 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS maintenance_waiters (job_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS retention_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS feature_waiters (job_id TEXT NOT NULL, device_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
+      CREATE INDEX IF NOT EXISTS feature_waiters_cursor ON feature_waiters(created_at,job_id,device_id);
+      CREATE TABLE IF NOT EXISTS feature_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL, device_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS feature_holds (device_id TEXT PRIMARY KEY, job_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS feature_leases (job_id TEXT NOT NULL, device_id TEXT NOT NULL, lease TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
     // Maintain the pending-cleanup projection with every writer, including
     // overlapping older Worker generations. No catalogue hydration per poll.
@@ -322,6 +328,7 @@ export class PipelineState {
       }
       const blocked=this.policies.blocking({action:command.action,deviceIds,releaseId:'releaseId' in command?command.releaseId:undefined});
       if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
+      if(!['inventory','sanity','build'].includes(command.action)&&deviceIds.some(id=>[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',id,id,Date.now())].length))throw new Conflict('An audited feature worker owns this original device; inspect its original outcome');
       const active = this.active();
       for (const other of active) {
         if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
@@ -419,7 +426,8 @@ export class PipelineState {
         const resourceChecks=active.filter(j=>j.action==='resource-release'&&j.resourceId==='testflight'&&j.state==='uncertain').flatMap(j=>
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
-        const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
+        const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
+        const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
         const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
@@ -430,8 +438,81 @@ export class PipelineState {
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
         return Response.json(source);
       }
+      if(operation==='control'&&(body as {action?:string})?.action==='verify-features'){
+        const control=parseVerifyFeatures(body);
+        const result=this.ctx.storage.transactionSync(()=>{
+          const prior=[...this.ctx.storage.sql.exec<{inputs:string;actor:string;result:string}>('SELECT inputs,actor,result FROM workflow_decisions WHERE request_id=?',control.requestId)][0];
+          if(prior){if(prior.actor!==actor||prior.inputs!==JSON.stringify(control))throw new Conflict('Feature request identity changed');return JSON.parse(prior.result);}
+          const job=this.read(control.deploymentId),release=job?.releaseId?this.read(job.releaseId):undefined;
+          if(!job||!release)throw new Conflict('Original deployment and sealed release required');
+          const current=job.featureAcceptance?.[control.deviceId];
+          if((current?.revision??0)!==control.expectedRevision)throw new Conflict('Feature workflow changed; refresh original outcome');
+          const activeLease=[...this.ctx.storage.sql.exec<{expires_at:number}>('SELECT expires_at FROM feature_leases WHERE job_id=? AND device_id=?',job.id,control.deviceId)][0];
+          if(activeLease&&activeLease.expires_at>Date.now())throw new Conflict('Original feature worker still owns this outcome');
+          const next=current?{...current,requested:true,revision:current.revision+1,updatedAt:Date.now()}:acceptanceProjection({...createAcceptance(job,control.deviceId,release),requested:true});
+          job.featureAcceptance={...job.featureAcceptance,[control.deviceId]:next};this.save(job);
+          this.ctx.storage.sql.exec('INSERT OR IGNORE INTO feature_waiters VALUES (?,?,?)',job.id,control.deviceId,job.createdAt);
+          const result={job};this.ctx.storage.sql.exec('INSERT INTO workflow_decisions VALUES (?,?,?,?)',control.requestId,JSON.stringify(control),actor!,JSON.stringify(result));return result;
+        });
+        await this.runnerSockets.notify(new Set(['commands']));return Response.json(result);
+      }
+      if(operation==='runner'&&['feature-pending','feature-claim','feature-attempt','feature-observe','feature-block'].includes(String((body as {action?:string})?.action))){
+        const input=body as Record<string,unknown>,action=input.action;
+        strictObject(input,action==='feature-pending'?['action']:action==='feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='feature-attempt'?['action','deploymentId','deviceId','expectedRevision','lease','step']:action==='feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
+        if(action==='feature-pending'){
+          return this.ctx.storage.transactionSync(()=>{
+            const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM feature_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
+            type Row={created_at:number;job_id:string;device_id:string;data:string};
+            const query='SELECT feature_waiters.created_at,feature_waiters.job_id,feature_waiters.device_id,jobs.data FROM feature_waiters JOIN jobs ON jobs.id=feature_waiters.job_id WHERE (feature_waiters.created_at,feature_waiters.job_id,feature_waiters.device_id)';
+            const rows=[...this.ctx.storage.sql.exec<Row>(query+'> (?,?,?) ORDER BY feature_waiters.created_at,feature_waiters.job_id,feature_waiters.device_id LIMIT 4',cursor.created_at,cursor.job_id,cursor.device_id)];
+            if(rows.length<4)rows.push(...this.ctx.storage.sql.exec<Row>(query+'<= (?,?,?) ORDER BY feature_waiters.created_at,feature_waiters.job_id,feature_waiters.device_id LIMIT ?',cursor.created_at,cursor.job_id,cursor.device_id,4-rows.length));
+            const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO feature_poll_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);
+            return Response.json({checks:rows.flatMap(row=>{const job=JSON.parse(row.data) as PipelineJob,value=job.featureAcceptance?.[row.device_id];return value&&value.requested?[value]:[];})});
+          });
+        }
+        if(typeof input.deploymentId!=='string'||!idPattern.test(input.deploymentId)||typeof input.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(input.deviceId)||!Number.isSafeInteger(input.expectedRevision))throw Error('Closed original feature owner required');
+        return this.ctx.storage.transactionSync(()=>{
+          const job=this.read(input.deploymentId as string),current=job?.featureAcceptance?.[input.deviceId as string];
+          if(!job||job.state!=='succeeded'||!['canary','promote'].includes(job.action)||!current||!current.requested||current.revision!==input.expectedRevision)throw new Conflict('Feature workflow revision changed');
+          if(this.active().some(other=>!['inventory','sanity','reconcile'].includes(other.action)&&pipelineOwnedDeviceIds(other).includes(current.deviceId)))throw new Conflict('Existing deployment owns this original device');
+          const owner=[...this.ctx.storage.sql.exec<{lease:string;expires_at:number}>('SELECT lease,expires_at FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId)][0];
+          if(action==='feature-claim'){
+            const hold=[...this.ctx.storage.sql.exec<{job_id:string}>('SELECT job_id FROM feature_holds WHERE device_id=?',current.deviceId)][0];if(hold&&hold.job_id!==job.id)throw new Conflict('Original unresolved audit owns this device');
+            if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',current.deviceId,Date.now())].length)throw new Conflict('An original device feature outcome already has a worker');
+            const lease=crypto.randomUUID(),leaseExpiresAt=Date.now()+300000;
+            this.ctx.storage.sql.exec('INSERT INTO feature_leases VALUES (?,?,?,?) ON CONFLICT(job_id,device_id) DO UPDATE SET lease=excluded.lease,expires_at=excluded.expires_at',job.id,current.deviceId,lease,leaseExpiresAt);
+            return Response.json({check:{...current,lease,leaseExpiresAt}});
+          }
+          if(!owner||owner.lease!==input.lease||owner.expires_at<=Date.now())throw new Conflict('Original feature lease expired; inspect original execution IDs');
+          let next=current;
+          if(action==='feature-block'){
+            if(!["ownership-uncertain","sdk-unavailable","source-mismatch","identity-mismatch","scope-unavailable","sdk-auth-denied","sdk-endpoint-unavailable","sdk-timeout","sdk-protocol-invalid","sdk-configuration-invalid"].includes(String(input.reason)))throw Error('Closed feature blocker required');
+            next=structuredClone(current);next.revision++;next.updatedAt=Date.now();
+            if(input.reason==='source-mismatch'||input.reason==='identity-mismatch'){
+              for(const gate of Object.values(next.gates))if(gate.state==='verified'){gate.state='blocked';gate.reason=input.reason;gate.checkedAt=Date.now();}
+              next.gates.identity={...next.gates.identity,state:'blocked',reason:input.reason,checkedAt:Date.now()};
+            }
+            for(const name of ['sdk','audited-terminal','file-search'] as const)if(name==='sdk'||next.gates[name].state!=='verified')next.gates[name]={...next.gates[name],state:'blocked',reason:input.reason as 'ownership-uncertain',checkedAt:Date.now()};
+            this.ctx.storage.sql.exec('DELETE FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId);
+            this.ctx.storage.sql.exec('DELETE FROM feature_waiters WHERE job_id=? AND device_id=?',job.id,current.deviceId);
+          }else if(action==='feature-attempt'){
+            if(typeof input.step!=='string'||!featureSteps.includes(input.step as typeof featureSteps[number]))throw Error('Unknown feature step');
+            const step=input.step as typeof featureSteps[number];if(featureSteps.slice(0,featureSteps.indexOf(step)).some(previous=>current.steps[previous].phase!=='observed'))throw new Conflict('Earlier original execution remains unresolved');if(current.steps[step].phase!=='prepared')throw new Conflict('Original feature execution was already attempted; inspect it');
+            next=structuredClone(current);next.steps[step].phase='attempted';next.steps[step].attemptedAt=Date.now();next.ownershipHeld=true;next.revision++;next.updatedAt=Date.now();
+            this.ctx.storage.sql.exec('INSERT INTO feature_holds VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET job_id=excluded.job_id',current.deviceId,job.id);
+            this.ctx.storage.sql.exec('UPDATE feature_leases SET expires_at=? WHERE job_id=? AND device_id=?',Date.now()+300000,job.id,current.deviceId);
+          }else{
+            next=acceptanceProjection(applyFeatureObservation({...current,lease:owner.lease,leaseExpiresAt:owner.expires_at},input.observation));
+            if(next.ownershipHeld)this.ctx.storage.sql.exec('UPDATE feature_leases SET expires_at=? WHERE job_id=? AND device_id=?',Date.now()+300000,job.id,current.deviceId);
+            else{this.ctx.storage.sql.exec('DELETE FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId);this.ctx.storage.sql.exec('DELETE FROM feature_holds WHERE device_id=? AND job_id=?',current.deviceId,job.id);}
+            if(featureSteps.some(step=>next.steps[step].phase==='attempted'&&Date.now()-next.steps[step].attemptedAt>300000)&&next.gates['audited-terminal'].reason==='record-missing'||featureSteps.every(step=>next.steps[step].phase==='observed')||next.gates['audited-terminal'].reason==='scope-paused'&&!next.ownershipHeld||next.gates['audited-terminal'].reason==='scope-unavailable'&&!next.ownershipHeld)this.ctx.storage.sql.exec('DELETE FROM feature_waiters WHERE job_id=? AND device_id=?',job.id,current.deviceId);
+          }
+          job.featureAcceptance={...job.featureAcceptance,[current.deviceId]:next};this.save(job);return Response.json({check:{...next,lease:action==='feature-attempt'||action==='feature-observe'&&next.ownershipHeld?owner.lease:null,leaseExpiresAt:action==='feature-attempt'||action==='feature-observe'&&next.ownershipHeld?Date.now()+300000:0}});
+        });
+      }
       if(operation==='control'){
         const control=parseControl(body);
+        if(control.action==='verify-features')throw Error('Feature controls use their dedicated acceptance transaction');
         if(control.action==='bypass-workflow'||control.action==='retry-workflow'||control.action==='bypass-capacity')return this.ctx.storage.transactionSync(()=>{
           const prior=[...this.ctx.storage.sql.exec<{inputs:string;actor:string;result:string}>('SELECT inputs,actor,result FROM workflow_decisions WHERE request_id = ?',control.requestId)][0];
           if(prior){if(prior.actor!==actor||prior.inputs!==JSON.stringify(control))throw new Conflict('Workflow decision key belongs to different inputs or operator');return Response.json(JSON.parse(prior.result));}

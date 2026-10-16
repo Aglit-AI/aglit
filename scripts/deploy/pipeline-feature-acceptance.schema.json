@@ -1,0 +1,1285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Persisted original-device Pipeline feature acceptance",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "revision",
+    "deploymentId",
+    "releaseId",
+    "deviceId",
+    "physicalHost",
+    "sourceCommit",
+    "releaseReceiptDigest",
+    "generationId",
+    "createdAt",
+    "updatedAt",
+    "requested",
+    "lease",
+    "leaseExpiresAt",
+    "steps",
+    "gates",
+    "deviceFingerprint",
+    "packageSha256",
+    "scope",
+    "buildMode",
+    "ownershipHeld",
+    "workerActive"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-pipeline-feature-acceptance-v1"
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "deploymentId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "releaseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "physicalHost": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+\\.tailnet\\.ts\\.net$"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "releaseReceiptDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "generationId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "createdAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "updatedAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "requested": {
+      "type": "boolean"
+    },
+    "lease": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "leaseExpiresAt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "steps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "terminal-open",
+        "terminal-view",
+        "terminal-close",
+        "search-paths",
+        "search-content",
+        "search-unknown"
+      ],
+      "properties": {
+        "terminal-open": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "terminal-view": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "terminal-close": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "search-paths": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "search-content": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "search-unknown": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "gates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identity",
+        "sdk",
+        "audited-terminal",
+        "file-search",
+        "native-control",
+        "delegation",
+        "aide-hello",
+        "aide-work",
+        "proxy",
+        "browser-thumbnails",
+        "terminal-lifecycle",
+        "recent-chats",
+        "chat-ui"
+      ],
+      "properties": {
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "sdk": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "audited-terminal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "file-search": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "native-control": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "delegation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "aide-hello": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "aide-work": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "proxy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "browser-thumbnails": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "terminal-lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "recent-chats": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        },
+        "chat-ui": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "state",
+            "reason",
+            "checkedAt",
+            "executionIds",
+            "output",
+            "exitCode"
+          ],
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "verified",
+                "failed",
+                "blocked"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "none",
+                "scope-unavailable",
+                "scope-paused",
+                "approval-required",
+                "sdk-unavailable",
+                "identity-mismatch",
+                "source-mismatch",
+                "record-missing",
+                "execution-pending",
+                "execution-failed",
+                "evidence-mismatch",
+                "visual-review-required",
+                "independent-review-required",
+                "configured-proxy-required",
+                "feature-check-required",
+                "ownership-uncertain",
+                "sdk-auth-denied",
+                "sdk-endpoint-unavailable",
+                "sdk-timeout",
+                "sdk-protocol-invalid",
+                "sdk-configuration-invalid"
+              ]
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "executionIds": {
+              "type": "array",
+              "maxItems": 8,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]{1,128}$"
+              }
+            },
+            "output": {
+              "type": "string",
+              "maxLength": 4096
+            },
+            "exitCode": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "deviceFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "packageSha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "scope": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "agentId",
+        "taskId",
+        "sessionId"
+      ],
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "taskId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "sessionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        }
+      }
+    },
+    "buildMode": {
+      "type": "string",
+      "enum": [
+        "native",
+        "managed-shell"
+      ]
+    },
+    "ownershipHeld": {
+      "type": "boolean"
+    },
+    "workerActive": {
+      "type": "boolean",
+      "readOnly": true
+    }
+  }
+}
