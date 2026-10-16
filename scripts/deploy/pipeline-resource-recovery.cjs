@@ -17,6 +17,41 @@ function inspectPublicWorker(config,job){
  let preparationState='absent',runnerState='unknown';
  const legacy=roots[2];
  if(workspace.legacySource)roots.push(workspace.legacySource);
+ const partialTypeScriptOnly=source=>{
+  const api=path.join(source,'packages/public-api'),dist=path.join(api,'dist');
+  const pkg=JSON.parse(fs.readFileSync(path.join(api,'package.json'),'utf8'));
+  const options=JSON.parse(fs.readFileSync(path.join(api,'tsconfig.json'),'utf8')).compilerOptions;
+  // This exact frozen chain must complete all dry-run bundles before publishing.
+  if(options.rootDir!=='./src'||options.outDir!=='./dist'||pkg.scripts?.['build:compile:raw']!=='tsc && pnpm run build:workers'||
+   pkg.scripts?.['deploy:production']!=='node ../../scripts/deploy/with-heavy-deploy-lease.js --label public-api-production -- sh -c "pnpm run build:raw && pnpm run security-scan && node infra/scripts/deploy-hybrid.js"')return false;
+  const workers=['public-api','subdomain','third-party-api','notification'];
+  if(pkg.scripts?.['build:workers']!==workers.map(w=>'pnpm run build:worker-'+w).join(' && '))return false;
+  const configs={'public-api':'',subdomain:' --config wrangler-subdomain-proxy.toml','third-party-api':' --config wrangler-third-party-api.toml',notification:' --config wrangler-notification.toml'};
+  for(const worker of workers)if(pkg.scripts['build:worker-'+worker]!=='wrangler deploy --dry-run --outdir dist/bundle/'+worker+configs[worker])return false;
+  try{fs.lstatSync(path.join(dist,'bundle'));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
+  let count=0,bytes=0;
+  const visit=(directory,depth)=>{
+   const stat=fs.lstatSync(directory);
+   if(depth>16||!stat.isDirectory()||stat.isSymbolicLink()||stat.uid!==process.getuid()||fs.realpathSync(directory)!==directory)return false;
+   for(const entry of fs.readdirSync(directory)){
+    if(++count>25000)return false;
+    const file=path.join(directory,entry),s=fs.lstatSync(file);
+    if(s.isSymbolicLink()||s.uid!==process.getuid())return false;
+    if(s.isDirectory()){if(!visit(file,depth+1))return false;continue;}
+    if(!s.isFile()||(bytes+=s.size)>200*1024*1024)return false;
+    const relative=path.relative(dist,file);
+    const input=relative.endsWith('.d.ts')?relative.slice(0,-5)+'.ts':relative.endsWith('.js')?relative.slice(0,-3)+'.ts':relative.endsWith('.json')?relative:null;
+    if(!input)return false;
+    const original=path.join(api,'src',input);
+    const sourceStat=fs.lstatSync(original);
+    if(!sourceStat.isFile()||sourceStat.isSymbolicLink()||fs.realpathSync(original)!==original)return false;
+    if(input.endsWith('.json')&&!fs.readFileSync(file).equals(fs.readFileSync(original)))return false;
+   }
+   return true;
+  };
+  // Preserve compiler cache bytes. No ready bundle or arbitrary artifact is admitted.
+  return visit(dist,0);
+ };
  const isSourceOnly=root=>{
   const source=root===legacy?path.join(root,'source'):root;
   const stat=fs.lstatSync(root);
@@ -24,20 +59,17 @@ function inspectPublicWorker(config,job){
   if(root===legacy&&fs.readdirSync(root).join(',')!=='source')return false;
   const ss=fs.lstatSync(source);if(!ss.isDirectory()||ss.isSymbolicLink()||fs.realpathSync(source)!==source)return false;
   if(execFileSync('git',['rev-parse','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==job.sha)return false;
-  // Worker compilation generates tracked contracts/UI copies before tsc. These
-  // are preparation, while dist/bundle contains the deployable Worker output.
-  // A failed tsc can leave ordinary dist files without ever reaching bundling.
-  const worker=job.resourceId==='public-worker';
+  // Preparation regenerates tracked contracts/UI before tsc. Preserve those
+  // exact output paths; every authored source edit still prevents recovery.
   const changed=execFileSync('git',['diff','--name-only','-z','HEAD'],{cwd:source,encoding:'utf8',timeout:5000}).split('\0').filter(Boolean);
   const generated=name=>name==='packages/pipeline/data/generated-enterprise-workspaces.json'||name==='packages/public-api-client/src/generated-routes.ts'||name.startsWith('packages/public-api/remote-access-dist/');
-  if(changed.some(name=>!worker||!generated(name)))return false;
-  if(worker){
-   const scratch=path.join(source,'packages/public-api/dist');
-   try{const stat=fs.lstatSync(scratch);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(scratch)!==scratch)return false;}catch(error){if(error.code!=='ENOENT')throw error;}
-  }
-  for(const name of ['payload','outputs','resource-receipt.json',worker?'packages/public-api/dist/bundle':'packages/public-api/dist','packages/web-app/dist','packages/web-app/dist-app']){
+  if(changed.some(name=>job.resourceId!=='public-worker'||!generated(name)))return false;
+  for(const name of ['payload','outputs','resource-receipt.json','packages/web-app/dist','packages/web-app/dist-app']){
    try{fs.lstatSync(path.join(source,name));return false;}catch(error){if(error.code!=='ENOENT')throw error;}
   }
+  let hasCompilerOutput=false;
+  try{fs.lstatSync(path.join(source,'packages/public-api/dist'));hasCompilerOutput=true;}catch(error){if(error.code!=='ENOENT')throw error;}
+  if(hasCompilerOutput&&(job.resourceId!=='public-worker'||!partialTypeScriptOnly(source)))return false;
   // The frozen publication path requires Worker compilation before any upload.
   if(job.resourceId==='public-worker'){
    const pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/public-api/package.json'),'utf8'));
