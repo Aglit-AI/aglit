@@ -30,6 +30,10 @@ if($st.PSIsContainer -or $st.Length -lt 1 -or $st.Length -gt 4096){throw 'Bounde
 $record=Get-Content -LiteralPath $file -Raw|ConvertFrom-Json
 if((@($record.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName' -or $record.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $record.runtimeSid -cne $sid -or $record.hostBinding -cne $r.hostBinding){throw 'Original physical host and runtime user required'}
 if($record.vmId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$' -or $record.vmName -cnotmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$'){throw 'Exact enrolled Hyper-V VM required'}
+$identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+$principal=New-Object Security.Principal.WindowsPrincipal($identity)
+$operators=New-Object Security.Principal.SecurityIdentifier('S-1-5-32-578')
+if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and !$principal.IsInRole($operators)){[Console]::Write('existing-hyperv-permission-required');exit}
 $vm=@(Get-VM -Id ([guid]$record.vmId))
 if($vm.Count -ne 1 -or $vm[0].Name -cne $record.vmName){throw 'Original registered Hyper-V VM unavailable'}
 $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
@@ -44,7 +48,9 @@ export async function readCustomerManagedWindowsHyperV():Promise<CustomerManaged
  const file=path.win32.join(programData,'Aglit AI Host Controller','managed','host-vm-enrollment.json');
  try{await fs.promises.lstat(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw new Error('Existing managed host enrollment unavailable');}
  const facts=await readCustomerWindowsNativeFacts();
- const value=JSON.parse(await runCustomerWindowsVerification(inspect,{hostBinding:facts.hostBinding})) as {enrollment:CustomerManagedWindowsHyperVEnrollment;power:CustomerManagedWindowsHyperVState['power']};
+ const raw=await runCustomerWindowsVerification(inspect,{hostBinding:facts.hostBinding});
+ if(raw==='existing-hyperv-permission-required')throw new Error('Existing Hyper-V operator or elevated administrator access required; host enrollment grants no VM permissions');
+ const value=JSON.parse(raw) as {enrollment:CustomerManagedWindowsHyperVEnrollment;power:CustomerManagedWindowsHyperVState['power']};
  const v=value?.enrollment;
  if(!value||Object.keys(value).sort().join(',')!=='enrollment,power'||!v||Object.keys(v).sort().join(',')!==recordKeys||v.kind!=='aglit-managed-windows-hyperv-enrollment-v1'||v.runtimeSid!==facts.sid||v.hostBinding!==facts.hostBinding||!/^customer-windows:[a-f0-9]{64}$/.test(v.hostBinding)||!/^S-1-5-21-(\d+-){3}\d+$/.test(v.runtimeSid)||!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$/.test(v.vmName)||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v.vmId)||!/^[a-f0-9]{16}$/.test(v.deviceId)||!/^([a-z0-9-]+)\.tail[a-z0-9]+\.ts\.net$/.test(v.originalHostDns)||![v.publicKeyFingerprint,v.registrySha256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||!['running','stopped','other'].includes(value.power))throw new Error('Closed original managed host enrollment required');
  return{enrollment:Object.freeze({...v}),state:'host-enrolled',power:value.power,runtimeReady:false,guestTransportAvailable:false};

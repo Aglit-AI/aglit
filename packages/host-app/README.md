@@ -89,7 +89,12 @@ The protected record is stored at `%ProgramData%\Aglit AI Host Controller\manage
 SYSTEM and Administrators retain write access; the selected existing runtime
 SID receives read access to this new record only. The host adapter checks that
 protection, host/user binding and live original VM before opening its native
-Hyper-V viewer. Users still need their existing Hyper-V viewing permissions.
+Hyper-V viewer. Users still need their existing Hyper-V viewing permissions. Native inventory and
+viewing require an existing Hyper-V Administrators membership or an elevated
+administrator session; a filtered administrator token alone is insufficient.
+The adapter diagnoses this before querying the VM and never changes membership.
+The registry's SPKI public key must hash to its registered public-key fingerprint;
+missing or inconsistent identity metadata blocks enrollment.
 Unavailable enrollment must block adoption instead of creating a replacement VM.
 
 ```mermaid

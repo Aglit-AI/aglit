@@ -20,7 +20,9 @@ try{
 $registryHasher=[Security.Cryptography.SHA256]::Create()
 try{$digest=([BitConverter]::ToString($registryHasher.ComputeHash($registryBytes))).Replace('-','').ToLowerInvariant()}finally{$registryHasher.Dispose()}
 if($digest -cne $RegistrySha256){throw 'Reviewed registry bytes required'}
-$registry=[Text.Encoding]::UTF8.GetString($registryBytes).TrimStart([char]0xFEFF)|ConvertFrom-Json
+$registryText=[Text.Encoding]::UTF8.GetString($registryBytes).TrimStart([char]0xFEFF)
+if(!$registryText.TrimStart().StartsWith('[')){throw 'Canonical registry array required'}
+$registry=$registryText|ConvertFrom-Json
 $deviceMatches=@($registry|Where-Object {$_.deviceId -ceq $DeviceId})
 if($deviceMatches.Count -ne 1){throw 'One original registered device required'}
 $device=$deviceMatches[0]
@@ -40,6 +42,8 @@ $der=[Convert]::FromBase64String(($Matches[1] -replace '\s',''))
 $sha=[Security.Cryptography.SHA256]::Create()
 try{
  $fingerprint=([BitConverter]::ToString($sha.ComputeHash($der))).Replace('-','').ToLowerInvariant()
+ # Same SPKI SHA-256 contract as scripts/deploy/managed-device-registry.mts.
+ if($device.deviceIdentity.publicKeyFingerprint -isnot [string] -or $device.deviceIdentity.publicKeyFingerprint -cnotmatch '^[a-f0-9]{64}$' -or $device.deviceIdentity.publicKeyFingerprint -cne $fingerprint){throw 'Registered public identity fingerprint mismatch'}
  $hardware=[string](Get-CimInstance Win32_ComputerSystemProduct).UUID
  if(!$hardware -or $hardware -eq '00000000-0000-0000-0000-000000000000'){throw 'Native physical identity required'}
  $binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hardware.ToLowerInvariant())))).Replace('-','').ToLowerInvariant()
