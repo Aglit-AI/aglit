@@ -22,11 +22,24 @@ function sourceAllowed(relative){
  if(relative.startsWith('packages/desktop-app/electron/'))return /^(customer-|local-mac-guest|local-account-key-store)/.test(path.basename(relative))&&!/(?:inference|gemini-worker|host-session|model-transport|guest-claude\.ts|mac-guest-models|windows-guest-models)/.test(relative);
  return false;
 }
+function managedViewerPolicyInputs(source){
+ const policy='packages/host-app/src/managed-viewer-route-policy.ts';
+ const frozen=name=>execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432});
+ const bytes=frozen(policy),match=/^export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = (\{[\s\S]*?\n\}) as const;$/m.exec(bytes.toString('utf8'));
+ if(!match)throw Error('Schema-bound managed viewer policy required');
+ const pins=JSON.parse(match[1]),expected=['packages/types/schema/api.openapi.yaml','packages/types/schema/runtime-api.openapi.yaml','packages/types/schema/remote-api.openapi.yaml','scripts/sync/sync-runtime-api.js','scripts/sync/boolean-schema-type.js','scripts/sync/write-file-if-changed.js'];
+ if(!pins||Object.keys(pins).sort().join(',')!==expected.slice().sort().join(','))throw Error('Closed managed viewer policy inputs required');
+ const inputs=new Map();
+ for(const name of expected){const digest=hash(frozen(name));if(pins[name]!==digest)throw Error('Managed viewer policy is stale; regenerate from authoritative schemas');inputs.set(name,digest);}
+ const generator='packages/host-app/scripts/generate-managed-viewer-policy.mjs';inputs.set(generator,hash(frozen(generator)));
+ return inputs;
+}
 async function build(output){
  if(process.env.NODE_ENV!=='production'||process.argv.length!==3||!path.isAbsolute(output)||path.resolve(output)!==output||fs.existsSync(output)||
    !path.relative(desktop,output).startsWith('.build'+path.sep+'customer-controller-'))throw Error('New task-local controller output required');
  const source=git(['rev-parse','HEAD']);if(git(['status','--porcelain','--untracked-files=no']))throw Error('Clean frozen controller source required');
  if(windows)windows.admitCanonicalWindowsQueues(repo);else if(admitCanonicalQueues)admitCanonicalQueues(repo);else throw Error('Native controller build platform required');
+ const policyInputs=managedViewerPolicyInputs(source);
  const esbuild=own('esbuild'),postcss=own('postcss'),tailwind=own('tailwindcss');
  const alias={'@aglit-ai/types':path.join(repo,'packages/types/src/provider-types.ts')};
  for(const name of ['react','react-dom','protobufjs']){own(name);alias[name]=path.dirname(fs.realpathSync(require.resolve(name+'/package.json',{paths:[controller]})));}
@@ -49,7 +62,7 @@ async function build(output){
   results.push(await esbuild.build({entryPoints:{main:path.join(controller,'src/main.ts'),'setup-preload':path.join(controller,'src/preload.ts'),'factory-admission':path.join(controller,'src/factory-admission.ts'),'baseline-admission':path.join(controller,'src/baseline-admission.ts')},
    outdir:path.join(output,'app/controller'),outExtension:{'.js':'.cjs'},alias,bundle:true,write:false,metafile:true,platform:'node',target:'node20',format:'cjs',minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin],external:['electron','original-fs']}));
   results.push(await esbuild.build({entryPoints:[path.join(controller,'src/renderer.tsx')],outfile:path.join(output,'app/renderer/setup.js'),alias,bundle:true,write:false,metafile:true,platform:'browser',format:'iife',target:'chrome120',jsx:'automatic',minify:true,sourcemap:false,logLevel:'silent',plugins:[snapshotPlugin],define:{'process.env.NODE_ENV':'"production"'}}));
-  const inputs=new Map();
+  const inputs=new Map(policyInputs);
   for(const result of results){for(const out of Object.values(result.metafile.outputs))for(const item of out.imports)if(item.external&&!['electron','original-fs',...builtinModules,...builtinModules.map(x=>'node:'+x)].includes(item.path))throw Error('Thin controller contains an external runtime dependency');
    for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!sourceAllowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw Error('Thin controller contains guest/runtime source');
@@ -71,4 +84,4 @@ async function build(output){
   return {manifest:path.join(output,'customer-controller-build.json'),sourceCommit:source,files:manifest.files.length,bytes:manifest.files.reduce((n,r)=>n+r.bytes,0),signed:false};
  }catch(error){if(created)throw Error('Controller build did not finish; exact task output retained for inspection');throw error;}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}
 }
-module.exports={build,sourceAllowed};if(require.main===module)void build(process.argv[2]).then(value=>console.log(JSON.stringify(value))).catch(()=>{console.error('Thin controller compilation denied');process.exitCode=1;});
+module.exports={build,sourceAllowed,managedViewerPolicyInputs};if(require.main===module)void build(process.argv[2]).then(value=>console.log(JSON.stringify(value))).catch(()=>{console.error('Thin controller compilation denied');process.exitCode=1;});
