@@ -1,4 +1,5 @@
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
+import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
 import { createCustomerGuestConsoleRouter } from '../api/src/routers/customer-guest-console-router';
 import { isProviderMediaFanoutEnabled } from '../shared/remote-media-transport-policy';
 import { findAvailablePort, isPortAvailable, runtimeListenerPorts } from './listener-ports';
@@ -22,7 +23,7 @@ import {
 } from './local-mac-guest';
 import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { matchRoute as matchTerminalControlRoute, RUNTIME_API_ROUTE_DEFS } from '@aglit-ai/types';
-import { getLocalSdkAuthorizationHeaders } from '../api/src/services/sdk/local-sdk-authorization';
+import { getLocalSdkAuthorizationHeaders, hasValidLocalSdkHttpAuthorization, markAuthenticatedLocalSdkRequest } from '../api/src/services/sdk/local-sdk-authorization';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
@@ -72,6 +73,7 @@ import {
   disableSessionOverlay,
   sweepOrphanOverlayWindows,
   pruneInactiveSessionOverlays,
+  isSessionOverlayVoiceWebContents,
 } from './session-overlay';
 import { setupScreenOverlayHandlers } from './screen-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
@@ -4324,6 +4326,21 @@ if (runtimeMode === 'bundled') {
 
 // Global variables
 let mainWindow: any = null;
+/** The product's native operator is bound to an owned, original local-app main frame. */
+const isOwnedLocalProductFrame = (contents: any, frame: any): boolean => {
+  try {
+    if (!contents || contents.isDestroyed() || !frame || frame.detached || frame !== contents.mainFrame) return false;
+    if (!(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents) &&
+        !isSessionOverlayVoiceWebContents(contents)) return false;
+    const port = Number(process.env.SERVER_PORT || 49117);
+    const dev = new URL(process.env.VITE_DEV_SERVER_URL || `http://${process.env.VITE_DESKTOP_APP_HOST || '127.0.0.1'}:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`);
+    const origins = new Set([`http://localhost:${port}`, `http://127.0.0.1:${port}`,
+      ...(isDev && ['localhost', '127.0.0.1'].includes(dev.hostname) ? [dev.origin] : [])]);
+    const current = new URL(frame.url);
+    return origins.has(current.origin) && current.href === contents.getURL() &&
+      !current.username && !current.password && !current.searchParams.has('aglitRemoteDesktopHost');
+  } catch { return false; }
+};
 let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
 let managedDesktopHostWindow: any = null;
@@ -9459,6 +9476,11 @@ async function initializeServices() {
 
                 // Voice WebSocket endpoint
                 if (pathname === '/voice/ws') {
+                  const admission = admitLocalSdkVoiceUpgrade(request);
+                  if (admission !== 101) {
+                    socket.end(`HTTP/1.1 ${admission} ${admission === 401 ? 'Unauthorized' : 'Bad Request'}\r\nConnection: close\r\n\r\n`);
+                    return;
+                  }
                   wss.handleUpgrade(request, socket, head, (ws: any) => {
                     wss.emit('connection', ws, request);
                   });
@@ -9677,6 +9699,9 @@ async function initializeServices() {
                   autoApproveTools?: boolean;
                 }
               ) => {
+                if (!isOwnedLocalProductFrame(ipcEvent.sender, ipcEvent.senderFrame)) {
+                  throw new Error('Native chat requires the original owned product frame');
+                }
                 const {
                   agentId,
                   query,
@@ -9742,7 +9767,7 @@ async function initializeServices() {
                     return false;
                   }
 
-                  if (webContents?.isDestroyed?.()) {
+                  if (!isOwnedLocalProductFrame(webContents, rendererFrame)) {
                     terminateStream();
                     return false;
                   }
@@ -9934,6 +9959,16 @@ async function initializeServices() {
                 });
 
                 try {
+                  // The renderer never receives or selects this credential. Mark only this
+                  // original code-owned request after the existing private SDK verifier accepts it.
+                  if (!isOwnedLocalProductFrame(webContents, rendererFrame)) {
+                    throw new Error('Native chat product frame changed');
+                  }
+                  req.headers = getLocalSdkAuthorizationHeaders();
+                  if (!hasValidLocalSdkHttpAuthorization(req.headers)) {
+                    throw new Error('Native chat SDK authorization unavailable');
+                  }
+                  markAuthenticatedLocalSdkRequest(req);
                   await route.handler(req, res);
 
                   if (route.streaming) {
@@ -11590,6 +11625,28 @@ if (shouldRunRuntimeSupervisor) {
 
       // Spoof origin as aglit.ai for Cloudflare Analytics
       session.defaultSession.webRequest.onBeforeSendHeaders((details: any, callback: any) => {
+        // A browser WebSocket cannot set private SDK headers. Bind only the fixed local voice
+        // endpoint to our original product main frame or a registered chat overlay frame.
+        try {
+          const target = new URL(details.url);
+          const port = Number(process.env.SERVER_PORT || 49117);
+          const localVoiceTarget = details.resourceType === 'webSocket' &&
+            target.protocol === 'ws:' && ['127.0.0.1', 'localhost'].includes(target.hostname) &&
+            target.port === String(port) && target.pathname === '/voice/ws';
+          if (localVoiceTarget) {
+            for (const key of Object.keys(details.requestHeaders)) {
+              if (key.toLowerCase() === 'x-aglit-sdk-authorization') delete details.requestHeaders[key];
+            }
+            const contents = require('electron').webContents.fromId(details.webContentsId);
+            const frame = details.frame;
+            if (details.method === 'GET' && isOwnedLocalProductFrame(contents, frame) &&
+                !target.username && !target.password && !target.hash) {
+              Object.assign(details.requestHeaders, getLocalSdkAuthorizationHeaders());
+            }
+          }
+        } catch {
+          // No credential is injected when the owned frame or local runtime is unavailable.
+        }
         if (details.url.includes('cloudflareinsights.com/cdn-cgi/rum')) {
           details.requestHeaders['Content-Type'] = 'application/json';
           details.requestHeaders['Origin'] = 'https://aglit.ai';

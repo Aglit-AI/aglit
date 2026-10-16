@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import net from 'net';
 
 type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
@@ -58,7 +59,7 @@ const readJson = <T>(filePath: string): T | null => {
   }
 };
 
-const writeJson = (filePath: string, value: unknown): void => {
+const writeJson = (filePath: string, value: unknown, beforeRename?: () => void): void => {
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const temporaryPath = `${filePath}.${crypto.randomUUID()}.tmp`;
   try {
@@ -68,6 +69,7 @@ const writeJson = (filePath: string, value: unknown): void => {
       flag: 'wx',
     });
     // Readers must see the complete previous or next config during a handoff.
+    beforeRename?.();
     fs.renameSync(temporaryPath, filePath);
   } finally {
     fs.rmSync(temporaryPath, { force: true });
@@ -80,7 +82,8 @@ const isXpcOnly = (): boolean =>
 export const publishLocalSdkConfigForGeneration = (
   generationId: string,
   appPath: string,
-  stableHttpPort: number
+  stableHttpPort: number,
+  options: { requireExistingCredentials?: boolean; assertCurrentOwner?: () => void } = {}
 ): LocalSdkGenerationConfig | null => {
   const normalizedGenerationId = generationId.trim();
   if (!normalizedGenerationId) return null;
@@ -92,8 +95,13 @@ export const publishLocalSdkConfigForGeneration = (
   const configPath =
     process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim() || path.join(ipcDir, 'sdk-ipc.json');
   const tokenPath = path.join(ipcDir, 'sdk-token.json');
+  const configSnapshot = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null;
+  const tokenSnapshot = fs.existsSync(tokenPath) ? fs.readFileSync(tokenPath, 'utf8') : null;
   const existing = readJson<LocalSdkGenerationConfig>(configPath);
   const existingToken = readJson<{ token?: string }>(tokenPath)?.token?.trim();
+  if (options.requireExistingCredentials && (!existingToken || existing?.token !== existingToken)) {
+    throw new Error('SDK discovery reconciliation requires unchanged existing credentials');
+  }
   const token = existingToken || existing?.token?.trim() || crypto.randomBytes(32).toString('hex');
   if (!existingToken) writeJson(tokenPath, { token });
 
@@ -105,20 +113,20 @@ export const publishLocalSdkConfigForGeneration = (
     transport === 'pipe'
       ? resolvePipeName(`${ipcDir}-${endpointName}`)
       : path.join(ipcDir, `${endpointName}.sock`);
+  if (options.requireExistingCredentials && transport === 'unix' &&
+      (!fs.existsSync(endpoint) || !fs.statSync(endpoint).isSocket())) {
+    throw new Error('Active generation SDK socket is unavailable');
+  }
   const now = new Date().toISOString();
-  const helperPath =
-    process.platform === 'darwin'
-      ? path.join(
-          appPath,
-          'Contents',
-          'Resources',
-          'app',
-          'dist-electron',
-          'desktop-app',
-          'bin',
-          'sdk-xpc-client'
-        )
-      : undefined;
+  const helperPath = process.platform === 'darwin'
+    ? ['app.asar.unpacked', 'app'].map(resources => path.join(
+        appPath, 'Contents', 'Resources', resources, 'dist-electron',
+        'desktop-app', 'bin', 'sdk-xpc-client'
+      )).find(candidate => fs.existsSync(candidate))
+    : undefined;
+  if (process.platform === 'darwin' && !helperPath) {
+    throw new Error('Generation SDK helper is missing from the selected app');
+  }
   const xpcOnly = isXpcOnly();
   const config: LocalSdkGenerationConfig = {
     ...existing,
@@ -136,6 +144,86 @@ export const publishLocalSdkConfigForGeneration = (
     createdAt: existing?.createdAt || now,
     updatedAt: now,
   };
-  writeJson(configPath, config);
+  const fields: Array<keyof LocalSdkGenerationConfig> = [
+    'version', 'transport', 'endpoint', 'httpBaseUrl', 'token', 'helperPath',
+    'xpcEndpointPath', 'xpcServiceName',
+  ];
+  if (existing && fields.every(field => existing[field] === config[field])) return existing;
+  writeJson(configPath, config, () => {
+    // Detect concurrent legacy writers; never overwrite a changed credential or discovery snapshot.
+    const currentConfig = fs.existsSync(configPath) ? fs.readFileSync(configPath, 'utf8') : null;
+    const currentToken = fs.existsSync(tokenPath) ? fs.readFileSync(tokenPath, 'utf8') : null;
+    if (currentConfig !== configSnapshot || (tokenSnapshot && currentToken !== tokenSnapshot)) {
+      throw new Error('SDK discovery changed before publication');
+    }
+    options.assertCurrentOwner?.();
+  });
   return config;
 };
+
+/** Reconcile only after the existing active server proves it still accepts the preserved token. */
+export async function reconcileLocalSdkConfigForGeneration(
+  generationId: string,
+  appPath: string,
+  stableHttpPort: number,
+  assertCurrentOwner: () => void
+): Promise<LocalSdkGenerationConfig | null> {
+  assertCurrentOwner();
+  const ipcDir = resolveIpcDir();
+  const configPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim() || path.join(ipcDir, 'sdk-ipc.json');
+  const tokenPath = path.join(ipcDir, 'sdk-token.json');
+  const configSnapshot = fs.readFileSync(configPath, 'utf8');
+  const tokenSnapshot = fs.readFileSync(tokenPath, 'utf8');
+  const config = JSON.parse(configSnapshot) as LocalSdkGenerationConfig;
+  const token = JSON.parse(tokenSnapshot).token;
+  if (typeof token !== 'string' || !token || config.token !== token) {
+    throw new Error('Active SDK credential evidence is unavailable');
+  }
+  const endpointName = `sdk-${generationId.trim().replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 96)}`;
+  const endpoint = process.platform === 'win32'
+    ? resolvePipeName(`${ipcDir}-${endpointName}`) : path.join(ipcDir, `${endpointName}.sock`);
+  const accepted = await new Promise<boolean>(resolve => {
+    const socket = net.createConnection(endpoint);
+    let settled = false;
+    let buffer = '';
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), 1000);
+    timer.unref?.();
+    socket.setEncoding('utf8');
+    socket.once('connect', () => socket.write(`${JSON.stringify({ type: 'handshake', token })}\n`));
+    socket.once('error', () => finish(false));
+    socket.once('close', () => finish(false));
+    socket.on('data', chunk => {
+      buffer += chunk;
+      if (buffer.length > 4096) return finish(false);
+      const line = buffer.split('\n')[0];
+      if (!buffer.includes('\n')) return;
+      try {
+        const response = JSON.parse(line);
+        finish(response.type === 'handshake' && response.ok === true);
+      } catch { finish(false); }
+    });
+  });
+  if (!accepted) throw new Error('Active SDK server did not accept the existing credential');
+  const assertUnchanged = () => {
+    assertCurrentOwner();
+    if (fs.readFileSync(tokenPath, 'utf8') !== tokenSnapshot) throw new Error('Active SDK credential changed');
+  };
+  assertUnchanged();
+  if (fs.readFileSync(configPath, 'utf8') !== configSnapshot) throw new Error('SDK discovery changed during owner verification');
+  const published = publishLocalSdkConfigForGeneration(generationId, appPath, stableHttpPort, {
+    requireExistingCredentials: true, assertCurrentOwner: assertUnchanged,
+  });
+  assertUnchanged();
+  const after = JSON.parse(fs.readFileSync(configPath, 'utf8')) as LocalSdkGenerationConfig;
+  if (!published || after.endpoint !== endpoint || after.token !== token || after.httpBaseUrl !== published.httpBaseUrl || after.helperPath !== published.helperPath) {
+    throw new Error('SDK discovery changed after owner publication');
+  }
+  return published;
+}

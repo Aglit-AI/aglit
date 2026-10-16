@@ -55,7 +55,7 @@ import { isProviderCliCommand } from '../../utils/provider-cli-process';
 import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
-import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
+import { publishLocalSdkConfigForGeneration, reconcileLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { hasValidLocalSdkHttpAuthorization, getLocalSdkAuthorizationHeaders } from '../sdk/local-sdk-authorization';
 import { parsePersistentPublisherOrchestrationRequest, type PersistentPublisherOrchestrationRequest } from '../remote/persistent-publisher-orchestrator';
 import { getDesktopBuildInfo } from '../../build-info';
@@ -2760,12 +2760,26 @@ export class RuntimeGenerationSupervisor {
       if (this.isClosing || this.activeHealthMonitorInFlight) return;
       const active = this.getActiveGeneration();
       if (!active || active.status === 'starting') return;
+      const activePid = active.pid;
       this.activeHealthMonitorInFlight = true;
       void this.checkGenerationHealth(active, {
         includePublicAlias: false,
         timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
         recoveryMode: 'threshold',
       })
+        .then(async health => {
+          const isCurrentOwner = () => !(this.isClosing || this.isStandby || this.stateWritesFrozen ||
+                this.promotionInFlightGenerationId || this.getActiveGeneration() !== active ||
+                active.pid !== activePid || active.status !== 'ready' || !isGenerationProcessAlive(active) ||
+                !health.mainOk || !health.remoteOk || health.mainGenerationId !== active.id ||
+                health.remoteGenerationId !== active.id);
+          if (!isCurrentOwner()) return;
+          const assertCurrentOwner = () => {
+            if (!isCurrentOwner()) throw new Error('SDK reconciliation lost its healthy active generation owner');
+          };
+          await reconcileLocalSdkConfigForGeneration(active.id, active.appPath,
+            this.options.stableMainPort ?? this.stableRemotePort, assertCurrentOwner);
+        })
         .catch(error => {
           console.warn('[DeploySupervisor] Active generation monitor failed:', error);
         })

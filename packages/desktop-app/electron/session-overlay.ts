@@ -8,7 +8,7 @@
  * - Dynamic resize: Windows can expand/contract for dialog panels
  */
 
-import { BrowserWindow, ipcMain, screen, app, shell } from 'electron';
+import { BrowserWindow, ipcMain, screen, app, shell, type WebContents } from 'electron';
 import log from 'electron-log/main';
 import * as path from 'path';
 
@@ -80,6 +80,15 @@ const state: SessionOverlayManagerState = {
   preloadPromise: null,
   eventQueue: new Map(),
 };
+
+/** Only live windows registered to the canonical chat overlay owner can request native voice. */
+export function isSessionOverlayVoiceWebContents(contents: WebContents): boolean {
+  return [...state.windows.values()].some(entry =>
+    [entry.window, entry.dialogPanelWindow].some(window =>
+      Boolean(window && !window.isDestroyed() && window.webContents === contents)
+    )
+  );
+}
 
 const overlayDragStateByWebContentsId = new Map<number, OverlayDragState>();
 

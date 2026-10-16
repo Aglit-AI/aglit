@@ -4576,6 +4576,40 @@ paths:
   # ---------------------------------------------------------------------------
   # Voice Session (client-side audio capture, server-side processing)
   # ---------------------------------------------------------------------------
+  /voice/ws:
+    get:
+      operationId: connectVoiceWebSocket
+      summary: Connect the private native voice channel
+      description: >-
+        Requires the existing private local SDK credential before WebSocket upgrade.
+        The native bridge retains the credential outside the renderer and binds its original
+        frame and guest connection. Agent and session selectors never authorize access.
+        Backend accepted-audio provenance does not replace SDK authentication.
+      tags: [Voice]
+      security: [{ localSdk: [] }]
+      x-aglit-reject-unknown-query: true
+      parameters:
+        - name: agentId
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9._:-]+$' }
+        - name: sessionId
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9._:-]+$' }
+        - name: clientInstanceId
+          in: query
+          schema: { type: string, minLength: 1, maxLength: 256, pattern: '^[A-Za-z0-9._:-]+$' }
+        - name: acceptedAudioInput
+          in: query
+          description: Backend-issued single-use accepted-audio provenance; never authentication.
+          schema:
+            type: string
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+            minLength: 36
+            maxLength: 36
+      responses:
+        '101': { description: Authenticated native voice channel connected }
+        '400': { description: Unknown, duplicate or malformed query }
+        '401': { description: Missing or invalid private SDK authorization }
   /voice/start:
     post:
       operationId: startVoiceSession
