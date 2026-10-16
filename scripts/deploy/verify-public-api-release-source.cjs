@@ -40,34 +40,40 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
       'Public API release blocked: committed source tree provenance does not match Git.'
     );
   }
+  let frozenPipeline = false;
+  if (env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
+    if(!manifest||!env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw new Error('Public API release blocked: frozen Pipeline provenance is missing.');
+    const authorization = await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
+    const binding = JSON.parse(fs.readFileSync(env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION, 'utf8'));
+    if (authorization?.authorized !== true || authorization.sourceSha !== manifest.sourceCommit || binding.jobId !== manifest.jobId ||
+        manifest.jobId !== env.AGLIT_PIPELINE_RESOURCE_JOB_ID ||
+        manifest.sourceCommit !== env.AGLIT_DEPLOY_SOURCE_REVISION ||
+        execFileSync('git', ['rev-parse', 'HEAD'], {cwd:repoRoot,encoding:'utf8'}).trim() !== manifest.sourceCommit) {
+      throw new Error('Public API release blocked: frozen Pipeline job binding differs.');
+    }
+    frozenPipeline = true;
+  }
   git(['fetch', '--quiet', 'origin', 'master']);
   const integrated = git(['rev-parse', 'origin/master']);
-  if(env.AGLIT_PIPELINE_RESOURCE_JOB_ID){
-    if(!env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw Error('Public API release blocked: Pipeline authorization is missing.');
-    const authorization=await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
-    if(!authorization||authorization.sourceSha!==env.AGLIT_DEPLOY_SOURCE_REVISION||authorization.sourceSha!==git(['rev-parse',releaseRevision]))throw Error('Public API release blocked: frozen source differs from its live Pipeline authorization.');
-    // A later merge must not invalidate an already authorized immutable release.
-    // The selected source must still be integrated in master, never an unmerged branch.
-    try{git(['merge-base','--is-ancestor',releaseRevision,integrated]);}catch{throw Error('Public API release blocked: authorized frozen source is not integrated in master.');}
-    return authorization.sourceSha;
-  }
   try {
-    git(['merge-base', '--is-ancestor', integrated, releaseRevision]);
+    // A reviewed Pipeline revision stays frozen while new changes land on master.
+    // It must still belong to integrated history; ordinary releases include latest.
+    git(['merge-base', '--is-ancestor', ...(frozenPipeline ? [releaseRevision, integrated] : [integrated, releaseRevision])]);
   } catch {
     throw new Error(
       'Public API release blocked: this checkout is missing merged master changes. Integrate origin/master in an isolated task branch before building or deploying.'
     );
   }
-  return integrated;
+  return frozenPipeline ? manifest.sourceCommit : integrated;
 }
 
 if (require.main === module) {
-  (async()=>{try {
+  (async () => { try {
     const revision = await verifyReleaseSource(path.resolve(__dirname, '../..'));
     console.log('[release-source] Verified integrated release source ' + revision.slice(0, 12));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
-  }})();
+  } })();
 }
 module.exports = { verifyReleaseSource };

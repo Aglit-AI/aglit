@@ -2106,15 +2106,14 @@ function loadEnvFile() {
   }
 
   if (envPreset === 'production') {
-    const requiredAppleVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
+    const requiredAppleVars = ['APPLE_NOTARY_PROFILE'];
     const missingAppleVars = requiredAppleVars.filter(key => !envVars[key]);
     if (missingAppleVars.length > 0 || !envVars.CSC_NAME) {
       const devEnvPath = path.join(configRoot, '.env.development');
       if (fs.existsSync(devEnvPath)) {
         const devEnvVars = parseEnvFile(devEnvPath);
         const fallbackKeys = [
-          'APPLE_ID',
-          'APPLE_APP_SPECIFIC_PASSWORD',
+          'APPLE_NOTARY_PROFILE',
           'APPLE_TEAM_ID',
           'CSC_NAME',
         ];
@@ -2147,7 +2146,7 @@ function loadEnvFile() {
     }
 
     // Verify notarization credentials
-    const signingVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
+    const signingVars = ['APPLE_NOTARY_PROFILE', 'CSC_NAME'];
     const setVars = signingVars.filter(v => envVars[v]);
     const missingVars = signingVars.filter(v => !envVars[v]);
 
@@ -2155,8 +2154,8 @@ function loadEnvFile() {
       log(`Code signing variables set: ${setVars.join(', ')}`);
     }
 
-    if (envVars['APPLE_ID'] && envVars['APPLE_APP_SPECIFIC_PASSWORD'] && envVars['APPLE_TEAM_ID']) {
-      log('✅ All notarization credentials loaded');
+    if (getMissingMacNotarizationEnvVars().length === 0) {
+      log('✅ Notarization Keychain profile configured');
     } else {
       log(`⚠️  Missing notarization credentials: ${missingVars.join(', ')}`);
       logToFile(`[WARN] Notarization may be skipped due to missing credentials`);
@@ -9467,7 +9466,7 @@ function validateMacReleaseArtifacts(releaseDir, version) {
 }
 
 function getMissingMacNotarizationEnvVars(env = process.env) {
-  return ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'].filter(key => !env[key]);
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(env.APPLE_NOTARY_PROFILE || '') ? [] : ['APPLE_NOTARY_PROFILE'];
 }
 
 function assertMacNotarizationCredentials() {
@@ -11540,6 +11539,9 @@ async function main() {
   }
 
   loadEnvFile();
+  if (pipelineArchiveBuild && process.platform === 'darwin' && !noSign) {
+    assertMacNotarizationCredentials();
+  }
   if (reuseManagedFastPayload) adoptPreparedManagedMacPayloadPlan({ skipChecks });
   const positionalArgs = [];
   for (let index = 0; index < args.length; index += 1) {
