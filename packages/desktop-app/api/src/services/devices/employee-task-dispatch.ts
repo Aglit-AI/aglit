@@ -763,7 +763,10 @@ export async function executeEmployeeTaskOperation(
         throw new Error('Employee run response was lost and the exact execution receipt is unavailable; inspect the existing task before retrying');
       }
       const observedOutcome = observed._meta?.result as Record<string, unknown> | undefined;
-      const run = observedOutcome?.run as Record<string, unknown> | undefined;
+      const runValue = observedOutcome?.run;
+      const run = runValue && typeof runValue === 'object' && !Array.isArray(runValue)
+        ? runValue as Record<string, unknown>
+        : undefined;
       if (observed.isError || run?.id !== runRequestId ||
           run.taskId !== reference.delegation.employeeTaskId ||
           typeof run.chatSessionId !== 'string' || !run.chatSessionId) {
@@ -784,6 +787,7 @@ export async function executeEmployeeTaskOperation(
             taskId: reference.delegation.employeeTaskId,
             runId: runRequestId,
             sessionId: run.chatSessionId,
+            run,
             ...(observedOutcome?.durable_state
               ? { durable_state: observedOutcome.durable_state }
               : {}),

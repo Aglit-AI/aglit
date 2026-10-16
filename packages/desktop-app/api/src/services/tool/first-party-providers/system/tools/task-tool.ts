@@ -1111,8 +1111,11 @@ export class TaskTool extends BaseTool {
           inferredAgentWorkspaceId !== workspaceScope.defaultWorkspaceId)
           ? inferredAgentWorkspaceId
           : workspaceScope.workspaceId;
+      // Only the authenticated request context may provide delegation authority.
+      const publicInputArgs = { ...inputArgs };
+      delete publicInputArgs._employeeTaskDelegation;
       const scopedArgs: TaskToolArgs = {
-        ...inputArgs,
+        ...publicInputArgs,
         ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(workspaceScope.defaultWorkspaceId
           ? { default_workspace_id: workspaceScope.defaultWorkspaceId }
