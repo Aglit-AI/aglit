@@ -326,6 +326,9 @@ export default defineConfig(async ({ mode, command }): Promise<UserConfig> => {
     ...worktreeViteConfig,
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
     clearScreen: false, // Don't clear console on rebuild - preserve logs
+    // Bundled DEV assets use the production JSX transform while the runtime
+    // stays in development mode; JSX self metadata must not reference CJS exports.
+    ...(command === 'build' ? { oxc: { jsx: { development: false } } } : {}),
     plugins: [
       ...(command === 'serve'
         ? [rewriteViteClientHmrForPublicHttpsOrigin(), localSdkToolExecutionBridge()]
