@@ -14,6 +14,7 @@ import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
+import type { Task } from '@aglit-ai/types';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
@@ -48,6 +49,24 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
   const snapshot=JSON.stringify(local?configuration:managed);
+  const canReadTask=(task:Task):boolean=>{
+    if(getTaskDefinitionAgentId(task)!==receipt.agentId)return false;
+    if(!managed||task.source===`workspace:${managed.workspaceId}`)return true;
+    // Pipeline creates this one device-owned system task outside the workspace
+    // task source. Its persisted chat must still pass the normal enrolled scope.
+    const chatTarget=task.chatTarget;
+    if(task.source!=='system'||task.isSystemTask!==true||
+       task.systemTaskKey!==`pipeline-device-maintenance:${deviceId}`||
+       !chatTarget||chatTarget.deviceId!==deviceId||
+       chatTarget.agentId!==receipt.agentId||
+       typeof chatTarget.sessionId!=='string')return false;
+    try{
+      assertCanonicalChatScope({userDataPath:storage.userDataPath,
+        sessionId:chatTarget.sessionId,authorizedAgentId:receipt.agentId,
+        requirePersistedScope:true,authorizedDeviceId:deviceId});
+      return true;
+    }catch{return false;}
+  };
   const sessions=new Set<string>();
   const sources:Record<string,unknown>[]=[params,req.query];
   if(req.body!==undefined){
@@ -127,10 +146,17 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }
     for(const taskId of tasks){
       const task=await container.resolve(TaskService).getTask(taskId);
-      if(!task||getTaskDefinitionAgentId(task)!==receipt.agentId||managed&&task.source!==`workspace:${managed.workspaceId}`)throw Error('Stored task owner denied');
+      if(!task||!canReadTask(task))throw Error('Stored task owner denied');
     }
     for(const id of approvals){
-      const service=container.resolve(PausedToolService);await service.ensureStorageLoaded();const pending=service.getPendingApproval(id);
+      const service=container.resolve(PausedToolService);await service.ensureStorageLoaded();
+      // Recovery after a guest restart must read the original session's durable
+      // tool-use receipt before testing this exact approval ID.
+      for(const sessionId of sessions){
+        assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
+        await service.rehydratePendingApprovalsForSession(sessionId,receipt.agentId);
+      }
+      const pending=service.getPendingApproval(id);
       if(!pending||pending.agentId!==receipt.agentId||typeof pending.sessionId!=='string')throw Error('Original pending approval required');
       assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId:pending.sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
       if(sessions.size && !sessions.has(pending.sessionId))throw Error('Original approval chat required');
@@ -151,7 +177,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   };
   await check();
   bindCustomerGuestConsoleReceipt(req,{agentId:receipt.agentId,deviceId,...(managed?{workspaceId:managed.workspaceId}:{}),assertCurrent:check,
-    canReadTask:task=>getTaskDefinitionAgentId(task)===receipt.agentId&&(!managed||task.source===`workspace:${managed.workspaceId}`),
+    canReadTask,
     canReadSession:(sessionId:string,agentId:string)=>{
       if(agentId!==receipt.agentId)return false;
       try{assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});return true;}catch{return false;}
