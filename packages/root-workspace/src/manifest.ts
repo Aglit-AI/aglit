@@ -55,7 +55,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
       {
         id: 'configured-task-credentials',
         content:
-          'When a task needs a password or passcode, first use p1_passwords to look up the credential configured for the exact account on this workspace\'s assigned device. Use website="system" only for the executing VM account. Follow the tool\'s scope and native approval rules; if the credential is absent, ask for that specific missing access. Never copy a secret into workspace memory, chat, logs, or task evidence.',
+          'When a task needs a password or passcode and p1_passwords is available, first use it to look up the credential configured for the exact account on this workspace\'s assigned device. Use website="system" only for the executing VM account. Follow the tool\'s scope and native approval rules; if the credential is absent or the tool is unavailable, ask for that specific missing access. Never copy a secret into workspace memory, chat, logs, or task evidence.',
       },
     ],
     agents: [ROOT_AGENT, GIZMO_AGENT, GROK_AGENT, MYRA_PERSONALIZATION_AGENT, TASK_RUNNER_AGENT],
