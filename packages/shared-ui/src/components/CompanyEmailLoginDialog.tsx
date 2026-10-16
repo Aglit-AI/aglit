@@ -17,6 +17,7 @@ import { OneTimeCodeField } from './OneTimeCodeField';
 export type EmailLoginDialogRequestCodeResult =
   | {
       ok: true;
+      redirected?: boolean;
     }
   | {
       ok: false;
@@ -44,6 +45,7 @@ export interface CompanyEmailLoginDialogProps<TPayload = unknown> {
   emailPromptText: string;
   emailPlaceholder: string;
   onRequestCode: (email: string) => Promise<EmailLoginDialogRequestCodeResult>;
+  onGoogleSignIn?: (loginHint?: string) => void | Promise<void>;
   onVerifyCode: (
     email: string,
     code: string
@@ -76,6 +78,7 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
   emailPromptText,
   emailPlaceholder,
   onRequestCode,
+  onGoogleSignIn,
   onVerifyCode,
   onSuccess,
   onDialogShown,
@@ -107,6 +110,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
   const verificationCodeInputId = useId();
   const onDialogShownRef = useRef(onDialogShown);
   const wasOpenRef = useRef(false);
+  const attemptRef = useRef(0);
+
+  useEffect(() => () => { attemptRef.current += 1; }, []);
 
   useEffect(() => {
     onDialogShownRef.current = onDialogShown;
@@ -124,6 +130,9 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
       return;
     }
     wasOpenRef.current = false;
+    attemptRef.current += 1;
+    setRequestingCode(false);
+    setValidating(false);
     setCodeSent(false);
     setVerificationCode('');
     setEmail('');
@@ -139,24 +148,35 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
 
       setRequestingCode(true);
       setError(null);
+      const attempt = ++attemptRef.current;
       try {
+        // Route only a submitted complete address, never an input change.
+        if (onGoogleSignIn && /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@gmail\.com$/i.test(normalizedEmail) &&
+            !normalizedEmail.split('@')[0].includes('..')) {
+          setCodeSent(false);
+          setVerificationCode('');
+          await onGoogleSignIn(normalizedEmail);
+          return { ok: true, redirected: true };
+        }
         const result = await onRequestCode(normalizedEmail);
+        if (attempt !== attemptRef.current) return { ok: true, redirected: true };
         if (!result.ok) {
           return result;
         }
         setCodeSent(true);
         return { ok: true };
       } catch (error) {
+        if (attempt !== attemptRef.current) return { ok: true, redirected: true };
         return {
           ok: false,
           message:
             error instanceof Error ? error.message : 'Unable to send code. Please try again.',
         };
       } finally {
-        setRequestingCode(false);
+        if (attempt === attemptRef.current) setRequestingCode(false);
       }
     },
-    [onRequestCode]
+    [onGoogleSignIn, onRequestCode]
   );
 
   const verifyCode = useCallback(
@@ -175,8 +195,10 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
 
       setValidating(true);
       setError(null);
+      const attempt = ++attemptRef.current;
       try {
         const result = await onVerifyCode(normalizedEmail, code);
+        if (attempt !== attemptRef.current) return { ok: true };
         if (!result.ok) {
           return result;
         }
@@ -185,13 +207,14 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
         setVerificationCode('');
         return result;
       } catch (error) {
+        if (attempt !== attemptRef.current) return { ok: true };
         return {
           ok: false,
           message:
             error instanceof Error ? error.message : 'Unable to verify code. Please try again.',
         };
       } finally {
-        setValidating(false);
+        if (attempt === attemptRef.current) setValidating(false);
       }
     },
     [onSuccess, onVerifyCode]
@@ -230,6 +253,22 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
     },
     [codeSent, handleSubmit]
   );
+
+  const startGoogleSignIn = useCallback(async () => {
+    if (!onGoogleSignIn || validating || requestingCode) return;
+    const attempt = ++attemptRef.current;
+    setCodeSent(false);
+    setVerificationCode('');
+    setError(null);
+    setRequestingCode(true);
+    try {
+      await onGoogleSignIn();
+    } catch {
+      if (attempt === attemptRef.current) setError('Unable to start Google sign-in. Please try again.');
+    } finally {
+      if (attempt === attemptRef.current) setRequestingCode(false);
+    }
+  }, [onGoogleSignIn, requestingCode, validating]);
 
   if (!isOpen) {
     return null;
@@ -343,6 +382,16 @@ export const CompanyEmailLoginDialog = memo(function CompanyEmailLoginDialog<TPa
           </div>
         ) : null}
 
+        {onGoogleSignIn ? (
+          <button
+            type="button"
+            onClick={() => void startGoogleSignIn()}
+            disabled={validating || requestingCode}
+            className="inline-flex w-full items-center justify-center rounded-lg border border-black/15 bg-white px-4 py-2.5 text-sm font-medium text-black transition hover:bg-neutral-50 disabled:opacity-50"
+          >
+            Continue with Google
+          </button>
+        ) : null}
         {contextPanelNode}
       </form>
     </div>
