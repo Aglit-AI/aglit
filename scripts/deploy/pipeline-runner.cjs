@@ -580,25 +580,7 @@ async function execute(job){
    lastRetentionAt=Date.now();
    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,'scripts/deploy/pipeline-automatic-retention.cjs'],{timeout:1100000});
   };
-  let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false;
-  const reportSource=async()=>{
-   const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
-   const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   if(buildPlatform==='mac'&&pairedSourceSha!==commits[0].sha){
-    // Admit this capability only from the exact selected source, not the runner version.
-    const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+commits[0].sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
-    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');pairedSourceSha=commits[0].sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;pairedSourceSha=undefined;}
-   }
-   const runtimeBranches=[];
-   const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
-   // Publish the legacy shape first so an older API can still admit its own update.
-   const observed=await api({action:'source',source});
-   if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
-    commits[0].pairedMobileRelease=pairedSourceCapability;
-    if(observed.iosReviewSubmissionSupported===true)commits[0].iosReviewSubmission=iosReviewSourceCapability;
-    await api({action:'source',source:{...source,checkedAt:Date.now(),commits}});
-   }
-  };
+  const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
   let sourceTimer,retentionTimer;
   let runnerBusy=false;const buildWorkers=new Set();
   if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}

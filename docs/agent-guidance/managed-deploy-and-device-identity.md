@@ -77,3 +77,11 @@ exclusively owned source lane. Concurrent shared-operator fetches can race
 be reconciled read-only before another attempt. Never delete a shared ref lock or
 interrupt its owner. Exact source verification and fresh master ancestry remain
 required after moving the fetch into the lane.
+
+The native listener shares its GitHub capability observer with
+`scripts/deploy/pipeline-source-observer.cjs`. An on-demand observation uses the
+existing source-only runner operation and credentials; it never claims jobs,
+changes policy or acquires/releases a build lease. Use it to verify a new adapter
+while preserving a live older listener's workers, then adopt the listener after
+those workers drain. Its reported capabilities bind the exact observed source,
+not the observer checkout; unsupported state-service contracts omit new fields.
