@@ -10,7 +10,7 @@ The current rollout installs a pinned, publisher-verified desktop application ar
 
 Team migration must adopt each existing VM on its registered physical host and preserve its device identity, accounts, profiles and active work. Fresh customer provisioning and adoption of an existing managed VM are separate operations; the fresh-guest installer must never overwrite a managed profile.
 
-Windows builds can include `resources/customer-windows-guest-baseline.zip` alongside
+Windows controller builds require `resources/customer-windows-guest-baseline.zip` alongside
 `customer-windows-guest-baseline.json` for private rollout. The controller admits
 its exact descriptor size and SHA-256 before copying it through the enrolled
 VirtualBox guest connection; the guest checks those bytes again before extraction.
@@ -111,3 +111,18 @@ The adapter returns `runtimeReady: false` and `guestTransportAvailable: false`;
 no guest API or account access follows from a device ID or this enrollment.
 Authenticated embedded viewing and guest runtime acceptance remain separate
 integration steps. Controller or viewer detach never stops this existing VM.
+
+Windows controller packaging requires the absolute private build input
+`AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE` in addition to
+`AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST` and the existing controller/entry
+inputs. Use `packages/desktop-app/electron-builder.windows-controller.config.cjs`;
+it includes the admitted ZIP as the sole guest-runtime resource outside the
+controller ASAR. It never copies guest runtime dependencies into the host ASAR.
+
+Admission checks the whole ZIP's exact size/hash, closed descriptor file names and
+sizes, and the pinned guest build-info bytes/source/version/fingerprint before
+packaging and again in copied resources. Existing native Windows directory
+custody applies to both locations. Archive and descriptor mismatch stops packaging;
+no signing or publication fallback is selected. ZIP64 and split ZIP archives are
+currently refused explicitly. Create a supported ordinary ZIP under 4 GiB for
+this bundled path. These build-only ZIP admission helpers are not shipped.
