@@ -105,9 +105,9 @@ quiesce(){
  [ -d "$descriptorParent" ] && [ ! -L "$descriptorParent" ] && [ "$(/usr/bin/stat -f %u "$descriptorParent")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptorParent")" = 700 ] || fail 'Private live update owner unavailable'
  [ -f "$descriptor" ] && [ ! -L "$descriptor" ] && [ "$(/usr/bin/stat -f %u "$descriptor")" = "$(/usr/bin/id -u)" ] && [ "$(/usr/bin/stat -f %Lp "$descriptor")" = 600 ] && [ "$(/usr/bin/stat -f %l "$descriptor")" = 1 ] && [ "$(/usr/bin/stat -f %z "$descriptor")" -le 4096 ] || fail 'Private update owner required'
  descriptorHash=$(hash "$descriptor")
- ownerKeys=$(/usr/bin/plutil -convert xml1 -o - "$descriptor" | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
+ ownerKeys=$(/usr/bin/plutil -convert xml1 -o - "$descriptor" 2>/dev/null | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
  [ "$ownerKeys" = 'capability,endpoint,executable,installedSource,instanceId,kind,owner,pid,uid,' ] || fail 'Closed native update owner required'
- ownerKey(){ /usr/bin/plutil -extract "$1" raw -o - "$descriptor"; }
+ ownerKey(){ /usr/bin/plutil -extract "$1" raw -o - "$descriptor" 2>/dev/null; }
  [ "$(ownerKey kind)" = aglit-host-update-owner-v1 ] && [ "$(ownerKey installedSource)" = "$oldSource" ] && [ "$(ownerKey executable)" = "$expectedExecutable" ] && [ "$(ownerKey owner.uid)" = "$(/usr/bin/id -u)" ] || fail 'Original installed update owner required'
  pid=$(ownerKey pid); unset aglit_update_capability; aglit_update_capability=$(ownerKey capability); instance=$(ownerKey instanceId); endpoint=$(ownerKey endpoint)
  printf '%s' "$pid" | /usr/bin/grep -Eq '^[1-9][0-9]{0,8}$' || fail 'Live native host process required'
@@ -125,9 +125,9 @@ quiesce(){
  printf '{"action":"prepare-update","capability":"%s","installedSource":"%s","instanceId":"%s","requestId":"%s"}\n' "$aglit_update_capability" "$oldSource" "$instance" "$request" | /usr/bin/nc -w 20 -U "$endpoint" | /bin/dd bs=1 count=4097 2>/dev/null > "$stage/update-ack.json" || fail 'Native host did not prepare update'
  unset aglit_update_capability
  [ "$(/usr/bin/stat -f %z "$stage/update-ack.json")" -le 4096 ] || fail 'Bounded native acknowledgement required'
- ackKeys=$(/usr/bin/plutil -convert xml1 -o - "$stage/update-ack.json" | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
+ ackKeys=$(/usr/bin/plutil -convert xml1 -o - "$stage/update-ack.json" 2>/dev/null | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
  [ "$ackKeys" = 'instanceId,installedSource,kind,pid,requestId,status,' ] || fail 'Closed native update acknowledgement required'
- ack(){ /usr/bin/plutil -extract "$1" raw -o - "$stage/update-ack.json"; }
+ ack(){ /usr/bin/plutil -extract "$1" raw -o - "$stage/update-ack.json" 2>/dev/null; }
  [ "$(ack kind)" = aglit-host-update-ack-v1 ] && [ "$(ack status)" = quiescent ] && [ "$(ack installedSource)" = "$oldSource" ] && [ "$(ack instanceId)" = "$instance" ] && [ "$(ack requestId)" = "$request" ] && [ "$(ack pid)" = "$pid" ] || fail 'Native quiescence was not acknowledged'
  remaining=20
  while [ "$remaining" -gt 0 ]; do

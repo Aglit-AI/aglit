@@ -38,6 +38,7 @@ Its closed schema is:
   "kind": "aglit-managed-mac-host-enrollment-v1",
   "uid": 501,
   "physicalHostUuid": "<native IOPlatformUUID of the assigned physical host>",
+  "vmDirectory": "<canonical directory of the original registered Tart VM>",
   "vmConfigSha256": "<SHA-256 of the existing original Tart config.json>",
   "deviceId": "<registry device ID>",
   "devicePublicKey": "<registry-selected PEM RSA public key>",

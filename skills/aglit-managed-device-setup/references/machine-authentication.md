@@ -19,6 +19,15 @@ not fall back to a personal account.
 
 ## SecurityAgent during app updates
 
+For an authorized interactive SSH password prompt, verify that the local tool
+input and the remote prompt both use a real terminal and that `ECHO` and `ECHONL`
+are disabled before entering the credential. Invoke a reviewed public wrapper
+from a file or with `-c`; a Python here-document replaces stdin with a pipe and
+cannot establish terminal echo safety. Stop before entering any credential if
+either terminal assertion fails. Keep the credential in masked ephemeral input
+only, never in arguments, environment variables, wrapper files or receipts.
+An authenticated transfer still requires byte and destination admission.
+
 When macOS SecurityAgent asks to unlock the `login` keychain during an authorized
 app update, inspect the exact dialog and confirm its requesting helper and
 keychain item match the update. Enter the configured password for that VM's
