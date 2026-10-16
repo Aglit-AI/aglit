@@ -9,6 +9,8 @@ import {customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWi
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {CustomerWindowsGuestCustody} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
+import {openCustomerWindowsGuestUiLease} from './customer-windows-guest-ui-native';
+import {openCustomerWindowsGuestUi} from './customer-windows-guest-ui';
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
  type CustomerWindowsActivationCheckpoint,type CustomerWindowsApplicationBootstrap} from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
@@ -263,6 +265,20 @@ export class CustomerWindowsGuestRuntime {
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
+   openProductUi:async()=>{
+    await this.assertEnrolledVm(v.vmId);
+    const baseline=installedCustomerWindowsGuestBaseline();
+    const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
+    if(!node)throw new Error('Admitted guest UI runtime unavailable');
+    const lease=await this.password(v,file=>openCustomerWindowsGuestUiLease({custody:this.deps.custody,owner:enrollment,
+     nodeSha256:node.sha256,passwordFile:file,
+     // The authenticated native process is permanently bound to the original
+     // scope and SDK audience. Per-request checks must not spawn guestcontrol
+     // processes for assets/streams; teardown and expiry revoke this lease.
+     assertLive:async()=>{this.deps.assertRuntime();},
+    }));
+    return openCustomerWindowsGuestUi(lease);
+   },
    configureModelWorker:(selection:{provider:'codex'|'grok'|'gemini'|'claude';accountId:string;model:string;browserAccountId?:string},signal:AbortSignal)=>this.configureModelWorker(selection,signal),
    copyProviderAccounts:(references:readonly CustomerWindowsAccountReference[],credential:(reference:CustomerWindowsAccountReference)=>Promise<Buffer>,signal:AbortSignal)=>this.copyProviderAccounts(references,credential,signal),
    invokeLocalSdk:async(operation:'/customer-guest/configuration'|'/customer-guest/session-authority',body:object,signal?:AbortSignal)=>{

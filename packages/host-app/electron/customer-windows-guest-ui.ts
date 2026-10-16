@@ -1,0 +1,155 @@
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createServer, request, type IncomingHttpHeaders } from 'node:http';
+import { Duplex, type Readable, type Writable } from 'node:stream';
+import type { Socket } from 'node:net';
+import { managedViewerSdkSecured } from '../src/managed-viewer-route-policy';
+
+/** Main-only lease created after actual original guest authority is proved.
+ * IDs, health, VM inventory and this TypeScript interface never grant authority.
+ * The native adapter must settle its owned relay process on close, not the VM. */
+export interface CustomerWindowsGuestUiLease {
+  input: Writable;
+  output: Readable;
+  sdkToken: Buffer;
+  assertLive(): Promise<void>;
+  close(): Promise<void>;
+}
+const channelPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+type Frame = {kind:'open'|'opened'|'end'|'close'|'pause'|'resume';channel:string}|{kind:'data';channel:string;data:string};
+
+/** One native guest process multiplexes assets, HTTP streams and WebSockets.
+ * There is no unguarded host TCP tunnel to a guest-local authenticated API. */
+class GuestChannels {
+  private readonly channels = new Map<string, Duplex>();
+  private pending = '';
+  private ended = false;
+  constructor(private readonly lease: CustomerWindowsGuestUiLease, private readonly failed:()=>void) {
+    lease.output.setEncoding('utf8');
+    lease.output.on('data', (chunk:string) => {
+      try {
+        this.pending += chunk;
+        let at:number;
+        while ((at=this.pending.indexOf('\n'))>=0) {
+          if(at>65536) throw Error();
+          const line=this.pending.slice(0,at);this.pending=this.pending.slice(at+1);
+          this.receive(JSON.parse(line));
+        }
+        if(this.pending.length>65536)throw Error();
+      } catch { this.destroy();this.failed(); }
+    });
+    lease.output.once('end',()=>{this.destroy();this.failed();});
+    lease.output.once('error',()=>{this.destroy();this.failed();});
+    lease.input.once('error',()=>{this.destroy();this.failed();});
+  }
+  private send(frame:Frame,done?:(error?:Error|null)=>void):void {
+    if(this.ended){done?.(new Error('Guest view detached'));return;}
+    const bytes=Buffer.from(JSON.stringify(frame)+'\n');
+    if(this.lease.input.writableLength+bytes.length>8*1024*1024){this.destroy();this.failed();done?.(new Error('Guest view transport saturated'));return;}
+    this.lease.input.write(bytes,()=>{bytes.fill(0);done?.();});
+  }
+  private receive(value:unknown):void {
+    const v=value as Frame;
+    if(!v||typeof v!=='object'||Array.isArray(v)||!channelPattern.test(v.channel)||!['opened','data','end','close'].includes(v.kind)||
+      Object.keys(v).sort().join(',')!==(v.kind==='data'?'channel,data,kind':'channel,kind'))throw Error();
+    const stream=this.channels.get(v.channel);if(!stream)return;
+    if(v.kind==='data') {
+      if(typeof v.data!=='string'||v.data.length>43692||! /^[A-Za-z0-9+/]+={0,2}$/.test(v.data))throw Error();
+      const bytes=Buffer.from(v.data,'base64');
+      if(bytes.length>32768||bytes.toString('base64')!==v.data)throw Error();
+      if(!stream.push(bytes))this.send({kind:'pause',channel:v.channel});
+    }else if(v.kind==='end')stream.push(null);
+    else if(v.kind==='close'){this.channels.delete(v.channel);stream.destroy();}
+    else stream.emit('connect');
+  }
+  connect():Duplex {
+    if(this.ended||this.channels.size>=32)throw new Error('Guest view transport unavailable');
+    const channel=randomUUID(),self=this;
+    const stream=new Duplex({allowHalfOpen:true,readableHighWaterMark:65536,writableHighWaterMark:65536,
+      read(){self.send({kind:'resume',channel});},
+      write(chunk:Buffer,_encoding,done){
+        let offset=0;
+        const next=(error?:Error|null)=>{if(error){done(error);return;}if(offset>=chunk.length){done();return;}
+          const piece=chunk.subarray(offset,offset+32768);offset+=piece.length;self.send({kind:'data',channel,data:piece.toString('base64')},next);};next();
+      },
+      final(done){self.send({kind:'end',channel},done);},
+      destroy(error,done){self.channels.delete(channel);self.send({kind:'close',channel});done(error);},
+    });
+    // Node's HTTP client expects the Socket API, although this transport is an
+    // authenticated stdio Duplex rather than a host network socket.
+    Object.assign(stream,{setNoDelay:()=>stream,setKeepAlive:()=>stream,setTimeout:()=>stream,ref:()=>stream,unref:()=>stream});
+    stream.on('error',()=>{});this.channels.set(channel,stream);this.send({kind:'open',channel});return stream;
+  }
+  destroy():void {if(this.ended)return;this.ended=true;for(const s of this.channels.values())s.destroy();this.channels.clear();this.pending='';}
+}
+
+export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease):Promise<{
+  url:string;token:string;detach():Promise<void>;
+}> {
+  await lease.assertLive();
+  if(!Buffer.isBuffer(lease.sdkToken)||! /^[A-Za-z0-9._~-]{16,8190}$/.test(lease.sdkToken.toString('utf8'))) {
+    lease.sdkToken.fill(0);await lease.close();throw new Error('Original guest viewer authorization unavailable');
+  }
+  const capability=randomBytes(32),expiresAt=Date.now()+15*60*1000;
+  const sockets=new Set<Socket>();let detachPromise:Promise<void>|undefined;
+  let server:ReturnType<typeof createServer>|undefined;
+  const detach=()=>detachPromise??=(async()=>{
+    clearTimeout(expiry);capability.fill(0);lease.sdkToken.fill(0);channels.destroy();
+    for(const socket of sockets)socket.destroy();
+    if(server?.listening)await new Promise<void>(resolve=>server!.close(()=>resolve()));
+    await lease.close();
+  })();
+  const channels=new GuestChannels(lease,()=>{void detach().catch(()=>{});});
+  const expiry=setTimeout(()=>{void detach().catch(()=>{});},15*60*1000);expiry.unref();
+  const authorize=async(headers:IncomingHttpHeaders)=>{
+    if(detachPromise||Date.now()>=expiresAt)return false;
+    const supplied=headers['x-aglit-local-guest-token'];
+    if(typeof supplied!=='string'||! /^[a-f0-9]{64}$/.test(supplied))return false;
+    const bytes=Buffer.from(supplied,'hex');const valid=timingSafeEqual(bytes,capability);bytes.fill(0);
+    if(!valid)return false;
+    await lease.assertLive();return !detachPromise&&Date.now()<expiresAt;
+  };
+  const guestHeaders=(method:string,target:string,input:IncomingHttpHeaders)=>{
+    if(!target.startsWith('/')||target.startsWith('//')||target.includes('\\'))throw new Error('Guest-local route required');
+    const url=new URL(target,'http://127.0.0.1:49117');
+    const headers:IncomingHttpHeaders={...input,host:'127.0.0.1:49117'};
+    delete headers['x-aglit-local-guest-token'];delete headers['x-aglit-sdk-authorization'];
+    // Existing guest auth remains authoritative for unknown, OAuth and remote
+    // routes. Only generated schema SDK routes receive the guest-owner token.
+    if(!url.pathname.startsWith('/remote-access/')&&managedViewerSdkSecured(method,url.pathname))
+      headers['x-aglit-sdk-authorization']=lease.sdkToken.toString('utf8');
+    return headers;
+  };
+  server=createServer(async(req,res)=>{
+    try {
+      if(!await authorize(req.headers)){res.writeHead(401);res.end();return;}
+      const upstream=request({host:'127.0.0.1',port:49117,path:req.url,method:req.method,
+        headers:guestHeaders(req.method??'GET',req.url??'/',req.headers),
+        createConnection:()=>channels.connect() as Socket},response=>{
+          res.writeHead(response.statusCode??502,response.headers);response.pipe(res);
+        });
+      upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end();});
+      req.on('aborted',()=>upstream.destroy());res.on('close',()=>upstream.destroy());req.pipe(upstream);
+    }catch{res.writeHead(403);res.end();}
+  });
+  server.on('connection',socket=>{sockets.add(socket);socket.once('close',()=>sockets.delete(socket));});
+  server.on('upgrade',async(req,socket,head)=>{
+    try {
+      if(!await authorize(req.headers)){socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');return;}
+      const upstream=request({host:'127.0.0.1',port:49117,path:req.url,method:'GET',
+        headers:guestHeaders('GET',req.url??'/',req.headers),createConnection:()=>channels.connect() as Socket});
+      upstream.once('upgrade',(response,remote,remoteHead)=>{
+        let responseHead=`HTTP/1.1 ${response.statusCode} ${response.statusMessage}\r\n`;
+        for(let i=0;i<response.rawHeaders.length;i+=2)responseHead+=response.rawHeaders[i]+': '+response.rawHeaders[i+1]+'\r\n';
+        socket.write(responseHead+'\r\n');if(remoteHead.length)socket.write(remoteHead);if(head.length)remote.write(head);
+        remote.on('error',()=>socket.destroy());socket.on('error',()=>remote.destroy());socket.on('close',()=>remote.destroy());
+        remote.pipe(socket);socket.pipe(remote);
+      });
+      upstream.once('response',()=>socket.destroy());upstream.once('error',()=>socket.destroy());socket.once('close',()=>upstream.destroy());upstream.end();
+    }catch{socket.destroy();}
+  });
+  try {
+    await new Promise<void>((resolve,reject)=>{server!.once('error',reject);server!.listen(0,'127.0.0.1',resolve);});
+    const address=server.address();if(!address||typeof address==='string')throw Error();
+    await lease.assertLive();return {url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach};
+  }catch(error){await detach();throw error;}
+}
