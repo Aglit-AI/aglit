@@ -507,7 +507,7 @@ async function execute(job){
    fs.mkdirSync(workspace.outputs,{recursive:true,mode:0o700});
    const env={...sourceEnvironment(job,workspace,source),NX_DAEMON:'false',AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,AGLIT_DEPLOY_WORK_DIR:pipelineLane.cache,NX_CACHE_DIRECTORY:path.join(workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
    try{
-    markResourcePublicationPending(workspace);
+    if(!job.listenerUpdateOnly)markResourcePublicationPending(workspace);
     await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-resource-'+job.id,'--wait-ms','7200000','--',process.execPath,path.join(__dirname,'pipeline-build-and-run.cjs'),job.resourceId,process.execPath,'scripts/deploy/pipeline-resource-release.cjs',job.resourceId,workspace.outputs],{cwd:source,env});
     await authorize();
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
@@ -765,6 +765,7 @@ async function execute(job){
    runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.runnerDependencyRoot||config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
   }
   if(watching){await watchDevices();return;}
+  if(!buildMode)await require('./pipeline-listener-update.cjs').acknowledgeListenerStartup({config,configPath,api});
   let lastRetentionAt=0;
   const retainIdleCandidates=async()=>{
    if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;

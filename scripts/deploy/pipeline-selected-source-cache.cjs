@@ -3,13 +3,13 @@
 // Adopt its persistent build area inside that same authorized Pipeline job.
 const fs = require('node:fs'), path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
-const { authorizePipelineRelease } = require('./pipeline-release-authorize.cjs');
+const { authorizePipelineRelease,authorizePipelineListenerPreparation } = require('./pipeline-release-authorize.cjs');
 const { acquireLane } = require('./pipeline-build-lane.cjs');
 async function runCachedResource({ resource, output, sha, jobId }) {
   if (process.env.AGLIT_PIPELINE_BUILD_LANE) return false;
-  const config = await authorizePipelineRelease();
-  if (!config || config.authorized !== true) throw Error('Pipeline authorization required for persistent build adoption');
-  return runCachedBuild({config,resource,output,sha,jobId,authorize:authorizePipelineRelease,command:[process.execPath,'scripts/deploy/pipeline-resource-release.cjs',resource,output]});
+  const config = await authorizePipelineListenerPreparation();
+  if (!config || config.authorized !== true&&!(resource==='public-worker'&&config.listenerUpdateOnly===true&&config.listenerPreparationAuthorized===true)) throw Error('Pipeline authorization required for persistent build adoption');
+  return runCachedBuild({config,resource,output,sha,jobId,authorize:config.listenerUpdateOnly?authorizePipelineListenerPreparation:authorizePipelineRelease,command:[process.execPath,'scripts/deploy/pipeline-resource-release.cjs',resource,output]});
 }
 async function runCachedBuild({config,resource,output,sha,jobId,authorize,command,env={}}) {
   let child, stopping = false;

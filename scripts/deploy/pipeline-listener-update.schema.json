@@ -1,0 +1,197 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan",
+    "planDigest",
+    "ticket",
+    "phase"
+  ],
+  "properties": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "jobId",
+        "source",
+        "deviceId",
+        "physicalHost",
+        "configurationPath",
+        "configurationSha256",
+        "credentials",
+        "selector",
+        "selectorSha256",
+        "oldPid",
+        "oldBirthDigest",
+        "nodeExecutable",
+        "oldScript",
+        "sourceRoot",
+        "sourceTree",
+        "newScript",
+        "newScriptSha256",
+        "preparedAt"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "aglit-private-listener-handoff-v1"
+        },
+        "jobId": {
+          "type": "string",
+          "pattern": "^[a-f0-9-]{36}$"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "deviceId": {
+          "const": "6274c588cc041450"
+        },
+        "physicalHost": {
+          "const": "allens-macbook-pro.tailnet.ts.net"
+        },
+        "configurationPath": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "configurationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "credentials": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file",
+              "stat"
+            ],
+            "properties": {
+              "file": {
+                "type": "string",
+                "pattern": "^/",
+                "maxLength": 4096
+              },
+              "stat": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "dev",
+                  "ino",
+                  "uid",
+                  "mode",
+                  "size",
+                  "mtimeMs",
+                  "ctimeMs"
+                ],
+                "properties": {
+                  "dev": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "ino": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "uid": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "mode": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "size": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "mtimeMs": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "ctimeMs": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "selector": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "selectorSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "oldPid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "oldBirthDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "nodeExecutable": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "oldScript": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "sourceRoot": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "sourceTree": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "newScript": {
+          "type": "string",
+          "pattern": "^/",
+          "maxLength": 4096
+        },
+        "newScriptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "preparedAt": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "planDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "ticket": {
+      "type": "string",
+      "pattern": "^[a-f0-9-]{36}$"
+    },
+    "phase": {
+      "enum": [
+        "prepared",
+        "attempted",
+        "verified"
+      ]
+    }
+  }
+}

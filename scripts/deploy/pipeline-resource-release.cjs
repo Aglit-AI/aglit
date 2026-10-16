@@ -82,6 +82,14 @@ function iosArtifactMetadata(file){
 }
 (async()=>{
  if(await require('./pipeline-selected-source-cache.cjs').runCachedResource({resource,output,sha,jobId}))return;
+ const preparation=await require('./pipeline-release-authorize.cjs').authorizePipelineListenerPreparation();
+ if(preparation?.listenerUpdateOnly===true){
+  if(resource!=='public-worker'||preparation.authorized!==false||preparation.listenerPreparationAuthorized!==true||preparation.sourceSha!==sha)throw Error('Original listener-only workflow required');
+  const listener=require('./pipeline-listener-update.cjs');let listenerReceipt;
+  try{listenerReceipt=await listener.updateListener({root,output,jobId,source:sha,authorization:preparation});}
+  catch(error){console.error('AGLIT_PIPELINE_LISTENER_FAILURE='+listener.classifyListenerFailure(String(error.message)));throw error;}
+  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify({version:1,jobId,sha,resourceId:resource,operation:'listener-update',createdAt:Date.now(),evidence:'Original command listener loaded reviewed source '+sha+' (PID '+listenerReceipt.newPid+'); no Worker publication performed',artifacts:[],listenerReceipt})+'\n',{flag:'wx',mode:0o600});return;
+ }
  const authorization=await authorizePipelineRelease();
  if(authorization?.compileOnly){
   if(resource!=='testflight'||authorization.resume||authorization.submitForReview||authorization.pairedMobileRelease||process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Invalid compilation-only Pipeline job');
