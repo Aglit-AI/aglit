@@ -1,10 +1,12 @@
 import { replaceJsonFileDurably, replaceJsonFileDurablySync } from './native-mcp-durable-json';
 import fs from 'fs';
 import path from 'path';
+import { isDeepStrictEqual } from 'node:util';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
+import { findOriginalApprovalRecord } from './original-approval-record';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { inspectDurableRecoveryApprovals, inspectRecoverySession, type NativeMcpRecoveryGate } from './native-mcp-recovery-gate';
@@ -519,12 +521,25 @@ export class PausedToolService {
   private async persistExecutionOwner(
     entry: PendingApprovalEntry,
     ownerPid: number | null
-  ): Promise<void> {
+  ): Promise<boolean> {
     const persisted = this.readApprovalToolUseRecord(entry);
     if (!persisted) throw new Error(`Missing approval execution record: ${entry.id}`);
-    await this.mutateToolUseJson(persisted.filePath, current => ({
-      ...current, metadata: { ...current.metadata, executionOwnerPid: ownerPid },
-    }));
+    return this.mutateToolUseJson(persisted.filePath, current => {
+      // Recheck inside the write fence: discovery does not reserve this record.
+      if (!this.approvalRecordIsPending(entry, current)) return null;
+      const currentOwner = current.metadata.executionOwnerPid;
+      if (ownerPid === null) {
+        // Cleanup belongs only to this process; never erase a successor's owner.
+        if (currentOwner !== process.pid) return null;
+      } else {
+        // Waiting is not an ownership transfer, even if another PID looks stale.
+        if (ownerPid !== process.pid ||
+            (currentOwner !== undefined && currentOwner !== null && currentOwner !== process.pid)) {
+          return null;
+        }
+      }
+      return { ...current, metadata: { ...current.metadata, executionOwnerPid: ownerPid } };
+    });
   }
 
   public resolvePendingApproval(
@@ -578,6 +593,24 @@ export class PausedToolService {
     entry: PendingApprovalEntry,
     requireRecord = false
   ): void {
+    if (requireRecord) {
+      let canonicalSessionPath: string | null = null;
+      try {
+        if (entry.sessionId && typeof this.storageManager.getFullFilePath === 'function') {
+          canonicalSessionPath = resolveSessionPath(this.storageManager, {
+            sessionId: entry.sessionId, agentId: entry.agentId,
+          });
+        }
+      } catch {
+        throw new Error('Manager decision requires the original approval execution record.');
+      }
+      const original = findOriginalApprovalRecord(entry, canonicalSessionPath);
+      if (!original) throw new Error('Manager decision requires the original approval execution record.');
+      // Revalidate the original bytes under the existing write fence below. Preserve all
+      // existing identity, lifecycle and attribution checks before releasing any waiter.
+      this.persistToolUseApprovalResolutionAtPath(entry, original.filePath, true);
+      return;
+    }
     const sessionPath = this.resolveSessionPath(entry);
     if (!sessionPath) {
       if (requireRecord)
@@ -587,9 +620,13 @@ export class PausedToolService {
     const toolUseDir = path.join(sessionPath, 'tool-use');
     let matchingFileName: string | undefined;
     try {
-      matchingFileName = fs
+      const matchingFileNames = fs
         .readdirSync(toolUseDir)
-        .find(fileName => fileName.endsWith(`_${entry.id}.json`));
+        .filter(fileName => fileName.endsWith(`_${entry.id}.json`));
+      if (matchingFileNames.length > 1) {
+        throw new Error('The original approval execution record is ambiguous.');
+      }
+      matchingFileName = matchingFileNames[0];
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
         if (requireRecord)
@@ -605,20 +642,21 @@ export class PausedToolService {
     }
     const toolUseFilePath = path.join(toolUseDir, matchingFileName);
 
+    this.persistToolUseApprovalResolutionAtPath(entry, toolUseFilePath, requireRecord);
+  }
+
+  private persistToolUseApprovalResolutionAtPath(
+    entry: PendingApprovalEntry,
+    toolUseFilePath: string,
+    requireRecord: boolean
+  ): void {
+
     fenceToolUseWriteSync(toolUseFilePath, () => {
     const raw = fs.readFileSync(toolUseFilePath, 'utf8');
     const parsed = JSON.parse(raw) as Record<string, any>;
     if (
       requireRecord &&
-      (parsed.metadata?.id !== entry.id ||
-        (parsed.metadata?.requestedAt ?? parsed.timestamp) !== entry.requestedAt ||
-        parsed.metadata?.agentId !== entry.agentId ||
-        parsed.metadata?.sessionId !== entry.sessionId ||
-        parsed.metadata?.status !== 'pending' ||
-        (parsed.metadata?.approvalStatus != null && parsed.metadata.approvalStatus !== 'pending') ||
-        (parsed.response?.status != null && parsed.response.status !== 'pending_approval') ||
-        parsed.metadata?.completedAt != null ||
-        parsed.request?.toolName !== entry.toolName)
+      !this.approvalRecordIsPending(entry, parsed)
     )
       throw new Error('The original approval execution is resolved or has mismatched ownership.');
     const resolvedAt = entry.resolvedAt ?? new Date().toISOString();
@@ -1727,14 +1765,25 @@ export class PausedToolService {
         return { status: 'rejected', entry: existingEntry };
       }
 
-      const approvalFilePath = this.readApprovalToolUseRecord(existingEntry)?.filePath;
+      const initialRecord = this.readApprovalToolUseRecord(existingEntry);
+      let approvalFilePath = initialRecord &&
+        this.approvalRecordMatchesRequest(existingEntry, initialRecord.record)
+        ? initialRecord.filePath
+        : undefined;
+      const durableOwner = approvalFilePath ? initialRecord?.record.metadata.executionOwnerPid : null;
+      if (pollerKind === 'execution_owner' && durableOwner !== undefined &&
+          durableOwner !== null && durableOwner !== process.pid) {
+        return { status: 'aborted' };
+      }
       if (
         pollerKind === 'execution_owner' &&
         approvalFilePath &&
         existingEntry.executionOwnerPid !== process.pid
       ) {
         // New requests publish ownership in their initial record; retain legacy recovery.
-        await this.persistExecutionOwner(existingEntry, process.pid);
+        if (!(await this.persistExecutionOwner(existingEntry, process.pid))) {
+          return { status: 'aborted' };
+        }
         existingEntry.executionOwnerPid = process.pid;
         void this.saveToStorage(existingEntry);
       }
@@ -1754,9 +1803,12 @@ export class PausedToolService {
         // active generation records approval and the original owner alone resumes execution.
         durableResolutionTimer = setInterval(
           () => {
-            const persisted = approvalFilePath
-              ? this.readApprovalToolUseRecord(existingEntry, approvalFilePath)?.record
-              : null;
+            // A legacy owner may begin waiting before its execution record is available.
+            // Retry discovery until a matching record exists; never synthesize one here.
+            const discovered = this.readApprovalToolUseRecord(existingEntry, approvalFilePath);
+            const persisted = discovered?.record;
+            if (!discovered || !persisted || !this.approvalRecordMatchesRequest(existingEntry, persisted)) return;
+            approvalFilePath = discovered.filePath;
             const status = persisted?.metadata?.approvalStatus;
             // Cancellation can be recorded by a different runtime generation. It must
             // release the original waiter without authorizing or replaying the command.
@@ -1772,13 +1824,19 @@ export class PausedToolService {
             }
             if (status !== 'approved' && status !== 'rejected') return;
             const response = persisted?.response;
+            const hasResult = ['completed', 'error', 'failed'].includes(persisted.metadata.status) &&
+              Array.isArray(response?.content);
+            // Discovery is not an ownership transfer. A different generation may already
+            // be executing the decision; only this durable owner can resume the command.
+            if (status === 'approved' && pollerKind === 'execution_owner' && !hasResult &&
+                persisted.metadata.executionOwnerPid !== process.pid) return;
             const resolvedEntry: PendingApprovalEntry = {
               ...existingEntry,
               status,
+              decisionActor: persisted.metadata.approvalDecisionActor,
               message: response?.message,
               chosenActionId: persisted?.metadata?.chosenActionId,
-              ...(['completed', 'error', 'failed'].includes(persisted?.metadata?.status) &&
-              Array.isArray(response?.content)
+              ...(hasResult
                 ? { resolvedResult: response }
                 : {}),
             };
@@ -1827,9 +1885,10 @@ export class PausedToolService {
         (this.executionOwnerPollerCounts.get(toolExecutionId) ?? 0) === 1
       ) {
         try {
-          await this.persistExecutionOwner(pending, null);
-          delete pending.executionOwnerPid;
-          void this.saveToStorage(pending);
+          if (await this.persistExecutionOwner(pending, null)) {
+            delete pending.executionOwnerPid;
+            void this.saveToStorage(pending);
+          }
         } catch (error) {
           console.warn('[PausedToolService] Failed to release approval execution ownership', error);
         }
@@ -1861,6 +1920,36 @@ export class PausedToolService {
         });
       }
     }
+  }
+
+  private approvalRecordMatchesRequest(
+    entry: PendingApprovalEntry,
+    record: Record<string, any>
+  ): boolean {
+    return (
+      record.metadata?.id === entry.id &&
+      (record.metadata?.requestedAt ?? record.timestamp) === entry.requestedAt &&
+      record.metadata?.agentId === entry.agentId &&
+      record.metadata?.sessionId === entry.sessionId &&
+      record.request?.toolName === entry.toolName &&
+      Boolean(record.request?.arguments && record.metadata?.arguments) &&
+      // Optional undefined fields are omitted by the original durable JSON writer.
+      isDeepStrictEqual(record.request.arguments, JSON.parse(JSON.stringify(entry.arguments))) &&
+      isDeepStrictEqual(record.metadata.arguments, record.request.arguments)
+    );
+  }
+
+  private approvalRecordIsPending(
+    entry: PendingApprovalEntry,
+    record: Record<string, any>
+  ): boolean {
+    // logPendingApproval stores PendingApprovalEntry as metadata. The response alone
+    // uses pending_approval; approvalStatus is added only when a decision is written.
+    return this.approvalRecordMatchesRequest(entry, record) &&
+      record.metadata.status === 'pending' &&
+      (record.metadata.approvalStatus == null || record.metadata.approvalStatus === 'pending') &&
+      record.response?.status === 'pending_approval' &&
+      record.metadata.completedAt == null && record.metadata.resolvedAt == null;
   }
 
   private incrementPollerCount(map: Map<string, number>, toolExecutionId: string): void {
