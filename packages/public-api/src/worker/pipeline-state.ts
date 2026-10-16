@@ -232,6 +232,10 @@ export class PipelineState {
         if(command.pairedMobileRelease&&!this.policies.read('mobile',command.channel==='canary'?'production':'canary').deployEnabled)throw new Conflict('Deploys disabled for a mobile release target');
         if(this.active().some(j=>{
           if(j.action!=='resource-release'||j.resourceId!==command.resourceId)return false;
+          // A listener handoff owns the command listener, not Worker publication.
+          // Keep both outcomes exclusive within their own operation without
+          // releasing or reinterpreting the original publication quarantine.
+          if(Boolean(j.listenerUpdateOnly)!==Boolean(command.listenerUpdateOnly))return false;
           if(command.resourceId!=='testflight'||command.compileOnly||command.resumeFromJobId)return true;
           const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
           return !priorTestFlightUploadIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);

@@ -8,8 +8,12 @@ const { acquireLane } = require('./pipeline-build-lane.cjs');
 async function runCachedResource({ resource, output, sha, jobId }) {
   if (process.env.AGLIT_PIPELINE_BUILD_LANE) return false;
   const config = await authorizePipelineListenerPreparation();
-  if (!config || config.authorized !== true&&!(resource==='public-worker'&&config.listenerUpdateOnly===true&&config.listenerPreparationAuthorized===true)) throw Error('Pipeline authorization required for persistent build adoption');
-  return runCachedBuild({config,resource,output,sha,jobId,authorize:config.listenerUpdateOnly?authorizePipelineListenerPreparation:authorizePipelineRelease,command:[process.execPath,'scripts/deploy/pipeline-resource-release.cjs',resource,output]});
+  if(config?.listenerUpdateOnly===true){
+    if(resource!=='public-worker'||config.authorized!==false||config.listenerPreparationAuthorized!==true||config.sourceSha!==sha)throw Error('Original fixed listener operation required');
+    return false; // The selected-source adapter handles the private handoff directly.
+  }
+  if (!config || config.authorized !== true) throw Error('Pipeline authorization required for persistent build adoption');
+  return runCachedBuild({config,resource,output,sha,jobId,authorize:authorizePipelineRelease,command:[process.execPath,'scripts/deploy/pipeline-resource-release.cjs',resource,output]});
 }
 async function runCachedBuild({config,resource,output,sha,jobId,authorize,command,env={}}) {
   let child, stopping = false;
