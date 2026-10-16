@@ -24,7 +24,18 @@ function run(executable, args, options = {}) {
   if (owner.jobId !== job.id || owner.source !== job.sha) throw Error('Pipeline build lock mismatch');
   // Worker publication compiles web code; desktop native lifecycle hooks are
   // unrelated and can strand dependency installation before compilation.
-  await installDependencies({ lane, job, run, runtime:resourceId==='public-worker' });
-  process.env.AGLIT_PIPELINE_DEPENDENCIES_READY = '1';
-  await run(command[0], command.slice(1));
+  let restore=()=>{};
+  if(['desktop','public-worker'].includes(resourceId)){
+    const paths=resourceId==='public-worker'?['packages/pipeline/data/generated-enterprise-workspaces.json','packages/public-api-client/src/generated-routes.ts','packages/public-api/remote-access-dist']:['packages/public-api-client/src/generated-routes.ts'];
+    const generatedNames=execFileSync('git',['ls-files','-z','--',...paths],{cwd:lane.source}).toString().split('\0').filter(Boolean);
+    const crypto=require('node:crypto');
+    const files=Object.fromEntries(generatedNames.map(name=>[name,crypto.createHash('sha256').update(fs.readFileSync(path.join(lane.source,name))).digest('hex')]));
+    const native=path.join(lane.lane,'cache','generated-source-checkpoints',job.id);fs.mkdirSync(native,{recursive:true,mode:0o700});
+    restore=require('./pipeline-ios-generated-source.cjs').preserveGeneratedSource({root:lane.source,source:job.sha,runId:job.id,native,files,generatedNames});
+  }
+  try{
+    await installDependencies({ lane, job, run, runtime:resourceId==='public-worker' });
+    process.env.AGLIT_PIPELINE_DEPENDENCIES_READY = '1';
+    await run(command[0], command.slice(1));
+  }finally{restore();}
 })().catch(() => { console.error('Pipeline build stopped; source and cached outputs preserved'); process.exitCode = 1; });
