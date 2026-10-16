@@ -1,0 +1,66 @@
+'use strict';
+// Runner-local explicit release mode. Uses the shared customer installer, never a managed package.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const schema=require('./pipeline-host-controller-update.schema.json');
+const {validate}=require('./package-customer-mac.cjs');
+const macSchema=require('./customer-installer-manifest.schema.json'),winSchema=require('./customer-installer-windows-manifest.schema.json');
+const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+const closed=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==[...keys].sort().join(','))throw Error('Unknown or missing host-controller update fields');};
+const absolute=file=>{if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\r\n]/.test(file))throw Error('Canonical absolute host installer input required');return file;};
+const stamp=st=>[st.dev,st.ino,st.nlink,st.size,st.mode,st.mtimeMs,st.ctimeMs].join(':');
+function privateBytes(file,maximum){absolute(file);const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>maximum||fs.realpathSync(file)!==file)throw Error('Canonical bounded installer metadata required');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const bytes=fs.readFileSync(fd);if(stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Installer metadata changed');return bytes;}finally{fs.closeSync(fd);}}
+function parseHostControllerUpdate(value){
+ closed(value,schema.required);if(value.kind!==schema.properties.kind.const||!new RegExp(schema.properties.releaseId.pattern).test(value.releaseId)||!new RegExp(schema.properties.sourceCommit.pattern).test(value.sourceCommit)||!Array.isArray(value.deviceIds)||value.deviceIds.length<1||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Invalid explicit host installer release identity');
+ if(!value.installers||typeof value.installers!=='object'||Array.isArray(value.installers)||Object.keys(value.installers).length<1||Object.keys(value.installers).some(platform=>!['mac','win'].includes(platform)))throw Error('Explicit host installer platforms required');
+ for(const installer of Object.values(value.installers)){closed(installer,schema.$defs.installer.required);absolute(installer.manifestPath);absolute(installer.installerPath);if(typeof installer.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.manifestSha256))throw Error('Pinned shared installer manifest required');}
+ return value;
+}
+function selectHostControllerUpdate(config,job,registered,stateDirectory){
+ if(job.deploymentTarget!=='host-controller')return null;
+ if(!['build','canary','promote'].includes(job.action))throw Error('Host-controller target is unavailable for this Pipeline action');
+ if(job.action!=='build'){
+  const file=path.join(stateDirectory,'host-controller-releases',job.releaseId+'.json');
+  const bytes=privateBytes(file,65536);if(typeof job.receiptDigest!=='string'||sha(bytes)!==job.receiptDigest)throw Error('Host release differs from authenticated sealed build receipt');
+  const binding=parseHostControllerUpdate(JSON.parse(bytes));
+  if(binding.releaseId!==job.releaseId||binding.sourceCommit!==job.sha||!job.deviceIds.length||job.deviceIds.some(id=>!binding.deviceIds.includes(id)||!registered[id]?.connection||!binding.installers[registered[id].platform]))throw Error('Sealed shared host release differs from queued target/source');
+  if(job.resetPermissions===true)throw Error('Host updates cannot reset guest permissions');return binding;
+ }
+ if(config.hostControllerUpdates===undefined)throw Error('Shared host installer producer inputs are not configured');
+ if(!Array.isArray(config.hostControllerUpdates)||config.hostControllerUpdates.length>100)throw Error('Invalid host-controller release bindings');
+ const bindings=config.hostControllerUpdates.map(parseHostControllerUpdate),ids=bindings.map(binding=>binding.releaseId);if(new Set(ids).size!==ids.length)throw Error('Duplicate host-controller release binding');
+ const matches=bindings.filter(value=>value.sourceCommit===job.sha&&job.deviceIds.every(id=>value.deviceIds.includes(id)&&value.installers[registered[id]?.platform]));
+ if(matches.length!==1)throw Error('One exact shared host installer producer binding required');const binding=matches[0];
+ if(job.sha!==binding.sourceCommit||!Array.isArray(job.deviceIds)||!job.deviceIds.length||job.deviceIds.some(id=>!binding.deviceIds.includes(id)||!registered[id]?.connection||!binding.installers[registered[id].platform]))throw Error('Host update differs from explicitly bound Pipeline source/targets');
+ if(job.resetPermissions===true)throw Error('Host installer updates cannot reset guest permissions');
+ return binding;
+}
+async function admitHostControllerInstaller(binding,platform,allowUnsignedWindows){
+ const selected=binding.installers[platform];if(!selected)throw Error('Shared host installer is missing for target platform');
+ const manifestBytes=privateBytes(selected.manifestPath,16384);if(sha(manifestBytes)!==selected.manifestSha256)throw Error('Shared host installer manifest changed');
+ const manifest=validate(platform==='mac'?macSchema:winSchema,JSON.parse(manifestBytes));
+ if(manifest.sourceCommit!==binding.sourceCommit||manifest.fileName!==path.basename(selected.installerPath)||platform==='win'&&allowUnsignedWindows!==true)throw Error('Shared host installer source or unsigned policy mismatch');
+ const file=selected.installerPath,st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==manifest.size||st.size>(platform==='mac'?32:8)*1024**3||fs.realpathSync(file)!==file)throw Error('Exact shared customer installer required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(platform==='win'){const magic=Buffer.alloc(2);if(fs.readSync(fd,magic,0,2,0)!==2||magic.toString()!=='MZ')throw Error('Actual customer Windows executable required');}
+ const hash=crypto.createHash('sha256');for await(const bytes of fs.createReadStream(file,{fd,autoClose:false}))hash.update(bytes);if(hash.digest('hex')!==manifest.sha256||stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Shared customer installer changed');}finally{fs.closeSync(fd);}
+ return Object.freeze({manifest,manifestBytes,manifestPath:selected.manifestPath,installer:file,assertUnchanged(){if(!privateBytes(selected.manifestPath,16384).equals(manifestBytes)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Shared installer inputs changed');}});
+}
+function assertHostControllerReceipt(receipt,job,id,device,artifact){
+ const keys=['kind','jobId','deviceId','physicalHost','sourceCommit','installerSha256','installedVersion','nativeSignatureAdmitted','hostEntryAdmitted','enrollmentPreserved','vmPreserved','guestRuntimeModified','desktopVerified','modelAccountsVerified','checkedAt','platform'];closed(receipt,keys);
+ if(receipt.kind!=='aglit-host-controller-install-receipt-v1'||receipt.platform!==device.platform||!Number.isSafeInteger(receipt.checkedAt)||Math.abs(Date.now()-receipt.checkedAt)>120000||receipt.checkedAt<job.createdAt-120000||receipt.jobId!==job.id||receipt.deviceId!==id||receipt.physicalHost!==(device.rolloutHostDns||device.dns)||receipt.sourceCommit!==job.sha||receipt.installerSha256!==artifact.manifest.sha256||receipt.installedVersion!==artifact.manifest.version||receipt.nativeSignatureAdmitted!==(device.platform==='mac'?'notarized-developer-id':'explicit-unsigned-windows')||receipt.hostEntryAdmitted!==true||receipt.enrollmentPreserved!==true||receipt.vmPreserved!==true||receipt.guestRuntimeModified!==false||receipt.desktopVerified!==false||receipt.modelAccountsVerified!==false)throw Error('Unverified host installer outcome; guest readiness is not host evidence');return receipt;
+}
+async function sealHostControllerRelease(stateDirectory,job,binding,admitted,allowUnsignedWindows){
+ const directory=path.join(stateDirectory,'host-controller-releases');if(!fs.existsSync(directory))fs.mkdirSync(directory,{mode:0o700});
+ const st=fs.lstatSync(directory);if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Private host release state required');
+ const output=path.join(directory,job.id);fs.mkdirSync(output,{mode:0o700});
+ const size=Object.values(admitted).reduce((sum,value)=>sum+value.manifest.size,0),disk=fs.statfsSync(output);if(disk.bavail*disk.bsize<size+2*1024**3)throw Error('Free space required to retain immutable shared host installers');
+ const installers={};
+ for(const [platform,artifact]of Object.entries(admitted)){
+  artifact.assertUnchanged();const target=path.join(output,platform);fs.mkdirSync(target,{mode:0o700});
+  const installerPath=path.join(target,artifact.manifest.fileName),manifestPath=path.join(target,platform==='mac'?'customer-installer.json':'customer-installer-windows.json');
+  await fs.promises.copyFile(artifact.installer,installerPath,fs.constants.COPYFILE_EXCL);fs.chmodSync(installerPath,0o600);artifact.assertUnchanged();
+  fs.writeFileSync(manifestPath,artifact.manifestBytes,{flag:'wx',mode:0o600});installers[platform]={installerPath,manifestPath,manifestSha256:sha(artifact.manifestBytes)};
+ }
+ const sealed={...binding,releaseId:job.id,installers};for(const platform of Object.keys(installers))await admitHostControllerInstaller(sealed,platform,allowUnsignedWindows);
+ const bytes=Buffer.from(JSON.stringify(sealed)),file=path.join(directory,job.id+'.json');fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});return{binding:sealed,receiptDigest:sha(bytes)};
+}
+module.exports={sealHostControllerRelease,parseHostControllerUpdate,selectHostControllerUpdate,admitHostControllerInstaller,assertHostControllerReceipt};
