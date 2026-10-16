@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
 
 import {
   type LiveStream,
@@ -12,11 +12,10 @@ import { Download, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useChatSettingsIdentity } from '../../../hooks/useChatSettingsIdentity';
-import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
-import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
+import { ChatApprovalSettings } from '../ChatApprovalSettings';
 import { SecureImage } from '../../shared/SecureMedia';
 import { ProjectSettingsTasksTab } from '../ProjectSettingsTasksTab';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
@@ -324,39 +323,6 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     { id: 'profiles', label: t('common.sessionSettings.tabs.security') },
   ];
 
-  const toolApprovalMode = useProviderSettingsStore(state => state.toolApprovalMode);
-  const setToolApprovalMode = useProviderSettingsStore(state => state.setToolApprovalMode);
-  const approvalModeValue = autoApproveTools
-    ? 'approve-all'
-    : toolApprovalMode === 'all'
-      ? 'manual'
-      : toolApprovalMode;
-  const approvalModeOptions = useMemo(
-    () => [
-      { value: 'intelligent', label: 'Smart selection' },
-      { value: 'manual', label: t('common.sessionSettings.manual') },
-      { value: 'read_only', label: t('common.sessionSettings.perToolConfig') },
-      { value: 'approve-all', label: t('common.sessionSettings.approveAll') },
-    ],
-    [t]
-  );
-  const handleApprovalModeChange = useCallback(
-    (value: string) => {
-      trackSettingsEvent('chat_approval_mode_changed', { approval_mode: value });
-      if (value === 'approve-all') {
-        onAutoApproveChange(true);
-        return;
-      }
-      onAutoApproveChange(false);
-      if (value === 'manual') {
-        void setToolApprovalMode('all');
-      } else if (value === 'intelligent' || value === 'read_only') {
-        void setToolApprovalMode(value);
-      }
-    },
-    [onAutoApproveChange, setToolApprovalMode, trackSettingsEvent]
-  );
-
   const displaySessionId = sessionId ?? t('common.sessionSettings.unavailable');
 
   const renderToolsTab = () => (
@@ -498,17 +464,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
               </span>
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold text-slate-100">Approval method</div>
-                <p className="mt-1 text-[11px] leading-5 text-slate-400">
-                  Smart selection asks only when an action needs your review.
-                </p>
-                <GlassSelectMenu
-                  value={approvalModeValue}
-                  options={approvalModeOptions}
-                  onChange={handleApprovalModeChange}
-                  ariaLabel="Approval method"
-                  align="start"
-                  buttonClassName="mt-3 min-w-[12rem] justify-between px-2.5 py-1.5 text-xs font-medium text-white"
-                />
+                <ChatApprovalSettings key={sessionId} sessionId={sessionId} deviceId={deviceId} />
               </div>
             </div>
           </div>

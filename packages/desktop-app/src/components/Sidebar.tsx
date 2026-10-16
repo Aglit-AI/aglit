@@ -55,7 +55,6 @@ import { View } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
-import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -117,11 +116,7 @@ export const Sidebar = memo(function Sidebar({
   });
 
   const { agents } = useAgentStore();
-  const remoteResolvedAgentId = useRemoteScopeStore(
-    state => state.activeContext?.resolvedAgentId ?? null
-  );
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
-  const remoteRouteAgentId = useRemoteRouteStore(state => state.agentId);
   const remoteHeaderSelectedDeviceId = useRemoteBootstrapStore(
     state => state.remoteHeaderSelectedDeviceId
   );
@@ -129,9 +124,6 @@ export const Sidebar = memo(function Sidebar({
     remoteRouteDeviceId,
     remoteHeaderSelectedDeviceId
   );
-  const sidebarRecentAgentId = remoteScoped
-    ? remoteResolvedAgentId || remoteRouteAgentId || null
-    : null;
   const {
     user,
     isAuthenticated,
@@ -1203,7 +1195,6 @@ export const Sidebar = memo(function Sidebar({
           >
             {shouldMountRecentConversations ? (
               <RecentConversationsPanel
-                agentId={sidebarRecentAgentId}
                 compact={collapsed}
                 hideHeader={collapsed || !developerModeEnabled}
                 getConversationHref={getRecentConversationHref}
