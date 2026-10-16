@@ -133,12 +133,17 @@ func nonblocking(_ fd: Int32) throws {
     let flags = fcntl(fd, F_GETFL)
     try need(flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) == 0)
 }
-func exclusiveLock(_ fd: Int32) throws -> Bool {
-    var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_RDLCK), l_whence: Int16(SEEK_SET))
+func exclusiveLock(_ fd: Int32, owner: pid_t? = nil) throws -> Bool {
+    // Query the intended write range, rejecting read as well as write conflicts before launch.
+    var lock = flock(l_start: 0, l_len: 0, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
     try need(fcntl(fd, F_GETLK, &lock) == 0)
     if lock.l_type == Int16(F_UNLCK) { return false }
-    // Darwin reports fileglob-owned flock conflicts with l_pid=-1, not a PID.
-    try need(lock.l_type == Int16(F_WRLCK) && lock.l_start == 0 && lock.l_len == 0 && lock.l_pid == -1)
+    // Pinned Tart 2.32.1 VMDirectory.lock() uses PIDLock: O_RDWR and
+    // fcntl(F_SETLK, F_WRLCK), not the storage-home FileLock/flock API.
+    // The kernel-reported owner must be our actual unreaped child; a foreign
+    // PID, fileglob-owned flock (-1), partial range or shared lock is rejected.
+    try need(lock.l_type == Int16(F_WRLCK) && lock.l_whence == Int16(SEEK_SET) && lock.l_start == 0 && lock.l_len == 0 && lock.l_pid > 0)
+    if let owner { try need(lock.l_pid == owner) }
     return true
 }
 func groupSettled() throws {
@@ -246,9 +251,11 @@ final class OwnedTart {
             var value = vnode_fdinfo()
             guard proc_pidfdinfo(pid, fd, PROC_PIDFDVNODEINFO, &value, Int32(MemoryLayout<vnode_fdinfo>.size)) == MemoryLayout<vnode_fdinfo>.size else { return false }
             let v = value.pvi.vi_stat
-            // Apple exports fileglob flags. FWASLOCKED means this descriptor
-            // acquired flock; current exclusive conflict is checked separately.
-            return value.pfi.fi_openflags & 0x4000 != 0 && value.pfi.fi_status & UInt32(PROC_FP_SHARED) == 0 &&
+            // Match PIDLock's actual O_RDWR descriptor. FWASLOCKED describes
+            // the different flock API and is not a PIDLock ownership proof.
+            // Native F_GETLK separately binds the whole-file write lock to this
+            // exact unreaped child before and throughout admission.
+            return value.pfi.fi_openflags & UInt32(FREAD | FWRITE) == UInt32(FREAD | FWRITE) && value.pfi.fi_status & UInt32(PROC_FP_SHARED) == 0 &&
                 v.vst_dev == UInt32(bitPattern: stamp.st_dev) &&
                 v.vst_ino == stamp.st_ino && v.vst_uid == stamp.st_uid && v.vst_mode == stamp.st_mode &&
                 v.vst_nlink == stamp.st_nlink && v.vst_size == stamp.st_size &&
@@ -355,9 +362,9 @@ func run() throws {
         try custody(); lifetimeDiagnosticPhase = .config_lock_deadline
         try need(now() < lockDeadline)
         lifetimeDiagnosticPhase = .config_child_descriptor
-        if let fd = try tart.configDescriptor(configStamp), try exclusiveLock(configFD) {
+        if let fd = try tart.configDescriptor(configStamp), try exclusiveLock(configFD, owner: tart.pid) {
             try custody(); lifetimeDiagnosticPhase = .config_lock_proof
-            try need(try tart.configDescriptor(configStamp, originalFD: fd) != nil)
+            try need(try tart.configDescriptor(configStamp, originalFD: fd) != nil && exclusiveLock(configFD, owner: tart.pid))
             configChildFD = fd
         }
         else { usleep(50000) }
@@ -372,9 +379,9 @@ func run() throws {
         try tart.live(); lifetimeDiagnosticPhase = .lease_deadline
         try need(now() < leaseDeadline)
         lifetimeDiagnosticPhase = .config_lock_proof
-        try need(try tart.configDescriptor(configStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD))
+        try need(try tart.configDescriptor(configStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
         try custody(); lifetimeDiagnosticPhase = .config_lock_proof
-        try need(try tart.configDescriptor(configStamp, originalFD: configChildFD) != nil)
+        try need(try tart.configDescriptor(configStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
         lifetimeDiagnosticPhase = .lease_input
         var input = pollfd(fd: 0, events: Int16(POLLIN), revents: 0)
         let ready = poll(&input, 1, 100); if ready < 0 && errno == EINTR { continue }; try need(ready >= 0 && input.revents & Int16(POLLERR | POLLNVAL) == 0)
