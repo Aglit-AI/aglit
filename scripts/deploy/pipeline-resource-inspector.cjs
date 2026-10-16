@@ -39,6 +39,14 @@ function inspect(job){
      const heartbeat=setInterval(()=>{void api({action:'heartbeat',jobId:job.id,lease:job.lease}).catch(()=>{lost=true;child?.kill('SIGTERM');});},15000);
      try{
       const reconciliation=await inspect(job);
+      // Preserve the bounded, credential-free observation before transmission.
+      // A successful inspection job can still report an unknown release outcome.
+      if(!/^[a-f0-9-]{36}$/.test(job.id))throw Error('Invalid inspection identity');
+      const receipts=path.join(config.stateDirectory,'resource-inspection-receipts');
+      fs.mkdirSync(receipts,{recursive:true,mode:0o700});
+      const directory=fs.lstatSync(receipts);
+      if(!directory.isDirectory()||directory.isSymbolicLink()||(directory.mode&0o077)||directory.uid!==process.getuid())throw Error('Unsafe inspection receipt directory');
+      fs.writeFileSync(path.join(receipts,job.id+'.json'),JSON.stringify(reconciliation)+'\n',{flag:'wx',mode:0o600});
       if(!lost)await api({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
       console.log(JSON.stringify({inspectionJob:job.id,completed:!lost}));
      }catch(error){
