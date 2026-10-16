@@ -2,9 +2,9 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   { id:'mobile', name:'Mobile app', resources:[
-    {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'One signed upload → TestFlight distribution and App Store review submission; both release gates apply.'},
+    {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'One signed upload → verified TestFlight distribution → App Store review with manual publication; staging gates apply.'},
     {id:'android-internal',name:'Android internal build',stage:'canary',provider:'Google Play',integration:'shared-release',note:'Internal testing uses the same signed bundle and release job as Google Play production.'},
-    {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'App Store review uses the same signed build and release job as TestFlight; publication follows Apple review.'},
+    {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'Review uses the staging release’s signed build. Apple approval waits for manual publication; the production transition remains separate.'},
     {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
   {id:'public-api',name:'Public API',resources:[

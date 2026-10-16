@@ -2615,6 +2615,17 @@ async function submitBetaReviewForBuild(token, buildId) {
   }
 }
 
+async function verifyInternalTestFlightAvailability(tokenProvider, buildId) {
+  const deadline=Date.now()+600000;
+  while(Date.now()<deadline){
+    await authorizePipelineRelease();
+    const observed=await ascRequest(tokenProvider(), `/builds/${buildId}/buildBetaDetail`);
+    if(observed.data?.attributes?.internalBuildState==='IN_BETA_TESTING')return 'IN_BETA_TESTING';
+    await new Promise(resolve=>setTimeout(resolve,15000));
+  }
+  throw new Error('Selected build is not available in internal TestFlight; no App Store review submitted');
+}
+
 async function submitBuildToTestFlight(params) {
   const { version, build, groupSelectors, submitBetaReview } = params;
   if (typeof globalThis.fetch !== 'function') {
@@ -2667,8 +2678,11 @@ async function submitBuildToTestFlight(params) {
     log('Selected TestFlight groups are internal; beta review is not required.');
   }
 
+  const authorization=await authorizePipelineRelease();
+  const internalBuildState=authorization?.submitForReview===true?await verifyInternalTestFlightAvailability(()=>createAppStoreConnectJwt(config),processedBuild.id):undefined;
   return {
     buildId: processedBuild.id,
+    ...(internalBuildState?{internalBuildState}:{}),
     groups: groups.map(group => ({
       id: group.id,
       name: group.attributes?.name || group.id,
@@ -2686,6 +2700,18 @@ async function validateTestFlightConfig(params) {
   const hasExternalGroup = groups.some(group => group.attributes?.isInternalGroup === false);
   if (hasExternalGroup) {
     log('External TestFlight group selected; deploy will submit the build for beta review.');
+  }
+}
+
+async function ensureManualAppStoreRelease(token, versionId, buildId) {
+  await authorizePipelineRelease();
+  await ascRequest(token, `/appStoreVersions/${versionId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ data: { type: 'appStoreVersions', id: versionId, attributes: { releaseType: 'MANUAL' } } }),
+  });
+  const observed = await ascRequest(token, `/appStoreVersions/${versionId}?fields[appStoreVersions]=releaseType,build&include=build`);
+  if (observed.data?.attributes?.releaseType !== 'MANUAL' || observed.data?.relationships?.build?.data?.id !== buildId) {
+    throw new Error('Manual App Store release and exact selected build were not verified; no review submitted');
   }
 }
 
@@ -2749,8 +2775,12 @@ async function submitAppStoreVersionForReview(params) {
   await updateBuildExportCompliance(token, processedBuild.id);
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
+  const authorization=await authorizePipelineRelease();
+  if(authorization?.submitForReview===true)await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
   await updateAppReviewNotes(ascRequest, token, appStoreVersion.id);
+
+  if(authorization?.submitForReview===true)await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
 
   if (existingTargetSubmission) {
     log('Resuming existing App Store review submission...');
@@ -2770,7 +2800,7 @@ async function submitAppStoreVersionForReview(params) {
     success(
       `Resumed App Store review submission (submission=${existingTargetSubmission.id}, state=${resumedState})`
     );
-    return { submissionId: existingTargetSubmission.id, state: resumedState, resumed: true };
+    return { submissionId: existingTargetSubmission.id, state: resumedState, resumed: true, buildId: processedBuild.id, ...(authorization?.submitForReview?{releaseType:'MANUAL'}:{}) };
   }
 
   log('Creating App Store review submission...');
@@ -2826,7 +2856,7 @@ async function submitAppStoreVersionForReview(params) {
 
   const state = submitted?.data?.attributes?.state || 'unknown';
   success(`iOS app submitted for App Review (submission=${submissionId}, state=${state})`);
-  return { submissionId, state };
+  return { submissionId, state, buildId: processedBuild.id, ...(authorization?.submitForReview?{releaseType:'MANUAL'}:{}) };
 }
 
 async function clearSupersededPendingReleases(params) {
@@ -3197,7 +3227,10 @@ async function main() {
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
-  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&submitForReview&&(await authorizePipelineRelease())?.pairedMobileRelease!==true)throw new Error('App Store target is not authorized for this Pipeline release');
+  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&submitForReview){
+    const authorization=await authorizePipelineRelease();
+    if(authorization?.pairedMobileRelease!==true&&authorization?.submitForReview!==true)throw new Error('App Store target is not authorized for this Pipeline release');
+  }
   const submitToTestFlight =
     !args.includes('--no-testflight') &&
     !buildOnly &&
@@ -3451,12 +3484,21 @@ async function main() {
       }
       if (submitToTestFlight && submitForReview) {
         const targets=[['testflight',()=>submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview})],['app-store',()=>submitAppStoreVersionForReview({version:newVersion,build:newBuild??getCurrentBuildNumber()})]];
-        const outcomes=await Promise.allSettled(targets.map(async([target,operation])=>{
+        const executeTarget=async([target,operation])=>{
           const finish=require('../../../scripts/deploy/build-stage.cjs').startStage('mobile-ios',target==='testflight'?'testflight-distribution':'app-store-review-submission');
-          try{const result=await operation();if(target==='app-store'&&(result?.alreadyComplete||!result?.submissionId||result.state==='unknown'))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');}catch(error){finish('failed');throw error;}
-        }));
+          try{const result=await operation();if(target==='app-store'&&(result?.alreadyComplete||!result?.submissionId||result.state==='unknown'))throw new Error('App Store target needs exact selected-build submission verification; preserve the existing review');finish('succeeded');return result;}catch(error){finish('failed');throw error;}
+        };
+        let outcomes;
+        if((await authorizePipelineRelease())?.submitForReview===true){
+          outcomes=[];
+          for(const target of targets){
+            try{const value=await executeTarget(target);outcomes.push({status:'fulfilled',value});}
+            catch{outcomes.push({status:'rejected'});break;}
+          }
+          while(outcomes.length<targets.length)outcomes.push({status:'rejected'});
+        }else outcomes=await Promise.allSettled(targets.map(executeTarget));
         const destination=resolveReleaseOutput({args:rawArgs,repoRoot,uploadOnly:true});
-        fs.writeFileSync(path.join(destination,'store-targets.json'),JSON.stringify({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed'}))})+'\n',{flag:'wx',mode:0o600});
+        fs.writeFileSync(path.join(destination,'store-targets.json'),JSON.stringify({version:newVersion,build:String(newBuild??getCurrentBuildNumber()),checkedAt:Date.now(),targets:outcomes.map((r,i)=>({target:targets[i][0],state:r.status==='fulfilled'?'submitted':'failed',...(r.status==='fulfilled'?{result:r.value}:{})}))})+'\n',{flag:'wx',mode:0o600});
         if(outcomes.some(r=>r.status==='rejected'))throw new Error('One or more Store targets failed; preserve the uploaded build and target receipts');
       } else if (submitToTestFlight) {
         await submitBuildToTestFlight({version:newVersion,build:newBuild??getCurrentBuildNumber(),groupSelectors:testFlightGroupSelectors,submitBetaReview});
