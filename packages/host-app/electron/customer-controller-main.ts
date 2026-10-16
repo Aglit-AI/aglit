@@ -97,7 +97,8 @@ async function startController() {
     assertRuntime();if(!isPrivateCustomerProfile(app.getPath('userData')))throw new Error('Original private host profile required');
     const current=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
     if('sid' in current&&'sid' in originalPrincipal?current.sid!==originalPrincipal.sid||current.hostBinding!==originalPrincipal.hostBinding:JSON.stringify(current)!==JSON.stringify(originalPrincipal))throw new Error('Original host owner required');
-  },connection:async()=>product??null,state:()=>product?'ready':adopted?'unavailable':'setup'});
+  },connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
+    state:()=>product?(process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===productOrigin());}catch{}
     const headers={...details.requestHeaders};delete headers['x-aglit-local-guest-token'];
