@@ -973,22 +973,8 @@ export interface GitHubToolOutput {
 
 export interface GmailToolInput {
   /** Action to perform in Gmail. */
-  action:
-    | 'view_inbox'
-    | 'view_sent'
-    | 'view_drafts'
-    | 'view_starred'
-    | 'compose'
-    | 'compose_email'
-    | 'send_email'
-    | 'attach_file'
-    | 'list_messages'
-    | 'search'
-    | 'search_messages'
-    | 'read_thread'
-    | 'draft_reply'
-    | 'switch_account';
-  /** Search query for search/search_messages/read_thread actions. */
+  action: "view_inbox" | "view_sent" | "view_drafts" | "view_starred" | "compose" | "compose_email" | "send_email" | "attach_file" | "list_messages" | "search" | "search_messages" | "read_thread" | "draft_reply" | "switch_account";
+  /** Gmail search query. search/search_messages return up to 10 loaded message summaries with verified/empty/hasMore evidence; URL navigation alone is not history proof. read_thread requires one uniquely matched loaded conversation and returns bounded visible message content. Refine the query if selection is ambiguous; unverified or partial results never prove no prior email. */
   query?: string;
   /** Recipient string. Supports comma/semicolon-separated addresses. Prefer full email addresses for reliability. */
   to?: string;
@@ -1004,29 +990,31 @@ export interface GmailToolInput {
   bodyText?: string;
   /** Structured rich-text runs. Used when `bodyHtml` is absent. */
   bodyRuns?: {
-    /** Run text content. */
-    text?: string;
-    /** Render this run bold. */
-    bold?: boolean;
-    /** Render this run italic. */
-    italic?: boolean;
-    /** Wrap this run in a link. */
-    linkUrl?: string;
-    /** Append a line break after this run. */
-    newline?: boolean;
-  }[];
+  /** Run text content. */
+  text?: string;
+  /** Render this run bold. */
+  bold?: boolean;
+  /** Render this run italic. */
+  italic?: boolean;
+  /** Wrap this run in a link. */
+  linkUrl?: string;
+  /** Append a line break after this run. */
+  newline?: boolean;
+}[];
   /** Attachment file path for attach_file/send_email. */
   filePath?: string;
   /** Attachment file paths for attach_file/send_email. */
   filePaths?: string[];
   /** URL to continue to after account selection. */
   continueUrl?: string;
+  /** Existing connected Google account for API sending. Required when multiple accounts are connected; does not grant access. */
+  userEmail?: string;
   /** Google account index (0 = primary, 1 = secondary). */
   accountIndex?: number;
   /** Optional browser tab ID to target a specific tab. When provided with tabId, both are used to preserve exact tab context. */
   tabId?: string | number;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1045,22 +1033,40 @@ export interface GmailToolInput {
   autoSend?: boolean;
   /** Alias for autoSend. */
   sendNow?: boolean;
-  /** Optional reusable Aglit task-email template for send_email. Uses the same branded layout as email-triggered task replies. Check recent Sent messages and the relevant thread before proactive updates; suppress duplicates and unchanged summaries. Do not combine with body, bodyText, bodyHtml or bodyRuns. */
+  /** Optional email body template. Select the shared Aglit layout, any explicit owning-device template file, or an inline template string. File reads use p1_file with native permissions; incomplete reads fail before token lookup or send. Never combine with other body inputs. Template selection does not authorize delivery. */
   email_template?: {
-    id: 'aglit_task_update';
-    /** Evidence-backed project/task summary in Markdown. */
-    body_markdown: string;
-    agent_name?: string;
-    /** Existing authorized task/chat link. Never invent access tokens or claim the link grants access. */
-    audit_url?: string;
-    workspace_url?: string;
-    /** Existing configured employee reply mailbox used for follow-up suggestion links; does not change the Gmail sender or grant mailbox access. */
-    reply_to_email?: string;
-    follow_up_suggestions?: string[];
-    shared_demo_account?: boolean;
-    /** Short factual headline for the progress digest. */
-    headline?: string;
-  };
+  id: "aglit_task_update";
+  /** Evidence-backed project/task summary in Markdown. */
+  body_markdown: string;
+  agent_name?: string;
+  /** Existing authorized task/chat link. Never invent access tokens or claim the link grants access. */
+  audit_url?: string;
+  workspace_url?: string;
+  /** Existing configured employee reply mailbox used for follow-up suggestion links; does not change the Gmail sender or grant mailbox access. */
+  reply_to_email?: string;
+  follow_up_suggestions?: string[];
+  shared_demo_account?: boolean;
+  /** Short factual headline for the progress digest. */
+  headline?: string;
+} | {
+  /** Exact absolute file path returned by the owning file tool. Use html, md or txt assets; for other extensions specify format. Never infer a path or cross-device access. */
+  file_path: string;
+  /** File extension supplies the default. Inline strings default to html. */
+  format?: "html" | "markdown" | "text";
+  /** Optional values for {{name}} placeholders. HTML values are escaped, substitutions are single-pass, missing values fail before sending. */
+  substitutions?: Record<string, string | number | boolean>;
+} | {
+  /** Standard email template string containing optional {{name}} placeholders; no evaluation or recursive includes. */
+  template: string;
+  /** File extension supplies the default. Inline strings default to html. */
+  format?: "html" | "markdown" | "text";
+  /** Optional values for {{name}} placeholders. HTML values are escaped, substitutions are single-pass, missing values fail before sending. */
+  substitutions?: Record<string, string | number | boolean>;
+};
+  /** For send_email with autoSend=true, send from this existing verified Gmail Send-as address. Authentication still uses the connected Google account; a Google Group alias is not a login account. API sends verify accepted ownership before sending and never silently fall back to the primary address. Configure and confirm the alias in Gmail first; sender_name requires from_email and only changes its display name. */
+  from_email?: string;
+  /** Display name for from_email, such as Milly. Requires from_email. Does not configure or authorize a Send-as alias. */
+  sender_name?: string;
 }
 
 export interface GmailToolOutput {
@@ -1075,11 +1081,30 @@ export interface GmailToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-  };
-  data?: Record<string, unknown>;
+  indexPath?: string;
+  indexUri?: string;
+};
+  data?: Record<string, unknown> & {
+  searchEvidence?: {
+  verified: boolean;
+  empty: boolean;
+  hasMore: boolean;
+  query?: string;
+  messages: Record<string, unknown>[];
+};
+  threadEvidence?: {
+  verified: boolean;
+  hasMore: boolean;
+  threadId?: string;
+  subject?: string;
+  messages: Record<string, unknown>[];
+};
+};
   debugHint?: string;
+  /** Safe continuation after delivery; an accepted email must be verified, never resent. */
+  continuationHint?: string;
+  /** Read-only Sent verification instructions after Gmail API acceptance. */
+  browserFallbackHint?: string;
   error?: string;
 }
 

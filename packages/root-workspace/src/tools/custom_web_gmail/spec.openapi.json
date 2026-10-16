@@ -398,6 +398,16 @@
                 }
               }
             ]
+          },
+          "from_email": {
+            "type": "string",
+            "format": "email",
+            "description": "For send_email with autoSend=true, send from this existing verified Gmail Send-as address. Authentication still uses the connected Google account; a Google Group alias is not a login account. API sends verify accepted ownership before sending and never silently fall back to the primary address. Configure and confirm the alias in Gmail first; sender_name requires from_email and only changes its display name."
+          },
+          "sender_name": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "Display name for from_email, such as Milly. Requires from_email. Does not configure or authorize a Send-as alias."
           }
         },
         "required": ["action"]
