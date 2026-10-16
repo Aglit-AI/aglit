@@ -1,3 +1,7 @@
+import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
+import { createAuthenticatedUserAuthor } from '../chat/message-sender-context';
+import type { AcceptedChatRequest } from '../task/chat-aide-admission-service';
+import { ChatAideAdmissionService, isOrdinaryChatTurn, isChatControlTurn } from '../task/chat-aide-admission-service';
 /**
  * Voice WebSocket Service
  *
@@ -395,10 +399,16 @@ const VOICE_CAPTURE_RETENTION_MS = Math.max(0, VOICE_CAPTURE_RETENTION_DAYS) * 2
 const VOICE_CAPTURE_MAX_FILES = Number(process.env.AGLIT_VOICE_CAPTURE_MAX_FILES) || 2000;
 const VOICE_CAPTURE_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
+interface AcceptedAudioInput { agentId: string; sessionId: string; path: string; author?: AcceptedChatRequest['sender']; localSdkOperator?: boolean; expiresAt: number }
+
 interface VoiceSession {
   id: string;
   ws: WebSocket;
   connectionKey?: string;
+  authenticatedSenderEmail?: string;
+  authenticatedLocalSdkOperator?: boolean;
+  acceptedAudioInput?: AcceptedAudioInput;
+  lastUserAudioAttachment?: { path: string; agentId: string; sessionId: string; capturedAt: number; transcription?: string };
   /** Request-scoped public auth token used to route remote voice turns through the model proxy. */
   requestScopedPublicApiToken?: string | null;
   /** True after a valid config message is processed for this websocket session. */
@@ -576,6 +586,16 @@ interface VoiceSession {
 }
 
 class VoiceWebSocketService {
+  private readonly acceptedAudioInputs = new Map<string, AcceptedAudioInput>();
+  /** Backend-only provenance for the already authorized p1_chat audio input. */
+  registerAudioInput(input: Omit<AcceptedAudioInput, 'expiresAt'>): string {
+    for (const [key, value] of this.acceptedAudioInputs) if (value.expiresAt <= Date.now()) this.acceptedAudioInputs.delete(key);
+    const id = randomUUID();
+    this.acceptedAudioInputs.set(id, { ...input, expiresAt: Date.now() + 180000 });
+    return id;
+  }
+  releaseAudioInput(id: string): void { this.acceptedAudioInputs.delete(id); }
+
   private sessions = new Map<string, VoiceSession>();
   private chatSessionIndex = new Map<string, string>();
   private connectionKeyIndex = new Map<string, string>();
@@ -1120,8 +1140,16 @@ class VoiceWebSocketService {
       this.connectionKeyIndex.set(connectionKey, sessionId);
     }
 
+    const inputId = url.searchParams.get('acceptedAudioInput');
+    const localConnection = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+    const acceptedAudioInput = localConnection && inputId ? this.acceptedAudioInputs.get(inputId) : undefined;
+    if (inputId) this.acceptedAudioInputs.delete(inputId);
+    const authenticatedAuthor = createAuthenticatedUserAuthor((req as any).remoteUser?.email ?? (req as any).userEmail);
     const session: VoiceSession = {
       id: sessionId,
+      authenticatedSenderEmail: authenticatedAuthor?.id,
+      authenticatedLocalSdkOperator: isAuthenticatedLocalSdkRequest(req),
+      ...(acceptedAudioInput && acceptedAudioInput.expiresAt > Date.now() ? { acceptedAudioInput } : {}),
       ws,
       connectionKey,
       requestScopedPublicApiToken: this.resolveRequestScopedPublicApiToken(req),
@@ -1349,6 +1377,7 @@ class VoiceWebSocketService {
           this.sendJson(session.ws, { type: 'config_ack', config: session.config });
           return;
         }
+        session.lastUserAudioAttachment = undefined;
         let newSessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
         const isHiddenSessionId = newSessionId.toLowerCase() === 'hidden';
         let createdSessionWasPrewarmed = false;
@@ -2100,6 +2129,13 @@ class VoiceWebSocketService {
               globalLlmStarted = true;
               this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
             }
+            return;
+          }
+
+          if (type === 'session_finalized' && event.source === 'aide-controller' && typeof event.finalMessage === 'string') {
+            this.sendJson(session.ws, { type: 'llm_end', text: event.finalMessage, timestamp: Date.now() });
+            if (routingSessionId) void this.queueSpeech(routingSessionId, event.finalMessage);
+            this.startConversationGracePeriod(session);
             return;
           }
 
@@ -2871,7 +2907,8 @@ class VoiceWebSocketService {
       const agentId =
         resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId;
       if (chatSessionId) {
-        session.activeChatSessionId = chatSessionId;
+        if (session.activeChatSessionId && session.activeChatSessionId !== chatSessionId) session.lastUserAudioAttachment = undefined;
+    session.activeChatSessionId = chatSessionId;
       }
 
       // Basic filtering: skip very short or empty transcriptions
@@ -2895,6 +2932,7 @@ class VoiceWebSocketService {
       );
       // Remember last transcription for replay fallbacks
       session.lastUserTranscription = normalizedTranscription;
+      if (session.lastUserAudioAttachment) session.lastUserAudioAttachment.transcription = normalizedTranscription;
       session.lastUserTranscriptionTimestamp = Date.now();
       const completeness = checkCompleteness(normalizedTranscription);
       const inGracePeriod = session.conversationGraceUntil > Date.now();
@@ -2903,7 +2941,7 @@ class VoiceWebSocketService {
         reason !== 'complete' &&
         completeness !== 'complete' &&
         (!session.awaitingWakeWord || inGracePeriod);
-      if (shouldQueuePotentialContinuation) {
+      if (shouldQueuePotentialContinuation && isOrdinaryChatTurn(normalizedTranscription, false)) {
         try {
           const pendingService = container.resolve(PendingUserMessageService);
           pendingService.queue(chatSessionId, normalizedTranscription);
@@ -3156,7 +3194,11 @@ class VoiceWebSocketService {
       // Save exactly one persisted clip:
       // - If session clip saving is enabled, use that as the canonical file path.
       // - Otherwise (dev-only debugging), fall back to voice-debug.
+      const captureRoute = this.resolveInvocationRoute(session);
+      const captureAgentId = captureRoute?.agentId || session.config.activeAgentId || session.config.agentId;
       const sessionAudioPath = this.saveSessionAudioClip(session, trimmedAudio);
+      session.lastUserAudioAttachment = sessionAudioPath && captureAgentId && captureRoute?.sessionId
+        ? { path: sessionAudioPath, agentId: captureAgentId, sessionId: captureRoute.sessionId, capturedAt: Date.now() } : undefined;
       const debugAudioPath = sessionAudioPath ?? this.saveDebugAudioClip(session, trimmedAudio);
 
       // Transcribe with configured STT provider.
@@ -4220,6 +4262,40 @@ class VoiceWebSocketService {
     );
   }
 
+  private async admitVoiceRequest(session: VoiceSession, text: string, agentId: string | undefined, chatSessionId: string): Promise<boolean> {
+    if (!agentId) return false;
+    const input = session.acceptedAudioInput;
+    if (input && (input.agentId !== agentId || input.sessionId !== chatSessionId))
+      throw new Error('Authorized audio input route changed');
+    // A tool's signed agent sender does not become a human through the voice bridge.
+    if (input?.author?.kind === 'agent' && !(input.localSdkOperator === true && input.author.id === 'local-sdk-operator')) return false;
+    const sender = input?.author ?? createAuthenticatedUserAuthor(session.authenticatedSenderEmail) ??
+      (session.authenticatedLocalSdkOperator ? { kind: 'agent' as const, id: 'local-sdk-operator', role: 'operator', displayName: 'Local SDK operator' } : { kind: 'unknown' as const });
+    const spokenRequest = voiceWakeWordService.stripWakeWordPrefix(text, session.wakeWords) || text;
+    if (isReplayRequest(spokenRequest) || !await container.resolve(ChatAideAdmissionService).willControl(spokenRequest, false, agentId, chatSessionId)) return false;
+    const messageId = `voice:${session.id}:${randomUUID()}`;
+    const clip = session.lastUserAudioAttachment;
+    const scopedClip = clip && clip.agentId === agentId && clip.sessionId === chatSessionId &&
+      Date.now() - clip.capturedAt < 30000 && this.normalizeWakeWordText(session, text) === clip.transcription;
+    // A clip is consumed by its own accepted utterance, never by a later route.
+    session.lastUserAudioAttachment = undefined;
+    const admission = await container.resolve(ChatAideAdmissionService).accept({
+      agentId, sessionId: chatSessionId, messageId, message: isChatControlTurn(spokenRequest) || isOrdinaryChatTurn(spokenRequest, false) ? spokenRequest : text,
+      attachments: isChatControlTurn(spokenRequest) ? [] : input ? [{ type: 'audio', path: input.path }]
+        : scopedClip ? [{ type: 'audio', path: clip.path }] : [],
+      sender, ...(sender.kind === 'user' && sender.id ? { requestedByEmail: sender.id } : {}),
+    });
+    if (!admission) return false;
+    await container.resolve(ChatHistoryService).logUserMessage(chatSessionId, agentId, {
+      content: text, timestamp: new Date(), metadata: { messageId, source: 'voice_user_message', author: sender.kind === 'unknown' ? undefined : sender },
+    });
+    container.resolve(ChatAideAdmissionService).attachStream(admission, agentId);
+    this.ensureTtsRouting(session, chatSessionId);
+    this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+    this.sendJson(session.ws, { type: 'llm_chunk', text: admission.message, timestamp: Date.now() });
+    return true;
+  }
+
   private async startServerSideInvocation(
     session: VoiceSession,
     text: string,
@@ -4232,6 +4308,8 @@ class VoiceWebSocketService {
     if (!text || !text.trim()) {
       return false;
     }
+
+    if (await this.admitVoiceRequest(session, text, agentId, chatSessionId)) return true;
 
     const invocationQuery = this.buildVoiceInvocationQuery(text);
 
@@ -6516,6 +6594,9 @@ class VoiceWebSocketService {
       }
       this.recentWakeWordProcessed.set(chatSessionId, { text: normalizedText, timestamp: now });
     }
+
+    if (chatSessionId && await this.admitVoiceRequest(session, cleanText,
+      resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId, chatSessionId)) return;
 
     // Early guard: if invocation is already in flight for this session, queue as follow-up text.
     if (chatSessionId) {

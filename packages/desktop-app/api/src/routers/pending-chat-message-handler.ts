@@ -74,7 +74,7 @@ export function createPendingChatMessageHandler(deps: {
           .status(400)
           .json({ error: 'Chat did not accept the pending message' });
       }
-      const resumed = deps.resumePausedSession(sessionId).resumed;
+      const resumed = result._meta?.aideController === true ? false : deps.resumePausedSession(sessionId).resumed;
       return res.json({
         success: true,
         sessionId,

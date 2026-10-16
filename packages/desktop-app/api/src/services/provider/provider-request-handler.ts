@@ -1,3 +1,6 @@
+import { INTERNAL_PROVIDER_DISPATCH_HEADER, consumeInternalProviderDispatch } from '../../utils/internal-provider-dispatch';
+import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
+import { ChatAideAdmissionService } from '../task/chat-aide-admission-service';
 import { isCustomerVmOnlyHost } from '../../middleware/customer-vm-host-boundary';
 import { consumeProviderJsonEvents } from './provider-json-events';
 import {
@@ -2649,6 +2652,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         isRemoteAccessProviderRequest,
         originalUrl: typeof req.originalUrl === 'string' ? req.originalUrl : null,
       });
+      const internalDispatch = consumeInternalProviderDispatch({ agentId,
+        sessionId: typeof sessionId === 'string' ? sessionId : undefined, body: req.body ?? {},
+      }, req.headers[INTERNAL_PROVIDER_DISPATCH_HEADER], req.socket?.remoteAddress);
+      if (requestBodyTaskRunIdentity !== undefined) {
+        if (!internalDispatch) throw new Error('Durable task dispatch requires verified backend provenance');
+        const identity = requestBodyTaskRunIdentity && typeof requestBodyTaskRunIdentity === 'object'
+          ? requestBodyTaskRunIdentity as Record<string, unknown> : null;
+        const taskId = typeof identity?.taskId === 'string' ? identity.taskId.trim() : '';
+        const runId = typeof identity?.runId === 'string' ? identity.runId.trim() : '';
+        const ownerId = typeof identity?.ownerId === 'string' ? identity.ownerId.trim() : '';
+        if (!taskId || !runId || !ownerId || typeof sessionId !== 'string' || !sessionId.trim())
+          throw new Error('Invalid durable task invocation identity');
+        const durable = await container.resolve(DurableTaskRuntimeStore).get(runId);
+        if (!isCurrentDurableTaskInvocation(durable, { taskId, runId, ownerId }, sessionId.trim()))
+          throw new Error('Durable task invocation identity is no longer current');
+        const { AideControllerService } = await import('../task/aide-controller-service');
+        if (await new AideControllerService(storageManager).read(runId, taskId))
+          throw new Error('AIDE controller roots do not admit direct providers');
+      }
+      const internalFlags = recordUserMessage === false || suppressUserMessageLog === true ||
+        hidden === true || hidden === 'true' || isRecoverySession === true || isSubInvocation === true || prewarm === true;
+      if (typeof query === 'string' && query.trim() && internalFlags && !internalDispatch)
+        throw new Error('Internal provider dispatch flags require verified backend provenance');
+      const authenticatedChatSender = authenticatedUserAuthor ?? (isAuthenticatedLocalSdkRequest(req)
+        ? { kind: 'agent' as const, id: 'local-sdk-operator', displayName: 'Local SDK operator', role: 'operator' } : undefined);
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
@@ -2657,6 +2685,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
           ? req.body.queuedMessageId.trim()
           : undefined;
+      const requiresChatAideAdmission = Boolean(trimmedIncomingQuery) && !internalDispatch &&
+        await container.resolve(ChatAideAdmissionService).willControl(trimmedIncomingQuery,
+          Boolean(requestBodyImageAttachment) || (Array.isArray(requestAttachments) && requestAttachments.length > 0),
+          agentId, typeof sessionId === 'string' ? sessionId : undefined);
       const isExplicitUserFollowUp =
         Boolean(sessionId && trimmedIncomingQuery) &&
         (Boolean(queuedMessageId) || recordUserMessage !== false) &&
@@ -2666,7 +2698,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (sessionId && isExplicitUserFollowUp) {
         resetSessionRecoveryAttempts(sessionId);
       }
-      if (sessionId && wasSessionUserCancelled(sessionId)) {
+      if (sessionId && wasSessionUserCancelled(sessionId) && !requiresChatAideAdmission) {
         if (isExplicitUserFollowUp) {
           clearUserCancelledFlag(sessionId);
           verboseLog(
@@ -3320,7 +3352,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      if (sessionId && query) {
+      if (sessionId && query && !requiresChatAideAdmission) {
         const trimmedQuery = String(query).trim();
         if (trimmedQuery) {
           const resumeResult = resumeProviderSession(sessionId, trimmedQuery);
@@ -3369,8 +3401,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         });
       }
 
-      // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
-      if (sessionId) {
+      // Direct substantial requests are persisted by controller admission before native delivery.
+      // Other invocations retain the existing provider-owner reconnect path.
+      if (sessionId && !requiresChatAideAdmission) {
         const existing = getActiveProviderInvocations().find(
           i => i.sessionId === sessionId && i.status === 'active' && i.provider !== 'task'
         );
@@ -4359,7 +4392,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionConfigTaskId = taskId;
         sessionConfigTaskRunId = runId;
         sessionConfigTaskRunOwnerId = ownerId;
-      } else if (isExplicitUserFollowUp && sessionConfigTaskId) {
+      } else if (isExplicitUserFollowUp && sessionConfigTaskId && !requiresChatAideAdmission) {
         // A composer submission is itself a request to continue this chat. Acquire
         // the same durable lease as queue_message instead of starting an unowned
         // provider while leaving the task paused behind a second Resume action.
@@ -5755,6 +5788,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         verboseLog(
           '[ProviderInvocationRouter] Skipped logging user message to session timeline (suppressUserMessageLog=true)'
         );
+      }
+
+      if (requiresChatAideAdmission) {
+        const admissionService = container.resolve(ChatAideAdmissionService);
+        const admission = await admissionService.accept({ agentId, sessionId: actualSessionId,
+          messageId: userTurnId, message: String(query), sender: authenticatedChatSender,
+          attachments: [...persistedRequestAttachments, ...(requestImageAttachment ? [requestImageAttachment] : [])],
+          ...(authenticatedSenderEmail ? { requestedByEmail: authenticatedSenderEmail } : {}),
+        });
+        if (admission) {
+          admissionService.attachStream(admission, agentId, event => {
+            safeWrite(event);
+            if (event.type === 'session_finalized' && !res.writableEnded) res.end();
+          }, registryStreamId);
+          safeWrite({ type: 'message_added', sessionId: actualSessionId, message: {
+            id: `aide-admission:${userTurnId}`, role: 'assistant', content: admission.message,
+            timestamp: new Date().toISOString(), messageType: 'message',
+          } });
+          if (admission.status !== 'admitted' && !res.writableEnded) res.end();
+          return;
+        }
       }
 
       // For voice mode, prefix with transcription notice to help with mishearing

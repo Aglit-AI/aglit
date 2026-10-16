@@ -170,3 +170,39 @@ is reachable. A failed alias check is unhealthy; a missing or timed-out check is
 unknown. Never infer process count or current PID from an old inventory sample.
 
 Gemini CLI is retired: it is not a sign-in option, provider alias, local-home discovery source, account-import target or routed fallback. Legacy stored provider values remain readable with no executable models; retired setup endpoints return 410. CLI-status and installation contracts omit Gemini fields. Do not import, authenticate or retry Gemini from persisted legacy settings.
+
+### Persisted chat work admission
+
+Substantial authenticated chat requests use the existing task scheduler and AIDE
+controller. Before dispatch, the backend stores the complete accepted message,
+attachments, actual sender provenance, and preallocated canonical task/run/chat
+binding in the shared SQLite database. A narrow greeting and conversational
+acknowledgement fast path retains an ordinary provider reply; ambiguous work
+requests use controlled execution. A delivery flag is never sender identity.
+
+Text composer creation, follow-ups, queued submissions, and direct streams share
+this admission. Voice server-loop and wake-word dispatch also admit before direct
+provider delivery. The audio tool passes its original file and resolved sender
+through a short-lived backend-only, one-use provenance record; the record grants
+no authentication or approval authority. Existing execution and QA leaves keep
+native dispatch and do not start nested controllers. Internal hidden, recovery,
+and prewarm exclusions require a one-use backend ticket bound to the exact request
+and task invocations also validate their current durable lease; neither routing
+IDs nor caller booleans can claim an exemption.
+
+A substantive follow-up to a running controller keeps its exact occurrence. The
+backend preserves prior goals, criteria, and execution receipts, waits for existing
+children to settle, and reconciles the complete amended request. An atomic
+acceptance fence prevents the old goal from completing while the amendment is
+pending. Failed or paused native children remain their original recovery targets.
+Human pause/cancel/resume controls use the original native task operation and
+retain pending approvals. Neither a model nor this admission store can approve a
+tool or fabricate successful execution evidence.
+
+The original chat receives controller progress and the canonical reviewed worker's
+terminal reply, with independent-review feedback and links to original artifacts.
+Artifact files may contain code or audit records and are not dumped into the reply.
+A persisted result outbox recovers delivery after interruption; no duplicate root
+provider is launched to render a response. Live acceptance still must prove a fresh
+Hello, real audited work, independent review, follow-up amendments, native holds,
+and recovery on each deployed runtime.

@@ -733,6 +733,63 @@ function executeTaskRuntime(action, payload) {
   if (action === 'follow-up.delete') {
     return database.prepare('DELETE FROM chat_follow_up_dispatch WHERE id = ?').run(payload.id).changes === 1;
   }
+  if (action === 'chat-aide.get') {
+    const row = selectEntry.get('chat-aide-admission', payload.key);
+    return row && !row.deleted ? JSON.parse(row.value) : null;
+  }
+  if (action === 'chat-aide.pending') {
+    return database.prepare(`SELECT value FROM storage_entries
+      WHERE namespace = 'chat-aide-admission' AND deleted = 0 AND key LIKE 'pending:%'`).all()
+      .map(row => JSON.parse(row.value));
+  }
+  if (action === 'chat-aide.accept' || action === 'chat-aide.save') {
+    return runTransaction(() => {
+      const namespace = 'chat-aide-admission';
+      if (typeof payload.key !== 'string' || !payload.key.startsWith('session:'))
+        throw new Error('Invalid internal chat admission key');
+      const row = selectEntry.get(namespace, payload.key);
+      const stored = row && !row.deleted ? JSON.parse(row.value) : null;
+      let admission;
+      if (action === 'chat-aide.accept') {
+        const input = payload.request;
+        if (!input || typeof input.messageId !== 'string' || typeof input.message !== 'string' ||
+            typeof input.agentId !== 'string' || typeof input.sessionId !== 'string' || !Array.isArray(input.attachments))
+          throw new Error('Invalid original chat request');
+        admission = stored || { version: 1, agentId: input.agentId, sessionId: input.sessionId, requests: [],
+          ...(payload.originalController ? { taskId: payload.originalController.taskId, initialGoal: payload.originalController.goal } : {}) };
+        if (admission.agentId !== input.agentId || admission.sessionId !== input.sessionId)
+          throw new Error('Chat admission binding changed');
+        const previous = admission.requests.find(request => request.messageId === input.messageId);
+        if (previous) {
+          const { acceptedAt, runId, state, ...original } = previous;
+          if (!require('node:util').isDeepStrictEqual(original, input))
+            throw new Error('Original chat request identity changed');
+        } else {
+          const unfinished = admission.requests.find(request => request.state !== 'accepted');
+          admission.requests.push({ ...input, acceptedAt: payload.acceptedAt,
+            runId: unfinished ? unfinished.runId : payload.runId, state: 'pending' });
+        }
+      } else {
+        admission = payload.admission;
+        if (!stored || admission.agentId !== stored.agentId || admission.sessionId !== stored.sessionId)
+          throw new Error('Chat admission binding changed');
+        // Acceptance can commit while the scheduler awaits another operation. Keep
+        // its terminal states and concurrently accepted immutable requests.
+        admission.pendingResultRunIds = (stored.pendingResultRunIds || []).filter(runId => runId !== payload.deliveredRunId);
+        admission.requests = stored.requests.map(request => {
+          const incoming = admission.requests.find(item => item.messageId === request.messageId);
+          if (!incoming || request.state === 'accepted') return request;
+          return { ...request, state: incoming.state };
+        });
+      }
+      putEntry.run(namespace, payload.key, JSON.stringify(admission), now);
+      if (admission.taskId) putEntry.run(namespace, `task:${admission.taskId}`, JSON.stringify({ key: payload.key }), now);
+      if (admission.requests.some(request => request.state !== 'accepted') || admission.pendingResultRunIds?.length)
+        putEntry.run(namespace, `pending:${payload.key}`, JSON.stringify({ key: payload.key }), now);
+      else deleteEntry.run(namespace, `pending:${payload.key}`, now);
+      return admission;
+    })();
+  }
   if (action === 'task.accept-aide') {
     if (!['tasks', 'managed-task-runtime'].includes(payload.namespace) ||
         typeof payload.key !== 'string' || typeof payload.expectedValue !== 'string' ||
@@ -759,6 +816,20 @@ function executeTaskRuntime(action, payload) {
         throw new Error('AIDE acceptance task identity mismatch');
       }
       if (['paused', 'completed'].includes(expected.status)) return false;
+      // A human amendment is persisted before its task projection. Do not complete
+      // the old goal in that window; the same controller must reconcile criteria.
+      const chatPointer = selectEntry.get('chat-aide-admission', `task:${run.task_id}`);
+      let chatAdmission;
+      let chatKey;
+      if (chatPointer && !chatPointer.deleted) {
+        chatKey = JSON.parse(chatPointer.value).key;
+        const row = selectEntry.get('chat-aide-admission', chatKey);
+        if (!row || row.deleted) return false;
+        chatAdmission = JSON.parse(row.value);
+        if (chatAdmission.taskId !== run.task_id || chatAdmission.sessionId !== run.session_id ||
+            !Array.isArray(chatAdmission.requests) ||
+            chatAdmission.requests.some(request => request.state === 'pending')) return false;
+      }
       const changed = database.prepare(
         'UPDATE storage_entries SET value = ?, updated_at = ? WHERE namespace = ? AND key = ? AND deleted = 0 AND value = ?'
       ).run(payload.value, payload.now, payload.namespace, payload.key, payload.expectedValue);
@@ -770,6 +841,12 @@ function executeTaskRuntime(action, payload) {
       ).run(payload.now, payload.now, payload.runId, payload.ownerId, payload.now);
       // Impossible after the read in this write transaction; throw to roll back the task CAS.
       if (Number(finished.changes) !== 1) throw new Error('AIDE acceptance lost its run owner');
+      if (chatAdmission) {
+        chatAdmission.requests = chatAdmission.requests.map(request => request.runId === payload.runId
+          ? { ...request, state: 'accepted' } : request);
+        chatAdmission.pendingResultRunIds = [...new Set([...(chatAdmission.pendingResultRunIds || []), payload.runId])];
+        putEntry.run('chat-aide-admission', chatKey, JSON.stringify(chatAdmission), payload.now);
+      }
       database.prepare('DELETE FROM task_runtime_leases WHERE run_id = ?').run(payload.runId);
       database.prepare(`INSERT INTO task_runtime_events(run_id, type, idempotency_key, payload, created_at)
         VALUES (?, 'run.aide_accepted', ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`)

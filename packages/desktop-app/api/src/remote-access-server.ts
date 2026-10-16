@@ -3212,6 +3212,8 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
                 return;
               }
               const { key, peerSigningFingerprint } = await remoteSessionService.getEncryptionContext(session.sessionId);
+              // Principal comes from the validated session, never URL/header claims.
+              (request as any).userEmail = session.userEmail;
               (request as any).__e2eEncryptionKey = key;
               (request as any).__e2eRequestNonce = nonce;
               (request as any).__e2ePeerSigningFingerprint = peerSigningFingerprint;
