@@ -3110,6 +3110,8 @@ paths:
           enrolled product-action restrictions. Same-team task selectors require
           the key-bound roster and retain the existing signed employee-task
           authorization before recipient data or execution is accessed.
+          Managed action inputs are validated against generated tool schemas;
+          Console-specific action allowlists apply only to customer-local runtimes.
         type: object
         additionalProperties: false
         required: [jsonrpc, id, method, params]
