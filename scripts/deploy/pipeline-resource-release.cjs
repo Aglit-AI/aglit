@@ -132,7 +132,7 @@ function iosArtifactMetadata(file){
    if(fs.existsSync(iosOutput))throw Error('iOS release output must be a fresh per-job directory');
    // Existing retained cloud artifacts keep their exact recovery/admission path.
    // Every new compile runs on the managed release Mac with persistent caches.
-   run(process.execPath,[authorization?.resume?'scripts/deploy/pipeline-cloud-ios.cjs':'scripts/deploy/pipeline-local-ios.cjs',output]);
+   run(process.execPath,[authorization?.resume?(authorization.resume.compiler==='local-xcode'?'scripts/deploy/pipeline-resume-local-ios.cjs':'scripts/deploy/pipeline-cloud-ios.cjs'):'scripts/deploy/pipeline-local-ios.cjs',output]);
    if(fs.readdirSync(iosOutput).filter(name=>name.endsWith('.ipa')).join(',')!=='AglitAI.ipa')throw Error('Exactly one new exported IPA is required');
    const artifact=path.join(iosOutput,'AglitAI.ipa'),metadata=iosArtifactMetadata(artifact);
    await authorizePipelineRelease();

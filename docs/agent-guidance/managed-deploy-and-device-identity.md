@@ -32,6 +32,18 @@ inspector predating persistent source provenance cannot verify those preparation
 adopt the reviewed recovery closure and re-observe the exact original job. Preserve
 source ownership, empty outputs and Apple observations as separate evidence.
 
+Completed local Xcode output is distinct from a retained cloud archive. The
+inspector admits an unsigned local archive only after checking its original Git
+input hashes, source-lane ownership, native identity, full archive digest, idle
+runner and absence from Apple. The Pipeline resume action copies that exact
+archive to a new job, verifies its digest again and resumes signing/export; it
+does not compile again or edit the original archive. Any export/upload marker or
+unknown output keeps quarantine. Preserve the original native source and run ID
+in resumed receipts. Write compile completion before the next network
+authorization; retry only bounded transport failures, never authorization denial.
+Report compiler cache hit rates and stage durations: a persistent folder alone
+does not establish a warm cache.
+
 Fresh release lanes fetch and verify the exact selected commit before creating a
 source ref or reading its sparse profile. Only an existing verified HEAD may be a
 fetch negotiation tip. Interrupted initialization may have no HEAD; preserve its
