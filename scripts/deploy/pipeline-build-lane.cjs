@@ -35,11 +35,23 @@ async function checkout(config, source, sha, run) {
   directory(path.dirname(source));
   if (!fs.existsSync(source)) {
     // A regular local clone owns its index/config; no Git worktree registration.
-    await run('git', ['clone', '--local', '--no-checkout', '--', config.repo, source], { capture: true });
+    // Git ignores local/shared clone optimization for a shallow source and
+    // transfers its entire available history. Initialize an independent index
+    // with an explicit alternate instead; merged history remains owned by the
+    // durable integration repository, never by a disposable build checkout.
+    if (/[\r\n]/.test(commonDirectory)) throw Error('Invalid shared Git object path');
+    await run('git', ['init', '--', source], { capture: true });
+    fs.writeFileSync(path.join(source, '.git', 'objects', 'info', 'alternates'), path.join(commonDirectory, 'objects') + '\n', { flag: 'wx', mode: 0o600 });
+    const shallow = path.join(commonDirectory, 'shallow');
+    if (fs.existsSync(shallow)) fs.copyFileSync(shallow, path.join(source, '.git', 'shallow'), fs.constants.COPYFILE_EXCL);
+    git(source, ['remote', 'add', 'origin', repository]);
+    git(source, ['config', 'remote.origin.promisor', 'true']);
+    git(source, ['config', 'remote.origin.partialclonefilter', 'blob:none']);
+    git(source, ['update-ref', 'refs/pipeline/source', sha]);
     fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
     git(source, ['config', 'core.hooksPath', '/dev/null']);
     const profile = JSON.parse(git(config.repo, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
-    const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
+    const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
     execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   } else {
     directory(source);
