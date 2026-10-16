@@ -21,7 +21,7 @@ interface UseAuthResult {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  signIn: () => void;
+  signIn: (loginHint?: string) => void;
   signInWithFacebook: () => void;
   signInWithX: () => Promise<void>;
   signInWithApple: () => void;
@@ -104,10 +104,16 @@ const readCookie = (name: string): string | null => {
   }
   const pattern = new RegExp(`(?:^|; )${name.replace(/[-[\]/{}()*+?.\\^$|]/g, '\\$&')}=([^;]*)`);
   const match = document.cookie.match(pattern);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return null; }
 };
 
 const storeOAuthState = (state: string) => {
+  // A legacy host-only cookie can shadow the domain cookie after switching
+  // methods. Replace only this flow cookie; authenticated sessions are untouched.
+  if (isBrowser) {
+    document.cookie = `oauth_state=; path=/; SameSite=Lax; Max-Age=0${isSecureContext() ? '; Secure' : ''}`;
+  }
   writeCookie(OAUTH_STATE_COOKIE_NAME, state, OAUTH_STATE_TTL_SECONDS);
 };
 
@@ -142,8 +148,10 @@ const storeXRequestTokenSecret = (oauthToken: string, oauthTokenSecret: string) 
   window.sessionStorage.setItem(X_REQUEST_TOKEN_SECRET_STORAGE_KEY, JSON.stringify(nextSecrets));
 };
 
-export const consumeOAuthState = (): string | null => {
+export const consumeOAuthState = (expectedState?: string): string | null => {
   const value = readCookie(OAUTH_STATE_COOKIE_NAME);
+  // A stale callback must not consume a newer pending attempt.
+  if (expectedState !== undefined && value !== expectedState) return null;
   if (value) {
     deleteCookie(OAUTH_STATE_COOKIE_NAME);
   }
@@ -292,11 +300,8 @@ export function useAuth(): UseAuthResult {
     }
   }, [clearAuth]);
 
-  const signIn = useCallback(() => {
-    const state =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : Math.random().toString(36).slice(2, 15);
+  const signIn = useCallback((loginHint?: string) => {
+    const state = crypto.randomUUID();
     storeOAuthState(state);
 
     const redirectUri = getOAuthRedirectUri();
@@ -310,6 +315,11 @@ export function useAuth(): UseAuthResult {
       access_type: 'offline',
       prompt: 'consent',
     });
+    const normalizedHint = typeof loginHint === 'string' ? loginHint.trim().toLowerCase() : '';
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedHint)) {
+      // A provider selection hint is never an account or tenant identity.
+      params.set('login_hint', normalizedHint);
+    }
 
     window.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }, []);

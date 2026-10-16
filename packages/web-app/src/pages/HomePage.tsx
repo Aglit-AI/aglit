@@ -1187,6 +1187,15 @@ function MarketingHomePage() {
   const [oauthAppRedirectUrl, setOauthAppRedirectUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      // Returning from the provider via Back can restore a disabled button.
+      if (event.persisted) setLoginAuthProvider(null);
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
+
+  useEffect(() => {
     if (typeof document === 'undefined') {
       return;
     }
@@ -1589,7 +1598,8 @@ function MarketingHomePage() {
       return;
     }
 
-    const callbackParams = new URLSearchParams(window.location.search);
+    const callbackSearch = window.location.search;
+    const callbackParams = new URLSearchParams(callbackSearch);
     const hasOAuthCallback =
       callbackParams.has('code') ||
       callbackParams.has('error') ||
@@ -1780,6 +1790,16 @@ function MarketingHomePage() {
         return;
       }
 
+      if (oauthError) {
+        if (state) consumeOAuthState(state);
+        setLoginAuthProvider(null);
+        setIsLoginDialogEmailMode(false);
+        setIsLoginDialogOpen(true);
+        setLoginAuthError('Google sign-in was cancelled or could not finish. Please try again.');
+        navigate('/', { replace: true });
+        return;
+      }
+
       if (params.has('denied')) {
         console.error('X OAuth authorization was denied');
         navigate('/', { replace: true });
@@ -1856,14 +1876,26 @@ function MarketingHomePage() {
         return;
       }
 
+      if (code && !state) {
+        setLoginAuthProvider(null);
+        setIsLoginDialogOpen(true);
+        setLoginAuthError('This sign-in attempt expired. Please try again.');
+        navigate('/', { replace: true });
+        return;
+      }
+
       if (code && state) {
         try {
           // Verify state
           const isManagedExternallyFlow =
             isGoogleNativeFlow || isFacebookNativeFlow || isFacebookDesktopFlow;
-          const savedState = consumeOAuthState();
-          if (!isManagedExternallyFlow && savedState && savedState !== state) {
+          const savedState = isManagedExternallyFlow ? null : consumeOAuthState(state);
+          if (!isManagedExternallyFlow && (!savedState || savedState !== state)) {
             console.error('Invalid OAuth state');
+            setLoginAuthProvider(null);
+            setIsLoginDialogOpen(true);
+            setLoginAuthError('This sign-in attempt expired. Please try again.');
+            navigate('/', { replace: true });
             return;
           }
 
@@ -1948,11 +1980,21 @@ function MarketingHomePage() {
           await checkAuth();
         } catch (error) {
           console.error('OAuth callback error:', error);
+          setLoginAuthProvider(null);
+          setIsLoginDialogOpen(true);
+          setLoginAuthError('Google sign-in could not finish. Please try again.');
+          navigate('/', { replace: true });
         }
       }
     };
 
-    handleOAuthCallback();
+    void handleOAuthCallback().finally(() => {
+      // Keep a single-use callback claimed while its URL is still present.
+      // A dependency rerender must not exchange the same authorization code again.
+      if (window.location.search !== callbackSearch) {
+        oauthCallbackStartedRef.current = false;
+      }
+    });
   }, [checkAuth, completePendingPostLoginRedirect, navigate]);
 
   const closeLoginDialog = useCallback(() => {
@@ -2203,7 +2245,7 @@ function MarketingHomePage() {
   ]);
 
   const startLoginSignIn = useCallback(
-    async (provider: 'google' | 'apple' | 'facebook' | 'x') => {
+    async (provider: 'google' | 'apple' | 'facebook' | 'x', loginHint?: string) => {
       setLoginAuthError(null);
       setLoginAuthProvider(provider);
 
@@ -2217,7 +2259,10 @@ function MarketingHomePage() {
           writeStoredPostLoginRedirect(pendingPostLoginRedirect);
         }
         if (provider === 'google') {
-          signIn();
+          setIsDemoModalOpen(false);
+          setIsLoginDialogOpen(true);
+          setIsLoginDialogEmailMode(false);
+          signIn(loginHint);
           return;
         }
         if (provider === 'apple') {
@@ -2872,6 +2917,7 @@ function MarketingHomePage() {
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}
                 onRequestCode={handleLoginEmailRequest}
+                onGoogleSignIn={loginHint => startLoginSignIn('google', loginHint)}
                 onVerifyCode={handleLoginEmailVerify}
                 onClose={closeLoginDialog}
                 onDialogShown={() => {
@@ -3036,6 +3082,7 @@ function MarketingHomePage() {
                 companyLogoSrc={loginDialogBrandLogo}
                 companyName={loginDialogCompanyName}
                 onRequestCode={handleDemoEmailRequest}
+                onGoogleSignIn={loginHint => startLoginSignIn('google', loginHint)}
                 onVerifyCode={handleDemoEmailVerify}
                 onSuccess={closeDemoModal}
                 onClose={closeDemoModal}

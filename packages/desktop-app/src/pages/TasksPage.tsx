@@ -2184,7 +2184,8 @@ const TaskSettingsDialog = React.memo(function TaskSettingsDialog({
 
 export const TasksPage = React.memo(function TasksPage() {
   const tasksView = useTasksSurfaceStore(state => state.view);
-  const organizeByProjects = false;
+  const organizeByProjects = useTasksSurfaceStore(state => state.organizeByProjects);
+  const setOrganizeByProjects = useTasksSurfaceStore(state => state.setOrganizeByProjects);
   const setTasksView = useTasksSurfaceStore(state => state.setView);
   const focusedTaskId = useTasksSurfaceStore(state => state.focusedTaskId);
   const setFocusedTaskId = useTasksSurfaceStore(state => state.setFocusedTaskId);
@@ -3671,6 +3672,15 @@ export const TasksPage = React.memo(function TasksPage() {
                   if (event.key === 'Escape') setTaskFiltersOpen(false);
                 }}
               >
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium text-neutral-700">
+                  <input
+                    type="checkbox"
+                    checked={organizeByProjects}
+                    onChange={event => setOrganizeByProjects(event.target.checked)}
+                    className="h-4 w-4 shrink-0 rounded border-neutral-300 accent-neutral-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950"
+                  />
+                  Organize by projects
+                </label>
                 <label className="flex items-center gap-2 text-sm font-medium text-neutral-700">
                   Status
                   <select
