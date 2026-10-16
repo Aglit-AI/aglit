@@ -2,14 +2,14 @@
 // Source observations never claim a release or acquire/release a build lease.
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 function createSourceObserver({config,buildPlatform,api}){
- let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false;
+ let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false,iosCompileOnlyCapability=false;
  const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    if(buildPlatform==='mac'&&pairedSourceSha!==commits[0].sha){
     // Admit this capability only from the exact selected source, not the runner version.
     const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+commits[0].sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
-    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');pairedSourceSha=commits[0].sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;pairedSourceSha=undefined;}
+    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');iosCompileOnlyCapability=adapter.includes("authorization?.compileOnly")&&sourceFile("scripts/deploy/pipeline-local-ios.cjs").includes("Compilation-only Pipeline authorization required")&&ios.includes("Compilation-only Pipeline jobs cannot sign or upload");pairedSourceSha=commits[0].sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;iosCompileOnlyCapability=false;pairedSourceSha=undefined;}
    }
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
@@ -18,9 +18,10 @@ function createSourceObserver({config,buildPlatform,api}){
    if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
     commits[0].pairedMobileRelease=pairedSourceCapability;
     if(observed.iosReviewSubmissionSupported===true)commits[0].iosReviewSubmission=iosReviewSourceCapability;
+    if(observed.iosCompileOnlySupported===true)commits[0].iosCompileOnly=iosCompileOnlyCapability;
     await api({action:'source',source:{...source,checkedAt:Date.now(),commits}});
    }
-   return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability};
+   return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&iosCompileOnlyCapability};
   };
  return reportSource;
 }
