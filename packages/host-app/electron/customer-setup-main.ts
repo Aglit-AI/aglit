@@ -1,3 +1,4 @@
+import { isCustomerHostSetupEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
@@ -131,8 +132,8 @@ export function mountCustomerSetup(deps: {
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
     const window = deps.window();
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
-        event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== entry ||
-        event.sender.getURL() !== entry || !request || typeof request !== 'object' || Array.isArray(request))
+        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupEntry(event.senderFrame.url, entry) ||
+        !isCustomerHostSetupEntry(event.sender.getURL(), entry) || !request || typeof request !== 'object' || Array.isArray(request))
       throw new Error('Customer setup requires its own local window');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
@@ -147,7 +148,7 @@ export function mountCustomerSetup(deps: {
       throw new Error('Enter the username created inside your mini computer');
     const scope = await principal();
     const assertOwner = async () => {
-      if (window.isDestroyed() || window.webContents.isDestroyed() || window.webContents.getURL() !== entry)
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupEntry(window.webContents.getURL(), entry))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };

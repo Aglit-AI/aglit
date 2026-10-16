@@ -1,3 +1,4 @@
+import { CUSTOMER_HOST_CONSOLE_ORIGIN, CUSTOMER_HOST_CONSOLE_SETUP } from '../../host-setup-shared/src/contracts/customer-host-console';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -47,7 +48,7 @@ async function startController() {
       preload: path.join(__dirname, 'setup-preload.cjs') } });
   window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
-  window.webContents.on('will-navigate', (event, target) => { if (target !== entry) event.preventDefault(); });
+  window.webContents.on('will-navigate', (event, target) => { try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
   const managed = ManagedMacGuestAuthority.open(assertRuntime);
@@ -161,7 +162,31 @@ async function startController() {
   try {
     if (managed) await openGuest(managed.options);
     else if (managedWindows) { if (!await openManagedWindows()) { await cleanup(); quitting = true; app.quit(); return; } }
-    else { await window.loadURL(entry); window.show(); }
+    else {
+      // Prefer the existing product Console. Setup remains available anonymously
+      // from the signed bundle if the network or public route is unavailable.
+      let fallingBack = false;
+      const fallback = async () => {
+        if (fallingBack || window.isDestroyed()) return;
+        fallingBack = true;
+        try { await window.loadURL(entry); } catch { throw new Error('Bundled setup unavailable'); }
+        finally { fallingBack = false; }
+      };
+      window.webContents.on('did-fail-load', (_event, code, _description, failedUrl, mainFrame) => {
+        if (mainFrame && code !== -3 && failedUrl !== entry) void fallback().catch(() => undefined);
+      });
+      window.webContents.on('did-navigate', (_event, target, statusCode) => {
+        if (target !== entry && statusCode >= 400) void fallback().catch(() => undefined);
+      });
+      let deadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([window.loadURL(CUSTOMER_HOST_CONSOLE_SETUP), new Promise<never>((_resolve, reject) => {
+          deadline = setTimeout(() => reject(new Error('Console unavailable')), 15000);
+        })]);
+      } catch { await fallback(); }
+      finally { if (deadline) clearTimeout(deadline); }
+      window.show();
+    }
     if (adopted) updateCustody = await mountCustomerHostUpdateCustody({
       profile: app.getPath('userData'), appData: app.getPath('appData'), resourcesPath: process.resourcesPath,
       adopted, assertRuntime,

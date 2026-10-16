@@ -1,37 +1,3 @@
 'use strict';
-// Thin Windows controller plus an explicit immutable guest archive resource.
-const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
-const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/host-app/package.json'));
-const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-windows-package.cjs');
-const {admitWindowsDirectory}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
-const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
-const defaults=require('./package.json').build;
-if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production'||process.env.CSC_IDENTITY_AUTO_DISCOVERY!=='false')throw Error('Explicit unsigned native Windows controller build required');
-if(['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(name=>Boolean(process.env[name])))throw Error('Isolated unsigned Windows controller packaging required');
-const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value).toLowerCase()!==value.toLowerCase())throw Error('Absolute reviewed Windows controller input required: '+name);return value;};
-const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entry=validate(entrySchema,JSON.parse(entryBytes));
-const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
-if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Windows controller source/version mismatch');
-const baselinePath=input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=read(baselinePath,3*1024**2);
-const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
-if(baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
-const archive=require('../host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(input('AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE'),baseline,admitWindowsDirectory);
-const exclusionsPath=input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'),exclusionsBytes=read(exclusionsPath,262144),exclusions=JSON.parse(exclusionsBytes);
-if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
-for(const key of exclusions.publicKeys)if(typeof key!=='string'||key.length>16384||!/^-----BEGIN PUBLIC KEY-----\r?\n(?:[A-Za-z0-9+/]{1,64}\r?\n)*[A-Za-z0-9+/]{1,64}={0,2}\r?\n-----END PUBLIC KEY-----(?:\r?\n)?$/.test(key)||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
-const templates=[['customer-windows-unattended.xml','72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
-const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
-if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New task-owned Windows controller output required');
-admitWindowsDirectory(path.dirname(output),false);
-const publicResources=[['customer-host-entry.json',entryPath,entryBytes],['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes],...templates.map(v=>[v.name,v.from,v.bytes])];
-const verifyInputs=()=>{controller.verify();archive.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
-const verifyCopied=root=>{require('../host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(path.join(root,archive.resource),baseline,admitWindowsDirectory);for(const [name,,bytes]of publicResources)if(!read(path.join(root,name),3*1024**2).equals(bytes))throw Error('Copied Windows controller resource differs: '+name);
- const actual=fs.readdirSync(root).sort(),allowed=['app.asar',archive.resource,...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
- verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
-module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:false,asar:true,asarUnpack:[],npmRebuild:false,
- directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
- win:{icon:defaults.win.icon,signAndEditExecutable:false,target:[{target:'nsis',arch:['x64']}],artifactName:'Aglit.Customer-${version}-windows-x64.${ext}'},
- nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
- beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
- afterAllArtifactBuild:async()=>{verifyInputs();return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version})];},
- extraResources:[...publicResources.map(([to,from])=>({from,to})),{from:archive.file,to:archive.resource}]};
+// Legacy packaging entry point; host-app owns the native installer.
+module.exports=require('../host-app/electron-builder.windows-controller.config.cjs');

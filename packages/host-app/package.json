@@ -7,7 +7,7 @@
   "main": "src/main.ts",
   "scripts": {
     "build": "node scripts/build.cjs",
-    "package:mac": "electron-builder --config ../desktop-app/electron-builder.customer.config.cjs --mac --arm64",
+    "package:mac": "electron-builder --config electron-builder.customer.config.cjs --mac --arm64",
     "vm:list": "node scripts/vm-images.mjs list",
     "vm:stage": "node scripts/vm-images.mjs stage",
     "vm:upload": "node scripts/vm-images.mjs upload",
@@ -28,7 +28,8 @@
     "vm:backup": "node scripts/vm-images.mjs stage",
     "vm:backup:mac": "node scripts/vm-images.mjs stage --device mac",
     "vm:backup:windows": "node scripts/vm-images.mjs stage --device windows",
-    "vm:clear": "bash scripts/clear-managed-vm.sh"
+    "vm:clear": "bash scripts/clear-managed-vm.sh",
+    "package:windows": "electron-builder --config electron-builder.windows-controller.config.cjs --win --x64"
   },
   "dependencies": {
     "react": "^19.2.8",

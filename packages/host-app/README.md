@@ -1,8 +1,8 @@
 # Aglit host app
 
-`@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Its setup implementation currently shares the reviewed `customer-*` modules in `packages/desktop-app/electron`.
+`@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
 
-Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point enters both canonical resource queues, selects production compilation and uses native priority 19; the frozen compiler still verifies the actual leases and source. Package Mac releases with `package:mac` through the required release queues and signing gates. The packaged application contains only the explicit compiled host closure.
+Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point enters both canonical resource queues, selects production compilation and uses native priority 19; the frozen compiler still verifies the actual leases and source. Package Mac releases with `package:mac` through the required release queues and signing gates. The packaged application contains only the explicit compiled host closure. Fresh setup first opens the existing public Console setup route without requiring login; a network/HTTP failure falls back to the signed bundled setup screen. Only that exact setup main frame can invoke the fixed native setup bridge, which retains native-owner checks and account-copy consent.
 
 [VM maintenance](VM-MAINTENANCE.md) documents operator backup, restore, download and clearing commands. Fleet-specific metadata stays in Pipeline and is never included in the customer host application. These commands require explicit device-operation authorization; installing the app never triggers a backup, restore or clearing operation.
 
@@ -10,14 +10,7 @@ The current rollout installs a pinned, publisher-verified desktop application ar
 
 Team migration must adopt each existing VM on its registered physical host and preserve its device identity, accounts, profiles and active work. Fresh customer provisioning and adoption of an existing managed VM are separate operations; the fresh-guest installer must never overwrite a managed profile.
 
-Windows controller builds require `resources/customer-windows-guest-baseline.zip` alongside
-`customer-windows-guest-baseline.json` for private rollout. The controller admits
-its exact descriptor size and SHA-256 before copying it through the enrolled
-VirtualBox guest connection; the guest checks those bytes again before extraction.
-No GitHub token or repository account is handed to the guest. A changed existing
-archive is preserved and stops setup. Without a bundled archive, the pinned
-public HTTPS archive transport remains available; a private GitHub release cannot
-be downloaded anonymously.
+Guest desktop archives are released independently from the notarized host app. Windows host packages do not bundle a guest ZIP. Private validation stages a signed selected-release envelope and admitted archive in the native private profile; the host-pinned public trust resource is `customer-guest-release-trust.json`. Guest source/version/hash may change independently from the host’s version. Legacy descriptors remain readable; a private release is never downloaded anonymously and credentials never enter the renderer.
 
 Opening a Windows mini computer uses VirtualBox's detachable frontend for the
 exact VM in the controller's private custody directory. Reopening a running VM
@@ -164,3 +157,5 @@ native custody and guest identity checks. Existing renderer helpers that assume
 local runtime ports are redirected into the same VM tunnel; WebSocket requests
 use the same private viewer capability. Actual desktop/video/input compatibility
 remains a required device acceptance check.
+
+Administrative Mac enrollment requires an explicit `--remote-python` path to an already installed interpreter. `/usr/bin/python3` is rejected because it may be an Apple developer-tools launcher. This operator-only tool is separate from customer installation, which requires neither Python nor developer tools.
