@@ -1,9 +1,10 @@
 #!/bin/sh
 # Install the ordinary customer DMG locally. No VM/bootstrap/remote-access operation.
 set -eu
-installer= manifest= source= expected= target= expectedDevice= expectedKey=
+installer= manifest= source= expected= target= expectedDevice= expectedKey= verifyOnly=0
 while [ "$#" -gt 0 ]; do
  case "$1" in
+  --verify-installed) verifyOnly=1; shift; continue;;
   --installer|--manifest|--source|--sha256|--target|--expected-device-id|--expected-public-key) option=$1; [ "$#" -ge 2 ] || exit 2; value=$2; shift 2;;
   *) echo 'Unknown shared host installer option' >&2; exit 2;;
  esac
@@ -30,7 +31,7 @@ printf '%s' "$version" | /usr/bin/grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail 'P
 [ "$(readkey sourceCommit)" = "$source" ] && [ "$(readkey sha256)" = "$expected" ] && [ "$(readkey fileName)" = "Aglit.Customer-$version-mac-arm64.dmg" ] && [ "$(/usr/bin/basename "$installer")" = "$(readkey fileName)" ] || fail 'Installer identity mismatch'
 [ "$(/usr/bin/stat -f %z "$installer")" = "$(readkey size)" ] || fail 'Installer size mismatch'
 hash(){ /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
-[ "$(hash "$installer")" = "$expected" ] || fail 'Installer checksum mismatch'
+if [ "$verifyOnly" = 0 ]; then [ "$(hash "$installer")" = "$expected" ] || fail 'Installer checksum mismatch'; fi
 [ -n "$target" ] || target="$HOME/Applications/Aglit AI.app"
 case "$target" in "$HOME/Applications/Aglit AI.app"|'/Applications/Aglit AI.app') ;; *) fail 'Use an ordinary Applications installation target';; esac
 parent=$(/usr/bin/dirname "$target")
@@ -38,7 +39,7 @@ parent=$(/usr/bin/dirname "$target")
 [ -d "$parent" ] || /bin/mkdir -m 755 "$parent"
 [ -w "$parent" ] || fail 'Existing installation permission required'
 # An update must not invoke the old app quit handler: that could stop a guest.
-if /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; then fail 'Close the host controller before updating; active app and VM preserved'; fi
+if [ "$verifyOnly" = 0 ] && /bin/ps -axo comm= | /usr/bin/grep -F "$target/Contents/MacOS/" >/dev/null; then fail 'Close the host controller before updating; active app and VM preserved'; fi
 enrollment='/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json'
 enrollmentHash= vmConfig= vmHash= enrolledDevice=null enrolledKey=null
 if [ -n "$expectedDevice$expectedKey" ]; then
@@ -64,7 +65,12 @@ if [ -e "$enrollment" ]; then
  [ "$(/usr/bin/plutil -extract uid raw -o - "$enrollment")" = "$(/usr/bin/id -u)" ] || fail 'Original enrolled host user required'
  vmId=$(/usr/bin/plutil -extract options.vmId raw -o - "$enrollment")
  printf '%s' "$vmId" | /usr/bin/grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' || fail 'Original VM name required'
- vmConfig="$HOME/.tart/vms/$vmId/config.json"
+ vmDirectory=$(/usr/bin/plutil -extract vmDirectory raw -o - "$enrollment")
+ case "$vmDirectory" in /*) ;; *) fail 'Pinned canonical VM directory required';; esac
+ aliasDirectory="$HOME/.tart/vms/$vmId"
+ actualDirectory=$(CDPATH= cd -P "$aliasDirectory" && /bin/pwd -P)
+ [ "$actualDirectory" = "$vmDirectory" ] || fail 'Original Tart alias target changed'
+ vmConfig="$vmDirectory/config.json"
  [ -f "$vmConfig" ] && [ ! -L "$vmConfig" ] || fail 'Original VM configuration unavailable'
  vmHash=$(hash "$vmConfig")
  [ "$vmHash" = "$(/usr/bin/plutil -extract vmConfigSha256 raw -o - "$enrollment")" ] || fail 'Original VM changed; update stopped'
@@ -75,10 +81,6 @@ mount="$stage/image"; /bin/mkdir -m 700 "$mount"
 mounted=0; moved=0; installed=0
 finish(){ status=$?; trap - EXIT HUP INT TERM; if [ "$mounted" = 1 ]; then /usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || :; fi; if [ "$status" -ne 0 ] && [ "$moved" = 1 ] && [ ! -e "$target" ]; then /bin/mv "$stage/previous.app" "$target" || :; fi; exit "$status"; }
 trap finish EXIT HUP INT TERM
-/usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$installer" >/dev/null
-mounted=1
-candidate="$mount/Aglit AI.app"
-requirement='anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
 admit(){
  app=$1
  [ -d "$app" ] && [ ! -L "$app" ] || fail 'Shared host application required'
@@ -89,6 +91,16 @@ admit(){
  [ "$(/usr/bin/plutil -extract kind raw -o - "$entry")" = aglit-customer-controller-entry-v1 ] && [ "$(/usr/bin/plutil -extract sourceCommit raw -o - "$entry")" = "$source" ] && [ "$(/usr/bin/plutil -extract version raw -o - "$entry")" = "$version" ] || fail 'Actual thin controller source mismatch'
  [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version" ] || fail 'Installed bundle version mismatch'
 }
+preserve(){ if [ -n "$enrollmentHash" ]; then [ "$(hash "$enrollment")" = "$enrollmentHash" ] && [ "$(CDPATH= cd -P "$aliasDirectory" && /bin/pwd -P)" = "$vmDirectory" ] && [ "$(hash "$vmConfig")" = "$vmHash" ] || fail 'Original enrollment/VM changed; review retained installation'; fi; }
+emit(){
+ printf '{"kind":"aglit-shared-host-controller-install-v1","platform":"mac","checkedAt":%s,"sourceCommit":"%s","installerSha256":"%s","installedVersion":"%s","nativeSignatureAdmitted":"notarized-developer-id","hostEntryAdmitted":true,"enrollmentPreserved":true,"vmPreserved":true,"guestRuntimeModified":false,"desktopVerified":false,"modelAccountsVerified":false,"enrolledDeviceId":%s,"enrolledPublicKeyFingerprint":%s}\n' "$(($(/bin/date +%s)*1000))" "$source" "$expected" "$version" "$enrolledDevice" "$enrolledKey"
+}
+if [ "$verifyOnly" = 1 ]; then admit "$target"; preserve; emit; exit 0; fi
+/usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$installer" >/dev/null
+mounted=1
+candidate="$mount/Aglit AI.app"
+requirement='anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
+
 admit "$candidate"
 /usr/bin/ditto "$candidate" "$stage/candidate.app"
 admit "$stage/candidate.app"
@@ -99,5 +111,5 @@ if [ -e "$target" ]; then
 fi
 /bin/mv "$stage/candidate.app" "$target"; installed=1
 admit "$target"
-if [ -n "$enrollmentHash" ]; then [ "$(hash "$enrollment")" = "$enrollmentHash" ] && [ "$(hash "$vmConfig")" = "$vmHash" ] || fail 'Original enrollment/VM changed; review retained installation'; fi
-printf '{"kind":"aglit-shared-host-controller-install-v1","platform":"mac","checkedAt":%s,"sourceCommit":"%s","installerSha256":"%s","installedVersion":"%s","nativeSignatureAdmitted":"notarized-developer-id","hostEntryAdmitted":true,"enrollmentPreserved":true,"vmPreserved":true,"guestRuntimeModified":false,"desktopVerified":false,"modelAccountsVerified":false,"enrolledDeviceId":%s,"enrolledPublicKeyFingerprint":%s}\n' "$(($(/bin/date +%s)*1000))" "$source" "$expected" "$version" "$enrolledDevice" "$enrolledKey"
+preserve
+emit

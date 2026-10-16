@@ -39,3 +39,37 @@ configuration digest. Neither check proves live desktop or model readiness.
 Native receipt flags explicitly leave `desktopVerified` and `modelAccountsVerified`
 false. Installing host-controller source is separate from updating guest runtime
 source; Pipeline must retain independently observed guest inventory.
+
+## Pipeline binding and immutable admission
+
+The existing authenticated Build/Canary/Promote path selects the explicit
+`deploymentTarget: "host-controller"` contract. Existing disabled switches,
+production workflow and post-canary QA gates remain authoritative. An omitted
+target continues to deploy guest desktop artifacts as before.
+
+Runner configuration `hostControllerUpdates` contains source-only producer
+bindings using `pipeline-host-controller-update.schema.json`. Each binding has
+`kind`, an operator label `releaseId`, `sourceCommit`, authorized original
+`deviceIds`, and `installers.mac`/`installers.win` with absolute `manifestPath`,
+`manifestSha256` and `installerPath`. Build requires exactly one matching binding;
+inputs must already be produced by the ordinary customer installer builders.
+This adapter admits and retains those bytes; it does not manufacture a successful
+compilation or signing receipt when producer outputs are unavailable.
+
+Build retains private immutable installer copies and seals the full configured
+allowed target set under its actual Pipeline job ID. Canary/Promote rechecks that
+sealed receipt against the authenticated release digest, then delivers the same
+installer and native adapter to each device's original registered physical host
+using existing SSH trust. No guest credential, OAuth material or repository token
+is transferred. No repository checkout is installed on customer or employee hosts.
+
+Host completion uses independently bound `hostControllerReceipts`; it emits no
+invented guest generation. Every host gets a fresh, read-only installed admission
+after serial installation so early receipts do not age out of the freshness gate.
+Original native install receipts remain in private runner state. Existing guest
+sanity checks run independently. Host rollback/reconciliation is not substituted
+with guest rollback or permission-reset operations.
+
+The Mac adapter also preserves the administrator-pinned `vmDirectory` and verifies
+that the original Tart alias still resolves to that canonical directory, allowing
+legitimate UID-owned Tart symlinks without accepting alias replacement.
