@@ -48,6 +48,7 @@ import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
 import { getVanityBrandingForHostname } from '../config/vanityBranding';
 import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
+import { useRemoteRouteBootstrapState } from './useRemoteRouteBootstrapState';
 import { useRemoteUserDeviceNames } from '../hooks/useRemoteUserDeviceNames';
 import type { View } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -1514,7 +1515,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     (localRemoteDevHost && !deviceId && !workspaceReferenceId && !isCanonicalDeviceSurface) ||
     isVanityRootRemoteBootstrap;
 
-  const [isInitializing, setIsInitializing] = useState(true);
+  const bootstrapRouteKey = JSON.stringify([
+    effectiveRouteDeviceId, workspaceReferenceId, requestedSessionId, routeView,
+  ]);
+  const { isInitializing, error, setIsInitializing, setError, routePending } =
+    useRemoteRouteBootstrapState(bootstrapRouteKey);
   const [isOAuthCallbackPending, setIsOAuthCallbackPending] = useState(hasHostedOAuthCallback);
   const [hasOAuthCallbackFailed, setHasOAuthCallbackFailed] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -1563,7 +1568,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           deviceId ||
           null
   );
-  const [error, setError] = useState<string | null>(null);
   // Keep transient runtime reachability separate from fatal bootstrap state. An
   // authorized shell and its WebRTC session can remain usable while the stable
   // device alias briefly waits for the runtime generation to answer.
@@ -1584,6 +1588,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     employeeChanged => {
       latestAuthCheckIdRef.current += 1;
       authCheckInFlightScopeRef.current = null;
+      setShowLoginDialog(false);
+      setShowTwoFactorPage(false);
       setError(null);
       setTransientBootstrapError(null);
       setIsInitializing(true);
@@ -2694,6 +2700,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     routeDeviceId,
     showLoginDialog,
     showTwoFactorPage,
+    setIsInitializing,
+    setError,
     workspaceReferenceId,
     isMobileEmbed,
     isConcreteChatSessionWithoutWorkspace,
@@ -2937,10 +2945,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     remoteViewRequiresWorkspace &&
     (!workspaceReferenceId ||
       !(routeDeviceId || effectiveRemoteHeaderSelectedDeviceId || deviceId));
-  const status: RemoteBootstrapStatus = showTwoFactorPage
-    ? 'needs_2fa'
-    : showLoginDialog
-      ? 'needs_email'
+  const status: RemoteBootstrapStatus = routePending
+    ? 'booting'
+    : showTwoFactorPage
+      ? 'needs_2fa'
+      : showLoginDialog
+        ? 'needs_email'
       : bootstrapError && !canRenderShellForSelectedDeviceError
         ? 'error'
         : canRenderShellForSelectedDeviceError
@@ -3289,7 +3299,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             hasOptimisticRemoteShellContext ||
             canRenderShellForSelectedDeviceError)),
       remoteAuthResolved: status === 'authenticated',
-      remoteRuntimeAuthReady: !isRemoteScopeSwitching && remoteRuntimeAuthReady,
+      remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && remoteRuntimeAuthReady,
       remoteAccountLabel: authenticatedAccountLabel,
       remoteAccountSecondaryLabel: authenticatedAccountSecondaryLabel ?? workspaceHeaderLabel,
       onRemoteAccountLogout: handleAccountLogout,
@@ -3302,7 +3312,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       shouldShowMobileAppHint,
       onDownloadClick: handleDownloadClick,
-      showLoginDialog,
+      showLoginDialog: !routePending && showLoginDialog,
       onLoginSuccess: handleLoginSuccess,
       onTwoFactorComplete: handleTwoFactorComplete,
       error: bootstrapError,
@@ -3330,6 +3340,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     isAuthenticated,
     isRemoteScopeSwitching,
     remoteRuntimeAuthReady,
+    routePending,
     setRemoteBootstrapState,
     shouldShowMobileAppHint,
     showLoginDialog,
@@ -3349,7 +3360,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           hasOptimisticRemoteShellContext ||
           canRenderShellForSelectedDeviceError)),
     remoteAuthResolved: status === 'authenticated',
-    remoteRuntimeAuthReady: !isRemoteScopeSwitching && remoteRuntimeAuthReady,
+    remoteRuntimeAuthReady: !routePending && !isRemoteScopeSwitching && remoteRuntimeAuthReady,
     remoteAccountLabel: authenticatedAccountLabel,
     remoteAccountSecondaryLabel: authenticatedAccountSecondaryLabel ?? workspaceHeaderLabel,
     onRemoteAccountLogout: handleAccountLogout,
@@ -3360,7 +3371,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
     shouldShowMobileAppHint,
     onDownloadClick: handleDownloadClick,
-    showLoginDialog,
+    showLoginDialog: !routePending && showLoginDialog,
     onLoginSuccess: handleLoginSuccess,
     onTwoFactorComplete: handleTwoFactorComplete,
     onRetry: handleRetry,
