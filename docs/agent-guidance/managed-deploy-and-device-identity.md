@@ -70,3 +70,10 @@ flowchart LR
 Apple documents [MANUAL release type](https://developer.apple.com/documentation/appstoreconnectapi/appstoreversionupdaterequest/data-data.dictionary/attributes-data.dictionary)
 and a [separate manual release request](https://developer.apple.com/documentation/appstoreconnectapi/app-store-version-release-requests)
 for approved versions; the review-only staging adapter never creates that request.
+
+Resource workers fetch master and verify selected-commit ancestry inside the
+exclusively owned source lane. Concurrent shared-operator fetches can race
+`refs/remotes/origin/master` before a workspace exists; an observed ref race must
+be reconciled read-only before another attempt. Never delete a shared ref lock or
+interrupt its owner. Exact source verification and fresh master ancestry remain
+required after moving the fetch into the lane.

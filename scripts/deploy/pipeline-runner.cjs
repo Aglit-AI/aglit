@@ -390,10 +390,14 @@ async function execute(job){
   if(job.action==='resource-release'){
    if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId))throw Error('Invalid native resource release');
    await authorize();
-   await run('git',['fetch','origin','master']);git(['merge-base','--is-ancestor',job.sha,'origin/master']);
    const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
    pipelineLane=await acquireLane({config,job,run,authorize,outputs:workspace.outputs});
    const source=pipelineLane.source;
+   // The exclusive lane owns its refs. Never race another worker's fetch in
+   // the shared operator repository before entering this custody boundary.
+   const gitEnv={AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE:config.githubExecutable||'gh',GIT_TERMINAL_PROMPT:'0'};
+   await run('git',['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','origin','master'],{cwd:source,env:gitEnv,capture:true});
+   await run('git',['merge-base','--is-ancestor',job.sha,'FETCH_HEAD'],{cwd:source,capture:true});
    const authorization=path.join(workspace.root,'release-authorization.json');
    fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
    fs.mkdirSync(workspace.outputs,{recursive:true,mode:0o700});
