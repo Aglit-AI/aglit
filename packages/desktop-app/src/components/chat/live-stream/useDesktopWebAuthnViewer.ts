@@ -38,6 +38,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
   const [state, setState] = useState<DesktopWebAuthnViewerState>(OFF);
   const sessionRef = useRef<DesktopWebAuthnViewerSession | null>(null);
   const peerCleanupRef = useRef<(() => void) | null>(null);
+  const reconnectAttemptRef = useRef(0);
   const consentRef = useRef<{ scope: string; auth: string } | null>(null);
   const currentScopeRef = useRef(scopeKey);
   currentScopeRef.current = scopeKey;
@@ -45,6 +46,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
 
   const revoke = useCallback((message: string | null = null) => {
     consentRef.current = null;
+    reconnectAttemptRef.current = 0;
     peerCleanupRef.current?.();
     const session = sessionRef.current;
     sessionRef.current = null;
@@ -83,7 +85,6 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
     }
     let session: DesktopWebAuthnViewerSession | null = null;
     let retired = false;
-    let retries = 0;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     const connect = (): void => {
       retryTimer = null;
@@ -97,7 +98,7 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
           isConsentCurrent: consentIsCurrent,
           onState: next => {
             if (sessionRef.current !== nextSession) return;
-            if (next.phase === 'ready') retries = 0;
+            if (next.phase === 'ready') reconnectAttemptRef.current = 0;
             setState(next);
           },
           onRevoked: () => {
@@ -109,14 +110,20 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
               setEnabled(false);
               return;
             }
-            // Reopen only the private credential channel on this same authenticated
-            // peer. Never restart media, migrate a pending challenge or retry a key.
+            // Existing hosts admit one credential channel per peer. Renew the
+            // authenticated peer instead of sending a replacement channel that
+            // they must reject. Never replay a pending website assertion.
+            const delays = [1_000, 3_000, 10_000];
             if (!retired && hasNativeWebAuthnProvider() &&
+                reconnectAttemptRef.current < delays.length &&
                 !['closed', 'failed'].includes(peer.connectionState) &&
                 !['closed', 'failed'].includes(peer.iceConnectionState)) {
-              const delay = Math.min(30_000, 1_000 * 2 ** Math.min(retries++, 5));
-              console.info('[security-key] private-channel-retry');
-              retryTimer = setTimeout(connect, delay);
+              const delay = delays[reconnectAttemptRef.current++];
+              console.info('[security-key] authenticated-peer-retry');
+              retryTimer = setTimeout(() => {
+                retryTimer = null;
+                if (!retired && consentIsCurrent()) setGeneration(value => value + 1);
+              }, delay);
             }
           },
         });
