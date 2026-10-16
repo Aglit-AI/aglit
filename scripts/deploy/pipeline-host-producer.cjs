@@ -62,7 +62,7 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const compiledAt=Date.now();await admitInputs(producer);
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');
- await queued([builder,'--config',path.join(source,'packages/desktop-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
+ await queued([builder,'--projectDir',path.join(source,'packages/host-app'),'--config',path.join(source,'packages/desktop-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
  const packagedAt=Date.now();
  if(producer.platform==='mac'){
   await queued(['scripts/deploy/package-customer-mac.cjs','--app',path.join(output,'mac-arm64/Aglit AI.app'),'--output',path.join(workspace.outputs,'customer-mac'),'--version',version,'--source',job.sha,'--identity',producer.publisherIdentity,'--notary-profile',producer.notaryProfile]);
