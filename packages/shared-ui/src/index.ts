@@ -39,8 +39,14 @@ export {
   UnmanagedEmployeeSetup,
   type UnmanagedEmployeeSetupDraft,
   type UnmanagedEmployeeSetupProps,
+  type UnmanagedEmployeeDeviceChoice,
   type UnmanagedProviderAccount,
 } from './components/UnmanagedEmployeeSetup';
+export {
+  toUnmanagedEmployeeSetupPersistIntent,
+  submitUnmanagedEmployeeSetupDraft,
+  type UnmanagedEmployeeSetupPersistIntent,
+} from './unmanagedEmployeeSetupCaller';
 
 export type {
   BrowserSecurityCardProps,

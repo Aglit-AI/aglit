@@ -67,6 +67,14 @@ import { useAuth } from '../hooks/useAuth';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import { useTaskEmployeeDirectory } from '../hooks/useTaskEmployeeDirectory';
 import {
+  consumeTaskEmployeeVisitReset,
+  EMPLOYEE_CHAT_LOADING_TIMEOUT_MS,
+  resolveEmployeeChatLoadStatus,
+  resolveTaskEmployeeSelectionId,
+  resolveTaskHeaderSelectedDeviceId,
+  taskEmployeeVisitKey,
+} from './taskEmployeeSelection';
+import {
   type TaskSequenceGraph,
   type TaskTrigger,
   type Task as UITask,
@@ -2276,6 +2284,44 @@ export const TasksPage = React.memo(function TasksPage() {
     }
     return true;
   };
+  const employeeChatLoadRequestIdRef = React.useRef(0);
+  const [employeeChatLoadRequestId, setEmployeeChatLoadRequestId] = React.useState(0);
+  const [employeeChatLoadAttempt, setEmployeeChatLoadAttempt] = React.useState(0);
+  const [employeeChatLoadTimedOut, setEmployeeChatLoadTimedOut] = React.useState(false);
+  React.useEffect(() => {
+    const requestId = employeeChatLoadRequestIdRef.current + 1;
+    employeeChatLoadRequestIdRef.current = requestId;
+    setEmployeeChatLoadRequestId(requestId);
+    setEmployeeChatLoadTimedOut(false);
+    if (!isRemoteScopedPage || employeeDirectory.ready || employeeDirectory.error) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      if (employeeChatLoadRequestIdRef.current === requestId) {
+        setEmployeeChatLoadTimedOut(true);
+      }
+    }, EMPLOYEE_CHAT_LOADING_TIMEOUT_MS);
+    return () => window.clearTimeout(timeout);
+  }, [
+    isRemoteScopedPage,
+    employeeSelectionKey,
+    selectedEmployeeId,
+    employeeDirectory.ready,
+    employeeDirectory.error,
+    employeeChatLoadAttempt,
+  ]);
+  const employeeChatLoadStatus = resolveEmployeeChatLoadStatus({
+    enabled: isRemoteScopedPage,
+    ready: employeeDirectory.ready,
+    error: Boolean(employeeDirectory.error),
+    timedOut: employeeChatLoadTimedOut,
+    requestId: employeeChatLoadRequestId,
+    latestRequestId: employeeChatLoadRequestIdRef.current,
+  });
+  const retryEmployeeChatLoad = () => {
+    setEmployeeChatLoadAttempt(attempt => attempt + 1);
+    void employeeDirectory.refetch();
+  };
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
   const remoteAuthenticated = useRemoteBootstrapStore(state => state.remoteAuthenticated);
@@ -3485,13 +3531,32 @@ export const TasksPage = React.memo(function TasksPage() {
           newChatHref={newChatHref}
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
+          {employeeChatLoadStatus === 'loading' ? (
+            <div
+              role="status"
+              className="absolute inset-0 z-10 flex items-center justify-center bg-white/85 text-sm text-neutral-700"
+            >
+              Loading employee chat…
+            </div>
+          ) : null}
+          {employeeChatLoadStatus === 'timeout' ? (
+            <div
+              role="status"
+              className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-white/85 text-sm text-amber-800"
+            >
+              <span>Couldn't load this employee chat</span>
+              <button type="button" className="underline" onClick={retryEmployeeChatLoad}>
+                Retry
+              </button>
+            </div>
+          ) : null}
           {employeeDirectory.error ? (
             <div role="status" className="mb-2 flex items-center gap-2 text-sm text-amber-800">
               <span>Task employees could not be loaded.</span>
               <button
                 type="button"
                 className="underline"
-                onClick={() => void employeeDirectory.refetch()}
+                onClick={retryEmployeeChatLoad}
               >
                 Retry
               </button>

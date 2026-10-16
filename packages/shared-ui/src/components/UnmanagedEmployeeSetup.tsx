@@ -135,10 +135,19 @@ export function UnmanagedEmployeeSetup({
       setError('Enter valid email addresses, separated by commas.');
       return;
     }
+    const trimmedEmployeeName = employeeDisplayName.trim();
+    if (!trimmedEmployeeName) {
+      setError('Employee display name is required.');
+      return;
+    }
+    if (trimmedEmployeeName.toLowerCase() === hardwareDisplayName.trim().toLowerCase()) {
+      setError('Employee display name must be different from the computer name.');
+      return;
+    }
     try {
       await onSubmit({
         executionTarget,
-        employeeDisplayName: employeeDisplayName.trim(),
+        employeeDisplayName: trimmedEmployeeName,
         ownerEmail,
         invitedEmails: [...new Set(emails.map(email => email.toLowerCase()))],
         provider: chosenModel.provider,
@@ -176,6 +185,12 @@ export function UnmanagedEmployeeSetup({
             </h1>
             <p className="mt-2 text-sm text-neutral-600">
               Choose a device, then configure your virtual employee.
+            </p>
+            <p
+              role="status"
+              className="mt-3 inline-flex rounded-full border border-neutral-300 bg-neutral-50 px-3 py-1 text-xs font-medium text-neutral-800"
+            >
+              Local only · Anywhere Access off
             </p>
           </div>
         </header>
@@ -502,11 +517,16 @@ export function UnmanagedEmployeeSetup({
                 )}
               </section>
               <footer className="flex flex-wrap items-center justify-between gap-4 border-t border-neutral-200 pt-6">
-                <p className="max-w-md text-xs text-neutral-600">
-                  {configurationOnly
-                    ? 'Saving configuration does not create or start a VM. VM setup and activation are separate steps.'
-                    : 'This creates a local employee only. Remote access and publishing require a separate, explicit action.'}
-                </p>
+                <div className="max-w-md space-y-1">
+                  <p role="status" className="text-xs font-medium text-neutral-800">
+                    Local only · Anywhere Access off · Not published
+                  </p>
+                  <p className="text-xs text-neutral-600">
+                    {configurationOnly
+                      ? 'Saving configuration does not create or start a VM. VM setup and activation are separate steps.'
+                      : 'This creates a local employee only. Remote access and publishing require a separate, explicit action.'}
+                  </p>
+                </div>
                 <button
                   type="submit"
                   disabled={
