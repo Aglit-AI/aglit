@@ -8,7 +8,6 @@ const EXTERNAL_RUNTIME_PROVIDER_PACKAGES = [
   '@google/gemini-cli',
   '@google/gemini-cli-core',
   '@anthropic-ai/claude-code',
-  '@github/copilot',
   '@openai/codex',
   '@qwen-code/qwen-code',
   'cloudflared',
@@ -190,6 +189,25 @@ if (process.platform === 'darwin') {
     '!**/node_modules/@img/sharp-{linux,linuxmusl,win32}-*/**',
     '!**/node_modules/@img/sharp-libvips-{linux,linuxmusl,win32}-*/**'
   );
+}
+
+// Apply before any resource mappings, including when an older warm dependency
+// tree still contains the removed provider or a previous runtime-script copy.
+config.files.push(
+  '!**/node_modules/@github/copilot{,-*}/**',
+  '!dist-electron/desktop-app/scripts/vendor/@ffmpeg-installer/**',
+  '!**/node_modules/cytoscape-fcose/demo/**'
+);
+if (process.platform !== 'win32') {
+  config.files.push('!dist-electron/desktop-app/native/**/*.exe',
+    '!dist-electron/desktop-app/native/**/*.dll',
+    '!**/node_modules/**/onnxruntime-node/bin/napi-v3/win32/**');
+}
+if (process.platform !== 'darwin') {
+  config.files.push('!**/node_modules/**/onnxruntime-node/bin/napi-v3/darwin/**');
+}
+if (process.platform !== 'linux') {
+  config.files.push('!**/node_modules/**/onnxruntime-node/bin/napi-v3/linux/**');
 }
 
 // The inlined root-workspace module eagerly reads this Markdown resource next
