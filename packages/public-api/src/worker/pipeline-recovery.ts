@@ -12,8 +12,12 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
   if(resourceTarget){
     const r=value.resource;
     if(['public-worker','website','web-app'].includes(target.resourceId??'')){
-      strictObject(r,['resourceId','sha','preparationState','publicationState']);
+      strictObject(r,['resourceId','sha','preparationState','publicationState','retainedPreparation']);
       if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid public Worker reconciliation');
+      if(r.retainedPreparation!==undefined){
+        const p=r.retainedPreparation;strictObject(p,['manifestSha256','artifactCount','totalBytes']);
+        if(target.resourceId!=='public-worker'||r.preparationState!=='present'||typeof p.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(p.manifestSha256)||!Number.isSafeInteger(p.artifactCount)||Number(p.artifactCount)<0||Number(p.artifactCount)>64||!Number.isSafeInteger(p.totalBytes)||Number(p.totalBytes)<0||Number(p.totalBytes)>268435456)throw Error('Invalid retained web preparation receipt');
+      }
     }else{
     strictObject(r,['resourceId','sha','version','build','preparationState','storeState','archiveSha256','cloudBuildId','externalCompletion']);
     if(target.resourceId!=='testflight'||r.resourceId!==target.resourceId||r.sha!==target.sha||typeof r.version!=='string'||!/^\d+\.\d+\.\d+$/.test(r.version)||typeof r.build!=='string'||!/^\d+$/.test(r.build)||!['absent','source-only','unsigned','present','unknown'].includes(String(r.preparationState))||!['absent','present','unknown'].includes(String(r.storeState))||results.length)throw Error('Invalid resource reconciliation');
@@ -44,6 +48,7 @@ export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliati
     if(['public-worker','website','web-app'].includes(target.resourceId??'')){
       // Release only the stopped attempt's ownership. Never infer what was published.
       if(receipt.runnerState==='active')return 'active';
+      if(receipt.runnerState==='idle'&&receipt.resource?.retainedPreparation)return 'failed';
       return receipt.runnerState==='idle'&&['absent','source-only'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.publicationState==='unknown'?'failed':'unknown';
     }
     // Never infer store publication or manufacture a successful release. Only a

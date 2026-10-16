@@ -2,7 +2,7 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 
-function verifyReleaseSource(repoRoot, env = process.env) {
+async function verifyReleaseSource(repoRoot, env = process.env) {
   let gitRoot = repoRoot;
   let releaseRevision = 'HEAD';
   let manifest;
@@ -42,6 +42,15 @@ function verifyReleaseSource(repoRoot, env = process.env) {
   }
   git(['fetch', '--quiet', 'origin', 'master']);
   const integrated = git(['rev-parse', 'origin/master']);
+  if(env.AGLIT_PIPELINE_RESOURCE_JOB_ID){
+    if(!env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw Error('Public API release blocked: Pipeline authorization is missing.');
+    const authorization=await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();
+    if(!authorization||authorization.sourceSha!==env.AGLIT_DEPLOY_SOURCE_REVISION||authorization.sourceSha!==git(['rev-parse',releaseRevision]))throw Error('Public API release blocked: frozen source differs from its live Pipeline authorization.');
+    // A later merge must not invalidate an already authorized immutable release.
+    // The selected source must still be integrated in master, never an unmerged branch.
+    try{git(['merge-base','--is-ancestor',releaseRevision,integrated]);}catch{throw Error('Public API release blocked: authorized frozen source is not integrated in master.');}
+    return authorization.sourceSha;
+  }
   try {
     git(['merge-base', '--is-ancestor', integrated, releaseRevision]);
   } catch {
@@ -53,12 +62,12 @@ function verifyReleaseSource(repoRoot, env = process.env) {
 }
 
 if (require.main === module) {
-  try {
-    const revision = verifyReleaseSource(path.resolve(__dirname, '../..'));
-    console.log('[release-source] Includes integrated master ' + revision.slice(0, 12));
+  (async()=>{try {
+    const revision = await verifyReleaseSource(path.resolve(__dirname, '../..'));
+    console.log('[release-source] Verified integrated release source ' + revision.slice(0, 12));
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;
-  }
+  }})();
 }
 module.exports = { verifyReleaseSource };
