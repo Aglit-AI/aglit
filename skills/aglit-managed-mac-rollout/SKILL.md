@@ -54,6 +54,7 @@ Customer factory preparation must stay unbooted until the reviewed v2 offline bo
 - Candidate staging and retained rollback generations are managed deploy state. Do not create independent installations in `~/Applications` or launch a staged candidate by hand.
 - Current verified guest image: `tahoe-base`, guest `admin/admin`.
 - Current managed Mac host convention: non-`allens-*` Tailscale devices use SSH user `aglit`.
+- For the existing Aglit team Macs, retrieve the physical-host SSH credential from the documented `AglitVM` entry in `scripts/vm/windows/README.md` before asking Allen. Read it locally without printing it or placing it in a command argument, task message, or source change. The assigned Tart guest uses its separate `admin/admin` login. Verify the original host and guest address before connecting.
 - Do not assume the host password unlocks the guest or vice versa.
 - Physical Mac hosts get a user-space CPython at `~/.local/bin/python3` during bootstrap/deploy. Do not require Xcode Command Line Tools on the host; `/usr/bin/python3` is a GUI installer stub when CLT is missing.
 
