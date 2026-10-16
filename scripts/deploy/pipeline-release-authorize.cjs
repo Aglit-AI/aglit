@@ -11,7 +11,13 @@ async function authorizePipelineRelease(){
  if(expectedJob&&value.jobId!==expectedJob)throw Error('Pipeline release job mismatch');
  const config=JSON.parse(fs.readFileSync(value.configPath,'utf8'));
  const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim(),ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
- const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({action:'authorize',jobId:value.jobId,lease:value.lease}),signal:AbortSignal.timeout(20000)});
+ let response;
+ // A transport failure cannot authorize a side effect. Retry the same lease
+ // boundedly; explicit denial, changed ownership and invalid responses stop.
+ for(let attempt=0;attempt<3;attempt++){
+  try{response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({action:'authorize',jobId:value.jobId,lease:value.lease}),signal:AbortSignal.timeout(20000)});break;}
+  catch(error){if(attempt===2||!(error instanceof TypeError||['TimeoutError','AbortError'].includes(error?.name)))throw Error('Pipeline release authorization transport unavailable; retained outputs remain protected');await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}
+ }
  if(!response.ok)throw Error('Pipeline release authorization denied; no upload started');
  const result=await response.json();if(result.authorized!==true)throw Error('Pipeline release authorization unconfirmed');
  return {...result,artifactDirectory:config.artifactDirectory,repo:config.repo,stateDirectory:config.stateDirectory,buildDirectory:config.buildDirectory,releasePipelineDirectory:config.releasePipelineDirectory,githubExecutable:config.githubExecutable};

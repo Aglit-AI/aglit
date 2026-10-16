@@ -82,12 +82,23 @@ function iosArtifactMetadata(file){
 }
 (async()=>{
  if(await require('./pipeline-selected-source-cache.cjs').runCachedResource({resource,output,sha,jobId}))return;
+ const authorization=await authorizePipelineRelease();
+ if(authorization?.compileOnly){
+  if(resource!=='testflight'||authorization.resume||authorization.submitForReview||authorization.pairedMobileRelease||process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Invalid compilation-only Pipeline job');
+  run('pnpm',['--filter','@aglit-ai/types','run','generate:interfaces']);verifySharedGeneratedImports();
+  run(process.execPath,['scripts/deploy/pipeline-local-ios.cjs',output,'--compile-only']);
+  const measurement=JSON.parse(fs.readFileSync(path.join(output,'cache-measurement.json'),'utf8'));
+  if(measurement.source!==sha||measurement.runId!==jobId||measurement.signed!==false||measurement.uploaded!==false||fs.existsSync(path.join(output,'ios')))throw Error('Compilation-only output mismatch');
+  const evidence=`Native cache check: ${(measurement.elapsedMs/1000).toFixed(1)}s compile; ${measurement.directHits+measurement.preprocessedHits} cache hits, ${measurement.misses} misses, ${measurement.cacheableCalls} cacheable calls; no signing or upload`;
+  await authorizePipelineRelease();
+  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify({version:1,jobId,sha,resourceId:resource,compileOnly:true,createdAt:Date.now(),evidence,artifacts:[],measurement})+'\n',{flag:'wx',mode:0o600});return;
+ }
  const configRoot=process.env.AGLIT_DEPLOY_CONFIG_ROOT;if(!configRoot||!path.isAbsolute(configRoot))throw Error('Operator configuration unavailable');
  loadEnv(path.join(configRoot,'.env.shared'));loadEnv(path.join(configRoot,'.env.production'));loadEnv(path.join(configRoot,'.env.local'));loadEnv(path.join(configRoot,'packages/mobile-app/.env.local'));
  // Keep private keys in the existing operator store; source worktrees never
  // receive copied key files or reinterpret relative paths inside release source.
  for(const key of ['APP_STORE_CONNECT_KEY_PATH','APP_STORE_CONNECT_PRIVATE_KEY_PATH','APP_STORE_CONNECT_API_KEY_PATH','ASC_KEY_PATH','GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH'])if(process.env[key]&&!path.isAbsolute(process.env[key]))process.env[key]=path.resolve(configRoot,'packages/mobile-app',process.env[key]);
- const authorization=await authorizePipelineRelease();
+
  if(['testflight','google-play'].includes(resource)){
   if(!process.env.AGLIT_DEPLOY_WORK_DIR)throw Error('Persistent mobile cache root is required');
   Object.assign(process.env,require('./pipeline-build-cache.cjs').buildCacheEnvironment(process.env.AGLIT_DEPLOY_WORK_DIR,root,output));
@@ -132,7 +143,7 @@ function iosArtifactMetadata(file){
    if(fs.existsSync(iosOutput))throw Error('iOS release output must be a fresh per-job directory');
    // Existing retained cloud artifacts keep their exact recovery/admission path.
    // Every new compile runs on the managed release Mac with persistent caches.
-   run(process.execPath,[authorization?.resume?'scripts/deploy/pipeline-cloud-ios.cjs':'scripts/deploy/pipeline-local-ios.cjs',output]);
+   run(process.execPath,[authorization?.resume?(authorization.resume.compiler==='local-xcode'?'scripts/deploy/pipeline-resume-local-ios.cjs':'scripts/deploy/pipeline-cloud-ios.cjs'):'scripts/deploy/pipeline-local-ios.cjs',output]);
    if(fs.readdirSync(iosOutput).filter(name=>name.endsWith('.ipa')).join(',')!=='AglitAI.ipa')throw Error('Exactly one new exported IPA is required');
    const artifact=path.join(iosOutput,'AglitAI.ipa'),metadata=iosArtifactMetadata(artifact);
    await authorizePipelineRelease();

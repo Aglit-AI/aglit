@@ -1249,7 +1249,10 @@ async function validateImportedUnsignedArchive(input, exportPath, version, build
     const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
     const app = path.join(archive,'Products/Applications/AglitAI.app');
     const info = JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(app,'Info.plist')],{encoding:'utf8'}));
-    if (receipt.purpose !== 'release' || receipt.compiler !== 'local-xcode' || receipt.runId !== process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || proof.runId !== receipt.runId || receipt.source !== nativeSource || receipt.version !== version || String(receipt.build) !== String(build) || receipt.proofSha256 !== hash(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'))) || typeof info.CFBundleExecutable !== 'string' || path.basename(info.CFBundleExecutable) !== info.CFBundleExecutable || hash(fs.readFileSync(path.join(app,info.CFBundleExecutable))) !== proof.binarySha256) throw Error('Local unsigned archive admission failed');
+    const resume = authorization?.resume;
+    const originalRun = resume?.compiler === 'local-xcode' ? resume.archiveOwnerJobId || resume.targetJobId : receipt.runId;
+    if (resume?.compiler === 'local-xcode' && (receipt.resumedFromRunId !== originalRun || receipt.archiveSha256 !== resume.archiveSha256 || receipt.reused !== true)) throw Error('Local resume receipt differs from authorization');
+    if (receipt.purpose !== 'release' || receipt.compiler !== 'local-xcode' || receipt.runId !== process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID || proof.runId !== originalRun || receipt.source !== nativeSource || receipt.version !== version || String(receipt.build) !== String(build) || receipt.proofSha256 !== hash(fs.readFileSync(path.join(path.dirname(archive),'provenance.json'))) || typeof info.CFBundleExecutable !== 'string' || path.basename(info.CFBundleExecutable) !== info.CFBundleExecutable || hash(fs.readFileSync(path.join(app,info.CFBundleExecutable))) !== proof.binarySha256) throw Error('Local unsigned archive admission failed');
   }
   return archive;
 }
@@ -3212,6 +3215,7 @@ async function main() {
   if (!isDryRun && rerunUnderHeavyDeployLease(args)) {
     return;
   }
+  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&(await authorizePipelineRelease())?.compileOnly===true)throw Error('Compilation-only Pipeline jobs cannot sign or upload');
   const buildOnly = args.includes('--build-only');
   const importIndex = args.indexOf('--import-unsigned-archive');
   const importedArchive = importIndex < 0 ? null : args[importIndex + 1];
