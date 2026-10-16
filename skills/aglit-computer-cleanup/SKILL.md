@@ -316,3 +316,13 @@ and after free bytes and signed net delta separately from logical/allocated obje
 concurrent writes and APFS sharing prevent equating those values. Attach original
 evidence, verify closed PTYs/processes exited, and repeat a bounded command and disposable
 write/read. Keep unresolved CPU growth and unverified updates open in the original task.
+Persistent Pipeline lanes use the lifecycle described in
+[Pipeline storage lifecycle](../../scripts/deploy/pipeline-storage-lifecycle.md).
+Deploy tooling must use the reusable deployment lane rather than creating per-release
+source/dependency copies. Serialize shared package-store writers with the owned store
+lock; retire unused download data only through supported pnpm pruning in the existing
+idle heavy-lease path. Keep runtime snapshot use/completion evidence and Git-alternate
+pins. Historical snapshots without lifecycle evidence require separate owner-aware
+migration, never automatic adoption based on their names. Admission byte limits do not
+prove a filesystem quota or actual reclaimed free bytes. Verify the installed runner
+and fresh lifecycle receipts before reporting enforcement as active.

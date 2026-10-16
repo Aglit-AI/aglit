@@ -192,11 +192,8 @@ async function control(input) {
             const sessionId=prior.receipt.sessionId;
             if(!sessionId)throw Error('Existing cleanup session is unavailable; preserve the run');
             if(sessionId!==task.chatTarget.sessionId||value.activity?.session_id!==sessionId)throw Error('Existing cleanup session binding changed');
-            // Autopilot changes only this persisted Pipeline-owned chat. Native
-            // collectors still enforce ownership/pins; no task hold is resumed.
-            const modeResponse=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_chat',arguments:{action:'set_agent_mode',session_id:sessionId,agent_id:'root-agent',auto_approve_tools:true,tool_approval_mode:'all',x_aglit_ai_tool_reason:'Enable operator-authorized autopilot only for this verified Pipeline cleanup workflow'}}}),signal:AbortSignal.timeout(30000)});
-            const modeOutput=await modeResponse.json(),mode=modeOutput.result?.structuredContent;
-            if(!modeResponse.ok||modeOutput.result?.isError||mode?.success!==true||mode.toolApprovalMode!=='all'||modeOutput.result?._meta?.sessionId!==sessionId)throw Error('Pipeline cleanup autopilot was not confirmed');
+            // Continuation preserves this session's existing approval policy.
+            // A cleanup request is not permission to approve every future tool.
             const continued=await tool({action:'continue',objective:runObjective,employee_instructions:runObjective,task_id:task.id,run_id:prior.receipt.runId,session_id:sessionId,send_follow_up:true,focus:false});
             if(continued.decision!=='continued'||continued.selectedTaskId!==task.id||continued.selectedChatSessionId!==sessionId||continued.followUpQueued!==true)throw Error('Build cleanup follow-up was not confirmed');
           }

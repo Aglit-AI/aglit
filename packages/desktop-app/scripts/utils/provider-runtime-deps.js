@@ -3,7 +3,6 @@ const path = require('path');
 
 const DEFAULT_PROVIDER_ENTRY_PACKAGES = [
   '@anthropic-ai/claude-code',
-  '@github/copilot',
   '@openai/codex',
   '@qwen-code/qwen-code',
   // Required at runtime for Anywhere Access tunnels and smoke checks.

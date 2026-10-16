@@ -3,6 +3,7 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const { execFileSync } = require('node:child_process');
 const { nativePackageManager } = require('./native-package-manager.cjs');
 const { buildCacheEnvironment } = require('./pipeline-build-cache.cjs');
+const { acquireStore, assertCapacity, assertFreeSpace } = require('./pipeline-package-store.cjs');
 const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app' };
 function pipelineRoot(config) {
   const root = config.releasePipelineDirectory || path.join(os.homedir(), 'Projects', 'aglit-ai-release-pipeline');
@@ -134,6 +135,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   let closed = false;
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
+    assertFreeSpace(paths.store);
     await checkout(config, paths.source, job.sha, run);
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
@@ -144,13 +146,16 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
     return { ...paths, env, close };
   } catch (e) { close(); throw e; }
 }
-async function installDependencies({ lane, job, run, log = console.log, runtime = false }) {
+async function installDependencies({ lane, job, run, log = console.log, runtime = false, deployment = false, authorize, stopped }) {
   const started = Date.now();
+  // Cache reuse still writes native intermediates later. Never bypass the free
+  // space reserve merely because dependency installation can be skipped.
+  assertFreeSpace(lane.store);
   const packages = { testflight: 'mobile-app', 'google-play': 'mobile-app', website: 'web-app', 'web-app': 'web-app' };
-  const packageName = packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
+  const packageName = deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
-  const filters = packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
+  const filters = deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
   const pm = nativePackageManager('pnpm');
   const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 4096 }).trim();
   const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion }));
@@ -163,9 +168,15 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   if (previous?.fingerprint === fingerprint && fs.existsSync(modules)) {
     log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: true, elapsedMs: Date.now() - started } })); return;
   }
-  await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...filters.flatMap(filter => ['--filter', filter])], { cwd: lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
-  const temporary = receipt + '.' + process.pid + '.tmp';
-  fs.writeFileSync(temporary, JSON.stringify({ version: 1, fingerprint, source: job.sha, completedAt: Date.now() }), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, receipt);
+  const close = await acquireStore({ store: lane.store, jobId: job.id, authorize, stopped });
+  try {
+    await assertCapacity(lane.store);
+    fs.rmSync(receipt, { force: true });
+    await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...filters.flatMap(filter => ['--filter', filter])], { cwd: lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    await assertCapacity(lane.store);
+    const temporary = receipt + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temporary, JSON.stringify({ version: 1, fingerprint, source: job.sha, completedAt: Date.now() }), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, receipt);
+  } finally { close(); }
   log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: false, elapsedMs: Date.now() - started } }));
 }
 module.exports = { pipelineRoot, lanePaths, acquireLane, installDependencies, checkout };
