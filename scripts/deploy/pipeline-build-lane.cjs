@@ -56,7 +56,7 @@ async function checkout(config, source, sha, run) {
   } else {
     directory(source);
     const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
-    if (owner.version !== 1 || (owner.commonDirectory ? owner.commonDirectory !== commonDirectory : owner.repository !== repository) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
+    if (!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
     // Preserve manually edited tracked files; never reset or stash another owner's work.
     if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
   }
