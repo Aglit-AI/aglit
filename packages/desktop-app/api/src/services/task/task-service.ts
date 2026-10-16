@@ -61,6 +61,7 @@ import {
 } from './durable-task-runtime-store';
 import { projectTaskExecution } from './task-execution-projection';
 import { completedTodoTaskUpdate } from './task-todo-completion';
+import { createTaskProjectResolver } from './task-project-reference';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -3384,7 +3385,40 @@ export class TaskService {
         latestRunMs: Math.round(completedAt - enrichedAt),
       });
     }
-    return this.sortTasks(this.omitAmbiguousSharedSessionTodoSummaries(enriched));
+    return this.attachResolvedProjectReferences(
+      this.sortTasks(this.omitAmbiguousSharedSessionTodoSummaries(enriched))
+    );
+  }
+
+  private attachResolvedProjectReferences(tasks: Task[]): Task[] {
+    // The resolver consumes one catalogue scope; unscoped service reads can contain
+    // several workspaces, so keep historical parent references within their scope.
+    const catalogues = new Map<string | undefined, Task[]>();
+    for (const task of tasks) {
+      const scope = toTrimmedString(task.workspaceId) ?? undefined;
+      const catalogue = catalogues.get(scope) ?? [];
+      catalogue.push(task);
+      catalogues.set(scope, catalogue);
+    }
+    const resolvers = new Map(
+      [...catalogues].map(([scope, catalogue]) => [scope, createTaskProjectResolver(catalogue)])
+    );
+    return tasks.map(task =>
+      resolvers.get(toTrimmedString(task.workspaceId) ?? undefined)!.project(task)
+    );
+  }
+
+  private async attachResolvedProjectReference(task: Task): Promise<Task> {
+    const workspaceId = toTrimmedString(task.workspaceId) ?? undefined;
+    const catalogue = await this.listTasks({
+      includeLatestRuns: false,
+      includeSessionMetadata: false,
+      workspaceId,
+    });
+    const resolver = createTaskProjectResolver(
+      catalogue.some(candidate => candidate.id === task.id) ? catalogue : [...catalogue, task]
+    );
+    return resolver.project(task);
   }
 
   async getTask(taskId: string): Promise<Task | null> {
@@ -3392,8 +3426,9 @@ export class TaskService {
     if (!task) return null;
 
     const hydrated = await this.attachLatestRun(task);
-    if (!(hydrated as Record<string, unknown>).todoSummary) {
-      return hydrated;
+    const resolved = await this.attachResolvedProjectReference(hydrated);
+    if (!(resolved as Record<string, unknown>).todoSummary) {
+      return resolved;
     }
 
     // A detail read must enforce the same provenance boundary as list reads. Session todos are
@@ -3404,10 +3439,10 @@ export class TaskService {
       includeSessionMetadata: false,
     });
     const currentSessionId =
-      toTrimmedString((hydrated as Record<string, unknown>).latestRunChatSessionId) ??
-      getTaskChatSessionId(hydrated);
+      toTrimmedString((resolved as Record<string, unknown>).latestRunChatSessionId) ??
+      getTaskChatSessionId(resolved);
     if (!currentSessionId) {
-      return hydrated;
+      return resolved;
     }
     const sharedCount = ownershipIndex.reduce((count, candidate) => {
       const candidateRecord = candidate as Record<string, unknown>;
@@ -3416,9 +3451,9 @@ export class TaskService {
       return count + (candidateSessionId === currentSessionId ? 1 : 0);
     }, 0);
     if (sharedCount <= 1) {
-      return hydrated;
+      return resolved;
     }
-    const { todoSummary: _ambiguousTodoSummary, ...withoutTodoSummary } = hydrated as Record<
+    const { todoSummary: _ambiguousTodoSummary, ...withoutTodoSummary } = resolved as Record<
       string,
       unknown
     >;
