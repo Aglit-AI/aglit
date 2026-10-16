@@ -202,7 +202,7 @@ export class DesktopWebAuthnViewerSession {
         }, request.timeoutMs),
       };
       this.pending = pending;
-      // The viewer explicitly enabled forwarding for this authenticated stream.
+      // Forwarding belongs to the current authenticated stream.
       // Send the real website challenge directly to its browser/provider prompt;
       // do not insert another Aglit credential-consent dialog.
       this.performPendingRequest();
@@ -231,6 +231,7 @@ export class DesktopWebAuthnViewerSession {
         if (this.pending !== pending || !this.hasConsent()) return;
         const responseJson = serializeDesktopWebAuthnCredential(credential, pending.request);
         this.send({ type: 'result', requestId: pending.request.requestId, responseJson });
+        console.info('[security-key] response-sent');
         this.clearPending();
         this.publish('The passkey response was sent to the remote website.');
       }).catch(error => this.failOperation(pending, error));
@@ -242,6 +243,8 @@ export class DesktopWebAuthnViewerSession {
   private failOperation(pending: PendingRequest, error: unknown): void {
     if (this.pending !== pending || !this.hasConsent()) return;
     const failure = toError(error);
+    const name = ['AbortError', 'NotAllowedError', 'NotSupportedError', 'SecurityError', 'DataError', 'InvalidStateError'].includes(failure.name) ? failure.name : 'UnknownError';
+    console.info('[security-key] forwarding-failed', name);
     this.replyError(pending.request.requestId, failure);
     this.clearPending();
     const browserRejectedProxy = !hasNativeWebAuthnProvider() && (

@@ -379,15 +379,34 @@ export class CustomerWindowsGuestCustody {
     const record = await this.record();
     if (!record || record.phase !== 'setup') throw new Error('Completed local VM creation required');
     const state = await this.verifyVm(record);
-    if (!['poweroff','saved'].includes(state)) throw new Error('Mini computer is already open or needs recovery');
+    if (!['poweroff','saved','running'].includes(state)) throw new Error('Mini computer needs recovery before opening');
     const imageHash = createHash('sha256');
     for await (const chunk of fs.createReadStream(path.win32.join(this.root,'installation.iso'))) imageHash.update(chunk);
     if (imageHash.digest('hex') !== record.imageSha256) throw new Error('Windows installation media changed');
     if (!fs.existsSync(path.win32.join(this.root,'machines','aglit-'+record.vmId,'native-auxiliary-media.json')))
       throw new Error('Finish automatic Windows installation preparation before starting the mini computer');
     await this.deps.assertConsent('open-mini-computer', record.vmId);
-    await this.run(['startvm',record.vmId,'--type','headless'],60000);
-    // Booted Windows installer/OOBE is setup, not a configured employee or native-control readiness receipt.
+    if(state!=='running'){
+      await this.run(['startvm',record.vmId,'--type','separate'],60000);
+    }else{
+      // Attach only this custody's VM to the detachable native frontend.
+      // This does not open VirtualBox Manager or stop the VM on detach.
+      const facts=await this.ready();
+      const executable=path.win32.join(facts.programFiles,'Oracle','VirtualBox','VirtualBoxVM.exe');
+      const verify=executableScript.replaceAll('VBoxManage.exe','VirtualBoxVM.exe');
+      if((await runCustomerWindowsVerification(verify)).toLowerCase()!==executable.toLowerCase())throw new Error('Verified mini computer viewer required');
+      const env:NodeJS.ProcessEnv={};
+      for(const name of ['SystemRoot','WINDIR','COMSPEC','TEMP','TMP','LOCALAPPDATA','USERPROFILE','HOMEDRIVE','HOMEPATH'])if(process.env[name])env[name]=process.env[name];
+      env.PATH=path.win32.dirname(executable)+';'+path.win32.join(process.env.SystemRoot!,'System32');
+      env.VBOX_USER_HOME=path.win32.join(this.root,'engine');
+      await new Promise<void>((resolve,reject)=>{
+        const viewer=spawn(executable,['--startvm',record.vmId,'--separate'],{env,windowsHide:false,detached:true,stdio:'ignore'});
+        viewer.once('error',()=>reject(new Error('Mini computer viewer could not open')));
+        viewer.once('spawn',()=>{viewer.unref();resolve();});
+      });
+    }
+    // A launched viewer is not proof of guest desktop/model readiness.
+    await this.verifyVm(record);
   }
   async stop(): Promise<void> {
     const record = await this.record();

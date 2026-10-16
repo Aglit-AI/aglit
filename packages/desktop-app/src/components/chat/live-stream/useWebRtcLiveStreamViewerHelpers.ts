@@ -46,6 +46,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   speakerAudioEnabled?: boolean;
   viewerMicrophoneEnabled?: boolean;
   webAuthnEnabled?: boolean;
+  webAuthnGeneration?: number;
   attachWebAuthnPeer?: (peer: RTCPeerConnection) => () => void;
   restartNonce: number;
   remoteRuntimeAuthReady: boolean;
@@ -304,10 +305,10 @@ export const buildWebRtcViewerTargetKey = ({
 
 /** Shared media can survive an owner change; its authorized viewer session cannot. */
 export const buildWebRtcViewerBindingKey = (
-  scope: Parameters<typeof buildWebRtcViewerTargetKey>[0] & { webAuthnEnabled?: boolean }
+  scope: Parameters<typeof buildWebRtcViewerTargetKey>[0] & { webAuthnEnabled?: boolean; webAuthnGeneration?: number }
 ): string | null => {
   const targetKey = buildWebRtcViewerTargetKey(scope);
   return targetKey
-    ? JSON.stringify([targetKey, scope.agentId?.trim() || null, scope.webAuthnEnabled === true])
+    ? JSON.stringify([targetKey, scope.agentId?.trim() || null, scope.webAuthnEnabled === true, scope.webAuthnEnabled ? scope.webAuthnGeneration ?? 0 : 0])
     : null;
 };

@@ -4,7 +4,7 @@ import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLoca
   type CustomerLocalProvider } from './customerSetupBridge';
 
 const providers: { id: CustomerLocalProvider; label: string }[] = [
-  { id: 'codex', label: 'ChatGPT / Codex' }, { id: 'claude', label: 'Claude' },
+  { id: 'codex', label: 'ChatGPT / Codex' }, { id: 'claude', label: 'Claude Code' },
   { id: 'grok', label: 'Grok' }, { id: 'gemini', label: 'Gemini' },
 ];
 const initialDraft: CustomerLocalDraft = { employeeName: 'My AI', providers: [],
@@ -127,6 +127,8 @@ export function CustomerLocalSetupPage() {
   const choosingBeforeActivation = state?.platform.os === 'windows' && state.providerChoicesEditable === true;
   const editable = state?.configurationAvailable && (state.vm.runtime?.state === 'stopped' || choosingBeforeActivation) && !busy;
   const aiChoicesEditable = editable && state?.vm.selectionLocked !== true;
+  const selectedAccountsAvailable = draft.providers.every(provider =>
+    state?.detectedAccounts.some(account => account.provider === provider && account.status === 'available'));
   const models = draft.primaryProvider ? PROVIDER_MODELS[draft.primaryProvider].map(model => model.id) : [];
   const currentStep = state?.vm.state === 'enrolled' ? state.vm.configuration ? 2 : 1 : 0;
   const lastAvailableStep = state?.vm.state === 'enrolled'
@@ -249,11 +251,12 @@ export function CustomerLocalSetupPage() {
         <p className="text-sm text-neutral-600">We found these accounts on your computer. Choose which ones to use in your mini computer. You can also choose later.</p>
         <p className="text-sm text-neutral-600">Browser control uses your selected ChatGPT / Codex account. Choose it alongside another AI provider if you want browser control too. You’ll approve browser access inside the mini computer.</p>
         <button className={button} disabled={!bridge || busy} onClick={() => bridge && void run('Detecting model accounts…', () => bridge.detectAccounts())}>Detect accounts again</button>
+        <p className="text-sm text-neutral-600">Only the accounts you select are copied. Aglit will ask before accessing a saved login.</p>
         <fieldset disabled={!editable} className="space-y-4">
           {providers.map(provider => {
             const detected = state?.detectedAccounts.find(account => account.provider === provider.id);
             return <label key={provider.id} className="flex items-center gap-3 text-sm">
-              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable || detected?.status !== 'available'}
+              <input type="checkbox" checked={draft.providers.includes(provider.id)} disabled={!aiChoicesEditable || (!draft.providers.includes(provider.id) && detected?.status !== 'available')}
                 onChange={event => setDraft(current => {
                   const selected = event.target.checked ? [...current.providers, provider.id] : current.providers.filter(id => id !== provider.id);
                   const primaryProvider = current.primaryProvider && selected.includes(current.primaryProvider) ? current.primaryProvider : selected[0] ?? null;
@@ -284,10 +287,16 @@ export function CustomerLocalSetupPage() {
           <label className="block text-sm">Instructions<textarea className="mt-1 block w-full rounded-lg border border-neutral-200 px-3 py-2"
             rows={4} maxLength={16000} value={draft.systemPrompt} onChange={event => setDraft({ ...draft, systemPrompt: event.target.value })} /></label>
           </div></details>
-          <button className={primaryButton} disabled={!draft.employeeName.trim()} onClick={() => bridge && void run('Saving your choices…', async () => {
+          {!selectedAccountsAvailable && <p role="alert" className="text-sm text-neutral-600">A selected account is no longer available. Detect accounts again or uncheck it to continue.</p>}
+          <button className={primaryButton} disabled={!draft.employeeName.trim() || !selectedAccountsAvailable} onClick={() => bridge && void run('Saving your choices…', async () => {
             await bridge.saveConfiguration({ ...draft, employeeName: draft.employeeName.trim() });
             if (live.current) setSelectedStep(2);
           })}>Continue</button>
+          <button className={`${button} ml-3`} disabled={!aiChoicesEditable || !draft.employeeName.trim()} onClick={() => bridge && void run('Saving your choices…', async () => {
+            const later = { ...draft, employeeName: draft.employeeName.trim(), providers: [], primaryProvider: null, model: null };
+            await bridge.saveConfiguration(later);
+            if (live.current) { setDraft(later); setSelectedStep(2); }
+          })}>Choose accounts later</button>
         </fieldset>
         {state?.vm.selectionLocked && <p className="text-xs text-neutral-600">Your AI providers and model are saved. Stop setup to edit the name or instructions.</p>}
         {state && !editable && !busy && <p className="text-xs text-neutral-600">Stop setup before changing your AI accounts.</p>}

@@ -1,5 +1,5 @@
 'use strict';
-// Small Windows host only. The VM acquires its separately reviewed native ZIP.
+// Thin Windows controller plus an explicit immutable guest archive resource.
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
 const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/host-app/package.json'));
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-windows-package.cjs');
@@ -15,6 +15,7 @@ if(entry.version!==require('./package.json').version||controller.manifest.versio
 const baselinePath=input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=read(baselinePath,3*1024**2);
 const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
 if(baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
+const archive=require('../host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(input('AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE'),baseline,admitWindowsDirectory);
 const exclusionsPath=input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'),exclusionsBytes=read(exclusionsPath,262144),exclusions=JSON.parse(exclusionsBytes);
 if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
 for(const key of exclusions.publicKeys)if(typeof key!=='string'||key.length>16384||!/^-----BEGIN PUBLIC KEY-----\r?\n(?:[A-Za-z0-9+/]{1,64}\r?\n)*[A-Za-z0-9+/]{1,64}={0,2}\r?\n-----END PUBLIC KEY-----(?:\r?\n)?$/.test(key)||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
@@ -23,9 +24,9 @@ const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,outp
 if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New task-owned Windows controller output required');
 admitWindowsDirectory(path.dirname(output),false);
 const publicResources=[['customer-host-entry.json',entryPath,entryBytes],['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes],...templates.map(v=>[v.name,v.from,v.bytes])];
-const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
-const verifyCopied=root=>{for(const [name,,bytes]of publicResources)if(!read(path.join(root,name),3*1024**2).equals(bytes))throw Error('Copied Windows controller resource differs: '+name);
- const actual=fs.readdirSync(root).sort(),allowed=['app.asar',...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
+const verifyInputs=()=>{controller.verify();archive.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
+const verifyCopied=root=>{require('../host-app/scripts/bundled-windows-guest.cjs').admitBundledWindowsGuestArchive(path.join(root,archive.resource),baseline,admitWindowsDirectory);for(const [name,,bytes]of publicResources)if(!read(path.join(root,name),3*1024**2).equals(bytes))throw Error('Copied Windows controller resource differs: '+name);
+ const actual=fs.readdirSync(root).sort(),allowed=['app.asar',archive.resource,...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:false,asar:true,asarUnpack:[],npmRebuild:false,
  directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
@@ -33,4 +34,4 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
  afterAllArtifactBuild:async()=>{verifyInputs();return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version})];},
- extraResources:publicResources.map(([to,from])=>({from,to}))};
+ extraResources:[...publicResources.map(([to,from])=>({from,to})),{from:archive.file,to:archive.resource}]};

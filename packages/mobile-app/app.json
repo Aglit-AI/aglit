@@ -26,6 +26,7 @@
       "googleServicesFile": "./ios/AglitAI/GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "infoPlist": {
+        "UISupportedExternalAccessoryProtocols": ["com.yubico.ylp"],
         "AglitAPNsEnvironment": "$(APS_ENVIRONMENT)",
         "CFBundleURLTypes": [
           {

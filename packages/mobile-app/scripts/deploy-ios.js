@@ -3215,6 +3215,7 @@ async function main() {
   if (!isDryRun && rerunUnderHeavyDeployLease(args)) {
     return;
   }
+  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&(await authorizePipelineRelease())?.compileOnly===true)throw Error('Compilation-only Pipeline jobs cannot sign or upload');
   const buildOnly = args.includes('--build-only');
   const importIndex = args.indexOf('--import-unsigned-archive');
   const importedArchive = importIndex < 0 ? null : args[importIndex + 1];

@@ -42,7 +42,15 @@ unknown output keeps quarantine. Preserve the original native source and run ID
 in resumed receipts. Write compile completion before the next network
 authorization; retry only bounded transport failures, never authorization denial.
 Report compiler cache hit rates and stage durations: a persistent folder alone
-does not establish a warm cache.
+does not establish a warm cache. Use Pipeline’s “Check native cache” action for
+an unsigned measurement of a frozen, integrated revision in Agle’s existing iOS
+lane. The command requires fresh native source capability and the existing
+staging gates; it rejects review, paired-release and resume flags. It never loads
+Store signing configuration, exports an IPA or calls Apple. Its job receipt
+reports elapsed native preparation/compile time and ccache hits/misses/calls.
+Zero cacheable calls can mean Xcode reused intermediate products; compare stage
+durations before interpreting a zero hit count. Cache-check jobs are excluded
+from TestFlight/App Store release status and cannot resume into signing.
 
 Fresh release lanes fetch and verify the exact selected commit before creating a
 source ref or reading its sparse profile. Only an existing verified HEAD may be a
