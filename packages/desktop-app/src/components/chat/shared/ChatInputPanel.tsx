@@ -18,7 +18,7 @@ import { ListChecks, Loader2, Send } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
-import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
+import { normalizePendingAttachments, useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
@@ -87,6 +87,7 @@ export interface ProviderSelectorProps {
 
 export interface ChatInputPanelProps {
   sessionId: string;
+  attachmentStorageKey?: string;
   showUnsafeWarning: boolean;
   followUpMessage: string;
   placeholder?: string;
@@ -113,6 +114,7 @@ export interface ChatInputPanelProps {
 }
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
+  attachmentStorageKey: suppliedAttachmentStorageKey,
   showUnsafeWarning,
   followUpMessage,
   placeholder,
@@ -136,6 +138,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   quotaNotice,
   provider,
 }: ChatInputPanelProps) {
+  const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
+  const attachmentStorageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
   const MAX_FOLLOW_UP_SUGGESTIONS = 6;
   const sanitizeSuggestionList = (input: readonly string[] | null | undefined): string[] => {
     if (!Array.isArray(input)) {
@@ -190,7 +194,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     state => state.getActivityState(sessionId).isRunActive
   );
   const pendingAttachments = useAttachmentStore(state =>
-    normalizePendingAttachments(state.attachments[sessionId])
+    normalizePendingAttachments(state.attachments[attachmentStorageKey])
   );
   const pendingAttachment = pendingAttachments[0] ?? null;
   const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
@@ -499,10 +503,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           source: 'chat_input_drop',
         });
         showError(failedCount > 1 ? 'Could not attach those files.' : 'Attachment error');
-        clearPendingAttachment(sessionId);
+        clearPendingAttachment(attachmentStorageKey);
         return true;
       }
-      addPendingAttachments(sessionId, attachments);
+      addPendingAttachments(attachmentStorageKey, attachments);
       analyticsService.trackEvent('chat_attachment_selected', {
         session_id: sessionId,
         source: 'chat_input_drop',
@@ -513,7 +517,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       });
       return true;
     },
-    [addPendingAttachments, clearPendingAttachment, sessionId, showError]
+    [addPendingAttachments, clearPendingAttachment, attachmentStorageKey, showError]
   );
   const handleComposerDragOver = useCallback((event: DragEvent<HTMLDivElement>) => {
     if (!dataTransferHasFiles(event.dataTransfer)) {
@@ -545,9 +549,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         attachment.onAttachmentRemove();
         return;
       }
-      removePendingAttachment(sessionId, index);
+      removePendingAttachment(attachmentStorageKey, index);
     },
-    [attachment, removePendingAttachment, sessionId]
+    [attachment, removePendingAttachment, sessionId, attachmentStorageKey]
   );
   const sketchStreamId = useMemo(() => {
     if (!pendingAttachment) {
@@ -721,6 +725,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           <div className="chat-input-mobile-actions flex flex-col items-start gap-1">
             <ChatAttachmentControls
               sessionId={sessionId}
+              attachmentStorageKey={attachmentStorageKey}
               isInlineLayout={isInlineLayout}
               isSending={isSending}
               isStreaming={isStreaming}

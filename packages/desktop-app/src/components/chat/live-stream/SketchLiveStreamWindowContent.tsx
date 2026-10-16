@@ -9,7 +9,7 @@ import { Pencil } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
-import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSketchStreamStore } from '../../../stores/sketchStreamStore';
 import { buildAttachmentFromSketch } from '../shared/chatInputAttachmentUtils';
 import { SKETCH_APP_ICON, SKETCH_APP_NAME, SKETCH_WINDOW_NAME } from '../sketch/sketchConstants';
@@ -61,7 +61,9 @@ export interface SketchLiveStreamWindowProps extends LiveStreamWindowBaseProps {
 
 export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
   event,
+  deviceId,
   attachmentSessionId,
+  attachmentStorageKey,
   variant = 'full',
   onClose,
   showControls = true,
@@ -71,6 +73,8 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
 }: SketchLiveStreamWindowProps) {
   const { t } = useTypedTranslation();
   const { info: showInfo, error: showError } = useToast();
+  const defaultAttachmentStorageKey = useAttachmentStorageKey(attachmentSessionId ?? event.sessionId ?? '', deviceId);
+  const storageKey = attachmentStorageKey ?? defaultAttachmentStorageKey;
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
   const getScene = useSketchStreamStore(state => state.getScene);
   const updateScene = useSketchStreamStore(state => state.updateScene);
@@ -188,7 +192,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         return;
       }
 
-      setPendingAttachment(targetSessionId, result.attachment);
+      setPendingAttachment(storageKey, result.attachment);
       analyticsService.trackEvent('chat_attachment_selected', {
         session_id: targetSessionId,
         source: 'sketch_window',
@@ -213,6 +217,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
     }
   }, [
     attachmentSessionId,
+    storageKey,
     event.sessionId,
     event.streamId,
     event.windowId,

@@ -92,6 +92,7 @@ import {
   type PendingAttachmentState,
   normalizePendingAttachments,
   useAttachmentStore,
+  useAttachmentStorageKey,
 } from '../stores/attachmentStore';
 import { usePageStore } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -1073,16 +1074,17 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
   const [draft, setDraft] = React.useState<NewTaskDraft>(() =>
     buildInitialNewTaskDraft(currentUserEmail, defaultColumnId)
   );
+  const attachmentKey = useAttachmentStorageKey(NEW_TASK_ATTACHMENT_SESSION_ID);
   const pendingAttachments = useAttachmentStore(state =>
-    normalizePendingAttachments(state.attachments[NEW_TASK_ATTACHMENT_SESSION_ID])
+    normalizePendingAttachments(state.attachments[attachmentKey])
   );
 
   React.useEffect(() => {
     if (open) {
       setDraft(buildInitialNewTaskDraft(currentUserEmail, defaultColumnId));
-      useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
+      useAttachmentStore.getState().clearPendingAttachment(attachmentKey);
     }
-  }, [currentUserEmail, defaultColumnId, open]);
+  }, [currentUserEmail, defaultColumnId, open, attachmentKey]);
 
   React.useEffect(() => {
     if (!open || typeof window === 'undefined') {
@@ -1172,7 +1174,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
       allowedToolsText: draft.allowedToolsText.trim(),
       allowedWebsitesText: draft.allowedWebsitesText.trim(),
     });
-    useAttachmentStore.getState().clearPendingAttachment(NEW_TASK_ATTACHMENT_SESSION_ID);
+    useAttachmentStore.getState().clearPendingAttachment(attachmentKey);
   };
 
   return (
@@ -1299,6 +1301,7 @@ export const NewTaskDialog = React.memo(function NewTaskDialog({
                 <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50 px-3 pb-1 pt-3 transition focus-within:border-neutral-400 focus-within:bg-white">
                   <ChatInputPanel
                     sessionId={NEW_TASK_ATTACHMENT_SESSION_ID}
+                    attachmentStorageKey={attachmentKey}
                     showUnsafeWarning={false}
                     followUpMessage={draft.description}
                     placeholder="Describe the task in detail. Include acceptance criteria, context, links, and what the agent should verify."

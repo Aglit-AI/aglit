@@ -6189,6 +6189,7 @@ function ResolvedRemoteChatPage({
   // agent remounts ChatDialog, which drops the draft, attachments, and input focus.
   const stableResolvedAgentIdRef = useRef<string | null>(null);
   const identityScope = JSON.stringify([
+    launchAccountScopeKey,
     remoteRouteDeviceId,
     sessionIdParam,
   ]);
@@ -6538,11 +6539,12 @@ function ResolvedRemoteChatPage({
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
   // A concrete chat session owns ChatDialog identity. Presentation changes between chat,
   // computer, and terminal must not remount it or tear down its persistent media subtree.
-  const remoteChatDialogKey = sessionIdParam
-    ? `${chatShellAgentId ?? 'unknown-agent'}:${sessionIdParam}`
-    : isRemoteWorkspaceStreamSurface
-      ? `${remoteRouteDeviceId ?? 'device'}`
-      : `${chatShellAgentId ?? 'unknown-agent'}:latest`;
+  const remoteChatDialogKey = JSON.stringify([
+    launchAccountScopeKey,
+    remoteRouteDeviceId,
+    sessionIdParam ? chatShellAgentId : isRemoteWorkspaceStreamSurface ? null : chatShellAgentId,
+    sessionIdParam ?? (isRemoteWorkspaceStreamSurface ? 'workspace-stream' : 'latest'),
+  ]);
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
 

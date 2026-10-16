@@ -41,6 +41,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   showControls = true,
   onInput,
   attachmentSessionId,
+  attachmentStorageKey,
   deviceId,
   className,
   hideUserActionsFromAgent,
@@ -532,6 +533,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           interactive={isInteractive}
           onInput={handleInput}
           attachmentSessionId={attachmentSessionId}
+          attachmentStorageKey={attachmentStorageKey}
+          deviceId={deviceId}
           streamId={streamId}
           title={title}
           autoScroll={isPreview || isRunning || isInteractive}

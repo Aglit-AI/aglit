@@ -117,6 +117,8 @@ import {
   type PendingAttachmentState,
   normalizePendingAttachments,
   useAttachmentStore,
+  useAttachmentStorageKey,
+  attachmentStorageKey as buildAttachmentStorageKey,
 } from '../stores/attachmentStore';
 import { useFocusedLiveStreamStore } from '../stores/focusedLiveStreamStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
@@ -1106,6 +1108,7 @@ type NewChatFocusedStreamStageProps = {
   primaryLaunchMessage?: string | null;
   chatOpen: boolean;
   attachmentSessionId: string | null;
+  attachmentStorageKey?: string;
   fullscreenLiveStreamId: string | null;
   deviceId?: string | null;
   employeeName?: string | null;
@@ -1129,6 +1132,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
   primaryLaunchMessage,
   chatOpen,
   attachmentSessionId,
+  attachmentStorageKey,
   fullscreenLiveStreamId,
   deviceId,
   employeeName,
@@ -1221,6 +1225,7 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
           <LiveStreamWindow
             event={interactivePrimaryStream}
             attachmentSessionId={attachmentSessionId ?? undefined}
+            attachmentStorageKey={attachmentStorageKey}
             signalingSessionId={normalizedStreamControlSessionId ?? undefined}
             deferWebRtc={!normalizedStreamControlSessionId}
             variant="full"
@@ -1321,6 +1326,7 @@ function areEqualNewChatFocusedStreamStageProps(
     previous.primaryLaunchMessage === next.primaryLaunchMessage &&
     previous.chatOpen === next.chatOpen &&
     previous.attachmentSessionId === next.attachmentSessionId &&
+    previous.attachmentStorageKey === next.attachmentStorageKey &&
     previous.fullscreenLiveStreamId === next.fullscreenLiveStreamId &&
     previous.deviceId === next.deviceId &&
     previous.employeeName === next.employeeName &&
@@ -2763,11 +2769,24 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const todoSessionId = activeRouteSessionId ?? draftSessionId;
   const attachmentSessionId =
     activeRouteSessionId ?? draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
+  const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId);
+  const pendingDraftAttachmentKey = useAttachmentStorageKey(PENDING_NEW_CHAT_SESSION_KEY, effectiveRemoteDeviceId);
+  const draftAttachmentScopeKey = JSON.stringify([pendingDraftAttachmentKey, selectedWorkspace.id]);
+  const draftAttachmentScopeRef = React.useRef({ key: draftAttachmentScopeKey, generation: 0 });
+  if (draftAttachmentScopeRef.current.key !== draftAttachmentScopeKey) {
+    draftAttachmentScopeRef.current = {
+      key: draftAttachmentScopeKey,
+      generation: draftAttachmentScopeRef.current.generation + 1,
+    };
+    draftSessionPromiseRef.current = null;
+    setDraftSessionId(null);
+    setInitializingSession(false);
+  }
   const draftSessionRunActive = useSessionStreamingStore(state =>
     draftSessionId ? state.getActivityState(draftSessionId).isRunActive : false
   );
   const pendingAttachments = useAttachmentStore(state =>
-    normalizePendingAttachments(state.attachments[attachmentSessionId])
+    normalizePendingAttachments(state.attachments[attachmentKey])
   );
   const pendingAttachment = pendingAttachments[0] ?? null;
   const liveStreamMap = useLiveStreamStore(state =>
@@ -4344,33 +4363,41 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return draftSessionPromiseRef.current;
     }
 
-    const promise = (async () => {
+    const generation = draftAttachmentScopeRef.current.generation;
+    const promise: Promise<string | null> = (async () => {
       setInitializingSession(true);
       try {
         const nextSessionId = await createSession();
+        if (draftAttachmentScopeRef.current.generation !== generation) return null;
         const attachmentStore = useAttachmentStore.getState();
         const pendingAttachmentState = attachmentStore.getPendingAttachments(
-          PENDING_NEW_CHAT_SESSION_KEY
+          pendingDraftAttachmentKey
         );
         if (pendingAttachmentState.length > 0) {
-          attachmentStore.addPendingAttachments(nextSessionId, pendingAttachmentState);
-          attachmentStore.clearPendingAttachment(PENDING_NEW_CHAT_SESSION_KEY);
+          attachmentStore.transferPendingAttachments(
+            pendingDraftAttachmentKey,
+            buildAttachmentStorageKey(nextSessionId, submissionAccount, effectiveRemoteDeviceId),
+            pendingAttachmentState
+          );
         }
         setDraftSessionId(nextSessionId);
         return nextSessionId;
       } catch (error) {
+        if (draftAttachmentScopeRef.current.generation !== generation) return null;
         console.error('[NewChatPage] Failed to create draft session:', error);
         showError('Failed to start a new chat session.');
         return null;
       } finally {
-        setInitializingSession(false);
-        draftSessionPromiseRef.current = null;
+        if (draftAttachmentScopeRef.current.generation === generation) {
+          setInitializingSession(false);
+          if (draftSessionPromiseRef.current === promise) draftSessionPromiseRef.current = null;
+        }
       }
     })();
 
     draftSessionPromiseRef.current = promise;
     return promise;
-  }, [createSession, draftSessionId, showError]);
+  }, [createSession, draftSessionId, showError, pendingDraftAttachmentKey, submissionAccount, effectiveRemoteDeviceId]);
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream =
@@ -6316,7 +6343,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             // a retry acknowledgement may arrive after this page has unmounted.
             launchHandedOff = handoffNewChatAttachments(
               resolvedSessionId,
-              attachmentSessionId,
+              attachmentKey,
               pendingAttachments
             );
           }
@@ -6404,9 +6431,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
           restoreSubmittedDraft();
           return;
         }
-        useAttachmentStore.getState().clearPendingAttachment(sessionId);
+        useAttachmentStore.getState().consumePendingAttachments(
+          buildAttachmentStorageKey(sessionId, submissionAccount, effectiveRemoteDeviceId), pendingAttachments
+        );
         if (attachmentSessionId !== sessionId) {
-          useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
+          useAttachmentStore.getState().consumePendingAttachments(attachmentKey, pendingAttachments);
         }
         setQueuedMessages([]);
         setDraftSessionId(null);
@@ -6440,6 +6469,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       openLaunchedTextChat,
       openOverlay,
       attachmentSessionId,
+      attachmentKey,
+      submissionAccount,
+      effectiveRemoteDeviceId,
       pendingAttachments,
       primaryAssistantId,
       queuePendingRemoteNewChatLaunch,
@@ -7414,6 +7446,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     primaryLaunchMessage={desktopStreamStartMessage}
                     chatOpen={rightChatPanelOpen}
                     attachmentSessionId={attachmentSessionId}
+                    attachmentStorageKey={attachmentKey}
                     fullscreenLiveStreamId={fullscreenLiveStreamId}
                     deviceId={focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId}
                     employeeName={
@@ -7522,6 +7555,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       agentDisplayName={agentDisplayName}
                       placeholderText={composerPlaceholder}
                       attachmentSessionId={attachmentSessionId}
+                      attachmentStorageKey={attachmentKey}
                       draft={draft}
                       onDraftChange={setDraft}
                       onSubmit={(draftOverride?: string) => {

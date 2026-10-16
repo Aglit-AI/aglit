@@ -26,6 +26,7 @@ interface NewChatComposerProps {
   agentDisplayName: string;
   placeholderText?: string;
   attachmentSessionId: string;
+  attachmentStorageKey: string;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: (draftOverride?: string) => void;
@@ -44,6 +45,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   agentDisplayName,
   placeholderText,
   attachmentSessionId,
+  attachmentStorageKey,
   draft,
   onDraftChange,
   onSubmit,
@@ -134,7 +136,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
   const pendingAttachments = useAttachmentStore(state =>
-    normalizePendingAttachments(state.attachments[attachmentSessionId])
+    normalizePendingAttachments(state.attachments[attachmentStorageKey])
   );
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
@@ -569,13 +571,13 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       }
       if (attachments.length === 0) {
         showError('Attachment error');
-        clearPendingAttachment(attachmentSessionId);
+        clearPendingAttachment(attachmentStorageKey);
         return true;
       }
-      addPendingAttachments(attachmentSessionId, attachments);
+      addPendingAttachments(attachmentStorageKey, attachments);
       return true;
     },
-    [addPendingAttachments, attachmentSessionId, clearPendingAttachment, showError]
+    [addPendingAttachments, attachmentStorageKey, clearPendingAttachment, showError]
   );
 
   const handleDroppedFiles = React.useCallback(
@@ -593,13 +595,13 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       }
       if (attachments.length === 0) {
         showError('Attachment error');
-        clearPendingAttachment(attachmentSessionId);
+        clearPendingAttachment(attachmentStorageKey);
         return true;
       }
-      addPendingAttachments(attachmentSessionId, attachments);
+      addPendingAttachments(attachmentStorageKey, attachments);
       return true;
     },
-    [addPendingAttachments, attachmentSessionId, clearPendingAttachment, showError]
+    [addPendingAttachments, attachmentStorageKey, clearPendingAttachment, showError]
   );
 
   const handleComposerDragOver = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
@@ -640,7 +642,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
               subtitle={input.subtitle}
               iconSrc={input.icon}
               showPreviewIcon={input.showPreviewIcon}
-              onRemove={() => removePendingAttachment(attachmentSessionId, index)}
+              onRemove={() => removePendingAttachment(attachmentStorageKey, index)}
             />
           ))}
         </div>
@@ -672,6 +674,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         <div className="flex items-center gap-1.5">
           <ChatAttachmentControls
             sessionId={attachmentSessionId}
+            attachmentStorageKey={attachmentStorageKey}
             isInlineLayout={false}
             isSending={launchingText || launchingVoice || initializingSession}
             isStreaming={false}

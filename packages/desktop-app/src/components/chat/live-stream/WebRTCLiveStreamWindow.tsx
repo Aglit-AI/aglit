@@ -15,7 +15,7 @@ import {
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
-import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
@@ -192,6 +192,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     deviceId,
     onRetryConnection,
     attachmentSessionId,
+    attachmentStorageKey,
     signalingSessionId,
   } = props;
   const {
@@ -752,6 +753,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcVideoRef,
   });
 
+  const defaultAttachmentStorageKey = useAttachmentStorageKey(attachmentSessionId ?? sessionId ?? '', deviceId);
+  const storageKey = attachmentStorageKey ?? defaultAttachmentStorageKey;
   const addPendingAttachments = useAttachmentStore(state => state.addPendingAttachments);
 
   const handleDropFilesForStream = useCallback(
@@ -771,7 +774,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           source: 'webrtc-live-stream-drop',
           windowName: (event as any)?.title || (event as any)?.appName || undefined,
         }));
-        addPendingAttachments(normalizedAttachmentSessionId, pendingAttachments as any);
+        addPendingAttachments(storageKey, pendingAttachments as any);
       }
 
       // Deliver the file(s) to the remote device too, so drops both attach to chat
@@ -780,7 +783,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         void handleFileDrop(files, clientX, clientY);
       }
     },
-    [addPendingAttachments, attachmentSessionId, event, handleFileDrop]
+    [addPendingAttachments, attachmentSessionId, storageKey, event, handleFileDrop]
   );
 
   const formatTimestamp = useCallback((ts: number) => {
@@ -1228,7 +1231,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           ? attachmentSessionId.trim()
           : sessionId?.trim() || null;
       if (normalizedAttachmentSessionId) {
-        addPendingAttachments(normalizedAttachmentSessionId, [
+        addPendingAttachments(storageKey, [
           {
             file,
             previewUrl: URL.createObjectURL(blob),
@@ -1250,6 +1253,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     addPendingAttachments,
     assignedDevices.selected?.displayName,
     attachmentSessionId,
+    storageKey,
     sessionId,
     webRtcVideoRef,
   ]);

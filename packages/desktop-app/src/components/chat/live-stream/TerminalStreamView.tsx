@@ -7,7 +7,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
-import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { TerminalWindowHeader } from './TerminalWindowHeader';
 import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 import { suppressTerminalProtocolReplies } from './terminalInput';
@@ -44,6 +44,8 @@ interface TerminalStreamViewProps {
   onExpand?: () => void;
   /** For registering dropped files as chat attachments (same as webrtc/desktop streams). */
   attachmentSessionId?: string;
+  attachmentStorageKey?: string;
+  deviceId?: string | null;
 }
 
 const OUTER_BASE_CLASSES =
@@ -230,7 +232,11 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   hideFromAccessibility = false,
   onExpand,
   attachmentSessionId,
+  attachmentStorageKey,
+  deviceId,
 }: TerminalStreamViewProps) {
+  const defaultAttachmentStorageKey = useAttachmentStorageKey(attachmentSessionId ?? '', deviceId);
+  const storageKey = attachmentStorageKey ?? defaultAttachmentStorageKey;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [terminal, setTerminal] = useState<Terminal | null>(null);
   const terminalRef = useRef<Terminal | null>(null); // Keep ref for non-render usage
@@ -551,7 +557,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
             size: f.size || 0,
             source: 'terminal-stream-drop',
           }));
-          addPendingAttachments(normalized, pendingAttachments as any);
+          addPendingAttachments(storageKey, pendingAttachments as any);
         }
       }
 
@@ -563,7 +569,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         onInput(text);
       }
     },
-    [addPendingAttachments, interactive, attachmentSessionId, onInput]
+    [addPendingAttachments, interactive, attachmentSessionId, storageKey, onInput]
   );
 
   useEffect(() => {
