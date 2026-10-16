@@ -7,6 +7,8 @@ import * as os from 'os';
 import * as path from 'path';
 import type { CustomerGuestActivation, CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 import { customerGuestSshOptions } from './customer-mac-guest-provisioning';
+import { managedViewerRequestHeaders } from './customer-managed-viewer-authorization';
+import { isManagedMacGuestActivation } from './customer-managed-mac-adoption';
 
 export type LocalMacGuestStatus = {
   mode: 'local' | 'remote';
@@ -212,6 +214,10 @@ export class LocalMacGuestController {
     let enrolled: LocalMacGuestOptions;
     try {
       if (generation !== this.generation) throw new Error('Customer guest activation revoked');
+      if (!isManagedMacGuestActivation(activation) && (
+        !isDisabledGuestEnv(process.env.AGLIT_MANAGED_DEVICE) ||
+        !isDisabledGuestEnv(process.env.AGLIT_MANAGED_RUNTIME) || Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)
+      )) throw new Error('Fresh guest control is available only on unmanaged macOS hosts');
       if (!activation.ownedVm) {
         if (!this.resolveTart) throw new Error('Verified native Tart installation required');
         this.tartExecutable = await this.resolveTart();
@@ -252,10 +258,7 @@ export class LocalMacGuestController {
     input: unknown
   ): Promise<{ status: LocalMacGuestStatus; url: string; token: string }> {
     if (
-      process.platform !== 'darwin' ||
-      !isDisabledGuestEnv(process.env.AGLIT_MANAGED_DEVICE) ||
-      !isDisabledGuestEnv(process.env.AGLIT_MANAGED_RUNTIME) ||
-      Boolean(process.env.AGLIT_MANAGED_DEVICE_ID)
+      process.platform !== 'darwin'
     ) {
       throw new Error('Local guest control is available only on unmanaged macOS hosts');
     }
@@ -355,13 +358,14 @@ export class LocalMacGuestController {
       throw new Error('Tart guest did not obtain a private vmnet address');
     }
     const sshOptions = customerGuestSshOptions(options);
-    const identityCheck = spawnSync(
+    const managed = isManagedMacGuestActivation(this.activation!);
+    const identityCheck = managed ? undefined : spawnSync(
       'ssh',
       [...sshOptions, `${options.sshUser}@${guestIp}`,
         'test ! -e "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"'],
       { timeout: 12000, encoding: 'utf8' }
     );
-    if (identityCheck.status !== 0) {
+    if (identityCheck && identityCheck.status !== 0) {
       throw new Error(
         'Guest SSH trust failed or guest contains a pre-seeded managed device identity'
       );
@@ -410,14 +414,19 @@ export class LocalMacGuestController {
         try {
           await new Promise<void>((resolve, reject) => {
             const request = http.get({ socketPath, path: '/health', timeout: 2000 }, response => {
-              const chunks: Buffer[] = [];
-              response.on('data', chunk => chunks.push(Buffer.from(chunk)));
+              const chunks: Buffer[] = []; let bytes = 0;
+              response.on('data', chunk => {
+                bytes += chunk.length;
+                if (bytes > 65536) { response.destroy(); reject(new Error('Guest health exceeded its bound')); }
+                else chunks.push(Buffer.from(chunk));
+              });
+              response.on('error', reject);
               response.on('end', () => {
-                let health: { localGuestSafe?: boolean } = {};
+                let health: { localGuestSafe?: boolean; status?: string } = {};
                 try {
                   health = JSON.parse(Buffer.concat(chunks).toString('utf8'));
                 } catch {}
-                response.statusCode === 200 && health.localGuestSafe === true
+                response.statusCode === 200 && (managed ? health.status === 'ok' : health.localGuestSafe === true)
                   ? resolve()
                   : reject(new Error('Guest is not an isolated, remote-disabled local guest'));
               });
@@ -454,7 +463,9 @@ export class LocalMacGuestController {
         response.writeHead(401).end();
         return;
       }
-      const headers = { ...request.headers };
+      const headers = managed
+        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
+        : { ...request.headers };
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request(
         { socketPath, path: request.url, method: request.method, headers },
@@ -475,7 +486,9 @@ export class LocalMacGuestController {
         socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         return;
       }
-      const headers = { ...request.headers };
+      const headers = managed
+        ? managedViewerRequestHeaders(this.activation!, request.method ?? 'GET', request.url ?? '/', request.headers)
+        : { ...request.headers };
       delete headers['x-aglit-local-guest-token'];
       const upstream = http.request({
         socketPath,

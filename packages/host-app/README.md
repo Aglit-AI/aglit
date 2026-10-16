@@ -9,3 +9,157 @@ Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an ab
 The current rollout installs a pinned, publisher-verified desktop application archive into the VM. Public source repositories and Git-based guest updates are not prerequisites. The Mac archive descriptor `aglit-customer-native-guest-archive-v2` binds the app version, source revision, fingerprint, archive size and SHA-256, and Apple publisher identity without requiring a Git executable or release feed. Windows uses `aglit-customer-windows-native-archive-v2` with the same archive-only approach, retaining the exact Electron, native helper, Chrome extension and Codex executable file hashes. Legacy v1 descriptors remain readable for existing installations.
 
 Team migration must adopt each existing VM on its registered physical host and preserve its device identity, accounts, profiles and active work. Fresh customer provisioning and adoption of an existing managed VM are separate operations; the fresh-guest installer must never overwrite a managed profile.
+
+Windows controller builds require `resources/customer-windows-guest-baseline.zip` alongside
+`customer-windows-guest-baseline.json` for private rollout. The controller admits
+its exact descriptor size and SHA-256 before copying it through the enrolled
+VirtualBox guest connection; the guest checks those bytes again before extraction.
+No GitHub token or repository account is handed to the guest. A changed existing
+archive is preserved and stops setup. Without a bundled archive, the pinned
+public HTTPS archive transport remains available; a private GitHub release cannot
+be downloaded anonymously.
+
+Opening a Windows mini computer uses VirtualBox's detachable frontend for the
+exact VM in the controller's private custody directory. Reopening a running VM
+attaches its viewer rather than rebooting it or opening the global VM manager.
+Detaching that viewer leaves the VM running. This native viewer remains separate
+from the host application's window; embedding the Windows desktop is a further
+controller integration step.
+Managed Mac adoption uses a separate administrative enrollment at
+`/Library/Application Support/Aglit AI/managed/host-vm-enrollment.json`.
+The file and every parent must be root-owned, canonical and not writable by
+other users. Provision it only from the current authoritative device registry
+while operating on that device's original physical host. The application has no
+renderer action, environment override or public endpoint that creates enrollment.
+Its closed schema is:
+
+```json
+{
+  "kind": "aglit-managed-mac-host-enrollment-v1",
+  "uid": 501,
+  "physicalHostUuid": "<native IOPlatformUUID of the assigned physical host>",
+  "vmConfigSha256": "<SHA-256 of the existing original Tart config.json>",
+  "deviceId": "<registry device ID>",
+  "devicePublicKey": "<registry-selected PEM RSA public key>",
+  "options": {
+    "vmId": "<existing registered Tart VM name>",
+    "sshUser": "<existing guest user>",
+    "sshIdentityFile": "<absolute host-user-owned private SSH identity path>",
+    "sshKnownHostsFile": "<absolute host-user-owned private known-hosts path>",
+    "guestApiPort": 49117
+  }
+}
+```
+
+Values above are placeholders, not deployable enrollment. SSH trust uses the
+fixed alias `aglit-guest-<vmId>` and strict host-key checking; enroll the existing
+verified key through the administrative rollout rather than scanning and trusting
+an unknown key. Public registry metadata is not authentication by itself: native
+administrative custody, physical/config binding, SSH custody and a fresh challenge
+signed by the guest's existing device key must all pass before the local viewer
+can connect. An invalid enrollment fails closed instead of offering replacement
+setup. The host app never copies the device private key or guest account files.
+
+```mermaid
+flowchart LR
+  Enrollment[Administrative enrollment on original host] --> Native[Verify owner, physical UUID and original VM config]
+  Native --> SSH[Verify existing SSH trust and live device-key challenge]
+  SSH --> Viewer[Open existing guest desktop through private local connection]
+  Viewer --> Detach[Close viewer and tunnel; retain employee VM and runtime]
+```
+
+Adoption requires the original VM already running and an existing signed official
+Tart application in the user's Applications directory or `/Applications`.
+It never installs a guest app over the managed runtime, starts a replacement VM,
+changes identities, stops the original VM, or imports provider accounts. Existing
+runtime authentication still applies inside the viewer. Fresh customer account
+import remains in the independent first-run flow. Fleet enrollment, live viewer
+compatibility and Windows managed adoption remain rollout/acceptance gates;
+source implementation alone does not establish migration success.
+
+Existing managed Windows Hyper-V guests have separate native administrator
+enrollment. `scripts/managed/enroll-windows-hyperv.ps1` takes the exact reviewed
+registry file/hash, registered device ID and existing local runtime user. It
+requires the registry's physical-host DNS to resolve to this computer, selects
+only the original named Hyper-V VM, and binds its native GUID and this physical
+computer's hardware identity. It grants no Hyper-V or guest access and carries
+no password. It refuses to replace an existing enrollment.
+
+The protected record is stored at `%ProgramData%\Aglit AI Host Controller\managed\host-vm-enrollment.json`.
+SYSTEM and Administrators retain write access; the selected existing runtime
+SID receives read access to this new record only. The host adapter checks that
+protection, host/user binding and live original VM before opening its native
+Hyper-V viewer. Users still need their existing Hyper-V viewing permissions. Native inventory and
+viewing require an existing Hyper-V Administrators membership or an elevated
+administrator session; a filtered administrator token alone is insufficient.
+The adapter diagnoses this before querying the VM and never changes membership.
+The registry's SPKI public key must hash to its registered public-key fingerprint;
+missing or inconsistent identity metadata blocks enrollment.
+Unavailable enrollment must block adoption instead of creating a replacement VM.
+
+```mermaid
+flowchart LR
+  Registry[Reviewed registry bytes] --> Admin[Native administrator enrollment]
+  Host[Original physical host and Hyper-V VM] --> Admin
+  Admin --> Record[Protected host and VM binding]
+  Record --> Read[Read-only native controller admission]
+  Read --> Viewer[Original running VM viewer]
+```
+
+Host enrollment is not guest runtime authentication or completed migration.
+The adapter returns `runtimeReady: false` and `guestTransportAvailable: false`;
+no guest API or account access follows from a device ID or this enrollment.
+Authenticated embedded viewing and guest runtime acceptance remain separate
+integration steps. Controller or viewer detach never stops this existing VM.
+
+Windows controller packaging requires the absolute private build input
+`AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE` in addition to
+`AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST` and the existing controller/entry
+inputs. Use `packages/desktop-app/electron-builder.windows-controller.config.cjs`;
+it includes the admitted ZIP as the sole guest-runtime resource outside the
+controller ASAR. It never copies guest runtime dependencies into the host ASAR.
+
+Admission checks the whole ZIP's exact size/hash, closed descriptor file names and
+sizes, and the pinned guest build-info bytes/source/version/fingerprint before
+packaging and again in copied resources. Existing native Windows directory
+custody applies to both locations. Archive and descriptor mismatch stops packaging;
+no signing or publication fallback is selected. ZIP64 and split ZIP archives are
+currently refused explicitly. Create a supported ordinary ZIP under 4 GiB for
+this bundled path. These build-only ZIP admission helpers are not shipped.
+Prepare one reviewed registry-derived enrollment from a development checkout
+that includes `packages/pipeline/data/managed-device-registry.json`:
+
+```sh
+node packages/host-app/scripts/prepare-managed-mac-enrollment.mjs \
+  --device-id <registered-device-id> --host-user <original-host-user> \
+  --guest-user <existing-guest-user> \
+  --guest-identity-file <existing-private-host-SSH-key-path> \
+  --guest-known-hosts-file <existing-private-verified-alias-file> \
+  --remote-python <existing-native-python-path> \
+  --output <new-absolute-private-output-file>
+```
+
+The default performs bounded read-only native checks and saves the public
+prepared enrollment privately. Add `--install` only for an authorized migration;
+it installs the exact artifact through existing `sudo -n` authority. It creates
+only missing fixed administrative parents and refuses a differing existing
+artifact. It never installs Python, starts/stops a VM, adds SSH access, trusts a
+scanned key, restores identity secrets or reads/copies private SSH/device keys.
+It verifies the registry public-key fingerprint, original Tailscale host name,
+physical Apple Silicon hardware, original running VM/config, official Tart,
+existing strict SSH alias and live guest key signature. The guest's native SDK
+config supplies the actual stable loopback API port. Root-owned enrollment is
+readable public metadata (0644); its native parents remain non-writable by users.
+
+Managed viewing additionally obtains the guest's existing native SDK credential
+only after the live identity proof. The host holds it exclusively in main-process
+memory and injects it only for generated local-SDK-secured runtime operations on
+this VM's pinned private connection. The runtime's consolidated authorization is
+unchanged; unknown, OAuth and remote-access routes receive no SDK credential.
+The renderer receives only the random local viewer capability. No employee or
+provider OAuth account is borrowed. Closing the viewer wipes the SDK buffer;
+a view expires after fifteen minutes and **Reconnect mini computer** repeats
+native custody and guest identity checks. Existing renderer helpers that assume
+local runtime ports are redirected into the same VM tunnel; WebSocket requests
+use the same private viewer capability. Actual desktop/video/input compatibility
+remains a required device acceptance check.

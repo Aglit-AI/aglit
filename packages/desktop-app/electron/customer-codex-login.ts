@@ -50,7 +50,8 @@ async function importExistingProviderFile(options: {
         directoryStat.uid !== process.getuid?.() || (directoryStat.mode & 0o022) !== 0 ||
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
-    handle = fs.openSync(path.join(directory, options.provider === 'claude' ? '.credentials.json' : options.provider === 'gemini' ? 'oauth_creds.json' : 'auth.json'), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    const file = path.join(directory, options.provider === 'claude' ? '.credentials.json' : options.provider === 'gemini' ? 'oauth_creds.json' : 'auth.json');
+    handle = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
     const stat = fs.fstatSync(handle);
     if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.nlink !== 1 ||
         (stat.mode & 0o077) !== 0 || stat.size < 1 || stat.size > (options.provider === 'claude' ? 65536 : 1024 * 1024))
@@ -62,8 +63,11 @@ async function importExistingProviderFile(options: {
       if (!count) throw new Error('Provider login unavailable');
       offset += count;
     }
-    const after = fs.fstatSync(handle);
-    if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ctimeMs !== stat.ctimeMs ||
+    const after = fs.fstatSync(handle), leaf = fs.lstatSync(file), parent = fs.lstatSync(directory);
+    const stamp = (value: fs.Stats) => [value.dev, value.ino, value.size, value.mtimeMs,
+      value.ctimeMs, value.uid, value.mode, value.nlink].join(':');
+    if (stamp(after) !== stamp(stat) || stamp(leaf) !== stamp(stat) ||
+        stamp(parent) !== stamp(directoryStat) || fs.realpathSync(file) !== file ||
         fs.realpathSync(directory) !== directory)
       throw new Error('Provider login unavailable');
     if (options.provider === 'codex') assertChatGPTCredential(credential);
