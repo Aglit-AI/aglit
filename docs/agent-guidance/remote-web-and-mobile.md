@@ -1,5 +1,14 @@
 # Aglit guidance
 
+## Remote bootstrap navigation
+
+Bootstrap results belong to the complete device/view/chat target. Clear old errors
+before committing a changed route, including recents, internal links and history
+navigation that bypass the employee selector. Employee changes also clear runtime
+readiness. Late auth responses must match the current device, view and session.
+Pending targets show loading; resolved unavailable or denied targets retain their
+normal recovery state.
+
 ## Managed identity bootstrap
 
 Shared browser and native mobile bootstrap verify enabled managed computers against

@@ -98,6 +98,7 @@ import {
   resolveRemoteDeviceSelectionAfterRefresh,
 } from './remoteDeviceWorkspaceSelection';
 import { resolveRemoteEmployeeDocumentTitle } from './remoteEmployeeDocumentTitle';
+import { useRemoteBootstrapRouteTransition } from './useRemoteBootstrapRouteTransition';
 import {
   useRemoteAuthBootstrapEffect,
   useRemoteAuthRecoveryAction,
@@ -1575,6 +1576,26 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const authCheckInFlightScopeRef = useRef<string | null>(null);
   const transientBootstrapRetryAttemptRef = useRef(0);
 
+  // Recents, internal links and history navigation bypass the employee selector.
+  // An effect is too late: it allows one committed render of the previous
+  // target's unavailable result (or runtime readiness) at the new URL.
+  useRemoteBootstrapRouteTransition(
+    { deviceId: effectiveRouteDeviceId, view: routeView, sessionId: requestedSessionId },
+    employeeChanged => {
+      latestAuthCheckIdRef.current += 1;
+      authCheckInFlightScopeRef.current = null;
+      setError(null);
+      setTransientBootstrapError(null);
+      setIsInitializing(true);
+      if (employeeChanged) {
+        lastAuthenticatedScopeRef.current = null;
+        setIsRemoteScopeSwitching(true);
+        setIsAuthenticated(false);
+        setRemoteRuntimeAuthReady(false);
+      }
+    }
+  );
+
   const getCurrentRouteDeviceId = useCallback((): string | null => {
     if (typeof window !== 'undefined') {
       const route = matchRemoteRoute(window.location.pathname ?? '');
@@ -2030,7 +2051,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     const isCurrentAuthCheck = () => {
       const currentRoute = useRemoteRouteStore.getState();
       return (
-        authCheckId === latestAuthCheckIdRef.current && currentRoute.deviceId === routeDeviceId
+        authCheckId === latestAuthCheckIdRef.current &&
+        currentRoute.deviceId === routeDeviceId &&
+        currentRoute.view === routeView &&
+        currentRoute.sessionId === requestedSessionId
       );
     };
 
