@@ -426,6 +426,7 @@
       ],
       "category": "public.app-category.productivity",
       "hardenedRuntime": true,
+      "sign": "./scripts/sign-mac.js",
       "gatekeeperAssess": false,
       "entitlements": "entitlements.mac.plist",
       "entitlementsInherit": "entitlements.mac.inherit.plist",
