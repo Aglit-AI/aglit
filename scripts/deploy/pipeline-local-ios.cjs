@@ -36,11 +36,11 @@ const authorize=()=>benchmark?require('./ios-cli-cloud-scope.cjs').authorizeCliB
  let failure;
  try{
  execFileSync(process.execPath,['packages/mobile-app/scripts/build-unsigned-ios.cjs','--local',recipeFile,path.join(native,'unpacked')],{cwd:root,env,stdio:'inherit',timeout:7200000});
- await authorize();
  const proof=JSON.parse(fs.readFileSync(path.join(native,'unpacked/provenance.json')));
  if(proof.source!==source||proof.runId!==runId||proof.compiler!=='local-xcode'||JSON.stringify(proof.files)!==JSON.stringify(files))throw Error('Local native provenance mismatch');
  const completedAt=Date.now();
  fs.writeFileSync(path.join(native,'compile-completed.json'),JSON.stringify({source,runId,version:recipe.version,build:recipe.build,compiler:'local-xcode',startedAt,completedAt,elapsedMs:completedAt-startedAt,proofSha256:hash(fs.readFileSync(path.join(native,'unpacked/provenance.json'))),purpose:benchmark?'unsigned-cache-measurement':'release'})+'\n',{flag:'wx',mode:0o600});
+ await authorize();
  if(benchmark){console.log('Local unsigned measurement complete; no signing or Store operation performed');return;}
  execFileSync(process.execPath,['packages/mobile-app/scripts/deploy-ios.js','--build-only','--skip-version-bump','--skip-git','--import-unsigned-archive',path.join(native,'unpacked/AglitAI.xcarchive'),'--output-dir',path.join(output,'ios')],{cwd:root,env:{...process.env,AGLIT_IOS_USE_ASC_XCODEBUILD_AUTH:'1'},stdio:'inherit'});
  }catch(error){failure=error;throw error;}finally{try{restore();}catch(error){if(!failure)throw error;console.error('Generated source cleanup could not verify custody; source and checkpoints preserved');}}
