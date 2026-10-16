@@ -3244,6 +3244,7 @@ paths:
   /chats/{sessionId}/remote-camera/start:
     post:
       operationId: startRemoteCamera
+      security: [{ localSdk: [] }]
       summary: Start remote camera capture (client confirms camera access)
       description: |
         Called by the remote client after receiving a remote_camera_request event
@@ -3302,6 +3303,7 @@ paths:
   /chats/{sessionId}/remote-camera/frames:
     post:
       operationId: uploadRemoteCameraFrame
+      security: [{ localSdk: [] }]
       summary: Upload a captured frame from remote camera
       description: |
         Called periodically by the remote client to upload captured camera frames.
@@ -3385,6 +3387,7 @@ paths:
   /chats/{sessionId}/remote-camera/stop:
     post:
       operationId: stopRemoteCamera
+      security: [{ localSdk: [] }]
       summary: Stop remote camera capture
       description: |
         Called by the remote client when stopping camera capture,

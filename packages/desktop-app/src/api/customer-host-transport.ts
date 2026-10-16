@@ -24,6 +24,30 @@ function operation(method:string,path:string,body:unknown):NativeRequest {
  const query:Record<string,string|string[]>={};for(const key of new Set(target.searchParams.keys())){const values=target.searchParams.getAll(key);query[key]=values.length===1?values[0]:values;}
  return{version:1,operationId:matched.operationId,pathParams:matched.params,query,...(body===undefined?{}:{body})};
 }
+/** Selected browser bytes only. Use the schema's equivalent JSON camera-frame input;
+ * no native file paths, arbitrary multipart headers or filesystem grants cross IPC.
+ */
+async function normalizeFormBody(request:NativeRequest,body:unknown):Promise<NativeRequest>{
+ if(!(typeof FormData!=='undefined'&&body instanceof FormData))return request;
+ if(request.operationId!=='uploadRemoteCameraFrame')throw Error('This upload is unavailable in the mini computer. Camera frames are the only admitted form upload.');
+ const fields:Record<string,unknown>={};let total=0;
+ for(const [name,value]of body.entries()){
+  if(!['streamId','frame','timestamp','width','height'].includes(name)||Object.prototype.hasOwnProperty.call(fields,name))throw Error('Closed camera frame upload required');
+  if(name==='frame'){
+   if(typeof value==='string'||!['image/jpeg','image/png','image/webp'].includes(value.type)||value.size<1||value.size>524288)throw Error('Camera frame must be an image of at most 512 KB');
+   const bytes=new Uint8Array(await value.arrayBuffer());total+=bytes.byteLength;
+   let binary='';for(let offset=0;offset<bytes.length;offset+=16384)binary+=String.fromCharCode(...bytes.subarray(offset,offset+16384));
+   fields.frame=btoa(binary);bytes.fill(0);
+  }else{
+   if(typeof value!=='string'||value.length>1024)throw Error('Bounded camera field required');
+   total+=value.length;
+   if(name==='streamId'){if(!value||/[\u0000-\u001f\u007f]/.test(value))throw Error('Camera stream required');fields[name]=value;}
+   else{if(!/^\d{1,16}$/.test(value)||!Number.isSafeInteger(Number(value)))throw Error('Integer camera metadata required');fields[name]=Number(value);}
+  }
+ }
+ if(total>530432||typeof fields.frame!=='string'||typeof fields.streamId!=='string')throw Error('Complete bounded camera frame required');
+ return {...request,body:fields};
+}
 function responseHeaders(value:Record<string,string>):Headers {
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.entries(value).some(([key,v])=>!['content-type','cache-control'].includes(key.toLowerCase())||typeof v!=='string'||v.length>1024||/[\r\n]/.test(v)))throw Error('Closed native response headers required');
  return new Headers(value);
@@ -34,7 +58,7 @@ function bytes(value:string,maximum:number):Uint8Array {
 }
 export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean}={}):Promise<Response>{
  const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge)throw Error('Original native mini computer unavailable');
- if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const request=operation(method,path,body);
+ if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const request=await normalizeFormBody(operation(method,path,typeof FormData!=='undefined'&&body instanceof FormData?undefined:body),body);
  if(!options.stream){const result=await bridge.request(request);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
   if(!result||Object.keys(result).sort().join(',')!=='bodyBase64,headers,status'||!Number.isInteger(result.status)||result.status<200||result.status>599)throw Error('Native runtime response unavailable');
   return new Response([204,205,304].includes(result.status)?null:bytes(result.bodyBase64,8*1024*1024).buffer as ArrayBuffer,{status:result.status,headers:responseHeaders(result.headers)});

@@ -6,13 +6,14 @@ import { hasValidLocalSdkHttpAuthorization, isAuthenticatedLocalSdkRequest } fro
 import { assertCanonicalChatScope } from './canonical-chat-scope';
 import { resolveKeyBoundEmployeeScope } from '../services/devices/employee-device-scope';
 import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
+import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
 const operations = new Set([
-  'listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
+  'startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera','listChats','activeChatsStream','providerStreamPublic','getSessionLiveStreams','listAgents','getAgent','initSession','getAgentChatConfig','getChat','stopChat',
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream','getChatViewedUpdate','updateChatViewedUpdate',
   'getSessionProactiveExamplePhrases','listEmployeeStreamDevices',
@@ -82,6 +83,11 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(JSON.stringify(current)!==snapshot || JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest authority changed');
     for(const sessionId of sessions)assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
       authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
+    if(['startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera'].includes(operationId)){
+      if(typeof req.body?.streamId!=='string'||!params.sessionId)throw Error('Original camera stream required');
+      const camera=container.resolve(RemoteCameraService).getStream(req.body.streamId);
+      if(!camera||camera.agentId!==receipt.agentId||camera.sessionId!==params.sessionId)throw Error('Stored camera scope denied');
+    }
     const selectedRtcId=params.webrtcSessionId ?? (req.body?.target && req.body.target.webrtcSessionId);
     if(selectedRtcId!==undefined){
       if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');

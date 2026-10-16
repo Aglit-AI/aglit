@@ -322,7 +322,6 @@ class ApiClient {
    */
   async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
     if(isCustomerHostGuestView()){
-      if(request.isFormData)throw new Error('Mini computer form upload is unavailable');
       let path=request.path;for(const [key,value]of Object.entries(request.params??{}))path=path.replace(':'+key,encodeURIComponent(value)).replace('{'+key+'}',encodeURIComponent(value));
       return (request.rawResponse?await runtimeAPI.fetchRaw(request.method,path,request.body):await runtimeAPI.fetchJson<T>(request.method,path,request.body)) as T;
     }
