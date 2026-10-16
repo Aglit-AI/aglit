@@ -162,6 +162,16 @@ acquire_dev_stack_lock() {
 
     local owner_pid=""
     owner_pid="$(cat "$DEV_STACK_LOCK_OWNER" 2>/dev/null || true)"
+    # A launcher can exit between mkdir and publishing owner-pid. Do not wait forever
+    # on that abandoned empty directory. Give a new owner time to publish its PID;
+    # rmdir still refuses removal if an owner file appears during this check.
+    if [[ ! -e "$DEV_STACK_LOCK_OWNER" ]] && node -e '
+      const fs = require("fs");
+      try { process.exit(Date.now() - fs.statSync(process.argv[1]).mtimeMs >= 30000 ? 0 : 1); }
+      catch { process.exit(1); }
+    ' "$DEV_STACK_LOCK_DIR" && rmdir "$DEV_STACK_LOCK_DIR" 2>/dev/null; then
+      continue
+    fi
     if [[ "$owner_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
       rm -f "$DEV_STACK_LOCK_OWNER"
       rmdir "$DEV_STACK_LOCK_DIR" 2>/dev/null || true
