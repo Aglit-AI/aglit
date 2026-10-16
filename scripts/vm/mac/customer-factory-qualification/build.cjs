@@ -251,12 +251,12 @@ async function main(argv, worker = false) {
     qualificationStage = 'qualification-bundle';
     const bundled = await esbuild.module.build({ entryPoints: [path.join(__dirname, 'main.ts')],
       bundle: true, platform: 'node', target: 'node22', format: 'cjs', write: false,
-      outfile: 'main.js', absWorkingDir: repo, external: ['electron'], metafile: true,
+      outfile: 'main.js', absWorkingDir: repo, external: ['electron', 'original-fs'], metafile: true,
       sourcemap: false, minify: false, logLevel: 'silent' });
     c.need(bundled.outputFiles.length === 1);
     const nativeModules = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
     for (const output of Object.values(bundled.metafile.outputs)) for (const dependency of output.imports)
-      if (dependency.external) c.need(dependency.path === 'electron' || nativeModules.has(dependency.path));
+      if (dependency.external) c.need(dependency.path === 'electron' || dependency.path === 'original-fs' || nativeModules.has(dependency.path));
     bundleSourceClosure(bundled.metafile, protobuf);
     // In particular protobufjs is bundled from this checkout's lock-pinned
     // dependency closure. Missing imports reject before any output is created.

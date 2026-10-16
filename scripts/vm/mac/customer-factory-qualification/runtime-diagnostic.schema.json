@@ -33,6 +33,8 @@
         "tart-contents-custody",
         "tart-executable-directory-custody",
         "app-input-digests",
+        "qualification-input-digest",
+        "app-physical-asar-digest",
         "publisher-verify",
         "publisher-asar",
         "publisher-signature",
