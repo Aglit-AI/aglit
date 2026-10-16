@@ -14,6 +14,39 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Read only the original host's named VM before touching protected credentials or
+# retrying guest users. Hyper-V enum values are stable across display languages.
+# PowerShell Direct does not require an IP address: absent network information
+# alone is not evidence that its integration channel is unavailable.
+try {
+  $nativeVms = @(Get-VM -Name $VmName -ErrorAction Stop | Where-Object { $_.Name -ceq $VmName })
+  if ($nativeVms.Count -ne 1) { throw 'Ambiguous native VM' }
+  $nativeVm = $nativeVms[0]
+  $nativeState = [string]$nativeVm.State
+  if ([string]::IsNullOrWhiteSpace($nativeState)) { throw 'Native VM state unavailable' }
+} catch {
+  throw 'windows-vm-preflight-unavailable'
+}
+if ($nativeState -cne 'Running') { throw 'windows-vm-not-running' }
+try {
+  $nativeServices = @(Get-VMIntegrationService -VM $nativeVm -ErrorAction Stop)
+} catch {
+  throw 'windows-vm-preflight-unavailable'
+}
+$enabledNativeServices = @($nativeServices | Where-Object { $_.Enabled -eq $true })
+$unknownNativeServices = @($enabledNativeServices | Where-Object {
+  $statuses = @($_.PrimaryOperationalStatus)
+  $statuses.Count -eq 0 -or @($statuses | Where-Object { [string]::IsNullOrWhiteSpace([string]$_) }).Count -gt 0
+})
+if ($unknownNativeServices.Count -gt 0) { throw 'windows-vm-preflight-unavailable' }
+$lostNativeServices = @($enabledNativeServices | Where-Object {
+  $statuses = @($_.PrimaryOperationalStatus)
+  $statuses.Count -gt 0 -and @($statuses | Where-Object { [string]$_ -cne 'LostCommunication' }).Count -eq 0
+})
+if ($enabledNativeServices.Count -gt 0 -and $lostNativeServices.Count -eq $enabledNativeServices.Count) {
+  throw 'windows-vm-integration-unavailable'
+}
+
 # Reuse the original host's protected installation configuration. Secret fields
 # stay on that host and never enter the SSH command or returned metrics.
 if ($ManagedInstallConfigPath) {
