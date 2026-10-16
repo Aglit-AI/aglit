@@ -38,3 +38,35 @@ fetch negotiation tip. Interrupted initialization may have no HEAD; preserve its
 owner record and retry the same lane. The pinned credential helper handles GitHub
 credentials through its pipe and is configured before fetch; credentials never
 enter checkout receipts or logs.
+
+## iOS review submission without publication
+
+Pipeline's iOS staging release accepts explicit `submitForReview: true`, mutually
+exclusive with the legacy `pairedMobileRelease` mode. Staging's deploy switch,
+manual QA, time gates, exact source capability observation and live release lease
+remain required at queue, claim and every store authorization. Legacy paired
+releases and Android retain both transition gates. No production policy is edited.
+
+The staging adapter uploads one signed IPA, waits for Apple processing and verifies
+that its exact Apple build ID is `IN_BETA_TESTING`, then attaches that build to the
+App Store version. Before review submission it sets and reads back `releaseType:
+MANUAL` and the exact attached build ID. Private per-job target receipts bind the
+TestFlight ID, review ID and manual-release setting to that one IPA. Failed or
+uncertain uploads preserve their original output and quarantine; they are never
+retried by reconciliation. App Store approval does not publish a manual-release
+version. Publication remains a separately authorized production action.
+
+```mermaid
+flowchart LR
+  Source[Exact source and staging gates] --> Lease[Existing build lease]
+  Lease --> IPA[Build and sign one IPA in persistent lane]
+  IPA --> Apple[Upload and verify Apple processing]
+  Apple --> Beta[Verify exact build available in TestFlight]
+  Beta --> Manual[Attach same build and verify MANUAL release]
+  Manual --> Review[Submit for App Store review]
+  Review --> Hold[Wait for separate publication authorization]
+```
+
+Apple documents [MANUAL release type](https://developer.apple.com/documentation/appstoreconnectapi/appstoreversionupdaterequest/data-data.dictionary/attributes-data.dictionary)
+and a [separate manual release request](https://developer.apple.com/documentation/appstoreconnectapi/app-store-version-release-requests)
+for approved versions; the review-only staging adapter never creates that request.

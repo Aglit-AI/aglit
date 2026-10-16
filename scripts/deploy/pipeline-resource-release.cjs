@@ -138,9 +138,14 @@ function iosArtifactMetadata(file){
    await authorizePipelineRelease();
    requireUnusedIosBuild();
    fs.writeFileSync(path.join(iosOutput,'upload-started.json'),JSON.stringify({jobId,source:sha,...metadata,startedAt:Date.now()})+'\n',{flag:'wx',mode:0o600});
-   run(process.execPath,[script,'--upload-only','--skip-git',...(authorization?.pairedMobileRelease?['--submit-for-review']:['--no-submit-for-review']),'--testflight','--testflight-groups',testFlightGroups,'--no-submit-beta-review','--output-dir',iosOutput]);
+   run(process.execPath,[script,'--upload-only','--skip-git',...(authorization?.pairedMobileRelease||authorization?.submitForReview?['--submit-for-review']:['--no-submit-for-review']),'--testflight','--testflight-groups',testFlightGroups,'--no-submit-beta-review','--output-dir',iosOutput]);
    if(artifactMetadata(artifact).sha256!==metadata.sha256)throw Error('Uploaded IPA changed after admission');
-   artifacts=[metadata];evidence=authorization?.pairedMobileRelease?'One signed IPA distributed to TestFlight and submitted for App Store review; production availability is separate':'Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
+   if(authorization?.submitForReview){
+    const targets=JSON.parse(fs.readFileSync(path.join(iosOutput,'store-targets.json'),'utf8'));
+    const beta=targets.targets?.find(t=>t.target==='testflight'),review=targets.targets?.find(t=>t.target==='app-store');
+    if(targets.version!==metadata.version||targets.build!==metadata.build||beta?.state!=='submitted'||beta.result?.internalBuildState!=='IN_BETA_TESTING'||review?.state!=='submitted'||!review.result?.submissionId||review.result?.buildId!==beta.result?.buildId||review.result?.releaseType!=='MANUAL'||!['WAITING_FOR_REVIEW','IN_REVIEW','COMPLETE'].includes(review.result?.state))throw Error('Exact TestFlight build and manual App Store review were not verified');
+   }
+   artifacts=[metadata];evidence=authorization?.submitForReview?'One signed IPA verified in TestFlight, then submitted for App Store review with manual publication':authorization?.pairedMobileRelease?'One signed IPA distributed to TestFlight and submitted for App Store review; production availability is separate':'Signed IPA uploaded to TestFlight; Apple processing and installed-device acceptance are separate';
   }else{
    run(process.execPath,[script,'--build-only','--no-bump','--skip-git','--skip-clean']);
    const artifact=path.join(root,'packages/mobile-app/android/app/build/outputs/bundle/release/app-release.aab');
