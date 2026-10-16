@@ -459,16 +459,25 @@ export class LocalMacGuestController {
     await this.assertActivation(generation);
     this.token = randomBytes(32);
     const token = this.token.toString('hex');
+    let renewAt=Date.now()+10*60*1000;
+    const denyViewerConnection=()=>{
+      if(generation!==this.generation)return;
+      if(this.activation)closeManagedViewerAuthorization(this.activation);
+      this.viewerAuthorized=false;renewAt=Date.now()+30000;
+      for(const connection of this.connections)connection.destroy();
+      this.setStatus({mode:'local',state:'recovering',vmId:options.vmId,error:'Mini computer authorization is reconnecting'});
+    };
     const authorized = (request: http.IncomingMessage): boolean => {
       const supplied = request.headers['x-aglit-local-guest-token'];
       const candidate =
         typeof supplied === 'string' && /^[0-9a-f]{64}$/.test(supplied)
           ? Buffer.from(supplied, 'hex')
           : Buffer.alloc(32);
-      return Boolean(generation === this.generation && this.token && timingSafeEqual(candidate, this.token));
+      return Boolean(generation === this.generation && this.viewerAuthorized && this.token && timingSafeEqual(candidate, this.token));
     };
     this.proxy = http.createServer(async (request, response) => {
-      try{await this.assertActivation(generation);}catch{response.writeHead(401).end();if(generation===this.generation)this.revoke();return;}
+      if(!authorized(request)){response.writeHead(401).end();return;}
+      try{await this.assertActivation(generation);}catch{response.writeHead(401).end();denyViewerConnection();return;}
       if (!authorized(request)) {
         response.writeHead(401).end();
         return;
@@ -491,7 +500,8 @@ export class LocalMacGuestController {
       socket.on('close', () => this.connections.delete(socket));
     });
     this.proxy.on('upgrade', async (request, socket, head) => {
-      try{await this.assertActivation(generation);}catch{socket.destroy();if(generation===this.generation)this.revoke();return;}
+      if(!authorized(request)){socket.destroy();return;}
+      try{await this.assertActivation(generation);}catch{socket.destroy();denyViewerConnection();return;}
       if (!authorized(request)) {
         socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
         return;
@@ -533,14 +543,27 @@ export class LocalMacGuestController {
       );
     });
     await this.assertActivation(generation);
+    // Renew before the bounded SDK lease expires. This private refresh never
+    // recreates/reassigns the VM and atomically swaps only the main-owned token.
     this.authorizationTimer = setInterval(() => {
       if (this.checkingAuthorization) return;
       this.checkingAuthorization = true;
-      void this.assertActivation(generation).catch(() => {
-        if (generation === this.generation) this.revoke();
-      }).finally(() => {
-        this.checkingAuthorization = false;
-      });
+      void (async()=>{
+        await this.assertActivation(generation);
+        if(Date.now()<renewAt)return;
+        await openCustomerViewerAuthorization(this.activation!,sshOptions,`${options.sshUser}@${guestIp}`,this.cancellation!.signal);
+        await this.assertActivation(generation);
+        this.viewerAuthorized=true;
+        assertCustomerViewerAuthorizationLive(this.activation!);
+        renewAt=Date.now()+10*60*1000;
+        if(this.status.state==='recovering')this.setStatus({mode:'remote',state:'ready',vmId:options.vmId});
+      })().catch(() => {
+        if (generation !== this.generation)return;
+        // Deny every proxy request and settle its owned streams immediately,
+        // while the original native VM child/activation/SSH custody remains.
+        // A credential refresh failure is never an instruction to stop a VM.
+        denyViewerConnection();
+      }).finally(() => { this.checkingAuthorization = false; });
     }, 1000);
     this.authorizationTimer.unref();
     this.setStatus({ mode: 'remote', state: 'ready', vmId: options.vmId });
