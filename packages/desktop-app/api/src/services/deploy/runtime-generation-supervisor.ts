@@ -7525,6 +7525,54 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return this.reapPromise;
   }
 
+  private async reconcileDrainingWebRtcPeers(generation: RuntimeGeneration): Promise<void> {
+    const peers = generation.connectedWebRtcPeerSessionIds;
+    const pid = generation.pid;
+    if (generation.status !== 'draining' || generation.id === this.state.activeGenerationId ||
+        !generation.requiresReplacementWebRtcPeer || !peers?.length || !pid || !isPidAlive(pid)) return;
+    try {
+      const origin = `http://127.0.0.1:${generation.mainPort}`;
+      const identity = () => fetchGenerationIdentity([`${origin}/health`], generation.id, 3000);
+      if (!(await identity()).ok) return;
+      const response = await fetch(`${origin}/chats/remote-desktop/webrtc/host`, {
+        headers: getLocalSdkAuthorizationHeaders(), redirect: 'error', signal: AbortSignal.timeout(3000),
+      });
+      if (!response.ok || !response.body) { await response.body?.cancel(); return; }
+      const reader = response.body.getReader();
+      let body = '', size = 0;
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.length;
+          if (size > 256000) return;
+          body += Buffer.from(chunk.value).toString('utf8');
+        }
+      } finally { await reader.cancel().catch(() => undefined); }
+      const status = JSON.parse(body);
+      if (status?.success !== true || status.online !== true || status.ready !== true ||
+          !Array.isArray(status.activeSessions) || status.activeSessions.length > 1024 ||
+          status.activeSessions.some((session: { sessionId?: unknown }) => !session ||
+            typeof session.sessionId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(session.sessionId))) return;
+      const active = new Set(status.activeSessions.map((session: { sessionId: string }) => session.sessionId));
+      const retained = peers.filter(peer => active.has(peer));
+      if (retained.length === peers.length || !(await identity()).ok) return;
+      // A peer report, owner change or process replacement during the read invalidates
+      // this observation. Missing/expired signaling is evidence only for this exact owner.
+      if (this.isClosing || this.state.generations[generation.id] !== generation ||
+          this.state.activeGenerationId === generation.id || generation.status !== 'draining' ||
+          generation.pid !== pid || !isPidAlive(pid) || generation.connectedWebRtcPeerSessionIds !== peers) return;
+      generation.connectedWebRtcPeerSessionIds = retained;
+      if (!retained.length) generation.requiresReplacementWebRtcPeer = false;
+      this.persistState();
+      console.info('[DeploySupervisor] Reconciled expired draining WebRTC peer records', {
+        generationId: generation.id, removed: peers.length - retained.length, retained: retained.length,
+      });
+    } catch {
+      // Unknown signaling or identity is protection; ordinary retirement checks stay in force.
+    }
+  }
+
   private async reapDrainedGenerationsOnce(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
     await this.reapUntrackedAglitAppRoots('generation-reap');
@@ -7591,6 +7639,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         );
         continue;
       }
+
+      if (!force) await this.reconcileDrainingWebRtcPeers(generation);
 
       // Detached provider CLIs still own pipes and MCP children created by this runtime.
       // Killing only Electron closes those pipes even without signaling the native PID.
