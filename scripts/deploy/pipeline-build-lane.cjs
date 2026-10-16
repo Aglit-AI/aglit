@@ -48,11 +48,6 @@ async function checkout(config, source, sha, run) {
     // Missing promised blobs must come from GitHub: upload-pack on a local
     // shallow checkout cannot serve an unmaterialized blob by object ID.
     git(source, ['remote', 'add', 'origin', 'https://github.com/Aglit-AI/monorepo.git']);
-    const github = (config.githubExecutable || 'gh').split(String.fromCharCode(92)).join('/');
-    const quote = String.fromCharCode(39);
-    const escapedQuote = quote + '"' + quote + '"' + quote;
-    const helper = '!' + quote + github.split(quote).join(escapedQuote) + quote + ' auth git-credential';
-    git(source, ['config', 'credential.https://github.com.helper', helper]);
     git(source, ['config', 'remote.origin.promisor', 'true']);
     git(source, ['config', 'remote.origin.partialclonefilter', 'blob:none']);
     fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
@@ -78,12 +73,15 @@ async function checkout(config, source, sha, run) {
       const s=fs.lstatSync(credentialPath);
       if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||!fs.readFileSync(credentialPath).equals(credentialCode))throw Error('Unsafe Pipeline credential helper');
     }
-    const helper = '!' + quote(shellPath(process.execPath)) + ' ' + quote(shellPath(credentialPath));
+    const helper = '!AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE='+quote(shellPath(config.githubExecutable))+' '+quote(shellPath(process.execPath))+' '+quote(shellPath(credentialPath));
     // The operator checkout is a partial clone. Preserve promisor semantics in
     // its independent build clone, or thin packs can reference absent blobs.
     // Only helper code/paths are persisted; credentials remain pipe-only.
     git(source,['config','--replace-all','credential.helper','']);
     git(source,['config','--add','credential.helper',helper]);
+    // Repair legacy URL-scoped helpers, which can override the generic reset.
+    git(source,['config','--replace-all','credential.https://github.com.helper','']);
+    git(source,['config','--add','credential.https://github.com.helper',helper]);
     git(source,['config','credential.useHttpPath','true']);
     git(source,['config','remote.origin.url','https://github.com/Aglit-AI/monorepo.git']);
     git(source,['config','remote.origin.promisor','true']);
