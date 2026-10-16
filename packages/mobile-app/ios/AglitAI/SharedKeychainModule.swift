@@ -302,7 +302,7 @@ private final class NativeNotificationVerifier {
             kSecMatchLimit as String: kSecMatchLimitAll]
         let listStatus = SecItemCopyMatching(list as CFDictionary, &all)
         guard listStatus == errSecSuccess || listStatus == errSecItemNotFound else { return false }
-        var retained = 0
+        // Retain every unexpired proof so high notification volume cannot reject new messages.
         for row in (all as? [[String: Any]] ?? []) {
             guard let id = row[kSecAttrAccount as String] as? String,
                   let data = row[kSecValueData as String] as? Data,
@@ -312,10 +312,8 @@ private final class NativeNotificationVerifier {
                     kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
                     kSecAttrAccount as String: id,
                     kSecAttrAccessGroup as String: resolveKeychainAccessGroup()] as CFDictionary)
-            } else { retained += 1 }
+            }
         }
-        // Never evict an unexpired proof: at capacity fail closed until expiry.
-        guard retained < 512 else { return false }
         let replayId = SHA256.hash(data: Data("\(account)\n\(source)\n\(messageId)".utf8))
             .map { String(format: "%02x", $0) }.joined()
         let replayQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,

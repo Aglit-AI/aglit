@@ -39,8 +39,9 @@ export function preparePrivatePushPayload(
       type: payload.type,
       title: 'Aglit AI',
       // Construction-only envelope: native delivery must add endpoint-signed
-      // recipient ciphertext before forwarding this minimal extension trigger.
-      body: ' ',
+      // recipient ciphertext before forwarding. Keep the APNs fallback generic
+      // so iOS can show a useful alert if its service extension cannot run.
+      body: 'Open Aglit to view this notification.',
       actionable: false,
       autoDismiss: payload.autoDismiss,
       data,

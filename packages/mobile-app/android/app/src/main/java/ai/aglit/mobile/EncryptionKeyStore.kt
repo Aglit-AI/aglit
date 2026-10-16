@@ -60,7 +60,8 @@ object EncryptionKeyStore {
       val seen = org.json.JSONObject(prefs.getString("notification_replay", "{}") ?: "{}")
       val now = System.currentTimeMillis()
       seen.keys().asSequence().toList().forEach { if (seen.optLong(it) <= now) seen.remove(it) }
-      if (seen.has(id) || seen.length() >= 512) false
+      // Keep all unexpired proofs; a fixed count would reject legitimate notifications.
+      if (seen.has(id)) false
       else { seen.put(id, expiry); prefs.edit().putString("notification_replay", seen.toString()).commit() }
     }
   } catch (_: Exception) { false }
