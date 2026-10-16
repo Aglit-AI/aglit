@@ -241,6 +241,7 @@ const extractOperations = (paths, allSpecs, context) => {
             context,
             remoteEnabled:
               resolvedOperation['x-remote-access'] === true || methods['x-remote-access'] === true,
+            localSdkAlternative: resolvedOperation['x-aglit-local-sdk-alternative'] === true,
             security: (resolvedOperation.security || methods.security || []).flatMap(requirement =>
               Object.keys(requirement || {})
             ),
@@ -270,6 +271,7 @@ const extractOperations = (paths, allSpecs, context) => {
         summary: op.summary,
         context,
         remoteEnabled: op['x-remote-access'] === true || methods['x-remote-access'] === true,
+        localSdkAlternative: op['x-aglit-local-sdk-alternative'] === true,
         security: (op.security || methods.security || []).flatMap(requirement =>
           Object.keys(requirement || {})
         ),
@@ -455,6 +457,8 @@ const buildEndpointEnum = allOperations => {
   lines.push('  method: string;');
   lines.push('  path: string;');
   lines.push('  security: readonly string[];');
+  lines.push('  /** Native SDK alternative only; ordinary and remote authentication remain independently authoritative. */');
+  lines.push('  localSdkAlternative: boolean;');
   lines.push('}> = {');
 
   for (const [, op] of uniqueOps) {
@@ -462,6 +466,7 @@ const buildEndpointEnum = allOperations => {
     lines.push(`    method: '${op.method}',`);
     lines.push(`    path: '${op.path}',`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
+    lines.push(`    localSdkAlternative: ${op.localSdkAlternative === true},`);
     lines.push('  },');
   }
 
@@ -723,6 +728,8 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('  rejectUnknownQuery: boolean;');
   lines.push('  /** OpenAPI security scheme names required by this operation */');
   lines.push('  security: readonly string[];');
+  lines.push('  /** Native SDK alternative only; ordinary and remote authentication remain independently authoritative. */');
+  lines.push('  localSdkAlternative: boolean;');
   lines.push('  /** Authoritative inline JSON request schema for private transport validation. */');
   lines.push('  requestBodySchema?: Readonly<Record<string, unknown>>;');
   lines.push('  /** Full path for browser remote access */');
@@ -751,6 +758,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
     const inlineBodySchema = op.requestBody?.content?.['application/json']?.schema;
     if (inlineBodySchema && !inlineBodySchema.$ref) lines.push(`    requestBodySchema: ${JSON.stringify(inlineBodySchema)},`);
     lines.push(`    security: [${op.security.map(value => `'${value}'`).join(', ')}] as const,`);
+    lines.push(`    localSdkAlternative: ${op.localSdkAlternative === true},`);
     lines.push(
       `    remotePath: ${inRemote ? `REMOTE_ACCESS_API_PREFIX + '${expressPath}'` : 'null'},`
     );

@@ -20,7 +20,7 @@ function operation(method:string,path:string,body:unknown):NativeRequest {
  if(!path.startsWith('/')||target.origin!=='http://native-guest.invalid'||target.hash||path.length>32768)throw Error('Scoped native runtime operation required');
  const pathname=target.pathname.startsWith('/api/')?target.pathname.slice(4):target.pathname;
  const matched=matchRoute(method.toUpperCase(),pathname);
- if(!matched||!RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk'))throw Error('Native SDK operation unavailable');
+ if(!matched||!(RUNTIME_API_ROUTE_DEFS[matched.operationId].localSdkAlternative===true||RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk')))throw Error('Native SDK operation unavailable');
  const query:Record<string,string|string[]>={};for(const key of new Set(target.searchParams.keys())){const values=target.searchParams.getAll(key);query[key]=values.length===1?values[0]:values;}
  return{version:1,operationId:matched.operationId,pathParams:matched.params,query,...(body===undefined?{}:{body})};
 }

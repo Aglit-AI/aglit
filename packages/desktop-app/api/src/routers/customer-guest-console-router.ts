@@ -16,9 +16,10 @@ import { requireBiometricToolApproval } from '../services/tool/first-party-provi
 /** Mount on the local API only, after runtimeApiAuthorization. Remote encrypted routes stay separate. */
 export function createCustomerGuestConsoleRouter(){
  const router=Router();
- for(const action of ['approve','reject'] as const)router.post(`/tools/approval/:toolExecutionId/${action}`,async(req,res)=>{
+ for(const action of ['approve','reject'] as const)router.post(`/tools/approval/:toolExecutionId/${action}`,async(req,res,next)=>{
+  const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
   try{
-   const principal=customerGuestConsoleReceipt(req),body=req.body;
+   const body=req.body;
    if(!principal||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['agentId','targetSessionId','reason','manualActionId'].includes(key))||
       body.agentId!==principal.agentId||typeof body.targetSessionId!=='string'||typeof req.params.toolExecutionId!=='string'||
       body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>4096)||
@@ -52,9 +53,10 @@ export function createCustomerGuestConsoleRouter(){
    return res.json({success:true});
   }catch{return res.status(403).json({success:false,error:'Original native approval scope is unavailable or held'});}
  });
- router.get('/chats/:sessionId/queue',async(req,res)=>{
+ router.get('/chats/:sessionId/queue',async(req,res,next)=>{
+  const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
   try{
-   const principal=customerGuestConsoleReceipt(req);if(!principal||!principal.canReadSession(req.params.sessionId,principal.agentId))throw Error();
+   if(!principal.canReadSession(req.params.sessionId,principal.agentId))throw Error();
    await principal.assertCurrent();const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
    const pendingApprovals=paused.listPendingApprovalsForSession(req.params.sessionId).filter(entry=>entry.agentId===principal.agentId);
    const pendingMessages=container.resolve(PendingUserMessageService).peekNativeUserEntries(req.params.sessionId).map(entry=>({message:entry.displayMessage??entry.message,...(entry.queuedAt!==undefined?{queuedAt:entry.queuedAt}:{})}));
