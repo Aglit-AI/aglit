@@ -6,7 +6,7 @@ const quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
 const psQuote=value=>"'"+value.replace(/'/g,"''")+"'";
 const encoded=source=>'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(source,'utf16le').toString('base64');
 async function installPipelineHostController({job,id,device,artifact,run,authorize,stateDirectory}){
- const connection=device.connection,host=device.rolloutHostDns||device.dns,user=connection?.sshUser;
+ const connection=device.connection,host=device.rolloutHostDns||device.dns,user=hostSshUser(connection);
  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user||'')||!/^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$/.test(host||'')||connection.physicalHost!==host||connection.vmName!==device.vmName)throw Error('Original registered physical host transport required');
  const destination=user+'@'+host,ssh=['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',destination];
  const directory=path.join(stateDirectory,'host-controller-updates');if(!fs.existsSync(directory))fs.mkdirSync(directory,{mode:0o700});const stat=fs.lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Private host receipt directory required');
@@ -46,4 +46,12 @@ async function installPipelineHostController({job,id,device,artifact,run,authori
  Object.defineProperty(receipt,'refresh',{enumerable:false,value:async()=>{await authorize();const current=await readReceipt(true);fs.writeFileSync(receiptFile+'.verified.json',JSON.stringify(current),{flag:'wx',mode:0o600});return current;}});
  return receipt;
 }
-module.exports={installPipelineHostController};
+function hostSshUser(connection){
+ // A direct-guest transport may use a different OS account from its physical
+ // host. Never reinterpret the guest account as physical-host credentials.
+ const directGuest=connection?.transport==='ssh'&&connection.guestDns;
+ const user=connection?.physicalHostSshUser||(directGuest?undefined:connection?.sshUser);
+ if(typeof user!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user))throw Error('Explicit original physical-host SSH account required for host migration');
+ return user;
+}
+module.exports={installPipelineHostController,hostSshUser};

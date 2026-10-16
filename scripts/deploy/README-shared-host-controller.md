@@ -94,6 +94,12 @@ Original native install receipts remain in private runner state. Existing guest
 sanity checks run independently. Host rollback/reconciliation is not substituted
 with guest rollback or permission-reset operations.
 
+For a direct guest SSH connection (`transport: "ssh"` with `guestDns`), configure
+`devices[deviceId].physicalHostSshUser` to the existing enrolled physical-host
+account. This is separate from the guest's `sshUser`. Host delivery refuses to
+infer it from the guest account. The original registered physical host and VM
+bindings remain mandatory; this field grants no SSH access or new host assignment.
+
 The Mac adapter also preserves the administrator-pinned `vmDirectory` and verifies
 that the original Tart alias still resolves to that canonical directory, allowing
 legitimate UID-owned Tart symlinks without accepting alias replacement.
