@@ -375,6 +375,19 @@ export class DurableTaskRuntimeStore {
     return this.storage.taskRuntime<boolean>('run.set-state', { runId, state, ownerId });
   }
 
+  activateStartupTask(input: {
+    runId: string; taskId: string; sessionId: string; ownerId: string;
+    definitionStatus: string;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.activate-startup-task', input);
+  }
+
+  failInitialPersistence(input: {
+    runId: string; taskId: string; sessionId: string; ownerId: string;
+  }): Promise<boolean> {
+    return this.storage.taskRuntime<boolean>('run.fail-initial-persistence', input);
+  }
+
   setPriority(runId: string, priority: DurableTaskPriority): Promise<boolean> {
     return this.storage.taskRuntime<boolean>('run.set-priority', {
       runId,

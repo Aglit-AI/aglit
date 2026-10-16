@@ -7034,23 +7034,36 @@ export class TaskSchedulerService {
           },
           logs: workflowContext.logs,
         });
-        await this.taskService.updateTask(task.id, {
-          chatSessionId: taskSessionId,
-          nextRunAt: null,
-          status: 'active',
-        });
+        this.ensureNotCancelled(task.id);
+        const currentStartup = await this.durableRuntime.get(workflowContext.runId);
+        if (
+          currentStartup?.ownerId !== this.leaseOwnerId ||
+          currentStartup.taskId !== task.id ||
+          currentStartup.sessionId !== taskSessionId ||
+          currentStartup.state !== 'starting'
+        ) {
+          throw new Error(`Durable run ${runId} lost its startup claim during persistence`);
+        }
+        if (!(await this.durableRuntime.activateStartupTask({
+          runId, taskId: task.id, sessionId: taskSessionId,
+          ownerId: this.leaseOwnerId, definitionStatus: task.status,
+        }))) {
+          throw new Error(`Durable run ${runId} lost its activation claim`);
+        }
       };
-      await Promise.race([
-        persistInitialRun(),
-        new Promise<never>((_, reject) =>
-          setTimeout(
-            () => reject(new Error('Timed out persisting initial task run state after 10 seconds')),
-            10_000
-          )
-        ),
-      ]);
+      // SQLite mutation retries are bounded. Await their actual settlement so a
+      // losing timeout promise cannot later overwrite the provider's projection.
+      await persistInitialRun();
+      this.ensureNotCancelled(task.id);
     } catch (error) {
       console.error('⚠️ [TaskScheduler] Failed to record initial task run state:', error);
+      // A provider must never attach before its canonical history and task
+      // projection have committed. A late initial write could otherwise reopen
+      // a stopped occurrence or downgrade an attached run back to pending.
+      await this.durableRuntime.failInitialPersistence({
+        runId, taskId: task.id, sessionId: taskSessionId, ownerId: this.leaseOwnerId,
+      });
+      throw error;
     }
 
     const resolvedAideArguments = aideRootCandidate ? resolveToolArguments({

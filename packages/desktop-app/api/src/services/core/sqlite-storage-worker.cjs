@@ -1030,8 +1030,94 @@ function executeTaskRuntime(action, payload) {
       );
     return Number(result.changes) > 0;
   }
+  if (action === 'run.activate-startup-task' || action === 'run.fail-initial-persistence') {
+    const allowed = ['runId', 'taskId', 'sessionId', 'ownerId',
+      ...(action === 'run.activate-startup-task' ? ['definitionStatus'] : [])];
+    for (const key of Object.keys(payload)) {
+      if (!allowed.includes(key)) throw new Error(`Unknown startup projection field: ${key}`);
+    }
+    if (action === 'run.activate-startup-task' &&
+        (typeof payload.definitionStatus !== 'string' || !['active', 'draft'].includes(payload.definitionStatus))) {
+      throw new Error('Startup activation requires an active or draft definition');
+    }
+    for (const field of ['runId', 'taskId', 'sessionId', 'ownerId']) {
+      if (typeof payload[field] !== 'string' || !payload[field].trim()) {
+        throw new Error(`Startup projection requires ${field}`);
+      }
+    }
+    return runTransaction(() => {
+      const row = database.prepare(`SELECT * FROM task_runtime_runs
+        WHERE id = ? AND task_id = ? AND session_id = ? AND owner_id = ?
+          AND state = 'starting' AND provider_pid IS NULL AND lease_expires_at > ?`)
+        .get(payload.runId, payload.taskId, payload.sessionId, payload.ownerId, now);
+      if (!row) return false;
+      const task = selectEntry.get('tasks', `task:${payload.taskId}`);
+      const managed = selectEntry.get('managed-task-runtime', `runtime:${payload.taskId}`);
+      const namespace = task && !task.deleted ? 'tasks' : 'managed-task-runtime';
+      const key = namespace === 'tasks' ? `task:${payload.taskId}` : `runtime:${payload.taskId}`;
+      const entry = namespace === 'tasks' ? task : managed;
+      if (action === 'run.activate-startup-task') {
+        if (!['active', 'draft'].includes(payload.definitionStatus) || !entry || entry.deleted) return false;
+        const record = JSON.parse(entry.value);
+        const status = record.status ?? (namespace === 'managed-task-runtime' ? payload.definitionStatus : null);
+        if (!['active', 'draft'].includes(status)) return false;
+        const initial = selectEntry.get(`task-runs/${payload.taskId}`, `run:${payload.runId}`);
+        const initialRun = initial && !initial.deleted ? JSON.parse(initial.value) : null;
+        if (!initialRun || initialRun.id !== payload.runId || initialRun.taskId !== payload.taskId ||
+            initialRun.chatSessionId !== payload.sessionId || !['pending', 'running'].includes(initialRun.status) ||
+            initialRun.finishedAt || record.latestRunStartedAt !== initialRun.startedAt ||
+            (record.latestRunChatSessionId ?? record.chatSessionId) !== payload.sessionId) return false;
+        if (database.prepare(`SELECT 1 FROM storage_entries
+          WHERE namespace = ? AND deleted = 0 AND substr(key, 1, 4) = 'run:' AND key != ?
+            AND json_extract(value, '$.startedAt') >= ? LIMIT 1`)
+          .get(`task-runs/${payload.taskId}`, `run:${payload.runId}`, initialRun.startedAt)) return false;
+        putEntry.run(namespace, key, JSON.stringify({ ...record, status: 'active',
+          chatSessionId: payload.sessionId, nextRunAt: null, updatedAt: new Date(now).toISOString() }), now);
+        return true;
+      }
+      // Finish and project failure together: neither a lease takeover nor a
+      // concurrent terminal history write can be undone by failed admission.
+      database.prepare(`UPDATE task_runtime_runs SET state = 'failed', owner_id = NULL,
+        lease_expires_at = NULL, provider_pid = NULL, finished_at = ?, updated_at = ?
+        WHERE id = ?`).run(now, now, payload.runId);
+      database.prepare('DELETE FROM task_runtime_leases WHERE run_id = ?').run(payload.runId);
+      database.prepare(`INSERT INTO task_runtime_events(run_id, type, idempotency_key, payload, created_at)
+        VALUES (?, 'run.initial_persistence_failed', ?, ?, ?)
+        ON CONFLICT(idempotency_key) DO NOTHING`).run(payload.runId,
+          `${payload.runId}:initial-persistence-failed`,
+          JSON.stringify({ taskId: payload.taskId, sessionId: payload.sessionId }), now);
+      const historyNamespace = `task-runs/${payload.taskId}`;
+      const historyKey = `run:${payload.runId}`;
+      const history = selectEntry.get(historyNamespace, historyKey);
+      const prior = history && !history.deleted ? JSON.parse(history.value) : null;
+      if (prior && (prior.id !== payload.runId || prior.taskId !== payload.taskId ||
+          prior.chatSessionId !== payload.sessionId || prior.finishedAt ||
+          !['pending', 'running'].includes(prior.status))) return true;
+      const record = { ...(prior ?? {}), id: payload.runId, taskId: payload.taskId,
+        chatSessionId: payload.sessionId, status: 'failed',
+        startedAt: prior?.startedAt ?? new Date(row.started_at ?? row.enqueued_at).toISOString(),
+        finishedAt: new Date(now).toISOString(),
+        errorDetails: 'Initial task persistence failed before provider launch.' };
+      putEntry.run(historyNamespace, historyKey, JSON.stringify(record), now);
+      const competingLatest = database.prepare(`SELECT 1 FROM storage_entries
+        WHERE namespace = ? AND deleted = 0 AND substr(key, 1, 4) = 'run:' AND key != ?
+          AND json_extract(value, '$.startedAt') >= ? LIMIT 1`)
+        .get(historyNamespace, historyKey, record.startedAt);
+      if (!competingLatest && entry && !entry.deleted) {
+        const metadata = JSON.parse(entry.value);
+        if (metadata.latestRunStartedAt === record.startedAt &&
+            (metadata.latestRunChatSessionId ?? metadata.chatSessionId) === payload.sessionId &&
+            !metadata.latestRunFinishedAt && ['pending', 'running'].includes(metadata.latestRunStatus)) {
+          putEntry.run(namespace, key, JSON.stringify({ ...metadata, latestRunStatus: 'failed',
+            latestRunFinishedAt: record.finishedAt, updatedAt: record.finishedAt }), now);
+        }
+      }
+      return true;
+    })();
+  }
   if (action === 'run.attach-provider-for-run') {
-    const result = database
+    return runTransaction(() => {
+      const result = database
       .prepare(
         `
         UPDATE task_runtime_runs SET provider_pid = ?, state = 'running', updated_at = ?
@@ -1050,7 +1136,50 @@ function executeTaskRuntime(action, payload) {
         payload.expectedProviderPid == null ? null : Number(payload.expectedProviderPid),
         Number(payload.providerPid)
       );
-    return Number(result.changes) > 0;
+      if (Number(result.changes) === 0) return false;
+      // Manual chat admission also needs its history projection to advance when
+      // scheduling/maintenance is disabled. Commit this with verified attachment,
+      // never with a later unconditional read/write that could reopen a stopped run.
+      const projected = database.prepare(`
+        UPDATE storage_entries
+        SET value = json_set(value, '$.status', 'running'), updated_at = ?
+        WHERE namespace = ? AND key = ? AND deleted = 0
+          AND json_extract(value, '$.id') = ?
+          AND json_extract(value, '$.taskId') = ?
+          AND json_extract(value, '$.chatSessionId') = ?
+          AND json_extract(value, '$.status') = 'pending'
+          AND json_extract(value, '$.finishedAt') IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM storage_entries AS other
+            WHERE other.namespace = storage_entries.namespace AND other.deleted = 0
+              AND substr(other.key, 1, 4) = 'run:' AND other.key != storage_entries.key
+              AND json_extract(other.value, '$.startedAt') >= json_extract(storage_entries.value, '$.startedAt')
+          )
+      `).run(
+        now, `task-runs/${String(payload.taskId)}`, `run:${String(payload.runId)}`,
+        String(payload.runId), String(payload.taskId), String(payload.sessionId)
+      );
+      if (Number(projected.changes) > 0) {
+        // Namespace revision triggers publish both changes only after commit.
+        // Preserve concurrent newer/terminal metadata rather than overwriting it.
+        database.prepare(`
+          UPDATE storage_entries
+          SET value = json_set(value, '$.latestRunStatus', 'running'), updated_at = ?
+          WHERE deleted = 0
+            AND ((namespace = 'tasks' AND key = ?)
+              OR (namespace = 'managed-task-runtime' AND key = ?))
+            AND json_extract(value, '$.latestRunStatus') = 'pending'
+            AND json_extract(value, '$.latestRunFinishedAt') IS NULL
+            AND json_extract(value, '$.latestRunStartedAt') = (
+              SELECT json_extract(value, '$.startedAt') FROM storage_entries
+              WHERE namespace = ? AND key = ? AND deleted = 0
+            )
+            AND COALESCE(json_extract(value, '$.latestRunChatSessionId'), json_extract(value, '$.chatSessionId')) = ?
+        `).run(now, `task:${String(payload.taskId)}`, `runtime:${String(payload.taskId)}`,
+          `task-runs/${String(payload.taskId)}`, `run:${String(payload.runId)}`, String(payload.sessionId));
+      }
+      return true;
+    })();
   }
   if (action === 'run.adopt-provider-owner') {
     const result = database
