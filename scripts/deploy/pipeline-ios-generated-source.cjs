@@ -27,11 +27,20 @@ function preserveGeneratedSource({root,source,runId,native,files,generatedNames=
   if(changed.some(name=>!selected.includes(name)))throw Error('Unrelated source edits preserved; Pipeline lane was not reset');
   if(!changed.length)return;
   const checkpoint=path.join(native,'generated-source-checkpoint');fs.mkdirSync(checkpoint,{mode:0o700});
-  const snapshots=new Map(changed.map(name=>{const file=path.join(root,name),stat=regular(file),bytes=fs.readFileSync(file);const target=path.join(checkpoint,name);fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});return [name,{stat,bytes}];}));
-  fs.writeFileSync(path.join(checkpoint,'receipt.json'),JSON.stringify({source,runId,files:Object.fromEntries(changed.map(name=>[name,{originalSha256:digest(originals.get(name).bytes),generatedSha256:digest(snapshots.get(name).bytes)}]))})+'\n',{flag:'wx',mode:0o600});
+  const snapshots=new Map(changed.map(name=>{
+   const file=path.join(root,name);let stat,bytes;
+   try{stat=regular(file);bytes=fs.readFileSync(file);}catch(error){if(error.code!=='ENOENT')throw error;return [name,{stat:null,bytes:null}];}
+   const target=path.join(checkpoint,name);fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});fs.writeFileSync(target,bytes,{flag:'wx',mode:0o600});return [name,{stat,bytes}];
+  }));
+  fs.writeFileSync(path.join(checkpoint,'receipt.json'),JSON.stringify({source,runId,files:Object.fromEntries(changed.map(name=>[name,{originalSha256:digest(originals.get(name).bytes),generatedSha256:snapshots.get(name).bytes===null?null:digest(snapshots.get(name).bytes)}]))})+'\n',{flag:'wx',mode:0o600});
   for(const name of changed){
-   custody();const file=path.join(root,name),before=snapshots.get(name),now=regular(file);
-   if(now.ino!==before.stat.ino||now.mtimeMs!==before.stat.mtimeMs||now.ctimeMs!==before.stat.ctimeMs||!fs.readFileSync(file).equals(before.bytes))throw Error('Generated source changed after checkpoint; preserved');
+   custody();const file=path.join(root,name),before=snapshots.get(name);
+   if(before.stat){
+    const now=regular(file);
+    if(now.ino!==before.stat.ino||now.mtimeMs!==before.stat.mtimeMs||now.ctimeMs!==before.stat.ctimeMs||!fs.readFileSync(file).equals(before.bytes))throw Error('Generated source changed after checkpoint; preserved');
+   }else{
+    try{fs.lstatSync(file);throw Error('Generated source reappeared after checkpoint; preserved');}catch(error){if(error.code!=='ENOENT')throw error;}
+   }
    // Replace only the checkpointed generated inputs with their frozen bytes.
    const temp=file+'.pipeline-'+runId;fs.writeFileSync(temp,originals.get(name).bytes,{flag:'wx',mode:originals.get(name).mode});fs.renameSync(temp,file);
   }
