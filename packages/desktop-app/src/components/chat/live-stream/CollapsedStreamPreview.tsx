@@ -645,9 +645,9 @@ function getCollapsedPreviewDisplayName(
     const openAnnotation = terminalAnnotations?.find(annotation => annotation.action === 'open');
     const terminalCandidates = [
       terminalRecord.displayName,
-      openAnnotation?.toolReason,
       openAnnotation?.displayName,
       entry.windowName,
+      openAnnotation?.toolReason,
       entry.appName,
     ];
     for (const candidate of terminalCandidates) {
@@ -721,7 +721,7 @@ function normalizeCollapsedPreviewDisplayName(candidate: unknown): string | null
     return null;
   }
   const trimmed = candidate.replace(/\s+/g, ' ').trim();
-  if (!trimmed || trimmed.length > 64) {
+  if (!trimmed) {
     return null;
   }
   if (/[`{}<>]/.test(trimmed)) {

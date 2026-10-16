@@ -34,7 +34,12 @@ export function getCodexNativeControlService(): CodexNativeControlService {
       const controller = container.resolve(LiveStreamControllerService);
       if (snapshot.appName === snapshot.appId) snapshot.appName = getDefaultAppName(snapshot.appId);
       const taskLabel = await resolveTaskLabel(context.agentId, context.sessionId);
-      if (taskLabel) snapshot.displayName = taskLabel;
+      // The session owns task grouping; a target thumbnail needs its captured title.
+      const targetLabel = snapshot.tabName?.trim() || snapshot.windowName?.trim();
+      if (targetLabel) snapshot.displayName = targetLabel;
+      else if (!snapshot.displayName?.trim() && taskLabel) {
+        snapshot.displayName = taskLabel;
+      }
       // Persist before broadcasting so history/thumbnails already resolve the original asset.
       await controller.persistStreamSnapshot({ ...context, streamId: snapshot.streamId,
         streamType: snapshot.type === 'browser' ? 'browser' : 'app', snapshot });
