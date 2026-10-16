@@ -59,16 +59,16 @@ export function strictObject(value: unknown, keys: string[]): asserts value is R
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw new Error('Invalid or unknown inputs');
 }
 export function parsePipelineCommand(value: unknown): PipelineCommand {
-  strictObject(value, ['action', 'requestId', 'sourceBranch', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController', 'flowId', 'resourceId', 'resumeFromJobId', 'pairedMobileRelease', 'submitForReview', 'compileOnly']);
+  strictObject(value, ['action', 'requestId', 'sourceBranch', 'sha', 'platform', 'releaseId', 'deviceId', 'generationId', 'expectedActiveGenerationId', 'force', 'channel', 'resetPermissions', 'targetJobId', 'expectedUpdatedAt', 'verifyLegacyController', 'flowId', 'resourceId', 'resumeFromJobId', 'pairedMobileRelease', 'submitForReview', 'compileOnly','deploymentTarget']);
   const fields: Record<string, string[]> = {
-    'resource-release': ['sha','flowId','resourceId','channel','resumeFromJobId','expectedUpdatedAt','pairedMobileRelease','submitForReview','compileOnly'], cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId','sourceBranch'], canary: ['releaseId','resetPermissions','deviceId'], promote: ['releaseId','resetPermissions','deviceId'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
+    'resource-release': ['sha','flowId','resourceId','channel','resumeFromJobId','expectedUpdatedAt','pairedMobileRelease','submitForReview','compileOnly'], cancel: ['targetJobId','expectedUpdatedAt'], reconcile: ['targetJobId','expectedUpdatedAt','verifyLegacyController'], build: ['sha','platform','deviceId','sourceBranch','deploymentTarget'], canary: ['releaseId','resetPermissions','deviceId','deploymentTarget'], promote: ['releaseId','resetPermissions','deviceId','deploymentTarget'], inventory: ['channel'], sanity: ['channel','deviceId'], maintenance: ['channel','deviceId'],
     'permission-reset': ['deviceId','expectedActiveGenerationId'],
     rollback: ['deviceId', 'generationId', 'expectedActiveGenerationId', 'force'],
   };
   if (typeof value.action !== 'string' || !Object.hasOwn(fields, value.action) || typeof value.requestId !== 'string' || !idPattern.test(value.requestId)) throw new Error('Invalid command');
   const allowed = ['action', 'requestId', ...fields[value.action]];
   if (Object.keys(value).some(key => !allowed.includes(key))) throw new Error('Unknown action inputs');
-  for (const key of fields[value.action].filter(key => !['compileOnly','submitForReview','pairedMobileRelease','sourceBranch','resumeFromJobId','force','resetPermissions','expectedUpdatedAt','verifyLegacyController','platform'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
+  for (const key of fields[value.action].filter(key => !['deploymentTarget','compileOnly','submitForReview','pairedMobileRelease','sourceBranch','resumeFromJobId','force','resetPermissions','expectedUpdatedAt','verifyLegacyController','platform'].includes(key)&&!(key==='deviceId'&&['canary','promote','sanity'].includes(String(value.action))&&value.deviceId===undefined)&&!(value.action==='inventory'&&key==='channel'&&value.channel===undefined))) {
     if (typeof value[key] !== 'string' || !(key === 'sha' ? /^[a-f0-9]{40}$/ : idPattern).test(value[key] as string)) throw new Error('Invalid ' + key);
   }
   if ((['sanity','maintenance'].includes(String(value.action)) || value.action==='inventory'&&value.channel!==undefined) && !['canary','production'].includes(String(value.channel))) throw new Error('Invalid channel');
@@ -79,6 +79,8 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   if(value.pairedMobileRelease!==undefined&&(typeof value.pairedMobileRelease!=='boolean'||value.action!=='resource-release'||value.flowId!=='mobile'||!['testflight','google-play'].includes(String(value.resourceId))))throw Error('Invalid paired mobile release');
   if(value.submitForReview!==undefined&&(typeof value.submitForReview!=='boolean'||value.action!=='resource-release'||value.flowId!=='mobile'||value.resourceId!=='testflight'||value.channel!=='canary'||value.pairedMobileRelease===true))throw Error('Review-only submission requires an iOS staging release');
   if(value.compileOnly!==undefined&&(typeof value.compileOnly!=='boolean'||value.action!=='resource-release'||value.flowId!=='mobile'||value.resourceId!=='testflight'||value.channel!=='canary'||value.compileOnly&&(value.submitForReview===true||value.pairedMobileRelease===true||value.resumeFromJobId!==undefined)))throw Error('Compilation-only checks cannot sign, publish or resume releases');
+  if(value.deploymentTarget!==undefined&&!['guest-desktop','host-controller'].includes(String(value.deploymentTarget)))throw Error('Invalid deployment target');
+  if(value.deploymentTarget==='host-controller'&&value.resetPermissions===true)throw Error('Host installer preserves guest permissions');
   if(value.sourceBranch!==undefined)throw Error('GitHub code-only builds are retired; select a master installer revision');
   if (value.platform !== undefined && (typeof value.platform !== 'string' || !['mac','win'].includes(value.platform))) throw new Error('Invalid build platform');
   if (value.resetPermissions !== undefined && typeof value.resetPermissions !== 'boolean') throw new Error('Invalid resetPermissions');
@@ -134,4 +136,12 @@ export function parseMaintenanceRequest(value:unknown): components['schemas']['P
   if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||value.state!=='requested'||value.minimumFreeBytes!==50e9||!Number.isSafeInteger(value.requestedAt)||Number(value.requestedAt)<1||Number(value.requestedAt)>Date.now()+120000||!(value.diskFreeBytesBefore===null||Number.isSafeInteger(value.diskFreeBytesBefore)&&Number(value.diskFreeBytesBefore)>=0))throw Error('Invalid maintenance request');
   for(const key of ['taskId','runId','sessionId'])if(!(key==='sessionId'&&value[key]===undefined)&&(typeof value[key]!=='string'||!idPattern.test(value[key] as string)))throw Error('Invalid maintenance task binding');
   return value as components['schemas']['PipelineMaintenanceRequest'];
+}
+
+/** Runner-authenticated installation evidence; never a guest generation or model proof. */
+export function parseHostControllerReceipt(value:unknown):components['schemas']['PipelineHostControllerReceipt'] {
+  const keys=['kind','jobId','deviceId','physicalHost','sourceCommit','platform','checkedAt','installerSha256','installedVersion','nativeSignatureAdmitted','hostEntryAdmitted','enrollmentPreserved','vmPreserved','guestRuntimeModified','desktopVerified','modelAccountsVerified'];
+  strictObject(value,keys);
+  if(Object.keys(value).length!==keys.length||value.kind!=='aglit-host-controller-install-receipt-v1'||typeof value.jobId!=='string'||!idPattern.test(value.jobId)||typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||!['mac','win'].includes(String(value.platform))||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.installerSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.installerSha256)||typeof value.installedVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(value.installedVersion)||value.nativeSignatureAdmitted!==(value.platform==='mac'?'notarized-developer-id':'explicit-unsigned-windows')||['hostEntryAdmitted','enrollmentPreserved','vmPreserved'].some(key=>value[key]!==true)||['guestRuntimeModified','desktopVerified','modelAccountsVerified'].some(key=>value[key]!==false))throw Error('Closed native host installer receipt required');
+  return value as components['schemas']['PipelineHostControllerReceipt'];
 }
