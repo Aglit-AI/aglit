@@ -34,7 +34,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     pendingToolApproval,
     storeActiveSession,
     refreshQueuedMessages,
-    handleStreamRef,
     sessionEndedRef,
     retryBackoffSessionsRef,
     endedSessionIdRef,
@@ -248,33 +247,14 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
         const autoContinue = (event as any)?.autoContinue === true;
 
         if (autoContinue) {
-          const continueMessage =
-            '[System: Session ended unexpectedly. Please continue from where you left off and complete the task. Remember to call p1_system with action respond_to_user when finished.]';
-          const continuationStatus = hasUnresolvedTodos
-            ? 'Still working through the remaining todos. I will keep going and update you when there is a result.'
-            : 'The session ended unexpectedly. I am continuing from where it left off.';
-          sessionEndedRef.current = false;
-          awaitingUserMessageRef.current[trackedSessionId] = false;
-          markSessionActive(trackedSessionId, {
-            isStreaming: true,
-            lastActivity: Date.now(),
-          });
-          setLoading(true);
-          setStreamingOutput('');
-          streamingOutputRef.current = '';
-          syntheticFillerTextRef.current = continuationStatus;
-          setSlowTextFillerPending(true);
-          setSlowTextFillerText(continuationStatus);
-          setTimeout(() => {
-            const continueHandler = handleStreamRef.current;
-            if (continueHandler) {
-              void continueHandler({
-                message: continueMessage,
-                suppressUserMessageLog: true,
-                recordUserMessage: false,
-              });
-            }
-          }, 100);
+          // Legacy stop markers cannot authorize a browser-origin recovery request. The durable
+          // scheduler publishes actual progress through message_added and session_finalized.
+          // Keep approvals and user holds intact while refreshing the original scoped session.
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
+          syntheticFillerTextRef.current = null;
+          setLoading(false);
+          void hydrateSession(trackedSessionId, { force: true });
           return true;
         }
 
@@ -404,7 +384,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     [
       agentId,
       currentSession,
-      handleStreamRef,
       hydrateSession,
       hydrateSessionLiveStreams,
       isSyntheticFillerOutput,
