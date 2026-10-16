@@ -263,7 +263,7 @@ async function main(argv, worker = false) {
       asar: true, forceCodeSigning: true, electronVersion: electron.version,
       directories: { app: application, output: outputDirectory }, files: ['main.js', 'package.json'],
       extraResources: admitted.map(row => ({ from: path.join(stage, row.name), to: row.name })),
-      mac: { identity: 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)', hardenedRuntime: true,
+      mac: { identity: 'Aglit AI, Inc. (8DVJD3J343)', hardenedRuntime: true,
         entitlements: path.join(desktop, 'entitlements.mac.plist'), entitlementsInherit: path.join(desktop, 'entitlements.mac.inherit.plist'),
         notarize: false, gatekeeperAssess: false,
         sign: async options => {
