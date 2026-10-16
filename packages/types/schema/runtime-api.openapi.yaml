@@ -3102,6 +3102,12 @@ paths:
           schema:
             $ref: '#/components/schemas/AgentId'
       x-aglit-local-sdk-request-body-schema:
+        description: >-
+          Private SDK calls on managed runtimes require the key-bound employee and
+          canonical tool catalog, with persisted task/chat scope for scoped actions.
+          The read-only p1_system computer_metrics action is device-scoped and does
+          not require a persisted chat. Customer-local Console calls retain their
+          enrolled product-action restrictions.
         type: object
         additionalProperties: false
         required: [jsonrpc, id, method, params]
