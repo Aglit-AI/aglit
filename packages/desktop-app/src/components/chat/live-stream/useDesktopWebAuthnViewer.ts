@@ -160,6 +160,12 @@ export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = 
     };
     const stopOnLeave = () => revoke('Passkey forwarding stopped when this page closed.');
     const credentialsChanged = () => {
+      // Credential getters may synchronously notify while adopting stored values.
+      // Read first, then compare the latest owner so reentrant or unrelated
+      // notifications cannot renew an already-current peer.
+      const auth = readDesktopCredentialAuthFingerprint();
+      const consent = consentRef.current;
+      if (consent?.scope === currentScopeRef.current && consent.auth === auth) return;
       revoke();
       if (availableForStream && hasNativeWebAuthnProvider()) enable();
     };
