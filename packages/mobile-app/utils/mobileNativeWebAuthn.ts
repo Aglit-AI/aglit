@@ -51,7 +51,7 @@ export function createMobileNativeWebAuthn(readScope: () => Scope) {
         const expiry = setTimeout(() => { if (pending === owner) cancel(); }, 120000);
         owner.timer = expiry;
         const finish = () => { clearTimeout(expiry); if (pending === owner) pending = null; };
-        // Forwarding was enabled by the viewer; the OS/provider presents the
+        // The authenticated stream owns forwarding; the OS/provider presents the
         // credential prompt and owns user verification without a second Alert.
         if (pending !== owner || fingerprint() !== identity || AppState.currentState !== 'active') { finish(); reject(new Error('AbortError')); return; }
         void Promise.resolve().then(() => {
@@ -59,8 +59,13 @@ export function createMobileNativeWebAuthn(readScope: () => Scope) {
           return credentialModule.perform(x.id, x.operation, x.optionsJson!, x.origin!);
         }).then(result => {
           if (pending !== owner || fingerprint() !== identity) { finish(); reject(new Error('AbortError')); return; }
+          console.info('[security-key] native-result-received');
           finish(); resolve(result);
-        }).catch(error => { finish(); reject(new Error(typeof error?.code === 'string' ? error.code : 'NotAllowedError')); });
+        }).catch(error => {
+          const name = ['AbortError', 'NotAllowedError', 'NotSupportedError', 'SecurityError', 'DataError', 'InvalidStateError'].includes(error?.code) ? error.code : 'NotAllowedError';
+          console.info('[security-key] native-failed', name);
+          finish(); reject(Object.assign(new Error(name), { name }));
+        });
       });
     },
   };

@@ -8,7 +8,7 @@ import {
   getPublicChatAuthSessionId,
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
 } from '../../../config/api-auth-storage';
-import { getDesktopWebAuthnUnavailableReason } from './desktopWebAuthnClient';
+import { getDesktopWebAuthnUnavailableReason, hasNativeWebAuthnProvider } from './desktopWebAuthnClient';
 import {
   DesktopWebAuthnViewerSession,
   type DesktopWebAuthnViewerState,
@@ -26,14 +26,15 @@ export const readDesktopCredentialAuthFingerprint = (): string => JSON.stringify
   getRemoteSessionToken(),
 ]);
 
-export const useDesktopWebAuthnViewer = (scopeKey: string) => {
-  const [, setCapabilityRevision] = useState(0);
+export const useDesktopWebAuthnViewer = (scopeKey: string, availableForStream = true) => {
+  const [capabilityRevision, setCapabilityRevision] = useState(0);
   useEffect(() => {
     const refresh = () => setCapabilityRevision(value => value + 1);
     window.addEventListener('aglit-native-webauthn-ready', refresh);
     return () => window.removeEventListener('aglit-native-webauthn-ready', refresh);
   }, []);
   const [enabled, setEnabled] = useState(false);
+  const [generation, setGeneration] = useState(0);
   const [state, setState] = useState<DesktopWebAuthnViewerState>(OFF);
   const sessionRef = useRef<DesktopWebAuthnViewerSession | null>(null);
   const consentRef = useRef<{ scope: string; auth: string } | null>(null);
@@ -64,17 +65,18 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
       return;
     }
     consentRef.current = { scope: currentScopeRef.current, auth: readDesktopCredentialAuthFingerprint() };
+    setGeneration(value => value + 1);
     setEnabled(true);
     setState({ phase: 'connecting', request: null, message: null });
   }, []);
 
   const attachPeer = useCallback((peer: RTCPeerConnection): (() => void) => {
     if (!consentIsCurrent()) return () => {};
-    // Only the explicit enabling reconnect may create a new credential session.
-    // Existing session disposal revokes consent instead of migrating a live prompt.
+    // Replace the private channel, canceling rather than migrating its ceremony.
     if (sessionRef.current) {
-      revoke('Passkey forwarding stopped because its stream connection changed.');
-      return () => {};
+      const previous = sessionRef.current;
+      sessionRef.current = null;
+      previous.dispose();
     }
     let session: DesktopWebAuthnViewerSession;
     try {
@@ -88,9 +90,11 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
         onRevoked: message => {
           if (sessionRef.current !== session) return;
           sessionRef.current = null;
-          consentRef.current = null;
-          setEnabled(false);
-          setState({ ...OFF, message });
+          if (!consentIsCurrent()) {
+            consentRef.current = null;
+            setEnabled(false);
+          }
+          setState(OFF);
         },
       });
       sessionRef.current = session;
@@ -103,19 +107,20 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
 
   useEffect(() => {
     revoke();
+    if (availableForStream && hasNativeWebAuthnProvider()) enable();
     return () => {
       consentRef.current = null;
       const session = sessionRef.current;
       sessionRef.current = null;
       session?.dispose();
     };
-  }, [scopeKey, revoke]);
+  }, [scopeKey, availableForStream, capabilityRevision, enable, revoke]);
 
   useEffect(() => {
     if (!enabled) return;
     const timeout = window.setTimeout(() => {
       if (!sessionRef.current && consentRef.current) {
-        revoke('Passkey forwarding could not connect. Wait for the stream to reconnect, then enable it again.');
+        setState(OFF);
       }
     }, 60_000);
     return () => window.clearTimeout(timeout);
@@ -129,7 +134,8 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
     };
     const stopOnLeave = () => revoke('Passkey forwarding stopped when this page closed.');
     const credentialsChanged = () => {
-      if (consentRef.current) revoke('Passkey forwarding stopped because authentication changed. Enable it again after signing in.');
+      revoke();
+      if (availableForStream && hasNativeWebAuthnProvider()) enable();
     };
     const storageChanged = (event: StorageEvent) => {
       if (
@@ -152,10 +158,11 @@ export const useDesktopWebAuthnViewer = (scopeKey: string) => {
       window.removeEventListener('pagehide', stopOnLeave);
       if (interval !== null) window.clearInterval(interval);
     };
-  }, [consentIsCurrent, enabled, revoke]);
+  }, [availableForStream, consentIsCurrent, enable, enabled, revoke]);
 
   return {
     enabled: enabled && consentIsCurrent(),
+    generation,
     state,
     unavailableReason,
     attachPeer,
