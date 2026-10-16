@@ -2,9 +2,9 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "c8cc0ece2433542f24e80008c2ca9981d52725750b2275824fffe68efff51f09",
-  "packages/types/schema/runtime-api.openapi.yaml": "4e62981f9b38fe436230d6e3e72d78f0a3328df0a12496ed6bbc1687b88045a7",
+  "packages/types/schema/runtime-api.openapi.yaml": "bb3ff02ef3dd9b7c86a1e5e697dfff1e46844d7e5997ce1db11e797fd4648b36",
   "packages/types/schema/remote-api.openapi.yaml": "165086461a03afe35f37f0132c53ff80d55394eaa0f251bf3e6b09fbfe678fc6",
-  "scripts/sync/sync-runtime-api.js": "376f392c043d0247ce57e9f74a5319beeced68636c0be585769fd3ed67e3a7fb",
+  "scripts/sync/sync-runtime-api.js": "6f56ff845a5bb2783f6f488018dcd0ef7303117d3d8c19727c5c87e3a9cd657c",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
   "scripts/sync/write-file-if-changed.js": "db31eb1df974425970e21a7ceec3ae21e2ad948d558dcccff5ed515104f9c430"
 } as const;
@@ -266,7 +266,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/init",
     "params": [],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getProactiveExamplePhrases",
@@ -291,7 +291,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getSessionProactiveExamplePhrases",
@@ -300,7 +300,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "stopChat",
@@ -309,7 +309,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "updateAgentMode",
@@ -318,7 +318,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "updateVoiceMode",
@@ -327,7 +327,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getPendingMessage",
@@ -336,7 +336,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "queuePendingMessage",
@@ -345,7 +345,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "sendAvatarMimicData",
@@ -390,7 +390,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getAgentChatConfig",
@@ -399,7 +399,7 @@ const routes = [
     "params": [
       "agentId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "executeAgentTool",
@@ -408,7 +408,7 @@ const routes = [
     "params": [
       "agentId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "checkAuth",
@@ -431,7 +431,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "uploadRemoteCameraFrame",
@@ -440,7 +440,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "stopRemoteCamera",
@@ -449,7 +449,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "listEmployeeStreamDevices",
@@ -467,7 +467,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "stopDesktopLiveStream",
@@ -476,7 +476,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getRemoteDesktopWebRtcHostStatus",
@@ -506,7 +506,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "listRemoteDesktopWebRtcSessions",
@@ -525,7 +525,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getRegisteredDeviceWebRtcFrame",
@@ -535,7 +535,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "submitRemoteDesktopWebRtcInput",
@@ -544,7 +544,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getRemoteDesktopWebRtcClipboard",
@@ -553,7 +553,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "setRemoteDesktopWebRtcOffer",
@@ -563,7 +563,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "setRemoteDesktopWebRtcAnswer",
@@ -573,7 +573,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "addRemoteDesktopWebRtcIceCandidate",
@@ -583,7 +583,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getRemoteDesktopWebRtcEvents",
@@ -593,7 +593,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getRemoteDesktopWebRtcSession",
@@ -603,7 +603,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "deleteRemoteDesktopWebRtcSession",
@@ -613,7 +613,7 @@ const routes = [
       "sessionId",
       "webrtcSessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "readSessionAsset",
@@ -629,7 +629,7 @@ const routes = [
     "params": [
       "sessionId"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "getAgentSessionAsset",
@@ -640,7 +640,7 @@ const routes = [
       "sessionId",
       "assetPath"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "transferEmployeeSessionAsset",
@@ -661,7 +661,7 @@ const routes = [
       "sessionId",
       "assetPath"
     ],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "streamTerminalSessionPublic",
@@ -748,6 +748,79 @@ const routes = [
     "sdkSecured": false
   },
   {
+    "operationId": "listAgents",
+    "method": "GET",
+    "expressPath": "/agents",
+    "params": [],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "getAgent",
+    "method": "GET",
+    "expressPath": "/agents/:agentId",
+    "params": [
+      "agentId"
+    ],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "providerStreamPublic",
+    "method": "POST",
+    "expressPath": "/chats/stream",
+    "params": [],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "listChats",
+    "method": "GET",
+    "expressPath": "/chats",
+    "params": [],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "activeChatsStream",
+    "method": "GET",
+    "expressPath": "/chats/active",
+    "params": [],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "getSessionLiveStreams",
+    "method": "GET",
+    "expressPath": "/session-live-streams/sessions/:sessionId",
+    "params": [
+      "sessionId"
+    ],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "approveToolPublic",
+    "method": "POST",
+    "expressPath": "/tools/approval/:toolExecutionId/approve",
+    "params": [
+      "toolExecutionId"
+    ],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "rejectToolPublic",
+    "method": "POST",
+    "expressPath": "/tools/approval/:toolExecutionId/reject",
+    "params": [
+      "toolExecutionId"
+    ],
+    "sdkSecured": true
+  },
+  {
+    "operationId": "getSessionQueue",
+    "method": "GET",
+    "expressPath": "/chats/:sessionId/queue",
+    "params": [
+      "sessionId"
+    ],
+    "sdkSecured": true
+  },
+  {
     "operationId": "updateNotificationRecipient",
     "method": "POST",
     "expressPath": "/notification-recipients",
@@ -787,43 +860,9 @@ const routes = [
     "sdkSecured": false
   },
   {
-    "operationId": "getSessionQueue",
-    "method": "GET",
-    "expressPath": "/chats/:sessionId/queue",
-    "params": [
-      "sessionId"
-    ],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "approveToolPublic",
-    "method": "POST",
-    "expressPath": "/tools/approval/:toolExecutionId/approve",
-    "params": [
-      "toolExecutionId"
-    ],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "rejectToolPublic",
-    "method": "POST",
-    "expressPath": "/tools/approval/:toolExecutionId/reject",
-    "params": [
-      "toolExecutionId"
-    ],
-    "sdkSecured": false
-  },
-  {
     "operationId": "approveAllToolsPublic",
     "method": "POST",
     "expressPath": "/tools/approval/approve-all",
-    "params": [],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "providerStreamPublic",
-    "method": "POST",
-    "expressPath": "/chats/stream",
     "params": [],
     "sdkSecured": false
   },
@@ -858,15 +897,6 @@ const routes = [
     "sdkSecured": false
   },
   {
-    "operationId": "getSessionLiveStreams",
-    "method": "GET",
-    "expressPath": "/session-live-streams/sessions/:sessionId",
-    "params": [
-      "sessionId"
-    ],
-    "sdkSecured": false
-  },
-  {
     "operationId": "listDesktopAppProfiles",
     "method": "GET",
     "expressPath": "/desktop-app-profiles",
@@ -888,36 +918,6 @@ const routes = [
     "expressPath": "/chats/:sessionId/title",
     "params": [
       "sessionId"
-    ],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "activeChatsStream",
-    "method": "GET",
-    "expressPath": "/chats/active",
-    "params": [],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "listChats",
-    "method": "GET",
-    "expressPath": "/chats",
-    "params": [],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "listAgents",
-    "method": "GET",
-    "expressPath": "/agents",
-    "params": [],
-    "sdkSecured": false
-  },
-  {
-    "operationId": "getAgent",
-    "method": "GET",
-    "expressPath": "/agents/:agentId",
-    "params": [
-      "agentId"
     ],
     "sdkSecured": false
   },
@@ -957,6 +957,17 @@ const routes = [
     "sdkSecured": false
   }
 ] as const;
+
+/** Closed native product facade. Account/bootstrap/OAuth authority is never a UI capability. */
+export function customerHostOperation(operationId: string, params: Record<string,string>): {method:string;path:string} {
+  const route=routes.find(item=>item.operationId===operationId);
+  if(!route||!route.sdkSecured||/^\/(?:remote-access|customer-guest|oauth|auth|local-model-accounts)(?:\/|$)/.test(route.expressPath))throw new Error('Native product operation unavailable');
+  const keys=Object.keys(params).sort();
+  if(keys.join(',')!==[...route.params].sort().join(','))throw new Error('Exact operation parameters required');
+  let target:string=route.expressPath;
+  for(const key of route.params){const value=params[key];if(typeof value!=='string'||!value||value==='.'||value==='..'||value.length>4096||/[\u0000-\u001f\u007f]/.test(value))throw new Error('Invalid operation parameter');target=target.replace(':'+key,encodeURIComponent(value));}
+  return {method:route.method,path:target};
+}
 
 /** Canonical matchRoute order/Express matching; remote credentials never enter this bridge. */
 export function managedViewerSdkSecured(method: string, target: string): boolean {

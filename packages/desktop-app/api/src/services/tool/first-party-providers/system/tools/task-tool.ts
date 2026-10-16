@@ -1,3 +1,4 @@
+import type { CustomerGuestConsolePrincipal } from '../../../../sdk/customer-guest-console-principal';
 import { omitRetiredWorkspaceSelectors } from './workspace-scope';
 /**
  * Unified Task Tool - Consolidated automation task management
@@ -121,6 +122,7 @@ type TaskToolRuntimeArgs = {
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     autoApproveTools?: boolean;
+    _nativeConsoleAuthority?: CustomerGuestConsolePrincipal;
     _contextAgentId?: string;
     _contextSessionId?: string;
     _publicApiAccessToken?: string;
@@ -763,6 +765,15 @@ export class TaskTool extends BaseTool {
     }
 
     try {
+      const native=context?.metadata?.nativeConsoleAuthority as CustomerGuestConsolePrincipal|undefined;
+      if(native){
+        await native.assertCurrent();
+        if(context?.agentId!==native.agentId)throw Error('Original native task agent required');
+        // This private function-bearing receipt is overwritten by the HTTP execution boundary.
+        // It is never accepted from tool arguments or serialized caller metadata.
+        inputArgs._nativeConsoleAuthority=native;
+        if(inputArgs.sequence && getTaskDefinitionAgentId({sequence:inputArgs.sequence} as Task)!==native.agentId)throw Error('Original native task execution agent required');
+      }
       if (action === 'record_project_progress') {
         const fields = [
           'action',
@@ -1115,6 +1126,7 @@ export class TaskTool extends BaseTool {
           ? { _publicApiAccessToken: context.publicApiAccessToken }
           : {}),
       };
+      await inputArgs._nativeConsoleAuthority?.assertCurrent();
       const typedAction = action as TaskAction | 'summarize_workspace';
 
       // Exhaustive switch ensures all actions are handled
@@ -1226,6 +1238,7 @@ export class TaskTool extends BaseTool {
     args: TaskToolArgs,
     options?: { requireExecutable?: boolean }
   ): Promise<Task | null> {
+    await args._nativeConsoleAuthority?.assertCurrent();
     const normalizedIdentifier = parseOptionalNonEmptyString(identifier);
     if (!normalizedIdentifier) {
       return null;
@@ -1258,11 +1271,13 @@ export class TaskTool extends BaseTool {
 
     if (
       !task ||
+      args._nativeConsoleAuthority && !args._nativeConsoleAuthority.canReadTask(task) ||
       !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, { strict })
     ) {
       return null;
     }
 
+    await args._nativeConsoleAuthority?.assertCurrent();
     return task;
   }
 
@@ -1297,6 +1312,7 @@ export class TaskTool extends BaseTool {
     const accessibleTasks = tasks
       .filter(
         task =>
+          (!args._nativeConsoleAuthority || args._nativeConsoleAuthority.canReadTask(task)) &&
           task.status !== 'completed' &&
           isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
             strict: strictWorkspaceScope,
@@ -2873,6 +2889,7 @@ export class TaskTool extends BaseTool {
       const task = tasks.get(run.taskId);
       if (
         !task ||
+        args._nativeConsoleAuthority && !args._nativeConsoleAuthority.canReadTask(task) ||
         (context?.agentId && getConfiguredTaskAgentId(task) !== context.agentId)
       ) {
         continue;
@@ -2961,7 +2978,9 @@ export class TaskTool extends BaseTool {
     // session timeline: large task stores can otherwise exceed the remote generation proxy
     // deadline and render the board empty. Only the authorized output page reads scalar run
     // identities and execution evidence below; detail/run requests hydrate full evidence on demand.
-    const tasks = await this.taskService.listTaskBoardCandidates();
+    const allTasks = await this.taskService.listTaskBoardCandidates();
+    const tasks=args._nativeConsoleAuthority?allTasks.filter(task=>args._nativeConsoleAuthority!.canReadTask(task)):allTasks;
+    await args._nativeConsoleAuthority?.assertCurrent();
     // Reuse the authorized snapshot across pages; each filter/range is evaluated
     // against its SQL index rather than re-filtering and sorting the full catalogue.
     let scopedSnapshots = this.taskListSnapshots.get(tasks);
@@ -2972,6 +2991,8 @@ export class TaskTool extends BaseTool {
     const includeCycleless =
       !!cycleFilter && cycleFilter !== 'backlog' && args.include_cycleless === true;
     const scope = JSON.stringify([
+      args._nativeConsoleAuthority?.agentId,
+      args._nativeConsoleAuthority?.deviceId,
       scopedWorkspaceId,
       defaultWorkspaceId,
       strictWorkspaceScope,

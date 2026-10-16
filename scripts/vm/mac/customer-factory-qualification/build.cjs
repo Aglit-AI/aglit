@@ -11,6 +11,18 @@ const desktop = path.join(repo, 'packages/desktop-app');
 const helpers = ['customer-tart-channel', 'customer-mac-vnc-client', 'customer-guest-desktop-observer', 'customer-tart-lifetime'];
 const names = ['customer-mac-factory-qualification.json', ...helpers];
 let qualificationStage = 'worker-owner-channel';
+const packageDiagnosticSchema = require('./build-diagnostic.schema.json');
+const packageFailures = new WeakMap();
+function packageGate(stage, action) {
+  c.need(packageDiagnosticSchema.properties.stage.enum.includes(stage));
+  const caller = qualificationStage; qualificationStage = stage;
+  try { const result = action(); qualificationStage = caller; return result; }
+  catch (error) { if (error && typeof error === 'object' && !packageFailures.has(error)) packageFailures.set(error, qualificationStage); throw error; }
+}
+function rememberPackageFailure(error) {
+  if (error && typeof error === 'object' && !packageFailures.has(error)) packageFailures.set(error, qualificationStage);
+}
+
 
 function options(argv) {
   c.need(argv.length === 2 || argv.length === 4);
@@ -132,33 +144,43 @@ function writeNew(file, bytes) {
   const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
   try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
-function copiedResources(resources, admitted) {
+function copiedResources(resources, admitted, site) {
+  c.need(['staged','before-sign','after-signing','after-pack','before-notarize','final'].includes(site));
   const custody = new c.Custody();
   try {
-    custody.directory(resources);
+    packageGate(`qualification-${site}-resource-directory`, () => custody.directory(resources));
     for (const row of admitted) {
-      const item = custody.file(path.join(resources, row.name), row.size);
-      c.need(item.size === row.size && custody.hash(item) === row.sha256);
-      if (row.name !== names[0]) c.signedHelper(item.file, row.name === 'customer-tart-lifetime');
+      const role = row.name === names[0] ? 'material' : 'helper';
+      const item = packageGate(`qualification-${site}-resource-${role}-file`, () => custody.file(path.join(resources, row.name), row.size));
+      packageGate(`qualification-${site}-resource-size`, () => c.need(item.size === row.size));
+      packageGate(`qualification-${site}-resource-digest`, () => c.need(custody.hash(item) === row.sha256));
+      if (row.name !== names[0]) packageGate(`qualification-${site}-resource-helper-signature`, () => c.signedHelper(item.file, row.name === 'customer-tart-lifetime'));
     }
-    custody.stable();
-  } finally { custody.close(); }
+    packageGate(`qualification-${site}-resource-stable`, () => custody.stable());
+  } finally { packageGate(`qualification-${site}-resource-close`, () => custody.close()); }
 }
-function packagedMain(app, asar, mainBytes, manifest) {
+function packagedMain(app, asar, mainBytes, manifest, site) {
+  c.need(['before-sign','after-signing','after-pack','final'].includes(site));
   const custody = new c.Custody();
   try {
-    const resources = path.join(app, 'Contents/Resources'); custody.directory(resources);
-    const archive = custody.file(path.join(resources, 'app.asar'), mainBytes.length + 2 * 1048576);
-    const leaves = asar.listPackage(archive.file).map(file => file.replace(/^\/+/, '')).sort();
-    c.need(leaves.length === 2 && leaves.join(',') === 'main.js,package.json');
-    const main = asar.statFile(archive.file, 'main.js'); const metadata = asar.statFile(archive.file, 'package.json');
-    c.need(!main.unpacked && !main.link && main.size === mainBytes.length && !metadata.unpacked && !metadata.link && metadata.size > 0 && metadata.size <= 65536);
-    const actualMainSha256 = c.sha(asar.extractFile(archive.file, 'main.js')); c.need(actualMainSha256 === c.sha(mainBytes));
-    const actual = c.parse(asar.extractFile(archive.file, 'package.json').toString('utf8'));
-    c.need(Object.keys(actual).sort().join(',') === Object.keys(manifest).sort().join(',') &&
-      Object.entries(manifest).every(([key, value]) => actual[key] === value));
-    const result = { mainSha256: actualMainSha256, asarSha256: custody.hash(archive) }; custody.stable(); return result;
-  } finally { custody.close(); }
+    const resources = path.join(app, 'Contents/Resources');
+    packageGate(`qualification-${site}-asar-directory`, () => custody.directory(resources));
+    const archive = packageGate(`qualification-${site}-asar-file`, () => custody.file(path.join(resources, 'app.asar'), mainBytes.length + 2 * 1048576));
+    const leaves = packageGate(`qualification-${site}-asar-list`, () => asar.listPackage(archive.file).map(file => file.replace(/^\/+/, '')).sort());
+    packageGate(`qualification-${site}-asar-layout`, () => c.need(leaves.length === 2 && leaves.join(',') === 'main.js,package.json'));
+    packageGate(`qualification-${site}-asar-entry-metadata`, () => {
+      const main = asar.statFile(archive.file, 'main.js'); const metadata = asar.statFile(archive.file, 'package.json');
+      c.need(!main.unpacked && !main.link && main.size === mainBytes.length && !metadata.unpacked && !metadata.link && metadata.size > 0 && metadata.size <= 65536);
+    });
+    const actualMainSha256 = packageGate(`qualification-${site}-asar-main-digest`, () => {
+      const digest = c.sha(asar.extractFile(archive.file, 'main.js')); c.need(digest === c.sha(mainBytes)); return digest;
+    });
+    const actual = packageGate(`qualification-${site}-asar-manifest-parse`, () => c.parse(asar.extractFile(archive.file, 'package.json').toString('utf8')));
+    packageGate(`qualification-${site}-asar-manifest-fields`, () => c.need(Object.keys(actual).sort().join(',') === Object.keys(manifest).sort().join(',') &&
+      Object.entries(manifest).every(([key, value]) => actual[key] === value)));
+    const result = { mainSha256: actualMainSha256, asarSha256: packageGate(`qualification-${site}-asar-digest`, () => custody.hash(archive)) };
+    packageGate(`qualification-${site}-asar-stable`, () => custody.stable()); return result;
+  } finally { packageGate(`qualification-${site}-asar-close`, () => custody.close()); }
 }
 function originalIgnore(value, file) {
   if (value === undefined || value === null || value === '') return false;
@@ -229,12 +251,12 @@ async function main(argv, worker = false) {
     qualificationStage = 'qualification-bundle';
     const bundled = await esbuild.module.build({ entryPoints: [path.join(__dirname, 'main.ts')],
       bundle: true, platform: 'node', target: 'node22', format: 'cjs', write: false,
-      outfile: 'main.js', absWorkingDir: repo, external: ['electron'], metafile: true,
+      outfile: 'main.js', absWorkingDir: repo, external: ['electron', 'original-fs'], metafile: true,
       sourcemap: false, minify: false, logLevel: 'silent' });
     c.need(bundled.outputFiles.length === 1);
     const nativeModules = new Set(builtinModules.flatMap(name => [name, `node:${name}`]));
     for (const output of Object.values(bundled.metafile.outputs)) for (const dependency of output.imports)
-      if (dependency.external) c.need(dependency.path === 'electron' || nativeModules.has(dependency.path));
+      if (dependency.external) c.need(dependency.path === 'electron' || dependency.path === 'original-fs' || nativeModules.has(dependency.path));
     bundleSourceClosure(bundled.metafile, protobuf);
     // In particular protobufjs is bundled from this checkout's lock-pinned
     // dependency closure. Missing imports reject before any output is created.
@@ -255,7 +277,7 @@ async function main(argv, worker = false) {
     c.need(staging.hash(stagedMain) === c.sha(mainBytes) && staging.hash(stagedPackage) === c.sha(packageBytes));
     const stage = path.join(buildDirectory, 'native-resources'); fs.mkdirSync(stage, { mode: 0o700 });
     for (const row of admitted) copyHeld(row, path.join(stage, row.name), row.name === names[0] ? 0o600 : 0o755);
-    copiedResources(stage, admitted); custody.stable();
+    copiedResources(stage, admitted, 'staged'); custody.stable();
     const outputDirectory = path.join(buildDirectory, 'package-output');
     const requireBuilder = createRequire(require.resolve('electron-builder/package.json', { paths: [desktop] }));
     const sign = requireBuilder('app-builder-lib/out/codeSign/macCodeSign').sign;
@@ -266,43 +288,63 @@ async function main(argv, worker = false) {
       mac: { identity: 'Aglit AI, Inc. (8DVJD3J343)', hardenedRuntime: true,
         entitlements: path.join(desktop, 'entitlements.mac.plist'), entitlementsInherit: path.join(desktop, 'entitlements.mac.inherit.plist'),
         notarize: false, gatekeeperAssess: false,
-        sign: async options => {
-          const resources = path.join(fs.realpathSync(options.app), 'Contents/Resources');
-          copiedResources(resources, admitted); packagedMain(options.app, asar.module, mainBytes, manifest); custody.stable(); staging.stable();
+        sign: async function qualificationSign(options) {
+          try {
+          const resources = packageGate('qualification-before-sign-app-path', () => path.join(fs.realpathSync(options.app), 'Contents/Resources'));
+          copiedResources(resources, admitted, 'before-sign'); packagedMain(options.app, asar.module, mainBytes, manifest, 'before-sign');
+          packageGate('qualification-before-sign-custody', () => custody.stable());
+          packageGate('qualification-before-sign-staging', () => staging.stable());
           const pinned = new Set(helpers.map(name => path.join(resources, name)));
           // osx-sign1.3.3 needs a single ignore function; preserve every original
           // ignore while skipping only the four already admitted signed bytes.
+          qualificationStage = 'qualification-native-sign';
           await sign({ ...options, ignore: file => pinned.has(file) || originalIgnore(options.ignore, file) });
-          copiedResources(resources, admitted); packagedMain(options.app, asar.module, mainBytes, manifest); custody.stable(); staging.stable();
+          copiedResources(resources, admitted, 'after-signing'); packagedMain(options.app, asar.module, mainBytes, manifest, 'after-signing');
+          packageGate('qualification-after-signing-custody', () => custody.stable());
+          packageGate('qualification-after-signing-staging', () => staging.stable());
+          qualificationStage = 'qualification-package-builder';
+          } catch (error) { rememberPackageFailure(error); throw error; }
         } },
-      beforePack: () => { custody.stable(); staging.stable(); },
-      afterPack: context => {
-        const app = path.join(context.appOutDir, 'Aglit AI.app'); copiedResources(path.join(app, 'Contents/Resources'), admitted);
-        packagedMain(app, asar.module, mainBytes, manifest); custody.stable(); staging.stable();
+      beforePack: function qualificationBeforePack() {
+        packageGate('qualification-before-pack-custody', () => custody.stable());
+        packageGate('qualification-before-pack-staging', () => staging.stable());
       },
-      afterSign: async context => {
-        const app = path.join(context.appOutDir, 'Aglit AI.app'); copiedResources(path.join(app, 'Contents/Resources'), admitted);
+      afterPack: function qualificationAfterPack(context) {
+        const app = path.join(context.appOutDir, 'Aglit AI.app'); copiedResources(path.join(app, 'Contents/Resources'), admitted, 'after-pack');
+        packagedMain(app, asar.module, mainBytes, manifest, 'after-pack');
+        packageGate('qualification-after-pack-custody', () => custody.stable());
+        packageGate('qualification-after-pack-staging', () => staging.stable());
+      },
+      afterSign: async function qualificationAfterSign(context) {
+        try {
+        const app = path.join(context.appOutDir, 'Aglit AI.app'); copiedResources(path.join(app, 'Contents/Resources'), admitted, 'before-notarize');
         qualificationStage = 'qualification-notarize';
         await notarizer.module.notarize({ appPath: app, keychainProfile, tool: 'notarytool' });
-        c.native('/usr/bin/xcrun', ['stapler', 'validate', app], 60000);
-        c.need(c.native('/usr/sbin/spctl', ['--status']) === 'assessments enabled');
-        c.native('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+        packageGate('qualification-after-notarize-staple', () => c.native('/usr/bin/xcrun', ['stapler', 'validate', app], 60000));
+        packageGate('qualification-after-notarize-assessment-status', () => c.need(c.native('/usr/sbin/spctl', ['--status']) === 'assessments enabled'));
+        packageGate('qualification-after-notarize-assessment', () => c.native('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]));
+        qualificationStage = 'qualification-package-builder';
+        } catch (error) { rememberPackageFailure(error); throw error; }
       } };
+    qualificationStage = 'qualification-package-builder';
     await builder.module.build({ config: configuration, projectDir: application,
       targets: builder.module.Platform.MAC.createTarget('dir', builder.module.Arch.arm64), publish: 'never' });
     const signedApp = path.join(outputDirectory, 'mac-arm64', 'Aglit AI.app');
-    copiedResources(path.join(signedApp, 'Contents/Resources'), admitted); const packed = packagedMain(signedApp, asar.module, mainBytes, manifest);
-    custody.stable(); staging.stable(); frozen(input.toolingSourceCommit);
-    c.native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', c.publisher, signedApp]);
-    c.native('/usr/bin/xcrun', ['stapler', 'validate', signedApp], 60000);
+    copiedResources(path.join(signedApp, 'Contents/Resources'), admitted, 'final'); const packed = packagedMain(signedApp, asar.module, mainBytes, manifest, 'final');
+    packageGate('qualification-final-custody', () => custody.stable()); packageGate('qualification-final-staging', () => staging.stable());
+    packageGate('qualification-final-frozen-source', () => frozen(input.toolingSourceCommit));
+    packageGate('qualification-final-signature', () => c.native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', c.publisher, signedApp]));
+    packageGate('qualification-final-staple', () => c.native('/usr/bin/xcrun', ['stapler', 'validate', signedApp], 60000));
     const info = path.join(signedApp, 'Contents/Info.plist');
-    c.need(c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', info]) === 'ai.aglit.desktop' &&
-      c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', info]) === 'Aglit AI');
+    packageGate('qualification-final-bundle-identity', () => c.need(c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', info]) === 'ai.aglit.desktop' &&
+      c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', info]) === 'Aglit AI'));
+    qualificationStage = 'qualification-final-rename';
     const finalApp = path.join(candidate, 'Aglit AI.app'); c.need(!fs.existsSync(finalApp));
     c.native('/usr/bin/python3', ['-I', '-S', '-c',
       'import ctypes,sys; lib=ctypes.CDLL("/usr/lib/libSystem.B.dylib",use_errno=True); rename=lib.renamex_np; rename.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]; rename.restype=ctypes.c_int; sys.exit(0 if rename(sys.argv[1].encode(),sys.argv[2].encode(),4)==0 else 1)',
       signedApp, finalApp]);
-    custody.sync(candidate);
+    packageGate('qualification-final-sync', () => custody.sync(candidate));
+    qualificationStage = 'qualification-final-receipt';
     const receipt = c.result({ kind: 'aglit-customer-mac-factory-qualification-build-receipt-v1', sourceCommit: input.toolingSourceCommit,
       materialSha256: input.materialSha256, mainSha256: packed.mainSha256, asarSha256: packed.asarSha256, archiveSha256: material.archive.sha256,
       helpers: Object.fromEntries(admitted.filter(row => row.name !== names[0]).map(row => [row.name, { sha256: row.sha256, bytes: row.size }])),
@@ -310,7 +352,7 @@ async function main(argv, worker = false) {
       notarizerVersion: notarizer.version, asarVersion: asar.version, protobufVersion: protobuf.version,
       signedApp: finalApp, notarized: true, qualificationExecuted: false, distributionEligible: false }, 'receipt');
     writeNew(path.join(buildDirectory, 'build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
-    custody.sync(buildDirectory); custody.stable(); return receipt;
+    packageGate('qualification-final-receipt-sync', () => { custody.sync(buildDirectory); custody.stable(); }); return receipt;
   } finally { if (esbuild) esbuild.module.stop(); staging.close(); custody.close(); }
 }
 
@@ -323,7 +365,7 @@ async function commandLine() {
 }
 if (require.main === module) commandLine().catch(async error => {
   if (process.argv.at(-1) === '--worker') {
-    await require('./build-supervision.cjs').reportBuildFailure(error, qualificationStage, 'worker');
+    await require('./build-supervision.cjs').reportBuildFailure(error, packageFailures.get(error) || qualificationStage, 'worker');
   }
   process.stderr.write('Native factory qualification build rejected; original inputs and owned partial outputs are preserved.\n'); process.exitCode = 1;
 });

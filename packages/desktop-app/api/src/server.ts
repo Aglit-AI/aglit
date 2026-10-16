@@ -1,3 +1,4 @@
+import { createCustomerGuestConsoleRouter } from './routers/customer-guest-console-router';
 /**
  * server.ts
  *
@@ -584,6 +585,7 @@ export async function createApp(
 
   // OpenAPI security declarations are enforced globally before any runtime router.
   app.use(runtimeApiAuthorization);
+  app.use('/', createCustomerGuestConsoleRouter());
 
   // CSRF middleware
   setupCSRFMiddleware(app);

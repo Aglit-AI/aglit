@@ -1,3 +1,4 @@
+import {isCustomerHostGuestView} from './customer-host-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
 
@@ -302,7 +303,7 @@ class ApiClient {
   }
 
   private isElectron(): boolean {
-    return !!(window.electronAPI && typeof window.electronAPI === 'object');
+    return !!(window.electronAPI && typeof (window.electronAPI as {invoke?:unknown}).invoke === 'function');
   }
 
   private getApiUrl(path: string): string {
@@ -320,6 +321,10 @@ class ApiClient {
    * Respects environment mode - no fallback behavior for security
    */
   async call<T = unknown, TBody = unknown>(request: APIRequest<TBody>): Promise<T> {
+    if(isCustomerHostGuestView()){
+      let path=request.path;for(const [key,value]of Object.entries(request.params??{}))path=path.replace(':'+key,encodeURIComponent(value)).replace('{'+key+'}',encodeURIComponent(value));
+      return (request.rawResponse?await runtimeAPI.fetchRaw(request.method,path,request.body):await runtimeAPI.fetchJson<T>(request.method,path,request.body)) as T;
+    }
     const assertRequestScope = runtimeAPI.captureSecurityScope();
     // Use IPC in Electron environment (handle FormData conversion)
     if (this.isElectron() && !request.rawResponse) {

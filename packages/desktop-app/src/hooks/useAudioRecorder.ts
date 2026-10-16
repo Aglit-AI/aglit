@@ -1,3 +1,5 @@
+import { createCustomerHostVoiceSocket } from '../api/customer-host-voice';
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { requestMobileMicrophonePermission } from '../utils/mobileMicrophonePermission';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { runtimeAPI } from '../api/runtime-api';
@@ -826,6 +828,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
   // Get WebSocket URL based on context
   const getWebSocketUrl = useCallback(async (): Promise<string> => {
+  if(isCustomerHostGuestView())return 'native-guest-voice:';
     // Build the WebSocket path based on context
     const wsPath = '/voice/ws';
 
@@ -931,7 +934,7 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
 
         const connectWithRetry = async (attempt: number): Promise<WebSocket> => {
           return new Promise((resolve, reject) => {
-            const ws = new WebSocket(wsUrl);
+            const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl);
             ws.binaryType = 'arraybuffer';
 
             let settled = false;

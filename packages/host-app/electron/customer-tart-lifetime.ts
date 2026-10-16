@@ -1,0 +1,142 @@
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import os from 'node:os';
+import type { Readable } from 'node:stream';
+import schema from './customer-tart-lifetime.schema.json';
+import diagnosticSchema from './customer-tart-lifetime-diagnostic.schema.json';
+import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
+
+type LifetimeDiagnostic={kind:'aglit-customer-tart-lifetime-diagnostic-v1';phase:typeof diagnosticSchema.properties.phase.enum[number];errorClass:'guard'};
+const unavailable = (diagnostic?:LifetimeDiagnostic) => {
+  const error=new Error('Original mini computer lifetime owner unavailable; its setup is preserved');
+  if(diagnostic)Object.defineProperty(error,'nativeLifetimeDiagnostic',{value:diagnostic,enumerable:false});
+  return error;
+};
+const admitted = new WeakSet<CustomerTartLifetime>();
+// Exact authored schema bytes in this source closure; refresh only with reviewed schema changes.
+export const customerTartLifetimeSchemaSha256 = '0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf';
+interface Admission {
+  kind: 'aglit-customer-tart-lifetime-admitted-v1'; nonce: string; guardianPid: number; parentPid: number;
+  tartPid: number; uid: number; tartStartSeconds: number; tartStartMicros: number; configurationSha256: string;
+}
+export interface CustomerTartLifetimeOptions {
+  helper: string; tartExecutable: string; cloneDirectory: string; configurationSha256: string; vmId: string;
+  signal: AbortSignal; assertLive(): Promise<void>; onOwnedChild(child: ChildProcess): void;
+}
+/** In-memory original native-child capability, never a serialized PID/owner claim. */
+export class CustomerTartLifetime {
+  private value?: Readonly<Admission>;
+  private closed = false;
+  private stopping?: Promise<void>;
+  private lease?: ReturnType<typeof setInterval>;
+  private checking = false;
+  private readonly complete: Promise<void>;
+  private readonly abort = () => { void this.stop().catch(() => undefined); };
+  private constructor(readonly child: ChildProcess, private readonly options: CustomerTartLifetimeOptions,
+    private readonly nonce: string) {
+    admitted.add(this);
+    this.complete = new Promise(resolve => child.once('close', () => { this.closed = true; resolve(); }));
+    child.on('error', this.abort); child.stdin?.on('error', this.abort);
+    options.signal.addEventListener('abort', this.abort, { once: true });
+  }
+  static async start(options: CustomerTartLifetimeOptions): Promise<CustomerTartLifetime> {
+    await options.assertLive();
+    const nonce = randomBytes(32).toString('hex');
+    const input = { kind: 'aglit-customer-tart-lifetime-launch-v1', nonce, tartExecutable: options.tartExecutable,
+      cloneDirectory: options.cloneDirectory, configurationSha256: options.configurationSha256, vmId: options.vmId };
+    validateCustomerMacFactorySourceValue(input, schema.$defs.launch);
+    if (options.signal.aborted) throw unavailable();
+    const child = spawn(options.helper, ['--launch-private'], { cwd: '/', detached: true, stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+      env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: os.homedir(), USER: os.userInfo().username,
+        LOGNAME: os.userInfo().username, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } });
+    const lifetime = new CustomerTartLifetime(child, options, nonce);
+    let diagnostic:LifetimeDiagnostic|undefined,diagnosticBytes=Buffer.alloc(0),diagnosticClosed=false;
+    // Signed-helper stderr is not a log transport. Admit one complete closed
+    // enum frame only; malformed, oversized and native text are never forwarded.
+    const readDiagnostic=(bytes:Buffer)=>{
+      try{
+        if(diagnosticClosed)return;
+        if(diagnosticBytes.length+bytes.length>1024){diagnosticClosed=true;return;}
+        const next=Buffer.concat([diagnosticBytes,bytes]);diagnosticBytes.fill(0);diagnosticBytes=next;
+        const end=next.indexOf(10);if(end<0)return;
+        diagnosticClosed=true;if(end!==next.length-1)return;
+        const value=parseFactoryJson(next.subarray(0,end).toString('utf8'));
+        validateCustomerMacFactorySourceValue(value,diagnosticSchema);
+        const input=value as LifetimeDiagnostic;
+        diagnostic=Object.freeze({kind:input.kind,phase:input.phase,errorClass:input.errorClass});
+        process.stderr.write(JSON.stringify(diagnostic)+'\n');
+      }catch{/* No native/error text is eligible for diagnostics. */}
+      finally{bytes.fill(0);if(diagnosticClosed){diagnosticBytes.fill(0);diagnosticBytes=Buffer.alloc(0);}}
+    };
+    child.stderr?.on('data',readDiagnostic);
+    child.once('close',()=>{child.stderr?.removeListener('data',readDiagnostic);diagnosticBytes.fill(0);diagnosticBytes=Buffer.alloc(0);});
+    // Registration is synchronous with spawn. Stop cannot miss this owner while
+    // native publisher/child/config admission is still pending on its private FD.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let buffer = Buffer.alloc(0);
+    try {
+      options.onOwnedChild(child);
+      const received = new Promise<Admission>((resolve, reject) => {
+        const stream = child.stdio[3] as Readable;
+        child.once('close', () => reject(unavailable())); stream.once('error', () => reject(unavailable()));
+        stream.on('data', (bytes: Buffer) => {
+          try {
+            if (lifetime.value || buffer.length + bytes.length > 2048) throw unavailable();
+            buffer = Buffer.concat([buffer, bytes]); const end = buffer.indexOf(10);
+            if (end < 0) return;
+            if (end !== buffer.length - 1) throw unavailable();
+            const value = parseFactoryJson(buffer.subarray(0, end).toString('utf8'));
+            validateCustomerMacFactorySourceValue(value, schema.$defs.admission);
+            const actual = value as Admission;
+            if (actual.nonce !== nonce || actual.guardianPid !== child.pid || actual.parentPid !== process.pid ||
+                actual.uid !== process.getuid?.() || actual.tartPid === child.pid || actual.configurationSha256 !== options.configurationSha256)
+              throw unavailable();
+            lifetime.value = Object.freeze(actual); resolve(actual);
+          } catch { lifetime.abort(); reject(unavailable()); } finally { bytes.fill(0); }
+        });
+        timer = setTimeout(() => { lifetime.abort(); reject(unavailable()); }, 20000);
+      });
+      if (lifetime.stopping || options.signal.aborted || child.exitCode !== null || child.signalCode !== null) throw unavailable();
+      child.stdin!.write(Buffer.from(JSON.stringify(input) + '\n'));
+      await received; await lifetime.assertLive();
+      lifetime.lease = setInterval(() => {
+        if (lifetime.checking || lifetime.stopping || lifetime.closed) return;
+        lifetime.checking = true;
+        void lifetime.assertLive().then(() => {
+          if (lifetime.stopping || options.signal.aborted || child.exitCode !== null || child.signalCode !== null) throw unavailable();
+          const value = { kind: 'aglit-customer-tart-lifetime-lease-v1', nonce };
+          validateCustomerMacFactorySourceValue(value, schema.$defs.lease);
+          if ((child.stdin?.writableLength ?? 0) > 1024) throw unavailable();
+          child.stdin!.write(JSON.stringify(value) + '\n');
+        }).catch(lifetime.abort).finally(() => { lifetime.checking = false; });
+      }, 2000);
+      lifetime.lease.unref(); return lifetime;
+    } catch { try{await lifetime.stop();}catch{throw unavailable(diagnostic);}throw unavailable(diagnostic); }
+    finally { clearTimeout(timer); buffer.fill(0); }
+  }
+  get tartPid(): number { if (!admitted.has(this) || !this.value) throw unavailable(); return this.value.tartPid; }
+  get guardianPid(): number { if (!admitted.has(this) || !this.value) throw unavailable(); return this.value.guardianPid; }
+  async assertLive() {
+    if (!admitted.has(this) || !this.value || this.stopping || this.closed || this.options.signal.aborted ||
+        this.child.pid !== this.value.guardianPid || this.child.exitCode !== null || this.child.signalCode !== null) throw unavailable();
+    await this.options.assertLive();
+    if (this.stopping || this.closed || this.options.signal.aborted || this.child.exitCode !== null || this.child.signalCode !== null) throw unavailable();
+  }
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
+    clearInterval(this.lease); this.options.signal.removeEventListener('abort', this.abort);
+    this.stopping = (async () => {
+      const child = this.child; let term: ReturnType<typeof setTimeout> | undefined;
+      let ceiling: ReturnType<typeof setTimeout> | undefined;
+      try {
+        child.stdin?.end();
+        term = setTimeout(() => { if (!this.closed && child.exitCode === null && child.signalCode === null) child.kill('SIGTERM'); }, 500);
+        // Only the signed native guardian escalates against its unreaped Tart
+        // child. A JavaScript PID/group timeout cannot establish that custody.
+        await Promise.race([this.complete, new Promise<never>((_resolve, reject) => { ceiling = setTimeout(() => reject(unavailable()), 10000); })]);
+        if (child.signalCode !== null || (child.exitCode !== 0 && child.exitCode !== 2)) throw unavailable();
+      } finally { clearTimeout(term); clearTimeout(ceiling); }
+    })();
+    return this.stopping;
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Closed original Tart lifetime diagnostic",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "phase",
+    "errorClass"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-tart-lifetime-diagnostic-v1"
+    },
+    "phase": {
+      "enum": [
+        "process-admission",
+        "parent-process",
+        "bundle-path",
+        "parent-publisher",
+        "helper-publisher",
+        "private-pipes",
+        "nonblocking-pipes",
+        "event-queue",
+        "launch-frame",
+        "launch-fields",
+        "clone-layout",
+        "clone-directories",
+        "config-file",
+        "tart-file",
+        "input-digests",
+        "tart-publisher",
+        "parent-custody",
+        "config-stability",
+        "tart-stability",
+        "directory-stability",
+        "parent-events",
+        "input-custody",
+        "process-group",
+        "config-unlocked",
+        "child-spawn-actions",
+        "child-spawn-attributes",
+        "child-spawn",
+        "child-owner",
+        "child-live",
+        "child-path",
+        "child-publisher",
+        "config-lock-deadline",
+        "config-child-descriptor",
+        "config-lock-proof",
+        "admission-frame",
+        "child-exit",
+        "lease-deadline",
+        "lease-input",
+        "lease-frame",
+        "owned-child-cleanup"
+      ]
+    },
+    "errorClass": {
+      "const": "guard"
+    }
+  }
+}

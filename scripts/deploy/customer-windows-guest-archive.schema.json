@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Independent signed guest archive descriptor",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "platform",
+    "arch",
+    "sourceCommit",
+    "version",
+    "url",
+    "bytes",
+    "sha256",
+    "baselineFingerprint",
+    "launcher",
+    "supervisor",
+    "codexBinary",
+    "codexSha256",
+    "signingPolicy",
+    "fastGitUpdates",
+    "files"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-windows-native-archive-v2"
+    },
+    "platform": {
+      "const": "win32"
+    },
+    "arch": {
+      "const": "x64"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "url": {
+      "type": "string",
+      "pattern": "^https://github\\.com/[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\\.zip$"
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 65536,
+      "maximum": 8589934592
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "baselineFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "launcher": {
+      "const": "Aglit AI.exe"
+    },
+    "supervisor": {
+      "const": "resources/app.asar.unpacked/dist-electron/desktop-app/electron/runtime-supervisor.js"
+    },
+    "codexBinary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "codexSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "signingPolicy": {
+      "const": "unsigned-user-accepted"
+    },
+    "fastGitUpdates": {
+      "const": false
+    },
+    "files": {
+      "type": "array",
+      "minItems": 13,
+      "maxItems": 20000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "path"
+              ],
+              "properties": {
+                "path": {
+                  "const": "resources/app.asar.unpacked/dist-electron/runtime/git/ucrt64/etc/ssl/cert.pem"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "bytes": {
+                  "const": 185311
+                },
+                "sha256": {
+                  "const": "f345ac0d7dbd1a584dd80ff96eb2919e8dac68e962db2e7111401b434e888493"
+                }
+              }
+            }
+          }
+        ],
+        "required": [
+          "path",
+          "bytes",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 8589934592
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    }
+  },
+  "description": "Separately versioned guest software. No host source/version equality, embedded host runtime, Git feed, account or readiness authority."
+}

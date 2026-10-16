@@ -226,6 +226,9 @@ const metadataFreeNotFoundResponse = (): Response =>
   Response.json({ error: 'Not Found' }, { status: 404 });
 
 const PARENT_PUBLIC_API_ROUTES = [
+  // Exact metadata-free static document only, never a native/remote capability.
+  buildRouteMatcher('GET', /^\/setup\/local-employee$/),
+  buildRouteMatcher('HEAD', /^\/setup\/local-employee$/),
   ...USER_WORKER_PUBLIC_ROUTES,
   // Publisher-admitted installer bytes and public release information only.
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac$/),
@@ -698,6 +701,16 @@ const serveRemoteDeviceSurfaceAsset = (
   return new Response('Remote access assets are unavailable.', { status: 503 });
 };
 
+// Finish before mounted user/remote wildcard auth or runtime bootstrap. The
+// document contains static shared UI only; it never resolves a device or user.
+app.get('/setup/local-employee', c => {
+  c.header('Cache-Control','no-store');
+  return serveRemoteDeviceSurfaceAsset(c,'/');
+});
+app.on('HEAD','/setup/local-employee', c => {
+  c.header('Cache-Control','no-store');
+  return serveRemoteDeviceSurfaceAsset(c,'/');
+});
 app.route('/', invitationPublicSurfaces);
 
 app.get('/favicon.png', c => serveRemoteDeviceSurfaceAsset(c));

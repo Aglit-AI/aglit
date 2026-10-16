@@ -426,6 +426,9 @@ importers:
       react-dom:
         specifier: ^19.2.8
         version: 19.2.8(react@19.2.8)
+      ws:
+        specifier: 8.21.0
+        version: 8.21.0
     devDependencies:
       '@electron/asar':
         specifier: ^4.3.0
@@ -454,6 +457,12 @@ importers:
       wrangler:
         specifier: ^4.123.0
         version: 4.123.0
+
+  packages/host-setup-shared:
+    dependencies:
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
 
   packages/desktop-app:
     dependencies:

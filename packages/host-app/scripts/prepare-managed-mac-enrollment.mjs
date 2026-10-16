@@ -14,7 +14,7 @@ for (let i = 2; i < process.argv.length; i++) {
   if (key === '--install') args.set(key, true);
   else { const value = process.argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing enrollment option'); args.set(key,value); }
 }
-for (const key of ['--device-id','--host-user','--guest-user','--guest-identity-file','--guest-known-hosts-file','--output'])
+for (const key of ['--device-id','--host-user','--guest-user','--guest-identity-file','--guest-known-hosts-file','--remote-python','--output'])
   if (!args.has(key)) throw new Error('Required enrollment option: ' + key);
 const output = args.get('--output');
 if (!path.isAbsolute(output) || fs.existsSync(output)) throw new Error('New absolute private output path required');
@@ -34,8 +34,8 @@ const key = createPublicKey(identity?.publicKey ?? '');
 if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048 ||
     createHash('sha256').update(key.export({type:'spki',format:'der'})).digest('hex') !== identity.publicKeyFingerprint)
   throw new Error('Current registry RSA identity and fingerprint must agree');
-const python = args.get('--remote-python') ?? '/usr/bin/python3';
-if (!path.posix.isAbsolute(python) || !/^\/[A-Za-z0-9/._ -]+$/.test(python)) throw new Error('Existing native Python path required');
+const python = args.get('--remote-python');
+if (python === '/usr/bin/python3' || !path.posix.isAbsolute(python) || !/^\/[A-Za-z0-9/._ -]+$/.test(python)) throw new Error('Existing native Python path required');
 const worker = fs.readFileSync(new URL('./managed-mac-enrollment-native.py',import.meta.url),'utf8');
 const quote = value => "'"+value.replace(/'/g,"'\\''")+"'";
 const command = quote(python) + ' -c ' + quote(worker);

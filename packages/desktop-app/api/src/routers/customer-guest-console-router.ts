@@ -1,0 +1,67 @@
+import { Router } from 'express';
+import { container } from 'tsyringe';
+import { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { PausedToolService, type PendingApprovalEntry } from '../services/agent/paused-tool-service';
+import { AgentManagementService } from '../services/agent/agent-management-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { SystemSettingsService } from '../services/system-settings-service';
+import { TaskService } from '../services/task/task-service';
+import { wasSessionUserCancelled } from '../services/chat/chat-orchestrator-service';
+import { readSessionTerminalReason } from '../services/chat/session-lifecycle-state-service';
+import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
+import { readSessionConfig } from '../services/chat/chat-history-service';
+import { resolveSessionPath } from '../services/chat/session-path-resolver';
+import { requireBiometricToolApproval } from '../services/tool/first-party-providers/system/tools/biometric-approval';
+
+/** Mount on the local API only, after runtimeApiAuthorization. Remote encrypted routes stay separate. */
+export function createCustomerGuestConsoleRouter(){
+ const router=Router();
+ for(const action of ['approve','reject'] as const)router.post(`/tools/approval/:toolExecutionId/${action}`,async(req,res,next)=>{
+  const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
+  try{
+   const body=req.body;
+   if(!principal||!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(key=>!['agentId','targetSessionId','reason','manualActionId'].includes(key))||
+      body.agentId!==principal.agentId||typeof body.targetSessionId!=='string'||typeof req.params.toolExecutionId!=='string'||
+      body.reason!==undefined&&(typeof body.reason!=='string'||body.reason.length>4096)||
+      body.manualActionId!==undefined&&(typeof body.manualActionId!=='string'||body.manualActionId.length>256)||action==='reject'&&body.manualActionId!==undefined)throw Error('Exact native decision required');
+   const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
+   const original=paused.getPendingApproval(req.params.toolExecutionId);
+   if(!original)throw Error('Original pending approval unavailable');
+   const storage=container.resolve<FileStorageManager>('StorageManager');
+   const validate=(entry:PendingApprovalEntry)=>{
+    if(entry.id!==original.id||entry.agentId!==principal.agentId||entry.sessionId!==body.targetSessionId||entry.requestedAt!==original.requestedAt||entry.pausedType!==original.pausedType||entry.status!=='pending')throw Error('Pending request changed');
+    if(!principal.canReadSession(body.targetSessionId,principal.agentId)||wasSessionUserCancelled(body.targetSessionId)||readSessionTerminalReason(body.targetSessionId,principal.agentId)!==null)throw Error('Stopped chat cannot be resumed by approval');
+   };
+   const guard=async()=>{
+    await principal.assertCurrent();const entry=paused.getPendingApproval(original.id);if(!entry)throw Error('Pending request resolved');validate(entry);
+    const config=readSessionConfig(resolveSessionPath(storage,{sessionId:body.targetSessionId,agentId:principal.agentId}));
+    if(config?.taskId){const task=await container.resolve(TaskService).getTask(config.taskId);if(!task||task.status!=='active'||!principal.canReadTask(task))throw Error('Held task cannot be resumed by approval');}
+    await principal.assertCurrent();validate(paused.getPendingApproval(original.id)!);
+   };
+   await guard();
+   if(action==='approve'){
+    const admission=await requireBiometricToolApproval({cacheKey:`native-console:${principal.deviceId}:${original.id}`,reason:'Approve this mini computer action',systemSettingsService:container.resolve(SystemSettingsService)});
+    if(!admission.success)return res.status(403).json({success:false,error:'Native approval confirmation required'});
+   }
+   await guard();const management=container.resolve(AgentManagementService);
+   if(action==='approve'){
+    const result=await management.approvePendingTool(principal.agentId,original.id,undefined,body.manualActionId,
+      {validate,beforeDecision:guard},guard);
+    return res.json({success:result.isError!==true,...(result.isError?{error:'Approved action did not complete successfully'}:{})});
+   }
+   await management.rejectPendingTool(principal.agentId,original.id,body.reason,{decisionGuard:guard});
+   return res.json({success:true});
+  }catch{return res.status(403).json({success:false,error:'Original native approval scope is unavailable or held'});}
+ });
+ router.get('/chats/:sessionId/queue',async(req,res,next)=>{
+  const principal=customerGuestConsoleReceipt(req);if(!principal){next();return;}
+  try{
+   if(!principal.canReadSession(req.params.sessionId,principal.agentId))throw Error();
+   await principal.assertCurrent();const paused=container.resolve(PausedToolService);await paused.ensureStorageLoaded();
+   const pendingApprovals=paused.listPendingApprovalsForSession(req.params.sessionId).filter(entry=>entry.agentId===principal.agentId);
+   const pendingMessages=container.resolve(PendingUserMessageService).peekNativeUserEntries(req.params.sessionId).map(entry=>({message:entry.displayMessage??entry.message,...(entry.queuedAt!==undefined?{queuedAt:entry.queuedAt}:{})}));
+   await principal.assertCurrent();return res.json({pendingMessages,pendingApprovals});
+  }catch{return res.status(403).json({error:'Original native chat scope required'});}
+ });
+ return router;
+}

@@ -1,0 +1,10 @@
+{
+  "name": "@aglit-ai/host-setup-shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Shared native setup protocols and setup UI; no AI runtime or product shell",
+  "peerDependencies": {
+    "react": "^19.2.8"
+  }
+}

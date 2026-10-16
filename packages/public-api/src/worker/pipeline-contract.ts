@@ -83,6 +83,7 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   if(value.buildMode==='managed-runtime'?(typeof value.baselineReleaseId!=='string'||!idPattern.test(value.baselineReleaseId)):value.baselineReleaseId!==undefined)throw Error('Managed runtime requires exactly one native baseline');
   if(value.compileOnly!==undefined&&(typeof value.compileOnly!=='boolean'||value.action!=='resource-release'||value.flowId!=='mobile'||value.resourceId!=='testflight'||value.channel!=='canary'||value.compileOnly&&(value.submitForReview===true||value.pairedMobileRelease===true||value.resumeFromJobId!==undefined)))throw Error('Compilation-only checks cannot sign, publish or resume releases');
   if(value.deploymentTarget!==undefined&&!['guest-desktop','host-controller'].includes(String(value.deploymentTarget)))throw Error('Invalid deployment target');
+  if(value.deploymentTarget==='host-controller'&&value.buildMode!==undefined&&value.buildMode!=='native')throw Error('Host controller requires the shared native customer installer');
   if(value.deploymentTarget==='host-controller'&&value.resetPermissions===true)throw Error('Host installer preserves guest permissions');
   if(value.sourceBranch!==undefined)throw Error('GitHub code-only builds are retired; select a master installer revision');
   if (value.platform !== undefined && (typeof value.platform !== 'string' || !['mac','win'].includes(value.platform))) throw new Error('Invalid build platform');

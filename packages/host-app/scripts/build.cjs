@@ -9,12 +9,12 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
   console.error('Usage: build [absolute-output-directory] on macOS or Windows');
   process.exitCode = 1;
 } else {
-  const output = process.argv[2] || path.join(repo, 'packages/desktop-app/.build/customer-controller-' + randomUUID());
+  const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
   const result = spawnSync(process.execPath, [
     path.join(repo, 'scripts/deploy/with-heavy-deploy-lease.js'),
     '--label', 'host-app-build', '--wait-ms', '1800000', '--',
     process.execPath, path.join(repo, 'scripts/dev/low-resource-run.js'), '--',
-    process.execPath, path.join(repo, 'packages/desktop-app/scripts/build-host-app.cjs'), output,
+    process.execPath, path.join(repo, 'packages/host-app/scripts/compile.cjs'), output,
   ], {
     cwd: repo,
     stdio: 'inherit',

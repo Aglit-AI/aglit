@@ -1,3 +1,5 @@
+import { createCustomerHostVoiceSocket } from '../api/customer-host-voice';
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 /**
  * Singleton Voice Service Store
  *
@@ -716,6 +718,7 @@ function computePcmEnergy(pcmData: Int16Array): number {
 }
 
 async function getWebSocketUrl(options?: { e2eEnabled?: boolean }): Promise<string> {
+  if(isCustomerHostGuestView())return 'native-guest-voice:';
   // Build the WebSocket path based on context
   const wsPath = '/voice/ws';
 
@@ -972,7 +975,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const capturedCrypto = e2eEnabled ? await runtimeAPI.captureRemoteChannelCrypto() : null;
         if (!isCurrentConnection()) return;
         if (e2eEnabled && !capturedCrypto) throw new Error('Voice encryption context unavailable');
-        const ws = new WebSocket(wsUrl);
+        const ws = isCustomerHostGuestView()?createCustomerHostVoiceSocket():new WebSocket(wsUrl);
         ws.binaryType = 'arraybuffer';
         const voiceChannel = capturedCrypto ? encryptVoiceSocketMessages(ws, {
           verifiedIdentityFingerprint: capturedCrypto.verifiedIdentityFingerprint,

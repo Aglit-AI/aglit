@@ -1,3 +1,4 @@
+import { admitCustomerGuestConsole } from './customer-guest-console-authorization';
 import { admitLocalTerminalOperation, getTerminalOperation } from './terminal-operation-admission';
 import type { NextFunction, Request, Response } from 'express';
 import { REMOTE_ACCESS_API_PREFIX, RUNTIME_API_ROUTE_DEFS, matchRoute } from '@aglit-ai/types';
@@ -47,10 +48,24 @@ export const runtimeApiAuthorization = (req: Request, res: Response, next: NextF
     res.status(400).json({ error: 'malformed_query_parameter' });
     return;
   }
-  const requiredSchemes = definition.security;
-  if (!requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
+  // Native Console is an explicit *alternative*, never an added requirement for
+  // existing browsers. The generated security[] flattens OR groups and is shared
+  // across contexts, so it cannot select this branch for an encrypted remote human.
+  if (definition.localSdkAlternative === true &&
+      (context === 'remote' || !Object.prototype.hasOwnProperty.call(req.headers, 'x-aglit-sdk-authorization'))) {
     next();
     return;
   }
-  requireLocalSdkHttpAuthorization(req, res, next);
+  const requiredSchemes = definition.security;
+  if (definition.localSdkAlternative !== true && !requiredSchemes.includes('localSdkAuthorization') && !requiredSchemes.includes('localSdk')) {
+    next();
+    return;
+  }
+  requireLocalSdkHttpAuthorization(req, res, error => {
+    if (error) { next(error); return; }
+    // Local enrollment scope is enforced before handlers, never by claimed UI IDs.
+    void admitCustomerGuestConsole(req, res, matched.operationId, matched.params).then(() => {
+      if (!req.aborted && !res.destroyed && !res.writableEnded) next();
+    }).catch(() => { if (!res.headersSent) res.status(403).json({ error: 'customer_guest_console_scope_denied' }); else res.destroy(); });
+  });
 };

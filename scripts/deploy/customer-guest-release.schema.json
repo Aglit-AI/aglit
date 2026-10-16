@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Detached signed independent guest release envelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "keyId",
+    "payload",
+    "signature"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-guest-release-envelope-v1"
+    },
+    "keyId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "payload": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 4194304
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9+/]{86}==$"
+    }
+  },
+  "$defs": {
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "protocol",
+        "sequence",
+        "expiresAt",
+        "baseline"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-guest-release-v1"
+        },
+        "protocol": {
+          "const": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "baseline": {
+          "oneOf": [
+            {
+              "$ref": "customer-guest-archive.schema.json"
+            },
+            {
+              "$ref": "customer-windows-guest-archive.schema.json"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@
 import { app, safeStorage } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import fs from 'node:fs';
+import type fs from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +15,11 @@ import { checkCustomerMacDesktopContract } from '../../../../packages/desktop-ap
 import { parseCustomerMacFactoryQualificationInput } from './input';
 import { qualificationPhase, qualificationContext, restoreQualificationContext, recordQualificationFailure,
   qualificationGuard, reportQualificationFailure } from './runtime-diagnostic';
+
+// Every path in this entry denotes a physical artifact/profile, never a virtual
+// member inside app.asar. Electron's patched fs must not reinterpret archive
+// metadata/open/read while the custody layer pins the same original native FD.
+const physicalFs = require('original-fs') as typeof import('node:fs');
 
 qualificationPhase('module-entry', 'module');
 
@@ -31,12 +36,12 @@ class Custody {
   private directories = new Map<string, { fd: FileHandle; stamp: fs.Stats }>();
   private files = new Map<string, { fd: FileHandle; stamp: fs.Stats }>();
   async directory(file: string, privateDirectory = false) {
-    const st = await fs.promises.lstat(file);
+    const st = await physicalFs.promises.lstat(file);
     if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid || (st.mode & (privateDirectory ? 0o077 : 0o022)) ||
-        await fs.promises.realpath(file) !== file) throw rejected();
+        await physicalFs.promises.realpath(file) !== file) throw rejected();
     let held = this.directories.get(file);
     if (!held) {
-      const fd = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_DIRECTORY | fs.constants.O_NOFOLLOW);
+      const fd = await physicalFs.promises.open(file, physicalFs.constants.O_RDONLY | physicalFs.constants.O_DIRECTORY | physicalFs.constants.O_NOFOLLOW);
       held = { fd, stamp: await fd.stat() }; this.directories.set(file, held);
     }
     const now = await held.fd.stat();
@@ -44,13 +49,13 @@ class Custody {
         now.uid !== uid || now.mode !== st.mode) throw rejected();
   }
   async file(file: string, limit: number, privateFile = false) {
-    const named = await fs.promises.lstat(file);
+    const named = await physicalFs.promises.lstat(file);
     if (!named.isFile() || named.isSymbolicLink() || named.uid !== uid || named.nlink !== 1 ||
         named.size < 1 || named.size > limit || (named.mode & (privateFile ? 0o077 : 0o022)) ||
-        await fs.promises.realpath(file) !== file) throw rejected();
+        await physicalFs.promises.realpath(file) !== file) throw rejected();
     let held = this.files.get(file);
     if (!held) {
-      const fd = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      const fd = await physicalFs.promises.open(file, physicalFs.constants.O_RDONLY | physicalFs.constants.O_NOFOLLOW);
       held = { fd, stamp: await fd.stat() }; this.files.set(file, held);
     }
     if (!sameFile(held.stamp, named) || !sameFile(held.stamp, await held.fd.stat())) throw rejected();
@@ -77,12 +82,12 @@ class Custody {
   }
   async stable() {
     for (const [file, held] of this.directories) {
-      const named = await fs.promises.lstat(file); const current = await held.fd.stat();
+      const named = await physicalFs.promises.lstat(file); const current = await held.fd.stat();
       if (named.dev !== held.stamp.dev || named.ino !== held.stamp.ino || current.dev !== named.dev || current.ino !== named.ino ||
           named.uid !== uid || named.mode !== held.stamp.mode || named.isSymbolicLink()) throw rejected();
     }
     for (const [file, held] of this.files) if (!sameFile(held.stamp, await held.fd.stat()) ||
-        !sameFile(held.stamp, await fs.promises.lstat(file))) throw rejected();
+        !sameFile(held.stamp, await physicalFs.promises.lstat(file))) throw rejected();
   }
   async sync(file: string) { const held = this.directories.get(file); if (!held) throw rejected(); await this.stable(); await held.fd.sync(); await this.stable(); }
   async close() { for (const h of [...this.files.values(), ...this.directories.values()]) await h.fd.close(); this.files.clear(); this.directories.clear(); }
@@ -121,12 +126,12 @@ function privateCurrentStorage(profile: string, custody: Custody): CustomerMacFa
   const scope = (database: string, key: string) => { if (database !== namespace || key !== 'current') throw rejected(); };
   const read = async () => {
     await custody.stable();
-    if (!digest) { try { await fs.promises.lstat(file); throw rejected(); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; } }
-    const handle = await fs.promises.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    if (!digest) { try { await physicalFs.promises.lstat(file); throw rejected(); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; } }
+    const handle = await physicalFs.promises.open(file, physicalFs.constants.O_RDONLY | physicalFs.constants.O_NOFOLLOW);
     try {
       const before = await handle.stat(); if (!before.isFile() || before.uid !== uid || before.nlink !== 1 || (before.mode & 0o777) !== 0o600 || before.size > 65536) throw rejected();
       const bytes = await handle.readFile(); try {
-        if (createHash('sha256').update(bytes).digest('hex') !== digest || !sameFile(before, await handle.stat()) || !sameFile(before, await fs.promises.lstat(file))) throw rejected();
+        if (createHash('sha256').update(bytes).digest('hex') !== digest || !sameFile(before, await handle.stat()) || !sameFile(before, await physicalFs.promises.lstat(file))) throw rejected();
         return parseFactoryJson(bytes.toString('utf8'));
       } finally { bytes.fill(0); }
     } finally { await handle.close(); }
@@ -138,9 +143,9 @@ function privateCurrentStorage(profile: string, custody: Custody): CustomerMacFa
       const action = tail.then(async () => {
         await read(); const raw = JSON.stringify(value); if (!raw || Buffer.byteLength(raw) > 65536) throw rejected(); parseFactoryJson(raw);
         const temporary = path.join(profile, `current-${randomUUID()}.json`);
-        const fd = await fs.promises.open(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+        const fd = await physicalFs.promises.open(temporary, physicalFs.constants.O_WRONLY | physicalFs.constants.O_CREAT | physicalFs.constants.O_EXCL | physicalFs.constants.O_NOFOLLOW, 0o600);
         try { await fd.writeFile(raw); await fd.sync(); } finally { await fd.close(); }
-        await custody.stable(); await fs.promises.rename(temporary, file); digest = createHash('sha256').update(raw).digest('hex'); await custody.sync(profile);
+        await custody.stable(); await physicalFs.promises.rename(temporary, file); digest = createHash('sha256').update(raw).digest('hex'); await custody.sync(profile);
       });
       tail = action; void action.catch(() => undefined); await action;
     },
@@ -156,12 +161,12 @@ class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
     const file = path.join(this.candidate, 'factory.tvm'); await live(); await this.custody.stable();
     const held = await this.custody.file(file, material.archive.bytes, true);
     if (held.stamp.size !== material.archive.bytes || await this.custody.hash(file, material.archive.bytes, true) !== material.archive.sha256) throw rejected();
-    const space = await fs.promises.statfs(path.dirname(target));
+    const space = await physicalFs.promises.statfs(path.dirname(target));
     if (space.bavail * space.bsize < material.archive.bytes + material.image.diskBytes + 16 * 1024 ** 3) throw rejected();
     const hash = createHash('sha256'); let count = 0;
     await pipeline(held.fd.createReadStream({ autoClose: false, start: 0, end: held.stamp.size - 1 }), new Transform({ transform(chunk, _encoding, callback) {
       count += chunk.length; hash.update(chunk); if (count > material.archive.bytes) callback(rejected()); else callback(null, chunk);
-    } }), fs.createWriteStream(target, { flags: 'wx', mode: 0o600 }), { signal: this.deps.signal });
+    } }), physicalFs.createWriteStream(target, { flags: 'wx', mode: 0o600 }), { signal: this.deps.signal });
     if (count !== material.archive.bytes || hash.digest('hex') !== material.archive.sha256) throw rejected();
     await this.custody.stable(); await live(); this.deps.progress({ vmId, phase: 'Verified local qualification factory' });
   }
@@ -205,8 +210,10 @@ async function main() {
     const material = parseCustomerMacFactoryQualificationInput(inputRaw);
     qualificationPhase('app-file-custody', 'Custody.file');
     await custody.file(process.execPath, 256 * 1024 ** 2); await custody.file(path.join(bundle, 'Contents/Info.plist'), 65536);
-    qualificationPhase('app-input-digests', 'Custody.hash');
-    const inputSha256 = await custody.hash(input, 65536); const asarSha256 = await custody.hash(asar, 1024 ** 3);
+    qualificationPhase('qualification-input-digest', 'Custody.hash');
+    const inputSha256 = await custody.hash(input, 65536);
+    qualificationPhase('app-physical-asar-digest', 'Custody.hash');
+    const asarSha256 = await custody.hash(asar, 1024 ** 3);
     let publisherCheckedAt = -Infinity;
     const verifyPublisher = async () => {
       const caller = qualificationContext();
@@ -263,7 +270,7 @@ async function main() {
     await verifyTart();
     // A fresh exclusive namespace: existing qualification profiles are never adopted or reset.
     qualificationPhase('profile-create', 'main');
-    const profile = path.join(candidate, 'native-profile'); await fs.promises.mkdir(profile, { mode: 0o700 });
+    const profile = path.join(candidate, 'native-profile'); await physicalFs.promises.mkdir(profile, { mode: 0o700 });
     qualificationPhase('profile-custody', 'Custody.directory');
     await custody.directory(profile, true); await custody.sync(candidate);
     qualificationPhase('electron-ready', 'main');
@@ -303,7 +310,7 @@ async function main() {
       inputSha256, archiveSha256: material.archive.sha256, checkpointSha256,
       vmId: created.vmId, restoreId: created.restoreId, runtimeReady: false, modelAccountsCopied: false, distributionEligible: false };
     qualificationPhase('observation-write', 'main');
-    const output = await fs.promises.open(path.join(candidate, 'qualification-observation.json'), fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    const output = await physicalFs.promises.open(path.join(candidate, 'qualification-observation.json'), physicalFs.constants.O_WRONLY | physicalFs.constants.O_CREAT | physicalFs.constants.O_EXCL | physicalFs.constants.O_NOFOLLOW, 0o600);
     try { await output.writeFile(JSON.stringify(result) + '\n'); await output.sync(); } finally { await output.close(); }
     await custody.sync(candidate); ok = true;
   } catch (error) { reportQualificationFailure(error); process.stderr.write('Native factory qualification stopped; the original candidate is preserved.\n'); }

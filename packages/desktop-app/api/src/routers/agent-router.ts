@@ -1,3 +1,4 @@
+import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import * as crypto from 'crypto';
 import { promises as fs } from 'fs';
 import * as fsSync from 'fs';
@@ -109,7 +110,11 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
 
   const listAgentMetadataHandler = async (_req: any, res: any) => {
     try {
-      const agents = await agentManagementService.getAllAgents(true);
+      const scope = customerGuestConsoleReceipt(_req);
+      const agents = scope
+        ? [await agentManagementService.getAgent(scope.agentId, { skipProviderHydration: true })].filter(Boolean)
+        : await agentManagementService.getAllAgents(true);
+      await scope?.assertCurrent();
       return res.json({
         success: true,
         agents: agents.map(serializeAgentMetadata),
@@ -135,6 +140,7 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       if (!agent) {
         return res.status(404).json({ success: false, error: 'Agent not found' });
       }
+      await customerGuestConsoleReceipt(req)?.assertCurrent();
       return res.json({ success: true, agent: serializeAgentMetadata(agent) });
     } catch (error) {
       console.error('❌ [AgentRouter] Failed to get agent metadata:', error);

@@ -2519,6 +2519,7 @@ paths:
   /chats/init:
     post:
       operationId: initSession
+      x-aglit-local-sdk-alternative: true
       summary: Initialize a new chat session
       tags: [Session]
       requestBody:
@@ -2607,6 +2608,7 @@ paths:
   /chats/{sessionId}:
     get:
       operationId: getChat
+      x-aglit-local-sdk-alternative: true
       summary: Get chat history and details
       tags: [Session]
       parameters:
@@ -2684,6 +2686,7 @@ paths:
   /chats/{sessionId}/proactive-example-phrases:
     post:
       operationId: getSessionProactiveExamplePhrases
+      x-aglit-local-sdk-alternative: true
       summary: Generate proactive example phrases for an existing session
       tags: [Session]
       parameters:
@@ -2721,6 +2724,7 @@ paths:
   /chats/{sessionId}/stop:
     post:
       operationId: stopChat
+      x-aglit-local-sdk-alternative: true
       summary: Stop a running chat session
       tags: [Session]
       parameters:
@@ -2755,6 +2759,7 @@ paths:
   /chats/{sessionId}/agent-mode:
     patch:
       operationId: updateAgentMode
+      x-aglit-local-sdk-alternative: true
       summary: Update agent mode settings for a session
       tags: [Session]
       x-remote-access: true
@@ -2787,6 +2792,7 @@ paths:
   /chats/{sessionId}/voice-mode:
     post:
       operationId: updateVoiceMode
+      x-aglit-local-sdk-alternative: true
       summary: Update voice mode for a session
       tags: [Session]
       parameters:
@@ -2820,6 +2826,7 @@ paths:
   /chats/{sessionId}/pending-message:
     get:
       operationId: getPendingMessage
+      x-aglit-local-sdk-alternative: true
       summary: Get pending user message for a session
       tags: [Session]
       parameters:
@@ -2844,6 +2851,7 @@ paths:
           description: Pending message not found
     post:
       operationId: queuePendingMessage
+      x-aglit-local-sdk-alternative: true
       summary: Queue a pending user message for a session
       tags: [Session]
       parameters:
@@ -3027,6 +3035,7 @@ paths:
   /chats/{sessionId}/events/stream:
     get:
       operationId: sessionEventsStream
+      x-aglit-local-sdk-alternative: true
       summary: SSE stream for session events
       description: |
         Server-Sent Events stream for real-time session updates.
@@ -3056,6 +3065,7 @@ paths:
   /agents/{agentId}/chat-config:
     get:
       operationId: getAgentChatConfig
+      x-aglit-local-sdk-alternative: true
       summary: Get agent chat configuration
       tags: [Agents]
       parameters:
@@ -3082,6 +3092,7 @@ paths:
   /agents/{agentId}/tools/execute:
     post:
       operationId: executeAgentTool
+      x-aglit-local-sdk-alternative: true
       summary: Execute an agent tool
       tags: [Agents]
       parameters:
@@ -3090,6 +3101,24 @@ paths:
           required: true
           schema:
             $ref: '#/components/schemas/AgentId'
+      x-aglit-local-sdk-request-body-schema:
+        type: object
+        additionalProperties: false
+        required: [jsonrpc, id, method, params]
+        properties:
+          jsonrpc: { type: string, const: '2.0' }
+          id: { type: string, minLength: 1, maxLength: 256 }
+          method: { type: string, const: tools/call }
+          params:
+            type: object
+            additionalProperties: false
+            required: [name, arguments]
+            properties:
+              name: { type: string, minLength: 1, maxLength: 256 }
+              arguments: { type: object }
+          context: { type: object }
+          _meta: { type: object }
+          profiles: { type: object }
       requestBody:
         required: true
         content:
@@ -3232,6 +3261,7 @@ paths:
   /chats/{sessionId}/remote-camera/start:
     post:
       operationId: startRemoteCamera
+      x-aglit-local-sdk-alternative: true
       summary: Start remote camera capture (client confirms camera access)
       description: |
         Called by the remote client after receiving a remote_camera_request event
@@ -3290,6 +3320,7 @@ paths:
   /chats/{sessionId}/remote-camera/frames:
     post:
       operationId: uploadRemoteCameraFrame
+      x-aglit-local-sdk-alternative: true
       summary: Upload a captured frame from remote camera
       description: |
         Called periodically by the remote client to upload captured camera frames.
@@ -3373,6 +3404,7 @@ paths:
   /chats/{sessionId}/remote-camera/stop:
     post:
       operationId: stopRemoteCamera
+      x-aglit-local-sdk-alternative: true
       summary: Stop remote camera capture
       description: |
         Called by the remote client when stopping camera capture,
@@ -3476,6 +3508,7 @@ paths:
   /chats/{sessionId}/live-streams/desktop/start:
     post:
       operationId: startDesktopLiveStream
+      x-aglit-local-sdk-alternative: true
       summary: Start desktop live stream
       description: |
         Start an interactive desktop display stream for the session.
@@ -3541,6 +3574,7 @@ paths:
   /chats/{sessionId}/live-streams/desktop/stop:
     post:
       operationId: stopDesktopLiveStream
+      x-aglit-local-sdk-alternative: true
       summary: Stop desktop live stream
       description: |
         Stop a running desktop display stream when the client intentionally
@@ -3684,6 +3718,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions:
     post:
       operationId: createRemoteDesktopWebRtcSession
+      x-aglit-local-sdk-alternative: true
       summary: Create a remote desktop WebRTC signaling session
       description: Registered device targets require deviceId, code-owned assignment, and screen
         capability validated within the server-resolved team scope by consolidated authorization.
@@ -3766,6 +3801,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-video:
     get:
       operationId: getRegisteredDeviceWebRtcVideo
+      x-aglit-local-sdk-alternative: true
       summary: Stream continuous native video for an authorized registered device
       description: |
         The consolidated boundary validates the exact persisted signaling target before opening
@@ -3819,6 +3855,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-frame:
     get:
       operationId: getRegisteredDeviceWebRtcFrame
+      x-aglit-local-sdk-alternative: true
       summary: Capture the exact registered screen bound to a WebRTC session
       description:
         Consolidated authorization validates workspace, employee assignment, primary laptop,
@@ -3874,6 +3911,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/input:
     post:
       operationId: submitRemoteDesktopWebRtcInput
+      x-aglit-local-sdk-alternative: true
       summary: Submit remote desktop WebRTC input events
       tags: [Session]
       parameters:
@@ -3899,6 +3937,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/clipboard:
     get:
       operationId: getRemoteDesktopWebRtcClipboard
+      x-aglit-local-sdk-alternative: true
       summary: Read the remote desktop text clipboard
       tags: [Session]
       parameters:
@@ -3932,6 +3971,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
     post:
       operationId: setRemoteDesktopWebRtcOffer
+      x-aglit-local-sdk-alternative: true
       summary: Submit WebRTC offer SDP
       tags: [Session]
       parameters:
@@ -3971,6 +4011,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
     post:
       operationId: setRemoteDesktopWebRtcAnswer
+      x-aglit-local-sdk-alternative: true
       summary: Submit WebRTC answer SDP
       tags: [Session]
       parameters:
@@ -4010,6 +4051,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
     post:
       operationId: addRemoteDesktopWebRtcIceCandidate
+      x-aglit-local-sdk-alternative: true
       summary: Submit WebRTC ICE candidate
       tags: [Session]
       parameters:
@@ -4050,6 +4092,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
     get:
       operationId: getRemoteDesktopWebRtcEvents
+      x-aglit-local-sdk-alternative: true
       summary: Poll WebRTC signaling events
       tags: [Session]
       parameters:
@@ -4098,6 +4141,7 @@ paths:
   /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}:
     get:
       operationId: getRemoteDesktopWebRtcSession
+      x-aglit-local-sdk-alternative: true
       summary: Get a remote desktop WebRTC signaling session
       tags: [Session]
       parameters:
@@ -4125,6 +4169,7 @@ paths:
                 type: object
     delete:
       operationId: deleteRemoteDesktopWebRtcSession
+      x-aglit-local-sdk-alternative: true
       summary: Delete a remote desktop WebRTC signaling session
       description: Authenticated scoped deletion is idempotent. An absent signaling session succeeds
         because it cannot retain an input lease. An existing session belonging to another chat or
@@ -4202,6 +4247,7 @@ paths:
     get:
       x-remote-access: true
       operationId: getLiveStreamState
+      x-aglit-local-sdk-alternative: true
       deprecated: true
       summary: Retired filename-bearing live stream URL; use readSessionAsset
       tags: [Session]
@@ -4231,6 +4277,7 @@ paths:
     get:
       x-remote-access: true
       operationId: getAgentSessionAsset
+      x-aglit-local-sdk-alternative: true
       deprecated: true
       summary: Retired asset URL; use readSessionAsset
       description: |
@@ -4340,6 +4387,7 @@ paths:
     get:
       x-remote-access: true
       operationId: getSessionAsset
+      x-aglit-local-sdk-alternative: true
       summary: Get a session asset (screenshot, trace, etc.)
       tags: [Session]
       parameters:
@@ -4731,3 +4779,379 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EmergencyKillSwitchResponse'
+
+  /agents:
+    get:
+      operationId: listAgents
+      summary: List locally authorized agent metadata
+      description: Private local SDK operator access. Enrolled customer guests return only their persisted configured agent; request IDs cannot widen that scope.
+      x-aglit-local-sdk-alternative: true
+      responses:
+        '200':
+          description: Locally authorized agent metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, agents]
+                properties:
+                  success: { type: boolean }
+                  agents: { type: array, items: { type: object } }
+  /agents/{agentId}:
+    get:
+      operationId: getAgent
+      summary: Read locally authorized agent metadata
+      x-aglit-local-sdk-alternative: true
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { $ref: '#/components/schemas/AgentId' }
+      responses:
+        '200':
+          description: Locally authorized agent metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, agent]
+                properties:
+                  success: { type: boolean }
+                  agent: { type: object }
+
+  /chats/stream:
+    post:
+      operationId: providerStreamPublic
+      x-aglit-local-sdk-alternative: true
+      summary: SSE stream for LLM provider responses (agent determined by API key)
+      description: >
+        Server-Sent Events stream for LLM provider responses.
+
+        The target agent is supplied explicitly by the caller in the request
+        body.
+
+        Uses POST to include session context in the request body.
+      tags:
+        - Streaming
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - agentId
+              properties:
+                agentId:
+                  type: string
+                  description: Target agent identifier for the provider stream
+                query:
+                  type: string
+                  description: User message sent to the provider stream
+                message:
+                  type: string
+                  description: User message sent to the provider stream
+                sessionId:
+                  type: string
+                  description: The chat session ID
+                queuedMessageId: { type: string }
+                voiceMode:
+                  type: boolean
+                  description: Whether the session is running in voice mode
+                attachments:
+                  type: array
+                  description: Optional message attachments
+                  items:
+                    type: object
+                    additionalProperties: true
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+
+  /chats:
+    get:
+      operationId: listChats
+      x-aglit-local-sdk-alternative: true
+      summary: List an authorized page of chats
+      tags:
+        - Management
+      parameters:
+        - name: agentId
+          in: query
+          schema:
+            type: string
+            description: Agent identifier
+            example: root-agent
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: remoteAuthUserEmail
+          in: query
+          schema:
+            type: string
+            format: email
+            description: Filter chats to sessions launched by this authenticated remote user email
+        - name: includeHidden
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: List of chats
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  sessions:
+                    deprecated: true
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        sessionId:
+                          type: string
+                          format: uuid
+                          description: Chat session identifier
+                        agentId:
+                          type: string
+                          description: Agent identifier
+                          example: root-agent
+                        title:
+                          type: string
+                        createdAt:
+                          type: string
+                          format: date-time
+                        updatedAt:
+                          type: string
+                          format: date-time
+                        messageCount:
+                          type: integer
+                        status:
+                          type: string
+                          enum:
+                            - active
+                            - stopped
+                            - completed
+                            - error
+                      required:
+                        - sessionId
+                        - agentId
+                  total:
+                    type: integer
+                    deprecated: true
+                  summaries:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, agentId]
+                      additionalProperties: true
+                      properties:
+                        id:
+                          type: string
+                        agentId:
+                          type: string
+                  totalCount:
+                    type: integer
+                    minimum: 0
+                  hasMore:
+                    type: boolean
+                required:
+                  - success
+                  - summaries
+                  - totalCount
+                  - hasMore
+
+  /chats/active:
+    get:
+      operationId: activeChatsStream
+      x-aglit-local-sdk-alternative: true
+      summary: SSE stream for active session updates
+      description: Private enrolled guest or key-bound managed local operator stream. Every delivered session must match the current persisted agent/device scope.
+      tags:
+        - Streaming
+      responses:
+        '200':
+          description: SSE stream
+          content:
+            text/event-stream:
+              schema:
+                type: object
+        '403':
+          description: Missing or unauthorized session-event scope
+
+  /session-live-streams/sessions/{sessionId}:
+    get:
+      operationId: getSessionLiveStreams
+      x-aglit-local-sdk-alternative: true
+      summary: Get real-time session stream data (terminal, browser, desktop)
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Session live stream data
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                  snapshots:
+                    type: object
+        '400':
+          description: Missing required parameters
+        '500':
+          description: Server error
+
+  /tools/approval/{toolExecutionId}/approve:
+    post:
+      operationId: approveToolPublic
+      x-aglit-local-sdk-alternative: true
+      summary: Approve a pending tool execution
+      tags:
+        - Session
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - agentId
+                - targetSessionId
+              properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approval.
+                targetSessionId:
+                  type: string
+                  description: Explicit chat session scope that owns the pending approval.
+                reason:
+                  type: string
+                manualActionId:
+                  type: string
+      responses:
+        '200':
+          description: Approval result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /tools/approval/{toolExecutionId}/reject:
+    post:
+      operationId: rejectToolPublic
+      x-aglit-local-sdk-alternative: true
+      summary: Reject a pending tool execution
+      tags:
+        - Session
+      parameters:
+        - name: toolExecutionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - agentId
+                - targetSessionId
+              properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approval.
+                targetSessionId:
+                  type: string
+                  description: Explicit chat session scope that owns the pending approval.
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Rejection result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+
+  /chats/{sessionId}/queue:
+    get:
+      operationId: getSessionQueue
+      x-aglit-local-sdk-alternative: true
+      summary: Get pending messages and approvals for a session
+      tags:
+        - Session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+            description: Chat session identifier
+      responses:
+        '200':
+          description: Queue state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pendingMessages:
+                    type: array
+                    items:
+                      type: object
+                  pendingApprovals:
+                    type: array
+                    items:
+                      type: object

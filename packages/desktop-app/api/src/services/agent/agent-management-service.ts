@@ -1,3 +1,4 @@
+import { customerGuestConsoleReceipt } from '../sdk/customer-guest-console-principal';
 import { resolveCanonicalRootAgent } from './canonical-root-agent';
 import { resolveSessionToolSnapshot } from '../chat/managed-session-tools';
 import { isAuthenticatedLocalSdkRequest } from '../sdk/local-sdk-authorization';
@@ -6381,6 +6382,7 @@ export class AgentManagementService {
             ..._meta,
             // Sender attribution is trusted request-boundary data. Always overwrite any
             // client-supplied metadata so callers cannot impersonate another participant.
+            nativeConsoleAuthority: customerGuestConsoleReceipt(req),
             localSdkOperator: isAuthenticatedLocalSdkRequest(req),
             remoteAuth: authenticatedSenderEmail
               ? { userEmail: authenticatedSenderEmail }
@@ -10689,7 +10691,7 @@ export class AgentManagementService {
     },
     manualActionId?: string,
     decisionOptions?: {
-      decisionActor: import('./paused-tool-service').ApprovalDecisionActor;
+      decisionActor?: import('./paused-tool-service').ApprovalDecisionActor;
       validate: (entry: import('./paused-tool-service').PendingApprovalEntry) => void;
       beforeDecision: (
         entry: import('./paused-tool-service').PendingApprovalEntry
@@ -10757,7 +10759,7 @@ export class AgentManagementService {
     const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
-      ...(decisionOptions ? { decisionActor: decisionOptions.decisionActor } : {}),
+      ...(decisionOptions?.decisionActor ? { decisionActor: decisionOptions.decisionActor } : {}),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
     });
 

@@ -83,9 +83,9 @@ function buildInput(raw) { const value = parse(raw); validate(value, buildSchema
 function materialInput(raw) {
   const value = parse(raw); validate(value, materialSchema);
   need(value.manifest.workerSourceCommit === value.factorySourceCommit && value.manifest.workerSchemaSha256 === value.workerProtocolSchemaSha256);
-  // This supported source/schema generation has actual compiler observation5447345d.
+  // This source proves Tart's native configuration PIDLock against the owned child.
   // Claimed fields grant nothing: signed bytes are independently admitted below.
-  need(value.lifetimeHelper.sourceCommit === '8988763d8a4b19fa0839312d2d20f02bcc7eb341' &&
+  need(value.lifetimeHelper.sourceCommit === 'c490f59fd567142521139ca924c79d10cf6fdaf6' &&
     value.lifetimeHelper.schemaSha256 === '0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf');
   return value;
 }

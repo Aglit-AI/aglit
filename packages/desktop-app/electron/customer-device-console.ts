@@ -1,17 +1,2 @@
-import { BrowserWindow } from 'electron';
-
-/** Optional account access uses the ordinary authenticated Console, never local VM authority. */
-export async function openCustomerDeviceConsole(assertOwner: () => Promise<unknown> | unknown) {
-  await assertOwner();
-  const origin = 'https://console.aglit.ai';
-  const window = new BrowserWindow({ title: 'Aglit AI — My devices', width: 1100, height: 800,
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
-  window.webContents.on('will-navigate', (event, target) => {
-    try { if (new URL(target).origin !== origin) event.preventDefault(); }
-    catch { event.preventDefault(); }
-  });
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  try { await window.loadURL(origin + '/'); await assertOwner(); window.show(); }
-  catch { window.destroy(); throw new Error('My devices unavailable'); }
-  return { success: true };
-}
+// Compatibility only; native controller ownership lives outside the guest package.
+export * from '../../host-app/electron/customer-device-console';

@@ -1,3 +1,4 @@
+import {getCustomerLocalSetupBridge} from '../../host-setup-shared/src/ui/customerSetupBridge';
 import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
@@ -15,6 +16,8 @@ import {
   resolveSeoLocale,
   withLanguageQueryParam,
 } from './utils/seoLocalization';
+
+const CustomerHostConsolePage=lazy(()=>import('./pages/CustomerHostConsolePage'));
 
 const BlogIndexPage = lazy(() =>
   import('./pages/BlogIndexPage').then(module => ({ default: module.BlogIndexPage }))
@@ -480,6 +483,12 @@ function SeoListener() {
 // Serves both aglit.ai (landing) and console.aglit.ai (authenticated app)
 // Domain separation is for OAuth cookie security only
 function App() {
+  const nativeHost=typeof window!=='undefined'&&window.location.origin==='https://console.aglit.ai'&&
+    getCustomerLocalSetupBridge()&&!new URLSearchParams(window.location.search).has('cloud')&&
+    new URLSearchParams(window.location.search).get('login')!=='1'&&
+    !window.location.pathname.startsWith('/employees/')&&!window.location.pathname.startsWith('/remote-access/');
+  if(nativeHost&&window.location.pathname!=='/setup/local-employee')return <HardDocumentRedirect to="/setup/local-employee"/>;
+  if(typeof window!=='undefined'&&window.location.pathname==='/setup/local-employee')return <Suspense fallback={APP_ROUTE_FALLBACK}><CustomerHostConsolePage/></Suspense>;
   return (
     <Router>
       <AnalyticsListener />
