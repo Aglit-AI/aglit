@@ -21,7 +21,7 @@ export function createCustomerHostVoiceSocket(deps:{connection:()=>Promise<Custo
   const emit=async(id:string,lease:Lease,event:CustomerHostVoiceEvent)=>{await current(lease);if(sockets.get(id)===lease)deps.send(id,event);};
   const open=async(id:string,query:unknown)=>{
     if(disposed||!validId(id)||sockets.has(id)||opening.has(id)||sockets.size+opening.size>=4)throw new Error('Bounded original voice socket required');
-    if(!query||typeof query!=='object'||Array.isArray(query)||Object.keys(query).some(key=>!['agentId','sessionId','clientInstanceId'].includes(key)))throw new Error('Closed voice query required');
+    if(!query||typeof query!=='object'||Array.isArray(query)||!Object.hasOwn(query,'agentId')||Object.keys(query).some(key=>!['agentId','sessionId','clientInstanceId'].includes(key)))throw new Error('Closed voice query required');
     for(const value of Object.values(query))if(typeof value!=='string'||!/^[A-Za-z0-9._:-]{1,256}$/.test(value))throw new Error('Bounded voice scope required');
     const operation=customerHostOperation('connectVoiceWebSocket',{});
     if(operation.method!=='GET'||operation.path!=='/voice/ws')throw new Error('Authoritative voice operation required');
