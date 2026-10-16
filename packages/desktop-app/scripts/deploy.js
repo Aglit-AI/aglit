@@ -11282,6 +11282,21 @@ async function deploySharedInstallerArchive(args) {
   };
   const { validateSharedReleaseOptions, prepareSharedReleasePayload } = require('../../../scripts/deploy/shared-release-payload.cjs');
   validateSharedReleaseOptions(options);
+  // This artifact-only path returns before loadEnvFile(). Keep enrolled device
+  // identities in the operator checkout, never in the frozen release snapshot.
+  if (!normalizeOptionalString(process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT)) {
+    const configRoot = process.env.AGLIT_DEPLOY_CONFIG_ROOT || REPO_ROOT;
+    if (!path.isAbsolute(configRoot) || !fs.existsSync(configRoot) || !fs.statSync(configRoot).isDirectory()) {
+      throw new Error('Shared release requires an existing absolute operator configuration root');
+    }
+    const roots = ['packages/pipeline/secrets', 'packages/managed-devices/secrets']
+      .map(relative => path.join(configRoot, relative))
+      .filter(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isDirectory());
+    if (roots.length !== 1) {
+      throw new Error('Shared release requires one existing managed device secret store in the operator configuration root');
+    }
+    process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT = roots[0];
+  }
   const hosts = resolveManagedRolloutHosts({ managedDeviceIds, managedDeviceId: managedDeviceIds[0], managedOs: options.platform });
   if (hosts.length !== managedDeviceIds.length || hosts.some(host => host.platform !== options.platform || !managedDeviceIds.includes(host.targetDeviceId))) {
     throw new Error('Shared release targets must resolve exactly to the requested assigned devices and platform');
