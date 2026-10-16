@@ -44,12 +44,14 @@ busy. Keep a bounded item ledger; recheck its exact owner immediately before mut
   forced reboot. An Aglit app updater is not an OS updater. Report missing supported
   capability without claiming installation; never use an install-all shortcut.
 
-For the explicitly user-requested deploy-time merged-worktree cleanup, the desktop
-launcher may use `scripts/deploy/prune-merged-worktrees.py --apply --fetch` under its
+For an explicitly user-requested merged-worktree purge, including a scoped manual
+folder purge, use `scripts/deploy/prune-merged-worktrees.py --apply --fetch` under the owning
 deploy lock without inferring canonical task completion. This is the user's specific
 merge-based disposal policy, separate from daily maintenance ownership admission.
-Require ancestry in freshly fetched `origin/master`, the 48-hour cutoff, clean Git
-state, native process/cwd/open-file checks and fresh registration/HEAD revalidation.
+Require ancestry in freshly fetched `origin/master`, clean Git state, native
+process/cwd/open-file checks and fresh registration/HEAD revalidation. The user
+has removed the age cutoff: verified merged and inactive checkouts are eligible
+immediately. Legacy `--min-age-hours` arguments do not restore a waiting period.
 Preserve primary/launching/locked checkouts, protected ignored content and desktop
 compiler generations. Keep branch recovery refs and every skipped ledger row; use
 non-force removal with bounded batches. Failed fetch/native inventory defers deletion.
@@ -316,3 +318,13 @@ and after free bytes and signed net delta separately from logical/allocated obje
 concurrent writes and APFS sharing prevent equating those values. Attach original
 evidence, verify closed PTYs/processes exited, and repeat a bounded command and disposable
 write/read. Keep unresolved CPU growth and unverified updates open in the original task.
+Persistent Pipeline lanes use the lifecycle described in
+[Pipeline storage lifecycle](../../scripts/deploy/pipeline-storage-lifecycle.md).
+Deploy tooling must use the reusable deployment lane rather than creating per-release
+source/dependency copies. Serialize shared package-store writers with the owned store
+lock; retire unused download data only through supported pnpm pruning in the existing
+idle heavy-lease path. Keep runtime snapshot use/completion evidence and Git-alternate
+pins. Historical snapshots without lifecycle evidence require separate owner-aware
+migration, never automatic adoption based on their names. Admission byte limits do not
+prove a filesystem quota or actual reclaimed free bytes. Verify the installed runner
+and fresh lifecycle receipts before reporting enforcement as active.

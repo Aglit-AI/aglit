@@ -246,7 +246,7 @@ export class PipelineState {
       if(command.action==='build'&&command.buildMode==='managed-runtime') {
         const baseline=this.read(command.baselineReleaseId!);
         const platform=teams.flatMap(t=>t.devices).find(d=>d.deviceId===command.deviceId)!.platform;
-        if(!baseline||baseline.deploymentTarget==='host-controller'||baseline.action!=='build'||baseline.state!=='succeeded'||!baseline.sha||!baseline.build?.receiptDigest||baseline.buildMode==='managed-runtime'||baseline.build.modes[platform]!=='full')throw new Conflict('A successful native shell build is required');
+        if(!baseline||baseline.action!=='build'||baseline.state!=='succeeded'||!baseline.sha||!baseline.build?.receiptDigest||baseline.buildMode==='managed-runtime'||baseline.deploymentTarget==='host-controller'||baseline.build.modes[platform]!=='full')throw new Conflict('A successful native shell build is required');
         runtimeBaseline=baseline;
       }
       let sha: string | undefined;
@@ -634,6 +634,7 @@ export class PipelineState {
         }
         strictObject(body.build.modes,['mac','win','linux']);
         if (!Object.values(body.build.modes).every(mode => ['fast-patch','full','runtime'].includes(String(mode)))) throw new Error('Invalid payload modes');
+        if(!Object.keys(body.build.modes).length||Object.values(body.build.modes).some(mode=>job.buildMode==='managed-runtime'?mode!=='runtime':mode==='runtime'))throw Error('Build mode and sealed payload disagree');
         if(body.build.hostControllerInstallers!==undefined){
           if(job.deploymentTarget!=='host-controller')throw Error('Host artifacts require explicit host build');
           strictObject(body.build.hostControllerInstallers,['mac','win']);
@@ -645,7 +646,6 @@ export class PipelineState {
           }
         }
         if(body.success&&job.deploymentTarget==='host-controller'&&!body.build.hostControllerInstallers)throw new Conflict('Sealed shared host installer required');
-        if(!Object.keys(body.build.modes).length||Object.values(body.build.modes).some(mode=>job.buildMode==='managed-runtime'?mode!=='runtime':mode==='runtime'))throw Error('Build mode and sealed payload disagree');
         job.build = body.build as PipelineJob['build'];
       }
       if (body.success && job.action === 'build' && !job.build?.receiptDigest) throw new Conflict('A sealed candidate receipt is required');

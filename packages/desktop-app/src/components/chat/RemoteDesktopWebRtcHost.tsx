@@ -3544,7 +3544,7 @@ export function RemoteDesktopWebRtcHostProvider({
               channel.close();
               return;
             }
-            connection.webAuthnCleanup = attachDesktopWebAuthnHost({
+            const cleanupWebAuthn = attachDesktopWebAuthnHost({
               channel,
               peer,
               scope: {
@@ -3554,7 +3554,13 @@ export function RemoteDesktopWebRtcHostProvider({
               },
               invoke: invokeWebAuthn,
               isCurrent: isCurrentHost,
+              onClosed: () => {
+                if (connection.webAuthnCleanup === cleanupWebAuthn) {
+                  connection.webAuthnCleanup = null;
+                }
+              },
             });
+            connection.webAuthnCleanup = cleanupWebAuthn;
             return;
           }
           if (

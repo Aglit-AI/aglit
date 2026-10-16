@@ -3791,7 +3791,6 @@ components:
             action:
               type: string
               const: build
-            deploymentTarget: { type: string, enum: [guest-desktop, host-controller], description: Explicit host installer deployment; omission preserves guest desktop behavior. }
             buildMode:
               type: string
               enum: [native, managed-shell, managed-runtime]
@@ -3801,6 +3800,7 @@ components:
               type: string
               pattern: '^[A-Za-z0-9._-]{1,128}$'
               description: Required only for managed-runtime. Successful native build whose enrolled key and immutable native bytes must match the installed shell.
+            deploymentTarget: { type: string, enum: [guest-desktop, host-controller], description: Explicit host installer deployment; omission preserves guest desktop behavior. }
             sourceBranch:
               type: string
               pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$'
@@ -4422,15 +4422,15 @@ components:
         - state
         - actor
       properties:
-        deploymentTarget: { type: string, enum: [guest-desktop, host-controller] }
-        hostControllerReceipts:
-          type: object
-          additionalProperties: { $ref: '#/components/schemas/PipelineHostControllerReceipt' }
         buildMode: { type: string, enum: [native, managed-shell, managed-runtime], readOnly: true }
         baselineReleaseId: { type: string, readOnly: true }
         baselineBuildMode: { type: string, enum: [native, managed-shell], readOnly: true }
         baselineSource: { type: string, pattern: '^[a-f0-9]{40}$', readOnly: true }
         baselineReceiptDigest: { type: string, pattern: '^[a-f0-9]{64}$', readOnly: true }
+        deploymentTarget: { type: string, enum: [guest-desktop, host-controller] }
+        hostControllerReceipts:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineHostControllerReceipt' }
         sourceBranch: { type: string, readOnly: true, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
         flowId: { type: string, enum: [public-api, mobile, web] }
         resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }

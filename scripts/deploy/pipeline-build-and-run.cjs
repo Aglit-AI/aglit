@@ -34,7 +34,7 @@ function run(executable, args, options = {}) {
     restore=require('./pipeline-ios-generated-source.cjs').preserveGeneratedSource({root:lane.source,source:job.sha,runId:job.id,native,files,generatedNames});
   }
   try{
-    await installDependencies({ lane, job, run, runtime:resourceId==='public-worker' });
+    await installDependencies({ lane, job, run, runtime:resourceId==='public-worker', stopped:()=>stopping });
     process.env.AGLIT_PIPELINE_DEPENDENCIES_READY = '1';
     await run(command[0], command.slice(1));
   }finally{restore();}

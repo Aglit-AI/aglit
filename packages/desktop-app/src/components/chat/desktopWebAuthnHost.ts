@@ -18,6 +18,7 @@ export function attachDesktopWebAuthnHost(options: {
   scope: { webrtcSessionId: string; chatSessionId: string; streamId: string };
   invoke: (channel: string, payload: unknown) => Promise<unknown>;
   isCurrent: () => boolean;
+  onClosed?: () => void;
 }): () => void {
   const { channel, peer } = options;
   const leaseId = crypto.randomUUID();
@@ -66,6 +67,7 @@ export function attachDesktopWebAuthnHost(options: {
     // Also releases an attach that is currently awaiting the native extension.
     void invoke({ action: 'detach' }).catch(() => undefined);
     channel.close();
+    options.onClosed?.();
   };
   const fail = (message: string) => {
     send({ type: 'status', state: 'error', message });

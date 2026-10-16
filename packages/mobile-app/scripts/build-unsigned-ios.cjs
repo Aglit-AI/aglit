@@ -21,7 +21,8 @@ if(!fs.statSync(reactNativeCacheConfig).isFile())throw Error('React Native compi
 const env={...process.env,CCACHE_CONFIGPATH:reactNativeCacheConfig,LANG:'en_US.UTF-8',LC_ALL:'en_US.UTF-8',EXPO_NO_DOTENV:'1',CCACHE_BASEDIR:root};
 for(const key of Object.keys(env))if(/^(APPLE_|ASC_|APP_STORE_CONNECT_|CSC_|ANDROID_KEY)/.test(key))throw Error('Signing material is forbidden in the unsigned compiler environment');
 const run=(cmd,args,cwd=appRoot,childEnv=env)=>{
- const finish=cmd==='xcodebuild'?startStage('mobile-ios','compile'):()=>{};
+ const stage=cmd==='pod'?'pods-install':cmd==='xcodebuild'?(args.includes('Pods/Pods.xcodeproj')?'compile-pods':'compile-app'):null;
+ const finish=stage?startStage('mobile-ios',stage):()=>{};
  try{const result=cmd==='xcodebuild'?execFileSync(process.execPath,[path.join(root,'scripts/dev/low-resource-run.js'),'--',cmd,...args],{cwd,env:{...childEnv,IDEBuildOperationMaxNumberOfConcurrentCompileTasks:'1',SWIFT_MAXIMUM_COMPILE_JOBS:'1'},stdio:'inherit',timeout:3600000}):execFileSync(cmd,args,{cwd,env:childEnv,stdio:'inherit',timeout:3600000});finish('succeeded');return result;}catch(error){finish('failed');throw error;}
 };
 const output=path.resolve(process.argv[4]);

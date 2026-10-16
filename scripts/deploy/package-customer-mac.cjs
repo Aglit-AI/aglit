@@ -171,7 +171,8 @@ async function packageCustomerMac(options) {
   // streaming implementation rather than the removed app-builder-bin CLI.
   const {
     buildBlockMap,
-  } = require("app-builder-lib/out/targets/blockmap/blockmap");
+  } = (controllerRequire ? require('node:module').createRequire(
+    controllerRequire.resolve('electron-builder/package.json')) : require)("app-builder-lib/out/targets/blockmap/blockmap");
   if (typeof buildBlockMap !== "function")
     throw new Error("Installed builder blockmap API unavailable");
   fs.mkdirSync(output, { recursive: true });
