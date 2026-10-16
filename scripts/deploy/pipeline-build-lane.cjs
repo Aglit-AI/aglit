@@ -33,7 +33,8 @@ async function checkout(config, source, sha, run) {
   const repository = fs.realpathSync(config.repo);
   const commonDirectory = fs.realpathSync(git(config.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   directory(path.dirname(source));
-  if (!fs.existsSync(source)) {
+  const fresh = !fs.existsSync(source);
+  if (fresh) {
     // A regular local clone owns its index/config; no Git worktree registration.
     // Git ignores local/shared clone optimization for a shallow source and
     // transfers its entire available history. Initialize an independent index
@@ -54,12 +55,8 @@ async function checkout(config, source, sha, run) {
     git(source, ['config', 'credential.https://github.com.helper', helper]);
     git(source, ['config', 'remote.origin.promisor', 'true']);
     git(source, ['config', 'remote.origin.partialclonefilter', 'blob:none']);
-    git(source, ['update-ref', 'refs/pipeline/source', sha]);
     fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
     git(source, ['config', 'core.hooksPath', '/dev/null']);
-    const profile = JSON.parse(git(config.repo, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
-    const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
-    execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   } else {
     directory(source);
     const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
@@ -67,7 +64,8 @@ async function checkout(config, source, sha, run) {
     // Preserve manually edited tracked files; never reset or stash another owner's work.
     if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
   }
-  const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--negotiation-tip=HEAD'];
+  const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
+  try { git(source, ['rev-parse','--verify','HEAD']); fetch.push('--negotiation-tip=HEAD'); } catch { /* Fresh or interrupted initialization has no HEAD yet. */ }
   if (config.githubExecutable) {
     if (!path.isAbsolute(config.githubExecutable)) throw Error('Pipeline GitHub CLI must be absolute');
     const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
@@ -79,7 +77,7 @@ async function checkout(config, source, sha, run) {
       const s=fs.lstatSync(credentialPath);
       if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||!fs.readFileSync(credentialPath).equals(credentialCode))throw Error('Unsafe Pipeline credential helper');
     }
-    const helper = "!\"" + github.replace(/"/g, "\\\"") + "\" auth git-credential";
+    const helper = '!' + quote(shellPath(process.execPath)) + ' ' + quote(shellPath(credentialPath));
     // The operator checkout is a partial clone. Preserve promisor semantics in
     // its independent build clone, or thin packs can reference absent blobs.
     // Only helper code/paths are persisted; credentials remain pipe-only.
@@ -96,6 +94,10 @@ async function checkout(config, source, sha, run) {
     await run('git', ['-c','credential.helper=','-c','credential.helper='+helper,'-c','credential.useHttpPath=true',...fetch,'--filter=blob:none','--','https://github.com/Aglit-AI/monorepo.git',sha], { cwd:source, capture:true, env });
   } else await run('git', [...fetch, '--', config.repo, sha], { cwd:source, capture:true });
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
+  git(source, ['update-ref', 'refs/pipeline/source', sha]);
+  const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json']));
+  const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
+  execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
