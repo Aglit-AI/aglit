@@ -8,7 +8,7 @@ import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, Video, X } from 'l
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
-import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
+import { normalizePendingAttachments, useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
@@ -48,6 +48,7 @@ export interface AttachmentProps {
 
 interface ChatAttachmentControlsProps {
   sessionId: string;
+  attachmentStorageKey?: string;
   isInlineLayout: boolean;
   isSending: boolean;
   isStreaming: boolean;
@@ -85,6 +86,7 @@ const resolveAttachmentSelectionType = (
 
 export function ChatAttachmentControls({
   sessionId,
+  attachmentStorageKey: suppliedAttachmentStorageKey,
   isInlineLayout,
   isSending,
   isStreaming,
@@ -115,8 +117,18 @@ export function ChatAttachmentControls({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastHandledAttachmentIntentRef = useRef<string | null>(null);
 
+  const defaultAttachmentStorageKey = useAttachmentStorageKey(sessionId);
+  const storageKey = suppliedAttachmentStorageKey ?? defaultAttachmentStorageKey;
+  useEffect(() => {
+    setAttachmentMenuOpen(false);
+    setAppPickerOpen(false);
+    setCameraCaptureOpen(false);
+    setAudioCaptureOpen(false);
+    setVideoCaptureOpen(false);
+    setSketchCaptureOpen(false);
+  }, [storageKey]);
   const pendingAttachments = useAttachmentStore(state =>
-    normalizePendingAttachments(state.attachments[sessionId])
+    normalizePendingAttachments(state.attachments[storageKey])
   );
   const pendingAttachment = pendingAttachments[0] ?? null;
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
@@ -259,10 +271,10 @@ export function ChatAttachmentControls({
       });
       showError(failedCount > 1 ? 'Could not attach those files.' : 'Attachment error');
       event.target.value = '';
-      clearPendingAttachment(sessionId);
+      clearPendingAttachment(storageKey);
       return;
     }
-    addPendingAttachments(sessionId, attachments);
+    addPendingAttachments(storageKey, attachments);
     const attachmentType = attachments.some(attachment =>
       attachment.mimeType.toLowerCase().startsWith('image/')
     )
@@ -286,7 +298,7 @@ export function ChatAttachmentControls({
       showError(result.error ?? 'Attachment error');
       return;
     }
-    setPendingAttachment(sessionId, result.attachment);
+    setPendingAttachment(storageKey, result.attachment);
     const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'app_capture',
@@ -305,7 +317,7 @@ export function ChatAttachmentControls({
       showError(result.error ?? 'Attachment error');
       return;
     }
-    setPendingAttachment(sessionId, result.attachment);
+    setPendingAttachment(storageKey, result.attachment);
     const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'camera_capture',
@@ -326,7 +338,7 @@ export function ChatAttachmentControls({
       showError(result.error ?? 'Attachment error');
       return;
     }
-    setPendingAttachment(sessionId, result.attachment);
+    setPendingAttachment(storageKey, result.attachment);
     const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'audio_capture',
@@ -346,7 +358,7 @@ export function ChatAttachmentControls({
       showError(result.error ?? 'Attachment error');
       return;
     }
-    setPendingAttachment(sessionId, result.attachment);
+    setPendingAttachment(storageKey, result.attachment);
     const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'video_capture',
@@ -366,9 +378,9 @@ export function ChatAttachmentControls({
       onSelectCameraClick: () => setCameraCaptureOpen(true),
       onSelectAudioClick: () => setAudioCaptureOpen(true),
       onSelectVideoClick: () => setVideoCaptureOpen(true),
-      onAttachmentRemove: () => clearPendingAttachment(sessionId),
+      onAttachmentRemove: () => clearPendingAttachment(storageKey),
     }),
-    [clearPendingAttachment, sessionId]
+    [clearPendingAttachment, storageKey]
   );
 
   const resolvedAttachment = attachmentOverride ?? defaultAttachment;
@@ -618,6 +630,7 @@ export function ChatAttachmentControls({
       </div>
 
       <input
+        key={storageKey}
         ref={resolvedAttachment.fileInputRef}
         type="file"
         onChange={resolvedAttachment.onFileSelect}
@@ -674,24 +687,28 @@ export function ChatAttachmentControls({
       ) : null}
 
       {sketchCaptureOpen ? (
-        <SketchCaptureDialog sessionId={sessionId} onClose={() => setSketchCaptureOpen(false)} />
+        <SketchCaptureDialog key={storageKey} sessionId={sessionId} attachmentStorageKey={storageKey} onClose={() => setSketchCaptureOpen(false)} />
       ) : null}
       <AppPickerDialog
+        key={storageKey}
         isOpen={appPickerOpen}
         onClose={() => setAppPickerOpen(false)}
         onScreenshotCaptured={handleAttachmentCapturedInternal}
       />
       <CameraCaptureDialog
+        key={storageKey}
         isOpen={cameraCaptureOpen}
         onClose={() => setCameraCaptureOpen(false)}
         onPhotoCaptured={handleCameraCapturedInternal}
       />
       <AudioCaptureDialog
+        key={storageKey}
         isOpen={audioCaptureOpen}
         onClose={() => setAudioCaptureOpen(false)}
         onAudioCaptured={handleAudioCapturedInternal}
       />
       <VideoCaptureDialog
+        key={storageKey}
         isOpen={videoCaptureOpen}
         onClose={() => setVideoCaptureOpen(false)}
         onVideoCaptured={handleVideoCapturedInternal}

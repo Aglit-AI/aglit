@@ -1,7 +1,7 @@
 /**
  * Attachment Store
  *
- * Manages pending attachment state for chat input, keyed by session ID.
+ * Manages pending attachment state for chat input, keyed by authenticated account, device and session.
  * Extracted from ChatDialog to reduce prop drilling and component complexity.
  *
  * Each chat session has its own pending attachments, allowing multiple
@@ -12,6 +12,19 @@ import { create } from 'zustand';
 import type { SessionMessageAttachment } from '@aglit-ai/types';
 
 import { crossWindowSync } from './crossWindowSync';
+import { useRemoteScopeStore } from './remoteScopeStore';
+import { useWebChatDockStore } from './webChatDockStore';
+
+/** UI-only draft identity. Never send this key as a runtime session ID. */
+export const attachmentStorageKey = (
+  sessionId: string, account: string | null, deviceId: string | null | undefined
+): string => JSON.stringify(['attachment:v2', account, deviceId ?? null, sessionId]);
+
+export function useAttachmentStorageKey(sessionId: string, deviceId?: string | null): string {
+  const account = useWebChatDockStore(state => state.accountScopeKey);
+  const selectedDeviceId = useRemoteScopeStore(state => state.deviceId);
+  return attachmentStorageKey(sessionId, account, deviceId === undefined ? selectedDeviceId : deviceId);
+}
 
 /** Pending attachment with file and preview URL */
 export type PendingAttachmentState = SessionMessageAttachment & {
@@ -78,6 +91,9 @@ interface AttachmentState {
 
   /** Consume a submitted snapshot without discarding attachments added during a send. */
   consumePendingAttachments: (sessionId: string, submitted: PendingAttachmentState[]) => void;
+
+  /** Move only one owner's submitted snapshot without revoking its preview URLs. */
+  transferPendingAttachments: (sourceKey: string, targetKey: string, submitted: PendingAttachmentState[]) => void;
 
   /** Get computed attachment summary for a session */
   getAttachmentSummary: (sessionId: string) => AttachmentSummary | null;
@@ -224,6 +240,25 @@ export const useAttachmentStore = create<AttachmentState>()(
         const attachments = { ...state.attachments };
         if (remaining.length) attachments[sessionId] = remaining;
         else delete attachments[sessionId];
+        return { attachments };
+      });
+    },
+
+    transferPendingAttachments: (sourceKey, targetKey, submitted) => {
+      if (sourceKey === targetKey) return;
+      const submittedEntries = new Set(submitted);
+      const submittedIds = new Set(submitted.map(entry => entry.pendingAttachmentId).filter(Boolean));
+      const matches = (entry: PendingAttachmentState) => submittedEntries.has(entry) ||
+        Boolean(entry.pendingAttachmentId && submittedIds.has(entry.pendingAttachmentId));
+      set(state => {
+        const source = normalizePendingAttachments(state.attachments[sourceKey]);
+        const moved = source.filter(matches);
+        if (!moved.length) return state;
+        const attachments = { ...state.attachments };
+        const remaining = source.filter(entry => !matches(entry));
+        if (remaining.length) attachments[sourceKey] = remaining;
+        else delete attachments[sourceKey];
+        attachments[targetKey] = [...normalizePendingAttachments(attachments[targetKey]), ...moved];
         return { attachments };
       });
     },

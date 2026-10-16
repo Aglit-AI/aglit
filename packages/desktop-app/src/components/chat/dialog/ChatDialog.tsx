@@ -44,7 +44,7 @@ import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
 import { useTypedTranslation } from '../../../i18n';
 import { RemoteFileEditorPage } from '../../../pages/RemoteFileEditorPage';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
-import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { useAttachmentStorageKey, useAttachmentStore } from '../../../stores/attachmentStore';
 import type { PendingAttachmentState } from '../../../stores/attachmentStore';
 import {
   type SessionStreamMap,
@@ -6195,8 +6195,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const attachmentSessionId =
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? agentId ?? 'pending-session';
+  const attachmentKey = useAttachmentStorageKey(attachmentSessionId, effectiveRemoteDeviceId ?? null);
   const getPendingAttachments = useAttachmentStore(state => state.getPendingAttachments);
-  const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
+  const consumePendingAttachments = useAttachmentStore(state => state.consumePendingAttachments);
   const readAttachmentAsBase64 = useAttachmentStore(state => state.readAttachmentAsBase64);
 
   const sessionConfigSummary = useSessionConfigSummary({
@@ -6321,7 +6322,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       let summonAttachments: AttachmentPayload[] | undefined;
-      const pendingAttachments = getPendingAttachments(ensuredSessionId);
+      const pendingAttachments = getPendingAttachments(attachmentKey);
       if (pendingAttachments.length > 0) {
         try {
           summonAttachments = await Promise.all(
@@ -6350,19 +6351,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       if (isVoiceMode && voiceServerLoopEnabled && !summonAttachments) {
         await sendUserText(trimmed, { source: 'summon-prop' });
-        clearPendingAttachment(ensuredSessionId);
+        consumePendingAttachments(attachmentKey, pendingAttachments);
         return;
       }
       if (isVoiceMode) {
         await sendVoiceMessage(trimmed, { attachments: summonAttachments });
-        clearPendingAttachment(ensuredSessionId);
+        consumePendingAttachments(attachmentKey, pendingAttachments);
         return;
       }
       await sendTextMessage(trimmed, {
         attachments: summonAttachments,
         clearMatchingDraft: true,
       });
-      clearPendingAttachment(ensuredSessionId);
+      consumePendingAttachments(attachmentKey, pendingAttachments);
     };
 
     void dispatchSummon().catch(error => {
@@ -6379,8 +6380,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sendVoiceMessage,
     sendTextMessage,
     getPendingAttachments,
+    attachmentKey,
     readAttachmentAsBase64,
-    clearPendingAttachment,
+    consumePendingAttachments,
     setLastSummonKey,
     currentSession,
     conversationFromStore,
@@ -6611,7 +6613,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleSend = useCallback(
     async (messageOverride?: string) => {
       const trimmedMessage = (messageOverride ?? message).trim();
-      const pendingAttachments = getPendingAttachments(attachmentSessionId);
+      const pendingAttachments = getPendingAttachments(attachmentKey);
       const hasPendingAttachments = pendingAttachments.length > 0;
       const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
       const canSubmitPendingApprovalMessage = Boolean(
@@ -6661,7 +6663,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
         const followUpText = trimmedMessage;
         setMessage('');
-        clearPendingAttachment(attachmentSessionId);
+        consumePendingAttachments(attachmentKey, pendingAttachments);
         const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
         if (rejected) {
           clearStickyApproval();
@@ -6747,14 +6749,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }
 
       setUserMessageSentCounter(prev => prev + 1);
-      clearPendingAttachment(attachmentSessionId);
+      consumePendingAttachments(attachmentKey, pendingAttachments);
       const restoreAttachmentsAfterFailedSend = () => {
         if (pendingAttachments.length === 0) return;
         const attachmentStore = useAttachmentStore.getState();
-        if (attachmentStore.getPendingAttachments(attachmentSessionId).length > 0) return;
+        const currentAttachments = attachmentStore.getPendingAttachments(attachmentKey);
+        const currentIds = new Set(currentAttachments.map(attachment => attachment.pendingAttachmentId));
+        const missingAttachments = pendingAttachments.filter(attachment =>
+          attachment.pendingAttachmentId
+            ? !currentIds.has(attachment.pendingAttachmentId)
+            : !currentAttachments.some(current => current.file === attachment.file)
+        );
+        if (!missingAttachments.length) return;
         attachmentStore.addPendingAttachments(
-          attachmentSessionId,
-          pendingAttachments.map(attachment => ({
+          attachmentKey,
+          missingAttachments.map(attachment => ({
             ...attachment,
             previewUrl: attachment.previewUrl ? URL.createObjectURL(attachment.file) : undefined,
           })) as PendingAttachmentState[]
@@ -6850,8 +6859,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       markSessionActive,
       updateLocalSessionContext,
       attachmentSessionId,
+      attachmentKey,
       buildAttachmentPayloads,
-      clearPendingAttachment,
+      consumePendingAttachments,
       getPendingAttachments,
       showError,
       isVoiceMode,
@@ -7359,6 +7369,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ) : null}
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
+          attachmentStorageKey={attachmentKey}
           showUnsafeWarning={false}
           followUpMessage={message}
           placeholder={messagePlaceholder}
@@ -7633,6 +7644,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       >
         <LiveStreamWindow
           event={livePublicPaneStream}
+          attachmentStorageKey={attachmentKey}
           attachmentSessionId={
             sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
           }

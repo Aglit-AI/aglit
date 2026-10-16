@@ -109,6 +109,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
   attachmentSessionId,
+  attachmentStorageKey,
   signalingSessionId,
   deferWebRtc = false,
   fitPreviewToContent = false,
@@ -350,6 +351,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case WELL_KNOWN_APP_IDS.TERMINAL:
       return (
         <TerminalLiveStreamWindow
+          attachmentSessionId={attachmentSessionId}
+          attachmentStorageKey={attachmentStorageKey}
           event={effectiveLiveEvent}
           deviceId={deviceId}
           fitPreviewToContent={fitPreviewToContent}
@@ -407,6 +410,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
         <MusicLiveStreamWindow
           event={effectiveLiveEvent}
           attachmentSessionId={attachmentSessionId}
+          attachmentStorageKey={attachmentStorageKey}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
@@ -427,9 +431,11 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case SKETCH_APP_ID:
       return (
         <SketchLiveStreamWindow
+          deviceId={deviceId}
           event={effectiveLiveEvent}
           interactionBlocked={interactionBlocked}
           attachmentSessionId={attachmentSessionId}
+          attachmentStorageKey={attachmentStorageKey}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
@@ -449,6 +455,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     default:
       return shouldRenderDedicatedWebRtcViewer ? (
         <WebRTCLiveStreamWindow
+          attachmentSessionId={attachmentSessionId}
+          attachmentStorageKey={attachmentStorageKey}
           event={effectiveLiveEvent}
           interactionBlocked={interactionBlocked}
           suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}

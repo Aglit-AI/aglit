@@ -26,10 +26,10 @@ export const dispatchRemoteNewChatLaunch = async (
 /** The launch's serializable payload owns retries before the reusable draft is consumed. */
 export const handoffNewChatAttachments = (
   sessionId: string,
-  draftSessionId: string,
+  draftStorageKey: string,
   submitted: PendingAttachmentState[]
 ): boolean => {
   if (!useRemoteNewChatLaunchStore.getState().peekLaunch(sessionId)) return false;
-  useAttachmentStore.getState().consumePendingAttachments(draftSessionId, submitted);
+  useAttachmentStore.getState().consumePendingAttachments(draftStorageKey, submitted);
   return true;
 };

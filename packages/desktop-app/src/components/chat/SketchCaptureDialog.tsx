@@ -13,9 +13,11 @@ import {
 
 export function SketchCaptureDialog({
   sessionId,
+  attachmentStorageKey,
   onClose,
 }: {
   sessionId: string;
+  attachmentStorageKey?: string;
   onClose: () => void;
 }) {
   const [event] = useState<LiveStream>(() => {
@@ -49,6 +51,7 @@ export function SketchCaptureDialog({
       <SketchLiveStreamWindow
         event={event}
         attachmentSessionId={sessionId}
+        attachmentStorageKey={attachmentStorageKey}
         onClose={onClose}
         className="!min-h-0 !rounded-none !border-0"
       />
