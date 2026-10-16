@@ -46,6 +46,8 @@ const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-
 const {
   resolveDevRemoteAccessOrigin,
   reconcileInheritedPackagedOrigin,
+  getDefaultDevUserDataPath,
+  shouldUsePackagedDataOwner,
 } = require('../../../desktop-app/scripts/dev-user-data');
 const {
   readDevelopmentSquad,
@@ -163,7 +165,11 @@ function resolveLocalRemoteAccessDeviceId() {
       : process.platform === 'win32'
         ? process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')
         : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
-  const userData = process.env.AGLIT_USER_DATA_PATH || path.join(support, 'Aglit AI (Dev)');
+  // Shared transport reads the packaged owner's identity only; development state
+  // stays isolated. The installed public key must still match one registry entry.
+  const userData = shouldUsePackagedDataOwner(process.env)
+    ? getDefaultDevUserDataPath().replace(/Aglit AI \(Dev\)$/, 'Aglit AI')
+    : process.env.AGLIT_USER_DATA_PATH || path.join(support, 'Aglit AI (Dev)');
   try {
     const installed = crypto
       .createPublicKey(fs.readFileSync(path.join(userData, 'app-rsa-key.pem')))
