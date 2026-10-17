@@ -4903,10 +4903,20 @@ components:
     PipelineFlow:
       type: object
       additionalProperties: false
-      required: [id, name, resources]
+      required: [id, name, packages, resources]
       properties:
         id: { type: string, enum: [mobile, public-api, web, desktop] }
         name: { type: string }
+        packages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [packageName]
+            properties:
+              packageName: { type: string, pattern: '^@aglit-ai/[a-z][a-z0-9-]*$' }
+              deploymentTarget: { type: string, enum: [guest-desktop, host-controller] }
         resources:
           type: array
           items:
