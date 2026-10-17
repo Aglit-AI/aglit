@@ -259,7 +259,9 @@ export class PipelineState {
     return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='queued' AND json_extract(data,'$.listenerUpdateOnly')=1 AND COALESCE(json_extract(data,'$.listenerUpdate.state'),'unknown')!='verified'")].some(row=>!this.policies.blocking(JSON.parse(row.data) as PipelineJob));
   }
   private listenerBusy():string|null {
-    if(this.active().some(j=>['running','dispatching','uncertain'].includes(j.state)&&!['build','resource-release'].includes(j.action)&&!(j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release')))return 'original-command-busy';
+    // Uncertain device deployments stay quarantined; they are not live listener work.
+    // Native handoff separately proves both original listeners are childless.
+    if(this.active().some(j=>['running','dispatching'].includes(j.state)&&!['build','resource-release'].includes(j.action)&&!(j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release')))return 'original-command-busy';
     if(this.active().some(j=>!j.listenerUpdateOnly&&['running','dispatching'].includes(j.state)&&['build','resource-release'].includes(j.action)))return 'original-command-busy';
     if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds LIMIT 1')].length||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE expires_at>? LIMIT 1',Date.now())].length)return 'original-feature-busy';
     return null;
