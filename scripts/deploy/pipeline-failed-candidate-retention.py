@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import stat
 import shutil
+import subprocess
 import sys
 import time
 
@@ -413,7 +414,7 @@ def manual_main(args):
             record.update(action="interrupted-manual-dependency-retirement" if record.get("intentPath") else "keep",
                           reason=str(error) if isinstance(error, ValueError) else "manual-guard-unavailable",
                           errorCategory=type(error).__name__)
-            if isinstance(error, guards.subprocess.TimeoutExpired):
+            if isinstance(error, subprocess.TimeoutExpired):
                 record["guardExecutable"] = Path(error.cmd[0]).name
                 record["guardTimeoutSeconds"] = error.timeout
         record.update(freeBytesBefore=before, freeBytesAfter=free_bytes(state))
