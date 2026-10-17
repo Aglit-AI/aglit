@@ -30,9 +30,9 @@ function bundleFiles(root){
  return files;
 }
 function retainFailedWebPreparation({root,output,jobId,sha,recovery=false}){
- const lane=path.dirname(root),ownerPath=path.join(lane,'.build-lock/owner.json');regular(ownerPath,32768);
+ const lane=require('./pipeline-lane-layout.cjs').sourceLaneRoot(root,sha);if(!lane)throw Error('Unbound retained web source lane');const ownerPath=path.join(lane,'.build-lock/owner.json');regular(ownerPath,32768);
  const ownerBytes=fs.readFileSync(ownerPath),owner=JSON.parse(ownerBytes);
- if(root!==path.join(lane,'source')||owner.source!==sha||!Number.isSafeInteger(owner.pid)||owner.jobId!==jobId&&!(recovery&&owner.kind==='human-authorized-retention-recovery'&&owner.targetJobId===jobId))throw Error('Another operation owns the web source');
+ if(!require('./pipeline-lane-layout.cjs').laneSourceMatches(lane,root,sha)||owner.source!==sha||!Number.isSafeInteger(owner.pid)||owner.jobId!==jobId&&!(recovery&&owner.kind==='human-authorized-retention-recovery'&&owner.targetJobId===jobId))throw Error('Another operation owns the web source');
  let pid=process.pid;for(let i=0;i<64&&pid>1&&pid!==owner.pid;i++)pid=Number(execFileSync('/bin/ps',['-p',String(pid),'-o','ppid='],{encoding:'utf8',timeout:5000}).trim());
  if(pid!==owner.pid)throw Error('Retainer is not a child of the source owner');
  const p=sourceBinding(root,output,jobId,sha);

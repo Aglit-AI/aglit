@@ -166,7 +166,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'];
   for (const entry of fs.readdirSync(path.join(lane.source, 'packages'), { withFileTypes: true })) if (entry.isDirectory()) files.push('packages/' + entry.name + '/package.json');
   for (const file of files.sort()) if (fs.existsSync(path.join(lane.source, file))) hash.update(file).update(fs.readFileSync(path.join(lane.source, file)));
-  const fingerprint = hash.digest('hex'), receipt = path.join(lane.lane, 'dependencies.json');
+  const fingerprint = hash.digest('hex'), receipt = path.join(path.dirname(lane.source), 'dependencies.json');
   let previous; try { previous = JSON.parse(fs.readFileSync(receipt, 'utf8')); } catch {}
   const modules = path.join(lane.source, 'node_modules/.modules.yaml');
   if (previous?.fingerprint === fingerprint && fs.existsSync(modules)) {

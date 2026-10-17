@@ -105,8 +105,8 @@ function inspectPublicWorker(config,job){
   // Bind its recorded lane to this target, then verify the exact source/tree.
   const source=value.sourceRoot,target={'public-worker':'public-api',website:'web/site','web-app':'web/app'}[job.resourceId];
   if(typeof source!=='string'||!path.isAbsolute(source)||!target)return false;
-  const relative=path.relative(path.join(pipelineRoot(config),target),source).split(path.sep);
-  if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0]))return false;
+  const lane=require('./pipeline-lane-layout.cjs').sourceLaneWithin(path.join(pipelineRoot(config),target),source,job.sha,new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$'));
+  if(!lane)return false;
   if(Object.keys(value).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||value.version!==1||value.jobId!==job.targetJobId||value.sourceCommit!==job.sha||value.sourceRoot!==source||!isSourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
   if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==value.sourceTree)return false;
   roots.push(source);return true;
@@ -120,8 +120,8 @@ function inspectPublicWorker(config,job){
  }}catch{preparationState='unknown';}
  if(job.resourceId==='public-worker'&&preparationState==='present')try{
   const provenance=JSON.parse(fs.readFileSync(path.join(workspace.root,'source-provenance.json'),'utf8')),source=provenance.sourceRoot;
-  const relative=typeof source==='string'?path.relative(path.join(pipelineRoot(config),'public-api'),source).split(path.sep):[];
-  if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0])||!fs.lstatSync(path.join(source,'.git')).isDirectory())throw Error('Unbound retained compiler source');
+  const lane=require('./pipeline-lane-layout.cjs').sourceLaneWithin(path.join(pipelineRoot(config),'public-api'),source,job.sha,new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$'));
+  if(!lane||!fs.lstatSync(path.join(source,'.git')).isDirectory())throw Error('Unbound retained compiler source');
   for(const root of new Set(roots)){
    if(root===workspace.root||root===source||!fs.existsSync(root))continue;
    if(![legacy,workspace.source,workspace.legacySource].includes(root)||!isSourceOnly(root))throw Error('Another candidate remains protected');
@@ -194,14 +194,14 @@ function inspect(config,job){
    const marker=path.join(root,'source-provenance.json');if(!privateEntry(marker))return false;
    const provenance=JSON.parse(fs.readFileSync(marker,'utf8')),source=provenance.sourceRoot;
    if(Object.keys(provenance).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||provenance.version!==1||provenance.jobId!==job.targetJobId||provenance.sourceCommit!==job.sha||typeof source!=='string'||!path.isAbsolute(source))return false;
-   const relative=path.relative(path.join(pipelineRoot(config),'mobile/ios'),source).split(path.sep);
-   if(relative.length!==2||relative[1]!=='source'||!new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$').test(relative[0])||!sourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
+   const lane=require('./pipeline-lane-layout.cjs').sourceLaneWithin(path.join(pipelineRoot(config),'mobile/ios'),source,job.sha,new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$'));
+   if(!lane||!sourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
    // Stronger source-only proof excludes changed tracked metadata and native output.
    execFileSync('git',['diff','--quiet','HEAD'],{cwd:source,timeout:5000});
    if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==provenance.sourceTree)return false;
    const ownerPath=path.join(path.dirname(source),'source-owner.json');if(!privateEntry(ownerPath))return false;
    const owner=JSON.parse(fs.readFileSync(ownerPath,'utf8'));
-   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||fs.existsSync(path.join(path.dirname(source),'.build-lock')))return false;
+   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||fs.existsSync(path.join(lane,'.build-lock')))return false;
    sourceRoots.add(source);roots.push(source);persistentSourceOnly=true;return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
