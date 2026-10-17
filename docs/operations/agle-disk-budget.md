@@ -54,6 +54,8 @@ Under the same source's canonical nonwaiting heavy wrapper, invoke
 `pipeline-share-git-objects.cjs --plan --source <exact-lane-source>
 --expected-head <40-character-SHA>`. Review the saved private plan before the
 matching `--apply` call. It requires idle lanes and the shared-store lease.
+Private plans, intents and receipts live outside Git at
+`/private/var/tmp/aglit-pipeline-maintenance-<uid>/shared-git-migration`.
 A changed plan, unknown ownership, kept pack, active reference, native warning,
 missing index, insufficient preservation headroom or interrupted intent defers.
 

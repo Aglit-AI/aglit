@@ -229,13 +229,20 @@ def main():
             'originalPacks': originals, 'alternate': alternate_bytes.decode() if alternate_bytes else None,
             'packedObjectCount': len(objects), 'objectsSha256': digest(b''.join(sorted(objects))),
             'missing': [o.hex() for o in sorted(missing)], 'missingLogicalBytes': logical_bytes, 'coverage': coverage}
-    evidence = Path(config['stateDirectory']) / 'shared-git-migration'
+    # Agle's home has its own Git ancestry. Maintenance proofs belong outside it.
+    base = Path('/private/var/tmp') / ('aglit-pipeline-maintenance-' + str(os.getuid()))
+    base.mkdir(mode=0o700, exist_ok=True)
+    if base.resolve() != base or base.stat().st_uid != os.getuid() or base.stat().st_mode & 0o077:
+        raise ValueError('Private outside-Git maintenance root required')
+    evidence = base / 'shared-git-migration'
     evidence.mkdir(mode=0o700, exist_ok=True)
-    if evidence.resolve() != evidence or evidence.stat().st_uid != os.getuid() or evidence.stat().st_mode & 0o077:
+    if (evidence.resolve() != evidence or evidence.stat().st_uid != os.getuid() or evidence.stat().st_mode & 0o077
+            or any((parent / '.git').exists() for parent in evidence.parents)):
         raise ValueError('Private original migration evidence required')
     key = digest(os.fsencode(source))
     plan_file, intent = evidence / (key + '-plan.json'), evidence / (key + '-intent.json')
-    if intent.exists():
+    legacy_intent = Path(config['stateDirectory']) / 'shared-git-migration' / intent.name
+    if intent.exists() or legacy_intent.exists():
         raise ValueError('Interrupted or completed migration intent is protected')
     if a.plan:
         if plan_file.exists():
