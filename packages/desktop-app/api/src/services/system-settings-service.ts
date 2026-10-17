@@ -147,6 +147,35 @@ export class SystemSettingsService {
   private cachedSettings: SystemSettings | null = null;
   private cacheExpiresAt = 0;
   private settingsRead: Promise<SystemSettings> | null = null;
+  private localChatEpoch = 0;
+  private committedSettingsGeneration = 0;
+  private localChatWrites = 0;
+  private readonly localChatListeners = new Set<() => void>();
+
+  /** Synchronous memory-only fence. Cloud accounts are not local OS-profile authority. */
+  getLocalChatReadEpoch(): number | null {
+    if (!this.cachedSettings || Date.now() >= this.cacheExpiresAt) {
+      // Never perform I/O in the synchronous IPC getter. The existing coalesced
+      // read refreshes separately; an expired authority cannot paint warm history.
+      void this.getSettings().catch(() => {});
+      return null;
+    }
+    return this.cachedSettings && this.localChatWrites === 0 && this.cachedSettings.runInVirtualMachine !== true
+      ? this.localChatEpoch : null;
+  }
+
+  subscribeLocalChatRouting(listener: () => void): () => void {
+    this.localChatListeners.add(listener);
+    return () => { this.localChatListeners.delete(listener); };
+  }
+
+  private invalidateLocalChatRouting(): void {
+    this.localChatEpoch++;
+    for (const listener of this.localChatListeners) {
+      try { listener(); } catch { /* Presentation listeners cannot interrupt settings writes. */ }
+    }
+  }
+
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
@@ -160,10 +189,18 @@ export class SystemSettingsService {
       return { ...this.cachedSettings };
     }
     if (!this.settingsRead) {
+      const readGeneration = this.committedSettingsGeneration;
       this.settingsRead = this.storageManager
         .get<SystemSettings>(SystemSettingsService.SETTINGS_DATABASE, 'settings')
         .then(settings => {
           const resolved = settings || {};
+          // A read started before a write must not replace the committed cache.
+          if (readGeneration !== this.committedSettingsGeneration && this.cachedSettings) return this.cachedSettings;
+          if (this.cachedSettings && JSON.stringify([
+            this.cachedSettings.runInVirtualMachine, this.cachedSettings.vmExecutionConfig,
+            this.cachedSettings.remoteAccessDeviceId,
+          ]) !== JSON.stringify([resolved.runInVirtualMachine, resolved.vmExecutionConfig, resolved.remoteAccessDeviceId]))
+            this.invalidateLocalChatRouting();
           this.cachedSettings = resolved;
           this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
           return resolved;
@@ -191,6 +228,7 @@ export class SystemSettingsService {
         'settings',
         updatedSettings
       );
+      this.committedSettingsGeneration++;
       this.cachedSettings = updatedSettings;
       this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
     }
@@ -208,6 +246,10 @@ export class SystemSettingsService {
    * Update one or more settings
    */
   async updateSettings(updates: Partial<SystemSettings>): Promise<SystemSettings> {
+    // Fence before the first await; no receipt may be issued across a pending write.
+    this.localChatWrites++;
+    this.invalidateLocalChatRouting();
+    try {
     // Read current settings fresh from disk
     const currentSettings = await this.getSettings();
 
@@ -253,10 +295,15 @@ export class SystemSettingsService {
     };
 
     await this.storageManager.put(SystemSettingsService.SETTINGS_DATABASE, 'settings', newSettings);
+    this.committedSettingsGeneration++;
     this.cachedSettings = newSettings;
     this.cacheExpiresAt = Date.now() + SystemSettingsService.SETTINGS_CACHE_TTL_MS;
 
     return { ...newSettings };
+    } finally {
+      this.localChatWrites--;
+      this.invalidateLocalChatRouting();
+    }
   }
 
   /**

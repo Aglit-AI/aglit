@@ -1,4 +1,5 @@
-import { rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse} from './customer-host-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
@@ -2028,13 +2029,32 @@ const makeRequest = async <T>(
       return result;
     }
     if (electronAPI?.invoke) {
+      const account = useWebChatDockStore.getState().accountScopeKey;
       try {
+        if (method === 'GET' && options?.protectedChatRead && electronAPI.nativeChatRead && nativeChatReadScope()) {
+          const read = options.protectedChatRead;
+          const generation = warmChatReadInvalidation(account, read.deviceId, read.sessionId);
+          const envelope = await electronAPI.nativeChatRead.read({ path });
+          throwIfRequestAborted(options.signal);
+          const conversation = envelope?.data?.conversation as SessionConversation | undefined;
+          if (conversation && envelope.receipt) {
+            rememberNativeWarmChatRead(account, read.deviceId, conversation, envelope.receipt, () =>
+              useWebChatDockStore.getState().accountScopeKey === account &&
+              warmChatReadInvalidation(account, read.deviceId, read.sessionId) === generation
+            );
+          } else revokeWarmChatRead(account, read.deviceId, read.sessionId);
+          return envelope.data as T;
+        }
         return await electronAPI.invoke('api', {
           method,
           path,
           body,
         });
       } catch (ipcError) {
+        if (options?.protectedChatRead) {
+          const read = options.protectedChatRead;
+          revokeWarmChatRead(account, read.deviceId, read.sessionId);
+        }
         console.error(`[RuntimeAPI] IPC failed for ${method} ${path}:`, ipcError);
         throw ipcError;
       }

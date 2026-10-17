@@ -3,6 +3,11 @@ import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 type HostBridge={openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
+let transportGeneration=0;
+const transportListeners=new Set<()=>void>();
+export const customerHostTransportGeneration=()=>transportGeneration;
+export const subscribeCustomerHostTransport=(listener:()=>void)=>{transportListeners.add(listener);return()=>{transportListeners.delete(listener);};};
+const setLocalView=(next:boolean)=>{if(next===localView)return;localView=next;transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* Presentation observers cannot interrupt transport selection. */}}};
 /** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
 export const isCustomerHostGuestView=()=>localView&&Boolean(customerHostBridge());
 export function customerHostBridge():HostBridge|null {
@@ -10,12 +15,12 @@ export function customerHostBridge():HostBridge|null {
  return bridge&&['getConnectionState','request','openStream'].every(key=>typeof bridge[key as keyof HostBridge]==='function')?bridge:null;
 }
 export async function readCustomerHostConnectionState():Promise<CustomerHostConnectionState['state']>{
- const bridge=customerHostBridge();if(!bridge){localView=false;return 'unavailable';}const state=await bridge.getConnectionState();
- if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable'].includes(state.state)){localView=false;throw Error('Native mini computer state unavailable');}
- localView=state.state==='ready';return state.state;
+ const bridge=customerHostBridge();if(!bridge){setLocalView(false);return 'unavailable';}const state=await bridge.getConnectionState();
+ if(!state||Object.keys(state).sort().join(',')!=='state,version'||state.version!==1||!['setup','ready','unavailable'].includes(state.state)){setLocalView(false);throw Error('Native mini computer state unavailable');}
+ setLocalView(state.state==='ready');return state.state;
 }
 export async function enterCustomerHostGuestView():Promise<boolean>{return await readCustomerHostConnectionState()==='ready';}
-export function leaveCustomerHostGuestView(){localView=false;}
+export function leaveCustomerHostGuestView(){setLocalView(false);}
 function operation(method:string,path:string,body:unknown):NativeRequest {
  const target=new URL(path,'http://native-guest.invalid');
  if(!path.startsWith('/')||target.origin!=='http://native-guest.invalid'||target.hash||path.length>32768)throw Error('Scoped native runtime operation required');
