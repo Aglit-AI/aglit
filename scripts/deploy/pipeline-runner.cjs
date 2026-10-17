@@ -29,6 +29,7 @@ const logger=role==='inspect'?console:new (require('node:console').Console)({std
 let activeBuild,activeResource,pipelineCache,pipelineLane,hostNativeCustody;
 const { acquireLane, installDependencies, pipelineRoot } = require('./pipeline-build-lane.cjs');
 const { storeOccupied } = require('./pipeline-package-store.cjs');
+const diskBudget = require('./pipeline-disk-budget.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -52,7 +53,15 @@ if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavai
 let runnerConnection;
 let stopping=false;const ownedChildren=new Set(),idleWaiters=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
-function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren)child.kill('SIGTERM');}
+function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren){
+ if(executingBuild&&process.platform!=='win32'&&child.pid){
+  const pid=child.pid;
+  try{process.kill(-pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')child.kill('SIGTERM');}
+  // The worker owns this native group, including direct pnpm/compiler children.
+  // A wrapper may use its own supervised group and receives the same signal.
+  setTimeout(()=>{try{process.kill(-pid,'SIGKILL');}catch{}},10000);
+ }else child.kill('SIGTERM');
+}}
 function pause(ms){
  if(stopping)return Promise.resolve();
  return new Promise(resolve=>{
@@ -71,7 +80,7 @@ function run(exe,args,options={}){
   const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false,detached:executingBuild&&process.platform!=='win32'});ownedChildren.add(child);
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
    const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
@@ -146,7 +155,7 @@ async function deviceInventory(id,job){
  const safeGuestErrors=['Original SDK transport unavailable','Original SDK endpoint unavailable','Original SDK authentication denied','Original serving generation changed','Device identity mismatch','Explicit bounded original source fixture required','Canonical bounded search fixture required','Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
  const proofCollection=['feature-check','host-feature-check'].includes(input.action);
  const collector=input.action==='host-feature-check'?require('./pipeline-host-guest-evidence.cjs').collectHostGuestEvidence:input.action==='feature-check'?collectFeatureAcceptance:control;
- const script=proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')).then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const script=proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')'+(input.action==='feature-check'?',('+require('./pipeline-feature-proxy.cjs').probeProxyEvidence.toString()+'),('+require('./pipeline-feature-delegation.cjs').probeDelegationEvidence.toString()+')':'')+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
@@ -280,7 +289,7 @@ const ownedFeatureChecks=new Map();
 async function observeFeatureAcceptance(){
  const {checks}=await api({action:'feature-pending'});
  if(!Array.isArray(checks)||checks.length>20)throw Error('Invalid pending feature workflow list');
- const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close'];
+ const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response','delegation-check'];
  for(const proposed of checks.slice(0,4)){
   if(stopping)break;
   const device=devices[proposed.deviceId];
@@ -296,8 +305,10 @@ async function observeFeatureAcceptance(){
    const unresolved=inspect.records?.some(r=>r.approvalPending||r.state==='pending');
    const missingAttempt=steps.some(step=>check.steps[step].phase!=='prepared'&&inspect.records?.find(r=>r.executionId===check.steps[step].executionId)?.state==='absent');
    const step=!unresolved&&!missingAttempt&&inspect.scopeState==='ready'?steps.find(step=>check.steps[step].phase==='prepared'):undefined;
+   const admittedStep=step&&!inspect.blockedSteps?.includes(step)?step:undefined;
    let observation=inspect;
-   if(step){
+   if(admittedStep){
+    const step=admittedStep;
     const admitted=await api({action:'feature-attempt',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,step});check=admitted.check;
     observation=await deviceInventory(check.deviceId,{action:'feature-check',check,step,packageSha256:receipt.sha256});
    }
@@ -477,7 +488,7 @@ async function execute(job){
  const jobStartedAt=Date.now();
  const hostBuild=job.action==='build'&&job.deploymentTarget==='host-controller';
  if(hostBuild){if(hostNativeCustody?.closures.size)throw Error('Prior host native child custody unresolved');hostNativeCustody={closures:new Set(),uncertain:false};}
- let closeJobTooling,closePreparedTooling,failedHostAcknowledged=false,finishedHostManifest=false;
+ let closeJobTooling,closePreparedTooling,closeDiskGuard,diskPressure,failedHostAcknowledged=false,finishedHostManifest=false;
  const completeJob=async body=>{
   const result=await api(body);
   if(hostBuild&&body.success===false&&result.job?.id===job.id&&result.job.sha===job.sha&&result.job.action==='build'&&result.job.deploymentTarget==='host-controller'&&result.job.state==='failed')failedHostAcknowledged=true;
@@ -507,8 +518,9 @@ async function execute(job){
  },15000);
  const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
- const authorize=async()=>{if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
+ const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
+  if(['build','resource-release'].includes(job.action)&&!job.listenerUpdateOnly)closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
   if(['build','resource-release'].includes(job.action)){
@@ -777,6 +789,7 @@ async function execute(job){
   }
   if(hostBuild&&hostNativeCustody?.uncertain)hostSettled=false;
   if(!hostSettled){stop();logger.error('Host native child close unconfirmed; lane, manifest and tooling custody retained');}
+  closeDiskGuard?.();
   let resourceSettled=true;
   if(activeResource?.childClosures.size){
    let timer;
@@ -882,6 +895,13 @@ async function execute(job){
      // Admit one native build worker at a time. Later requests retain their
      // queued state and no lease while its dependency/store work can be busy.
      if(buildWorkers.size)break;
+     const capacity=diskBudget.inspect(config);
+     if(!capacity.admitted){
+      logger.log(JSON.stringify({pipelineBuildAdmission:{state:'queued',reason:'insufficient-disk-headroom',...capacity}}));
+      if(!storeWakeTimer)storeWakeTimer=setTimeout(()=>{storeWakeTimer=undefined;runnerConnection?.wake();},30000);
+      if(!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Capacity retention deferred; queued work preserved'));
+      break;
+     }
      const store=path.join(pipelineRoot(config),'shared','package-store');
      if(storeOccupied(store)){
       logger.log(JSON.stringify({pipelineBuildAdmission:{state:'queued',reason:'shared-package-store-occupied'}}));

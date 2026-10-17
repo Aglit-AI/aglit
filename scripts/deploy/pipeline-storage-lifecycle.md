@@ -1,7 +1,18 @@
 # Persistent Pipeline storage
 
-Build targets keep their own source/index and dependency links in one ABI-specific
-lane. Deployment commands now use `deployment-tools/<ABI>/source`, locked for the
+Build targets keep one reusable source/index, dependency installation and cache
+in `target/<ABI>/reusable-v1/`, under the existing target lane lock. A commit SHA
+must not create another permanent source/dependency/cache copy. Frozen source/tree
+provenance is still checked for every job, and dependency fingerprints still decide
+whether installation is needed. Authored edits and unknown publication custody
+block reuse. An unfinished or uncertain publication keeps its original preparation
+until the original job is reconciled; it never causes an unbounded second slot.
+Historical per-revision sources remain under their existing recovery/retention ownership.
+Frozen adapters without `pipeline-source-reuse-policy.json` reuse their existing
+legacy source paths. Their pool may not grow past two entries; an already larger
+historical pool never gets another allocation. This preserves older provenance
+contracts while new reviewed revisions use the fixed slot.
+ Deployment commands now use `deployment-tools/<ABI>/source`, locked for the
 whole command, instead of creating `release-tooling/<release>/source`. Archives,
 signed installers and admission receipts remain release-specific in the artifact root.
 
@@ -14,12 +25,24 @@ must be reconciled with its original owner and children, never cleared by age/PI
 
 On macOS, cold dependency installs measure allocated bytes before and after installation:
 100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
-16 GiB of filesystem free space. These are admission limits, not filesystem quotas:
+32 GiB of filesystem free space. These are admission limits, not filesystem quotas:
 a single in-flight operation can exceed them, and protected old data can prevent future
-cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 16 GiB filesystem reserve
+cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 32 GiB filesystem reserve
 with a constant-time native filesystem query. Warm dependency hits avoid recursive
 allocation measurements, but cannot bypass that free-space reserve. Windows retains its existing artifact admission
 checks; persistent-root allocation limits require a native Windows accounting adapter.
+
+Before claiming a build or resource release, the native listener checks both the
+persistent and artifact volumes for at least 64 GiB free (or a stronger configured
+floor). Low capacity leaves the job queued and invokes existing idle retention.
+A claimed worker repeats that admission before creating a source/output candidate.
+During writes it checks native free space once per second and stops its owned
+process groups if either volume reaches the 32 GiB reserve or accounting fails.
+This is a circuit breaker, not a filesystem quota for arbitrary non-Pipeline writers.
+An emergency build grant cannot bypass these worker safeguards. Retention remains
+available below the admission floor. Keep these guards in every listener update.
+The focused regressions are `pipeline-disk-budget.test.cjs` and
+`pipeline-source-reuse.test.cjs`.
 
 The existing idle listener invokes retention under its canonical heavy lease, using
 helpers shipped alongside that listener. No extra scheduler is installed. Once per day,
@@ -82,3 +105,6 @@ checkout, its exact recovery branch and every authored/output file. It does not
 fetch or require merged ancestry for dependency disposal. Whole-worktree removal
 retains its separate fetched-master ancestry requirement. Configured compiler
 dependency roots are protected alongside runner and operator roots.
+Workspace package manifests may retain pnpm-created hard links: these read-only
+inputs must still match the frozen Git bytes and original package identity. Their
+source paths remain outside all deletion targets and their hashes are preserved.

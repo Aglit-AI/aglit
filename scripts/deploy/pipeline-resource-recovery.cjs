@@ -152,6 +152,18 @@ function inspectPublicWorker(config,job){
 
 // Android recovery is deliberately limited to a stopped pre-upload attempt.
 // No signed bundle, Play edit or publication outcome is adopted or retried.
+// Qualification is exact reviewed adapter content, never an inferred upload result.
+function closedAndroidLeaseQualified(source){
+ try{
+  const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
+  const adapter=fs.readFileSync(path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),'utf8');
+  const start=adapter.indexOf("   run(process.execPath,[script,'--build-only','--no-bump','--skip-git','--skip-clean']);");
+  const end=adapter.indexOf('\n  }\n  if(artifacts.length!==1)',start);
+  if(start<0||end<start||hash(adapter.slice(start,end))!=='6ef7939b3c09f3a2070142f68326cf1f992c861849ffd490610fcd6a5c63edbb'||hash(fs.readFileSync(path.join(source,'packages/mobile-app/scripts/deploy-android.js')))!=='d14797a22b9ccc64de233210691bc9c2707602215edbd39f70cb679ec1669e2a')return false;
+  for(const relative of ['packages/mobile-app/android/app/build/outputs/bundle/release/app-release.aab','packages/mobile-app/android/app/build/outputs/apk/release/app-release.apk']){try{fs.lstatSync(path.join(source,relative));return false;}catch(error){if(error.code!=='ENOENT')throw error;}}
+  return true;
+ }catch{return false;}
+}
 function inspectAndroidPreparation(config,job){
  let preparationState='unknown',runnerState='unknown';
  try{
@@ -167,15 +179,15 @@ function inspectAndroidPreparation(config,job){
   if(!os.isFile()||os.isSymbolicLink()||(os.mode&0o077)||os.uid!==process.getuid()||os.size>32768||!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,JSON.parse(ownerBytes)))throw Error('Unknown Android owner');
   const git=args=>execFileSync('git',args,{cwd:source,encoding:'utf8',timeout:5000}).trim();
   if(git(['rev-parse','HEAD'])!==job.sha||git(['rev-parse','HEAD^{tree}'])!==p.sourceTree)throw Error('Android source changed');
-  git(['diff','--quiet','HEAD']);
+  require('./pipeline-generated-route-proof.cjs').inspectGeneratedRoute(source,job.sha);
   const app=JSON.parse(fs.readFileSync(path.join(source,'packages/mobile-app/app.json'))),pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/mobile-app/package.json')));
   if(app.expo?.android?.package!=='ai.aglit.mobile'||!Number.isSafeInteger(app.expo.android.versionCode)||app.expo.android.versionCode<1||app.expo.version!==pkg.version)throw Error('Unknown Android native identity');
   for(const root of [workspace.source,path.join(config.stateDirectory,'candidates',job.targetJobId),path.join(workspace.base,'candidates',job.targetJobId),path.join(path.dirname(config.stateDirectory),'builds/pipeline/jobs',job.targetJobId)])if(fs.existsSync(root))throw Error('Another retained preparation');
-  if(!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source))throw Error('Android occurrence still protected');
+  if(!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source,closedAndroidLeaseQualified(source)))throw Error('Android occurrence still protected');
   const cwd=execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000});
   if(cwd.split('\n').some(line=>line.startsWith('n')&&(line.slice(1)===source||line.slice(1).startsWith(source+path.sep))))throw Error('Android source remains in use');
-  git(['diff','--quiet','HEAD']);
-  if(git(['rev-parse','HEAD'])!==job.sha||!fs.readFileSync(ownerPath).equals(ownerBytes)||!fs.readFileSync(provenancePath).equals(raw)||fs.readdirSync(workspace.outputs).length||!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source))throw Error('Android preparation changed');
+  require('./pipeline-generated-route-proof.cjs').inspectGeneratedRoute(source,job.sha);
+  if(git(['rev-parse','HEAD'])!==job.sha||!fs.readFileSync(ownerPath).equals(ownerBytes)||!fs.readFileSync(provenancePath).equals(raw)||fs.readdirSync(workspace.outputs).length||!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source,closedAndroidLeaseQualified(source)))throw Error('Android preparation changed');
   preparationState='source-only';runnerState='idle';
  }catch{} // Every unknown input or retained artifact keeps the original quarantine.
  return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'google-play',sha:job.sha,preparationState,publicationState:'unknown'}};

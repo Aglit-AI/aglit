@@ -50,6 +50,14 @@ export function isMobileCdResource(resourceId: string): boolean {
   return resourceId === 'testflight' || resourceId === 'google-play';
 }
 
+/** Retain a previously verified pin only across a witnessed forward master history. */
+export function retainPinnedMobileSources<T extends {sha:string}>(commits:T[],prior:readonly T[],pins:readonly string[],priorHead?:string):T[]{
+  if(!priorHead||!commits.some(c=>c.sha===priorHead))return commits;
+  const missing=[...new Set(pins)].filter(sha=>!commits.some(c=>c.sha===sha)).map(sha=>prior.find(c=>c.sha===sha)).filter((c):c is T=>Boolean(c));
+  if(missing.length>2)throw Error('Mobile source pin bound exceeded');
+  return [...commits.slice(0,20-missing.length),...missing];
+}
+
 type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosAutomaticPublication?:boolean;iosCompileOnly?:boolean};
 export function retainMobileCapabilities<T extends MobileCapability>(commits:T[], prior:readonly MobileCapability[]):T[] {
   return commits.map(commit => {

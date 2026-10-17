@@ -3230,9 +3230,10 @@ async function main() {
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
   if(args.includes('--automatic-publication')&&!submitForReview)throw new Error('Automatic publication requires App Store review submission');
-  if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&submitForReview){
+  if(submitForReview&&(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||args.includes('--automatic-publication'))){
     const authorization=await authorizePipelineRelease();
-    if(authorization?.pairedMobileRelease!==true&&authorization?.submitForReview!==true)throw new Error('App Store target is not authorized for this Pipeline release');
+    if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&authorization?.pairedMobileRelease!==true&&authorization?.submitForReview!==true)throw new Error('App Store target is not authorized for this Pipeline release');
+    require('../../../scripts/deploy/ios-app-store-publication.cjs').publicationType(authorization,args.includes('--automatic-publication'),Boolean(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID));
   }
   const submitToTestFlight =
     !args.includes('--no-testflight') &&

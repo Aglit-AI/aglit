@@ -147,14 +147,6 @@ advancing mobile CD. Native/app/shared/client runtime inputs still advance mobil
 targets. This prevents republishing a reserved native build number for a tooling
 change; a subsequent app release includes the latest reviewed upload adapter.
 
-Launchd's background I/O scheduling reproduced Git inspection timeouts and slow
-capacity scans. The enrolled build and read-only inspector use ProcessType
-Interactive while preserving native CPU nice priorities and worker caps. A scoped
-one-shot background/interactive comparison verified idle ownership without
-changing proof rules. Apply listener profile changes while idle; an already owned
-release can remove background I/O throttling from its birth-bound process tree
-without changing CPU nice priorities or touching unrelated tasks.
-
 
 The native build listener claims only one build/resource worker at a time. Later
 requests remain queued without a runner lease, rather than consuming a running
@@ -184,3 +176,105 @@ immutable native install time; later feature observations do not make that sanit
 obsolete by advancing the deployment's update timestamp. Original canaries and
 sanity remain eligible outside the recent-job page, and subsequent permission
 resets still require new canary proof. Legacy promotion gates remain unchanged.
+
+
+### Original guest product evidence producers
+
+Guest feature verification preserves each original execution ID across observer
+restarts. New plans append `aide-hello`, `recent-chats`, `aide-work`, and
+`proxy-response` after the owned terminal has closed. Upgrading an older plan adds
+only never-dispatched intents; existing attempts, outcomes, approvals and holds
+are preserved. A missing original response stays uncertain and is never resent.
+
+The protected `featureAcceptanceContexts[deviceId]` must bind the intended existing
+QA task and its canonical agent/chat, plus the bounded search fixture. Verification
+sends the ordinary message `hello` and one release-specific artifact goal in that
+QA task. It does not send work to the migration conversation. Hello runs before the one-shot recent-chat read so a new QA chat has a real
+message before it must appear in Recents. Hello requires a real finalized reply. Work reads only the exact controller run returned by the
+original admitted message; `get_run.aideEvidence` must bind the raw message digest,
+original task/run/session/device, immutable criterion and actual inspected
+artifact bytes, a separate subsequent reviewer, and the authoritative acceptance
+event owned by the current deployed generation and PID. A succeeded run summary
+or a model-authored JSON assertion cannot satisfy this gate.
+
+Configure `proxyPort` and `proxyModel` in the same protected context using the
+actually installed signer and configured model. Missing configuration is a
+pre-dispatch prerequisite blocker. The probe preserves one exclusive private
+intent and actual response receipt, checks the original native Node process and
+loaded installed signer hash, performs authenticated public gateway preflight,
+and requires a completed response containing the deployment marker. It never
+reads a signing key, changes provider configuration, restarts the signer or
+retries an unconfirmed inference. Private receipts stay in the original SDK IPC
+directory; Pipeline receives only bounded hashes, identities and status.
+
+`terminal-lifecycle` uses the original owned open/view/close audit, including idle
+process, exact marker, exit status and actual `sessionClosed` receipt. Native
+control reuses only fresh, fully reviewed host control/reconnect evidence bound
+to this exact guest deployment, generation, original device and QA task. Its
+indexed projection is maintained by triggers for every host job writer. An older
+guest's host review never carries forward. A new guest needs its own original
+control proof. Delegation, browser thumbnails and chat visual proof remain open
+until their own real producers and observations pass; no toggle or enrollment
+marks these checks verified.
+
+Worker publication and native command-listener adoption are separate. The new
+collectors run only after a guarded listener update loads the reviewed source;
+the Aide SDK proof also requires the new guest build. Source checks do not prove
+any installed device has passed acceptance.
+
+
+### Review original product images and renew a guest-bound host check
+
+The backend exposes at most eight `currentGuestDeployments`, using the indexed
+original-device deployment projection and fresh matching live inventory. It does
+not find a canary through the recent job page. Pending or failed replacements do
+not expose an eligible proof-renewal target.
+
+A new guest generation needs a fresh host control plan. `renew-host-features`
+requires the exact new successful current guest deployment, the current host
+check revision, no unresolved original execution, no active feature observer and
+no unresolved bound native security operation. It archives the old immutable
+check before creating new execution IDs; the check revision remains monotonic.
+It does not reuse the old guest's visual pass, resolve approvals, change accounts
+or restart a VM. Re-reading identical original frames can retain an existing
+review only while every original execution/image/target/bridge receipt remains
+unchanged and native source and scope checks continue to pass.
+
+`review-guest-ui` is a scoped review of actual original native images, not a
+standalone verification flag. It binds the exact guest and host revisions,
+source, generation, original QA task, completed native execution IDs, image
+hashes and native target/bridge receipts. At least two distinct actual frames of
+the same target are required, plus the complete current host control acceptance.
+A reviewer must inspect browser thumbnail decoding and the matching opened page,
+or the actual QA chat's user and finalized assistant messages and interaction.
+Generic disposable-app frames, source presence, queue/health status and image
+links alone cannot establish either product journey. The Pipeline control records
+the reviewer and concrete visible observations. Changed source, guest, target or
+image evidence invalidates the current visual gate. Native tools keep their
+ordinary permissions and approvals.
+
+Mobile CD source pins remain available beyond GitHub’s latest-20 commit page.
+The authenticated runner cursor supplies at most two desired native source SHAs.
+The observer fetches each missing commit by exact SHA and proves it is an ancestor
+of the verified master head using GitHub’s comparison merge base. It keeps at most
+20 displayed commits including those pins. Diverged, missing or malformed source
+proof stops observation; an unrelated head never substitutes for the native pin.
+
+A stopped Android job whose lease expired before completion acknowledgement can
+be reconciled as failed preparation only after its original native lifecycle is
+finished, every tracked child has closed, the owner and source users are absent,
+the lane is unlocked, and no output or signed bundle remains. The target revision
+must follow native closure. This separate case also requires exact reviewed
+pre-upload adapter/uploader bytes: compilation retains a bundle and reauthorizes
+before any store submission. No acknowledgement, publication or lease is invented;
+retained candidates and unknown adapters remain quarantined.
+
+The tracked API route file may be regenerated during dependency preparation.
+Native recovery reproduces its exact bytes from the frozen schema with the
+reviewed frozen generator and closed read-only ports. Any other tracked change,
+unknown generator or mismatching route bytes remains protected. A later native
+job may checkpoint those proven generated bytes and restore only that file's
+frozen Git bytes while holding its original lane and fresh authorization. It
+retains the checkpoint, dependencies and compiler caches; it never resets source.
+Older observers retain already verified pins only when their fresh master page
+contains the previously verified head, preserving the original ancestry chain.
