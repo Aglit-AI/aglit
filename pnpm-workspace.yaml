@@ -37,7 +37,6 @@ workspaceConcurrency: 1
 # Missing dependencies must fail explicitly so installs remain deliberate maintenance operations.
 verifyDepsBeforeRun: false
 enablePrePostScripts: true
-allowBuildScripts: true
 nodeLinker: hoisted
 linkWorkspacePackages: true
 preferWorkspacePackages: true
