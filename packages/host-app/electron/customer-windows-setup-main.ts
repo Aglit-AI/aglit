@@ -7,7 +7,6 @@ import { isCustomerHostRuntime } from './customer-host-runtime';
 import { parseCustomerLocalDraft } from './customer-local-setup-storage';
 import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
-import { requestCustomerWindowsGuestPassword } from './customer-windows-secure-input';
 import { parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
@@ -51,20 +50,6 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   });
   setup = createCustomerWindowsSetup({
     profile: app.getPath('userData'), assertRuntime, protectedStorage: safeStorage, accounts,
-    chooseGuestSignIn: async (vmId, signal) => {
-      const window = assertWindow();
-      const result = await dialog.showMessageBox(window, { type: 'question', title: 'Open your mini computer',
-        message: 'How would you like to open your mini computer?',
-        detail: 'Open automatically signs in only inside this mini computer. Anyone with access to its window can use it. Its password stays protected in Windows. Use a password lets you choose a password for this mini computer instead. Your physical computer’s sign-in stays unchanged.',
-        buttons: ['Cancel', 'Open automatically', 'Use a password'], defaultId: 0, cancelId: 0, noLink: true });
-      assertWindow();
-      if (signal.aborted || result.response === 0) throw new Error('Mini computer sign-in cancelled');
-      if (result.response === 1) return { mode: 'automatic' };
-      if (result.response !== 2) throw new Error('Mini computer sign-in unavailable');
-      const password = await requestCustomerWindowsGuestPassword({ vmId, signal,
-        parentWindowHandle: window.getNativeWindowHandle(), assertLive: async () => { assertWindow(); } });
-      return { mode: 'password', password };
-    },
     prepareGuest: async (connection, signal) => {
       const draft = await choices.read();
       assertWindow();
@@ -110,7 +95,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
         'open-mini-computer': ['Open your mini computer?', 'Open the window for your own mini computer.'],
         'stop-mini-computer': ['Shut down your mini computer?', 'Ask this mini computer to shut down normally. Save work inside it first.'],
         'install-windows-in-mini-computer': ['Install Windows inside your mini computer?', 'Windows will be installed only on the new virtual disk. Review the Microsoft Windows license terms for your selected installation image and confirm that you have the required license before continuing. Aglit creates a private account and signs it in once to complete setup, then removes automatic login and its temporary answer media. Your physical Windows installation stays unchanged.'],
-        'bootstrap-mini-computer': ['Set up apps inside your mini computer?', 'Install the same Aglit app and verified browser inside this mini computer. Browser and computer-access permissions are granted inside it.'],
+        'bootstrap-mini-computer': ['Set up apps inside your mini computer?', 'Install Aglit and its browser inside this mini computer. New mini computers open automatically, so anyone with access to their window can use them. Aglit manages their unique passwords securely; you do not need to enter a password. Existing mini computer password settings and your physical computer’s sign-in stay unchanged. Windows and app permission prompts still appear when needed.'],
         'change-mini-computer-description': ['Update your mini computer?', 'Update its name or instructions after it has shut down. Its existing AI providers and model stay selected. Open it and finish setup again to apply the description.'],
       } as const;
       const [message, detail] = descriptions[action];

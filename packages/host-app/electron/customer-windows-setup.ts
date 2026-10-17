@@ -1,5 +1,4 @@
 import path from 'node:path';
-import type {CustomerWindowsGuestSignInChoice} from './customer-windows-guest-sign-in';
 import { execFile } from 'node:child_process';
 import { inspectCustomerHostPlatform, type CustomerHostPlatform } from './customer-host-platform';
 import { CustomerWindowsGuestCustody, runCustomerWindowsVerification } from './customer-windows-guest-custody';
@@ -20,8 +19,6 @@ export interface CustomerWindowsSetupState {
 export interface CustomerWindowsSetupDependencies {
   profile: string;
   protectedStorage:CustomerWindowsProtectedStorage;
-  /** Actual native human choice; cancel rejects. No renderer password input. */
-  chooseGuestSignIn(vmId:string,signal:AbortSignal):Promise<CustomerWindowsGuestSignInChoice>;
   prepareGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<void>;
   configureGuest?:(connection:Awaited<ReturnType<CustomerWindowsGuestRuntime['getConnection']>>,signal:AbortSignal)=>Promise<{agentId?:string}>;
   accounts?:ReturnType<typeof createCustomerWindowsAccounts>;
@@ -147,7 +144,7 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     readNativeReadiness:(action:'start'|'status') => exclusive(signal => runtime.readNativeReadiness(action,signal)),
     activateVm:() => exclusive(async signal => {
       if(!deps.configureGuest)throw new Error('Native guest configuration unavailable');
-      try{await runtime.configureSignIn(deps.chooseGuestSignIn,signal);const connection=await runtime.getConnection();const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};await deps.prepareGuest?.(connection,signal);const bootstrap=await runtime.installSharedApplication(signal);
+      try{const enrolled=await custody.savedState();await deps.assertConsent('bootstrap-mini-computer',enrolled.vmId);await runtime.configureSignIn(async () => ({mode:'automatic'}),signal);const connection=await runtime.getConnection();await runtime.recordActivation('bootstrapping');configuration={state:'bootstrapping'};await deps.prepareGuest?.(connection,signal);const bootstrap=await runtime.installSharedApplication(signal);
         if(bootstrap.state==='waiting-for-codex-installation'){
           await runtime.recordActivation('waiting-for-codex-installation');configuration={state:'waiting-for-codex-installation'};
           return {state:'waiting-for-codex-installation' as const};
