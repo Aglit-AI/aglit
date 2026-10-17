@@ -5,7 +5,18 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawnSync,execFileSync}=require('node:child_process');
 const recoverCapacity=process.argv.length===3&&process.argv[2]==='--recover-capacity';
-if(process.argv.length!==2&&!recoverCapacity)throw Error('Unknown Pipeline retention arguments');
+const planLegacy=process.argv[2]==='--plan-legacy-dependencies';
+const recoverLegacy=process.argv[2]==='--recover-legacy-dependencies';
+if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy)throw Error('Unknown Pipeline retention arguments');
+const legacyJobIds=[];
+if(planLegacy||recoverLegacy){
+ const args=process.argv.slice(3);
+ if(args.length<2||args.length>4||args.length%2)throw Error('Select one or two exact legacy job IDs');
+ for(let i=0;i<args.length;i+=2){
+  if(args[i]!=='--job-id'||! /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(args[i+1])||legacyJobIds.includes(args[i+1]))throw Error('Invalid or duplicate legacy job ID');
+  legacyJobIds.push(args[i+1]);
+ }
+}
 const sourceRoot=path.resolve(__dirname,'../..');
 function assertRecoveryLease(){
  if(process.platform!=='darwin')throw Error('Native macOS capacity recovery required');
@@ -16,7 +27,7 @@ function assertRecoveryLease(){
  const owner=JSON.parse(fs.readFileSync(file,'utf8'));
  if(Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)!==process.ppid||owner.pid!==process.ppid||owner.family!=='build'||!execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js')))throw Error('Recovery must be the original heavy lease child');
 }
-if(recoverCapacity)assertRecoveryLease();
+if(recoverCapacity||planLegacy||recoverLegacy)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
@@ -31,6 +42,35 @@ async function api(body){
  const {nativePackageManager}=require('./native-package-manager.cjs');
  const {pipelineRoot}=require('./pipeline-build-lane.cjs');
  const store=path.join(pipelineRoot(config),'shared','package-store');
+ if(planLegacy||recoverLegacy){
+  const policy=require('./pipeline-package-store.cjs');
+  const close=await policy.acquireStore({store,jobId:'idle-legacy-failed-dependency-retention',wait:false});
+  try{
+   const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
+   const {jobs}=await api({action:'retention-candidates'});
+   if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid legacy failed candidates');
+   const evidence=path.join(config.stateDirectory,'automatic-retention');
+   if(fs.existsSync(evidence)&&(!fs.lstatSync(evidence).isDirectory()||fs.lstatSync(evidence).isSymbolicLink()))throw Error('Unsafe retention evidence directory');
+   fs.mkdirSync(evidence,{recursive:true,mode:0o700});let inspected=0,deferred=0;
+   for(const job of jobs){
+    if(!job||Object.keys(job).sort().join(',')!=='jobId,sha,updatedAt'||! /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.jobId)||! /^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.updatedAt))throw Error('Invalid legacy failed owner');
+    if(!legacyJobIds.includes(job.jobId))continue;
+    const source=path.join(path.dirname(config.stateDirectory),'pipeline-sources',job.jobId);
+    if(!fs.existsSync(path.join(source,'node_modules','.pnpm-workspace-state-v1.json')))continue;
+    if(++inspected>2)break;assertIdle();
+    const owner=await api({action:'retention-authorize',jobId:job.jobId,expectedUpdatedAt:job.updatedAt});
+    if(owner.jobId!==job.jobId||owner.sha!==job.sha||owner.action!=='build'||owner.status!=='failed'||owner.authority!=='authenticated-pipeline-runner'||owner.evidence!==endpoint+'#'+job.jobId||typeof owner.observedAt!=='number'||Math.abs(Date.now()/1000-owner.observedAt)>60)throw Error('Invalid legacy retention authorization');
+    const observation=path.join(evidence,Date.now()+'-'+job.jobId+'-legacy-dependencies.json');
+    fs.writeFileSync(observation,JSON.stringify({...owner,failedUpdatedAt:job.updatedAt})+'\n',{flag:'wx',mode:0o600});
+    const result=spawnSync('python3',[path.join(__dirname,'pipeline-failed-candidate-retention.py'),'--repo',config.repo,'--state-directory',config.stateDirectory,'--owner-observation',observation,'--legacy-dependencies-only',...(recoverLegacy?['--apply']:[])],{encoding:'utf8',timeout:240000,maxBuffer:256000});
+    if(result.error)throw Error('Legacy dependency collector unavailable');
+    if(result.status!==0)deferred++;
+    process.stdout.write(result.stdout||'');if(result.stderr)process.stderr.write(result.stderr.slice(-2000));
+   }
+   console.log(JSON.stringify({legacyDependencyRetention:{mode:recoverLegacy?'apply':'plan',requestedJobIds:legacyJobIds,inspected:Math.min(inspected,2),deferred,unavailable:legacyJobIds.length-Math.min(inspected,2)}}));
+  }finally{close();}
+  return;
+ }
  const env={...process.env,COREPACK_DEFAULT_TO_LATEST:'0',COREPACK_ENABLE_DOWNLOAD_PROMPT:'0',CI:'true'};
  const pm=nativePackageManager('pnpm');
  if(recoverCapacity&&!fs.existsSync(store))throw Error('Configured package store unavailable');

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import shutil
 import sys
 import time
 
@@ -32,14 +33,19 @@ def directory(path):
             "missing-or-aliased-directory")
 
 
-def proof(filename):
+def proof(filename, legacy_dependencies=False):
     st = filename.lstat()
     require(stat.S_ISREG(st.st_mode) and not filename.is_symlink()
             and st.st_size <= 8192, "invalid-owner-observation-file")
+    if legacy_dependencies:
+        require(st.st_uid == os.getuid() and st.st_nlink == 1 and not (st.st_mode & 0o077),
+                "private-original-legacy-authority-required")
     raw = filename.read_bytes()
     value = json.loads(raw)
-    require(isinstance(value, dict) and set(value) == {
-        "jobId", "action", "status", "sha", "observedAt", "evidence", "authority"},
+    fields = {"jobId", "action", "status", "sha", "observedAt", "evidence", "authority"}
+    if legacy_dependencies:
+        fields.add("failedUpdatedAt")
+    require(isinstance(value, dict) and set(value) == fields,
         "invalid-owner-observation-fields")
     require(value["action"] == "build" and value["status"] == "failed"
             and value["authority"] in ("authenticated-pipeline-ui", "authenticated-pipeline-runner"),
@@ -50,11 +56,141 @@ def proof(filename):
     require(isinstance(value["sha"], str) and re.fullmatch(r"[a-f0-9]{40}", value["sha"]),
             "invalid-source-sha")
     require(type(value["observedAt"]) in (int, float)
-            and 0 <= time.time() - value["observedAt"] <= 900,
+            and 0 <= time.time() - value["observedAt"] <= (60 if legacy_dependencies else 900),
             "owner-observation-stale-or-future")
     require(isinstance(value["evidence"], str) and 1 <= len(value["evidence"]) <= 1024,
             "missing-owner-evidence")
     return value, hashlib.sha256(raw).hexdigest()
+
+
+def legacy_inspect(repo, state, observation, refs):
+    """Generated dependencies have separate custody from dirty authored source."""
+    job, sha = observation["jobId"], observation["sha"]
+    source = state.parent / "pipeline-sources" / job
+    config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
+    for selected in (config.get("repo"), config.get("runnerDependencyRoot"), config.get("operatorConfigRoot")):
+        if selected:
+            require(not (Path(selected) == source or source in Path(selected).parents),
+                    "configured-runtime-or-source-root-is-protected")
+    for path in (state, source.parent, source):
+        directory(path)
+    entry = next((row for row in guards.worktrees(repo) if row["worktree"] == str(source)), None)
+    branch = "refs/heads/codex/pipeline-candidate-" + job
+    require(entry and "locked" not in entry and "prunable" not in entry
+            and entry.get("branch") == branch and entry.get("HEAD") == sha,
+            "legacy-registration-lock-branch-or-head-mismatch")
+    require((source / ".git").is_file() and not (source / ".git").is_symlink(),
+            "legacy-source-is-not-original-linked-worktree")
+    require(guards.git(source, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+            == guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip(),
+            "legacy-original-git-administration-changed")
+    require(guards.git(source, "rev-parse", "HEAD").stdout.strip() == sha
+            and guards.git(repo, "rev-parse", "--verify", branch).stdout.strip() == sha
+            and guards.merged(repo, sha) == "origin/master", "legacy-source-recovery-changed")
+    require(not guards.is_referenced(refs, source) and not any(label + job in refs for label in (
+        "pipeline-build-", "pipeline-dependencies-", "pipeline-deploy-", "pipeline-cleanup-")),
+        "legacy-native-process-cwd-open-file-or-job-pin")
+    updated = observation.get("failedUpdatedAt")
+    require(type(updated) is int and 0 < updated <= observation["observedAt"] * 1000,
+            "legacy-failed-completion-time-required")
+    modules = source / "node_modules"
+    directory(modules)
+    metadata = {}
+    values = {}
+    for name in (".modules.yaml", ".pnpm-workspace-state-v1.json"):
+        file = modules / name
+        st = file.lstat()
+        require(stat.S_ISREG(st.st_mode) and not file.is_symlink() and st.st_nlink == 1
+                and st.st_uid == os.getuid() and 0 < st.st_size <= 4 * 1024 ** 2
+                and st.st_mtime_ns <= updated * 1000000 and st.st_ctime_ns <= updated * 1000000,
+                "legacy-original-closed-pnpm-metadata-required")
+        raw = file.read_bytes()
+        values[name] = json.loads(raw)
+        metadata[name] = {"sha256": hashlib.sha256(raw).hexdigest(), "dev": st.st_dev,
+                          "ino": st.st_ino, "mtimeNs": st.st_mtime_ns, "ctimeNs": st.st_ctime_ns}
+    install = values[".pnpm-workspace-state-v1.json"]
+    require(set(install) == {"lastValidatedTimestamp", "projects", "pnpmfiles", "settings", "filteredInstall"}
+            and type(install["lastValidatedTimestamp"]) is int
+            and 0 < install["lastValidatedTimestamp"] <= updated
+            and install["pnpmfiles"] == [] and isinstance(install["projects"], dict)
+            and str(source) in install["projects"] and len(install["projects"]) <= 128,
+            "legacy-original-pnpm-workspace-owner-required")
+    require(values[".modules.yaml"].get("layoutVersion") == 5
+            and values[".modules.yaml"].get("nodeLinker") == "hoisted"
+            and install["settings"].get("nodeLinker") == "hoisted",
+            "legacy-known-pnpm-layout-required")
+    targets = []
+    manifests = {}
+    for name in ("pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc"):
+        file = source / name
+        st = file.lstat()
+        require(stat.S_ISREG(st.st_mode) and not file.is_symlink() and st.st_nlink == 1
+                and st.st_uid == os.getuid() and 0 < st.st_size <= 32 * 1024 ** 2,
+                "legacy-original-install-input-required")
+        raw = file.read_bytes()
+        frozen = guards.git(source, "show", sha + ":" + name, timeout=10).stdout
+        require(raw.decode().rstrip("\n") == frozen.rstrip("\n"), "legacy-install-input-changed")
+        manifests[str(file)] = hashlib.sha256(raw).hexdigest()
+    for project, identity in sorted(install["projects"].items()):
+        path = Path(project)
+        relative = path.relative_to(source)
+        require(path == source or len(relative.parts) == 2 and relative.parts[0] == "packages",
+                "legacy-pnpm-project-escapes-original-workspace")
+        directory(path)
+        manifest = path / "package.json"
+        st = manifest.lstat()
+        require(stat.S_ISREG(st.st_mode) and not manifest.is_symlink() and st.st_nlink == 1
+                and st.st_uid == os.getuid() and 0 < st.st_size <= 1024 ** 2,
+                "legacy-original-package-input-required")
+        raw = manifest.read_bytes()
+        value = json.loads(raw)
+        require(set(identity) == {"name", "version"} and value.get("name") == identity["name"]
+                and value.get("version") == identity["version"], "legacy-pnpm-project-identity-changed")
+        frozen = guards.git(source, "show", sha + ":" + str(manifest.relative_to(source)), timeout=10).stdout
+        require(raw.decode().rstrip("\n") == frozen.rstrip("\n"), "legacy-package-input-changed")
+        manifests[str(manifest)] = hashlib.sha256(raw).hexdigest()
+        target = path / "node_modules"
+        if not os.path.lexists(target):
+            continue
+        directory(target)
+        st = target.lstat()
+        require(st.st_uid == os.getuid() and st.st_dev == modules.lstat().st_dev,
+                "legacy-original-dependency-owner-or-device-changed")
+        require(st.st_mtime_ns <= updated * 1000000 and st.st_ctime_ns <= updated * 1000000,
+                "legacy-dependency-root-changed-after-failure")
+        require(not guards.git(source, "ls-files", "--", str(target.relative_to(source))).stdout,
+                "tracked-dependency-content-is-protected")
+        targets.append({"path": str(target), "dev": st.st_dev, "ino": st.st_ino,
+                        "mtimeNs": st.st_mtime_ns, "ctimeNs": st.st_ctime_ns})
+    require(targets, "legacy-dependency-roots-missing")
+    # Dirty source is deliberately retained. Hash its status to detect concurrent
+    # edits; no checkout, reset, worktree removal or output cleanup occurs here.
+    status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
+    return {"path": str(source), "jobId": job, "head": sha, "branch": branch,
+            "metadata": metadata, "packageInputs": manifests, "targets": targets,
+            "preservedSourceStatusSha256": hashlib.sha256(status.encode()).hexdigest(),
+            "preservedSourceDiffSha256": hashlib.sha256(guards.git(source, "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout.encode()).hexdigest()}
+
+
+def require_legacy_guard(state):
+    """Only the canonical idle heavy/store owner may invoke this new mode."""
+    owner = json.loads((Path.home() / ".aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json").read_text())
+    require(owner.get("pid") == int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))
+            and owner.get("family") == "build", "canonical-heavy-lease-required")
+    parent = guards.run(["/bin/ps", "-p", str(os.getppid()), "-o", "ppid=,args="], timeout=5).stdout
+    require(parent.split()[0] == str(owner["pid"])
+            and str(Path(__file__).with_name("pipeline-automatic-retention.cjs")) in parent,
+            "original-legacy-retention-parent-required")
+    config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
+    require(Path(config["stateDirectory"]) == state, "original-legacy-state-required")
+    root = Path(config.get("releasePipelineDirectory", str(Path.home() / "Projects/aglit-ai-release-pipeline")))
+    directory(root)
+    store = json.loads((root / "shared/.package-store-lock/owner.json").read_text())
+    require(store.get("pid") == os.getppid() and store.get("jobId") == "idle-legacy-failed-dependency-retention",
+            "original-legacy-store-lease-required")
+    node = guards.run(["/bin/ps", "-p", str(os.getppid()), "-o", "comm="], timeout=5).stdout.strip()
+    guards.run([node, "-e", "require(process.argv[1]).assertIdleLanes(process.argv[2])",
+                str(Path(__file__).with_name("pipeline-package-store.cjs")), str(root)], timeout=5)
 
 
 def ignored_disposable(source, name):
@@ -125,12 +261,17 @@ def main():
     parser.add_argument("--state-directory", type=Path, required=True)
     parser.add_argument("--owner-observation", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--legacy-dependencies-only", action="store_true",
+                        help="Retire only proven generated dependencies in the original legacy source; preserve dirty source")
     args = parser.parse_args()
     require(sys.platform == "darwin", "complete-native-guards-currently-require-macos")
     for p in (args.repo, args.state_directory):
         require(p.is_absolute(), "absolute-path-required")
         directory(p)
-    observation, observation_digest = proof(args.owner_observation)
+    observation, observation_digest = proof(args.owner_observation, args.legacy_dependencies_only)
+    inspect_source = legacy_inspect if args.legacy_dependencies_only else inspect
+    if args.legacy_dependencies_only:
+        require_legacy_guard(args.state_directory)
     ledger_dir = args.state_directory / "failed-candidate-retention"
     require(not os.path.lexists(ledger_dir) or
             ledger_dir.is_dir() and not ledger_dir.is_symlink(),
@@ -146,28 +287,84 @@ def main():
         before = free_bytes(args.state_directory)
         try:
             guards.git(args.repo, "fetch", "origin", "master", timeout=15)
-            record.update(inspect(args.repo, args.state_directory, observation,
+            record.update(inspect_source(args.repo, args.state_directory, observation,
                                   guards.runtime_references()))
-            record["action"] = "would-remove"
+            if args.legacy_dependencies_only:
+                plan_path = ledger_dir / (observation["jobId"] + "-legacy-dependency-plan.json")
+                plan = {"version": 1, "jobId": observation["jobId"], "source": observation["sha"],
+                        "failedUpdatedAt": observation["failedUpdatedAt"],
+                        "plan": {key: record[key] for key in ("path", "jobId", "head", "branch", "metadata",
+                                  "packageInputs", "targets", "preservedSourceStatusSha256", "preservedSourceDiffSha256")}}
+                if args.apply:
+                    st = plan_path.lstat()
+                    require(stat.S_ISREG(st.st_mode) and not plan_path.is_symlink() and st.st_nlink == 1
+                            and st.st_uid == os.getuid() and not (st.st_mode & 0o077) and st.st_size <= 65536,
+                            "original-private-legacy-plan-required")
+                    require(json.loads(plan_path.read_text()) == plan, "legacy-target-differs-from-reviewed-plan")
+                else:
+                    temporary = ledger_dir / (plan_path.name + "." + str(time.time_ns()) + ".tmp")
+                    with temporary.open("x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                        json.dump(plan, out)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    os.replace(temporary, plan_path)
+                record["planPath"] = str(plan_path)
+            record["action"] = "would-retire-legacy-dependencies" if args.legacy_dependencies_only else "would-remove"
             if args.apply:
-                fresh, digest = proof(args.owner_observation)
+                fresh, digest = proof(args.owner_observation, args.legacy_dependencies_only)
                 require(digest == observation_digest and fresh == observation,
                         "owner-observation-changed")
-                latest = inspect(args.repo, args.state_directory, fresh, guards.runtime_references())
+                if args.legacy_dependencies_only:
+                    require_legacy_guard(args.state_directory)
+                latest = inspect_source(args.repo, args.state_directory, fresh, guards.runtime_references())
                 require(latest == {key: record[key] for key in latest},
                         "candidate-changed-during-inspection")
-                final_owner, final_digest = proof(args.owner_observation)
+                final_owner, final_digest = proof(args.owner_observation, args.legacy_dependencies_only)
                 require(final_owner == observation and final_digest == observation_digest,
                         "owner-observation-changed")
-                # Git performs the final source/registration check; never force.
-                guards.git(args.repo, "worktree", "remove", "--", latest["path"], timeout=180)
-                require(not Path(latest["path"]).exists(), "source-removal-incomplete")
+                if args.legacy_dependencies_only:
+                    intent = ledger_dir / (observation["jobId"] + "-legacy-dependency-intent.json")
+                    require(not os.path.lexists(intent), "prior-legacy-retirement-intent-is-protected")
+                    with intent.open("x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                        json.dump({"version": 1, "state": "retiring", "observation": observation, "plan": latest}, out)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    directory_fd = os.open(ledger_dir, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(directory_fd)
+                    finally:
+                        os.close(directory_fd)
+                    record["intentPath"] = str(intent)
+                    for target in latest["targets"]:
+                        path = Path(target["path"])
+                        st = path.lstat()
+                        require(not path.is_symlink() and st.st_dev == target["dev"] and st.st_ino == target["ino"]
+                                and st.st_mtime_ns == target["mtimeNs"] and st.st_ctime_ns == target["ctimeNs"],
+                                "legacy-dependency-root-changed-after-intent")
+                        shutil.rmtree(path)
+                    require(Path(latest["path"]).is_dir(), "original-source-was-not-preserved")
+                    status = guards.git(Path(latest["path"]), "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
+                    require(hashlib.sha256(status.encode()).hexdigest() == latest["preservedSourceStatusSha256"],
+                            "preserved-source-status-changed")
+                    diff = guards.git(Path(latest["path"]), "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout
+                    require(hashlib.sha256(diff.encode()).hexdigest() == latest["preservedSourceDiffSha256"],
+                            "preserved-source-content-changed")
+                    record["action"] = "retired-legacy-dependencies"
+                    with intent.open("w") as out:
+                        json.dump({"version": 1, "state": "completed", "observation": observation, "plan": latest}, out)
+                        out.flush()
+                        os.fsync(out.fileno())
+                else:
+                    # Git performs the final source/registration check; never force.
+                    guards.git(args.repo, "worktree", "remove", "--", latest["path"], timeout=180)
+                    require(not Path(latest["path"]).exists(), "source-removal-incomplete")
                 require(guards.git(args.repo, "rev-parse", "--verify", latest["branch"]).stdout.strip()
                         == latest["head"], "recovery-branch-verification-failed")
-                record["action"] = "removed"
+                if not args.legacy_dependencies_only:
+                    record["action"] = "removed"
                 # Keep the now-empty candidate directory and all source recovery refs.
         except Exception as error:
-            record.update(action="keep", reason=str(error) if isinstance(error, ValueError)
+            record.update(action="interrupted-legacy-dependency-retirement" if record.get("intentPath") else "keep", reason=str(error) if isinstance(error, ValueError)
                           else "guard-or-removal-unavailable")
             if isinstance(error, guards.ReferenceInventoryUnavailable):
                 record["deferredDetail"] = error.detail
@@ -182,7 +379,7 @@ def main():
             out.flush()
             os.fsync(out.fileno())
         print(json.dumps(record, sort_keys=True))
-        return 0 if record["action"] in ("would-remove", "removed") else 1
+        return 0 if record["action"] in ("would-remove", "removed", "would-retire-legacy-dependencies", "retired-legacy-dependencies") else 1
 
 
 if __name__ == "__main__":
