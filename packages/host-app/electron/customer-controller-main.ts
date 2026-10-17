@@ -1,3 +1,5 @@
+import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
+import {createHash} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from './customer-host-sdk';
 import { readCustomerWindowsNativeFacts } from './customer-windows-native';
 import { isPrivateCustomerProfile } from './customer-host-package';
@@ -93,11 +95,25 @@ async function startController() {
   };
   const localPrincipal=process.platform==='darwin'?createCustomerLocalOsOwner(app.getPath('userData'),assertRuntime):undefined;
   const originalPrincipal=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
-  const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:async()=>{
+  const assertHostOwner=async()=>{
     assertRuntime();if(!isPrivateCustomerProfile(app.getPath('userData')))throw new Error('Original private host profile required');
     const current=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
     if('sid' in current&&'sid' in originalPrincipal?current.sid!==originalPrincipal.sid||current.hostBinding!==originalPrincipal.hostBinding:JSON.stringify(current)!==JSON.stringify(originalPrincipal))throw new Error('Original host owner required');
-  },connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
+  };
+  const bridgeAudit=adopted?createCustomerHostBridgeAudit({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,assertOwner:assertHostOwner,
+    identity:async connection=>{
+      await assertHostOwner();
+      if(connection!==product||!product)throw Error('Original authenticated host connection required');
+      if(managed){if(controller.getStatus().state!=='ready')throw Error('Original managed viewer required');return managed.auditBinding();}
+      const current=await readCustomerManagedWindowsHyperV();
+      if(!managedWindows||!current?.enrollment.transport||current.power!=='running'||JSON.stringify(current.enrollment)!==JSON.stringify(managedWindows.enrollment))throw Error('Original managed Windows connection required');
+      const file=path.win32.join(process.env.ProgramData!,'Aglit AI Host Controller','managed','host-vm-enrollment.json');
+      const bytes=await fs.promises.readFile(file);
+      try{return{deviceId:current.enrollment.deviceId,deviceFingerprint:current.enrollment.publicKeyFingerprint,
+        vmId:current.enrollment.vmId,hostBinding:current.enrollment.hostBinding,enrollmentSha256:createHash('sha256').update(bytes).digest('hex')};}finally{bytes.fill(0);}
+    }}):undefined;
+  const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,
+    connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
     state:()=>product?(process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===productOrigin());}catch{}
