@@ -14,7 +14,6 @@ import json
 import math
 import os
 from pathlib import Path
-import plistlib
 import subprocess
 import sys
 import time
@@ -435,46 +434,13 @@ def main():
 
 
 def install_launch_agent(repo, allowed_roots):
-    if sys.platform != "darwin":
-        raise RuntimeError("LaunchAgent installation is supported on macOS only")
-    label = "ai.aglit.prune-merged-worktrees"
-    launch_dir = Path.home() / "Library/LaunchAgents"
-    log_dir = Path.home() / ".aglit-ai/maintenance"
-    launch_dir.mkdir(parents=True, exist_ok=True)
-    log_dir.mkdir(parents=True, exist_ok=True)
-    plist = launch_dir / (label + ".plist")
-    program_args = [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo)]
+    # Replace this process so installation and the native lease share one owned
+    # lifetime; a caller interruption must not orphan a maintenance installer.
+    installer = Path(__file__).resolve().with_name("install-worktree-retention.py")
+    command = [sys.executable, str(installer), "--apply", "--repo", str(repo)]
     for root in allowed_roots:
-        program_args.extend(("--allowed-root", str(root)))
-    program_args.extend(("--apply", "--fetch", "--max-removals", "8",
-                         "--budget-seconds", "90", "--state-file",
-                         str(log_dir / "prune-merged-worktrees.cursor.json")))
-    config = {
-        "Label": label,
-        "ProgramArguments": program_args,
-        # launchd does not load the shell profile. Git's HTTPS credential helper
-        # invokes `gh`, which is installed by Homebrew on managed Macs.
-        "EnvironmentVariables": {
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
-        },
-        "RunAtLoad": True,
-        "StartInterval": 300,
-        "StandardOutPath": str(log_dir / "prune-merged-worktrees.log"),
-        "StandardErrorPath": str(log_dir / "prune-merged-worktrees.err"),
-        # Background I/O throttling can make Git/lsof miss the safety deadlines
-        # during ordinary deploy writes. Lower CPU priority without starving the
-        # bounded reference inventory or weakening any admission check.
-        "ProcessType": "Standard",
-        "Nice": 15,
-    }
-    temporary = plist.with_suffix(".plist.tmp")
-    temporary.write_bytes(plistlib.dumps(config))
-    os.replace(temporary, plist)
-    domain = f"gui/{os.getuid()}"
-    run(["launchctl", "bootout", domain, str(plist)], check=False)
-    run(["launchctl", "bootstrap", domain, str(plist)])
-    print(json.dumps({"launchAgent": str(plist), "intervalSeconds": 300,
-                      "minAgeHours": 0}))
+        command.extend(("--allowed-root", str(root)))
+    os.execv(sys.executable, command)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""Install the existing worktree cleaner from a sealed, checkout-independent bundle."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+LABEL = 'ai.aglit.prune-merged-worktrees'
+FILES = ('scripts/deploy/prune-merged-worktrees.py',
+         'scripts/deploy/install-worktree-retention.py',
+         'scripts/deploy/with-heavy-deploy-lease.js',
+         'scripts/dev/cpu-work-capacity.js')
+
+
+def run(argv, timeout=15):
+    return subprocess.run([str(v) for v in argv], capture_output=True, timeout=timeout)
+
+
+def checked(argv, timeout=15):
+    result = run(argv, timeout)
+    if result.returncode:
+        raise RuntimeError('Native maintenance installation check failed: ' + str(argv[0]))
+    return result.stdout
+
+
+def regular(path, private=False):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or path.resolve() != path
+            or info.st_uid != os.getuid() or info.st_mode & (0o077 if private else 0o022)
+            or info.st_size > 1024 * 1024):
+        raise RuntimeError('Original owned maintenance file required')
+
+
+def directory(path):
+    for parent in (path, *path.parents):
+        if parent.exists() or parent.is_symlink():
+            if parent.is_symlink() or not parent.is_dir():
+                raise RuntimeError('Canonical maintenance directory required')
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    info = path.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise RuntimeError('Owned maintenance directory required')
+
+
+def write_new(path, data, mode=0o600):
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, mode)
+    with os.fdopen(descriptor, 'wb') as output:
+        output.write(data)
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def original_sources(root):
+    revision = checked(['git', '--no-optional-locks', '-C', root, 'rev-parse', 'HEAD']).decode().strip()
+    if not re.fullmatch('[a-f0-9]{40}', revision):
+        raise RuntimeError('Committed maintenance source required')
+    files = {}
+    for name in FILES:
+        path = root / name
+        regular(path)
+        data = path.read_bytes()
+        committed = checked(['git', '--no-optional-locks', '-C', root, 'show', revision + ':' + name])
+        if data != committed:
+            raise RuntimeError('Maintenance source differs from its original commit')
+        files[name] = data
+    # Reuse an identical helper bundle across unrelated repository revisions.
+    manifest = {'version': 1,
+                'files': {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}}
+    sealed = json.dumps(manifest, sort_keys=True).encode() + b'\n'
+    return files, manifest, sealed, hashlib.sha256(sealed).hexdigest(), revision
+
+
+def validate_bundle(bundle, files, sealed):
+    if bundle.is_symlink() or not bundle.is_dir() or bundle.resolve() != bundle:
+        raise RuntimeError('Original sealed maintenance bundle required')
+    info = bundle.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise RuntimeError('Private maintenance bundle required')
+    expected = set(files) | {'source-hashes.json', 'scripts', 'scripts/deploy', 'scripts/dev'}
+    actual = set()
+    for parent, directories, names in os.walk(bundle, followlinks=False):
+        for name in directories + names:
+            entry = Path(parent) / name
+            actual.add(str(entry.relative_to(bundle)))
+            if entry.is_symlink() or len(actual) > len(expected):
+                raise RuntimeError('Unknown maintenance bundle content is protected')
+    if actual != expected:
+        raise RuntimeError('Incomplete or changed maintenance bundle')
+    for name, data in {**files, 'source-hashes.json': sealed}.items():
+        regular(bundle / name, True)
+        if (bundle / name).read_bytes() != data:
+            raise RuntimeError('Existing maintenance bundle differs; preserve it')
+
+
+def option(arguments, name, fallback):
+    if name not in arguments:
+        return fallback
+    if arguments.count(name) != 1 or arguments.index(name) + 1 >= len(arguments):
+        raise RuntimeError('Ambiguous existing maintenance arguments')
+    return arguments[arguments.index(name) + 1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo', type=Path, required=True)
+    parser.add_argument('--allowed-root', type=Path, action='append', required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--plan', action='store_true')
+    mode.add_argument('--apply', action='store_true')
+    args = parser.parse_args()
+    if sys.platform != 'darwin':
+        raise RuntimeError('Native macOS installer required')
+    source = Path(__file__).resolve().parents[2]
+    repo = args.repo.absolute()
+    if repo.resolve() != repo or not repo.is_dir():
+        raise RuntimeError('Original canonical repository required')
+    top = checked(['git', '--no-optional-locks', '-C', repo, 'rev-parse', '--show-toplevel']).decode().strip()
+    if top != str(repo):
+        raise RuntimeError('Original repository root required')
+    node = Path(checked(['node', '-p', 'process.execPath']).decode().strip())
+    if not node.is_absolute() or not node.is_file():
+        raise RuntimeError('Existing native Node executable required')
+    if args.apply and not os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID'):
+        command = [node, source / FILES[2], '--label', 'pipeline-merged-worktree-install',
+                   '--wait-ms', '0', '--', sys.executable, Path(__file__).resolve(),
+                   '--repo', repo, '--apply']
+        for root in args.allowed_root:
+            command.extend(['--allowed-root', root])
+        os.execv(str(node), [str(v) for v in command])
+    if args.apply:
+        owner_path = Path.home() / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json'
+        regular(owner_path)
+        owner = json.loads(owner_path.read_bytes())
+        command = checked(['/bin/ps', '-p', str(os.getppid()), '-o', 'args=']).decode()
+        if (owner.get('pid') != os.getppid() or owner.get('family') != 'build'
+                or int(os.environ.get('AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID', 0)) != os.getppid()
+                or str(source / FILES[2]) not in command):
+            raise RuntimeError('Original machine maintenance lease required')
+    files, manifest, sealed, bundle_id, revision = original_sources(source)
+    maintenance = Path.home() / '.aglit-ai/maintenance'
+    storage = maintenance / 'prune-merged-worktrees'
+    bundle = storage / bundle_id
+    selector = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
+    before = None
+    previous = {}
+    if selector.exists() or selector.is_symlink():
+        regular(selector)
+        before = selector.read_bytes()
+        previous = plistlib.loads(before)
+        old_args = previous.get('ProgramArguments', [])
+        if (previous.get('Label') != LABEL or not isinstance(old_args, list)
+                or not all(isinstance(v, str) for v in old_args)
+                or not any(Path(v).name == 'prune-merged-worktrees.py' for v in old_args)
+                or option(old_args, '--repo', '') != str(repo)):
+            raise RuntimeError('Unknown existing maintenance selection is protected')
+    else:
+        old_args = []
+    roots = list(dict.fromkeys(str(v.absolute()) for v in args.allowed_root))
+    # Preserve previously authorized scopes, the original cursor, customized
+    # schedules and pauses. Upgrade only the old code-owned 2/30 scan limits.
+    roots.extend(v for index, v in enumerate(old_args) if index and old_args[index - 1] == '--allowed-root' and v not in roots)
+    maximum = option(old_args, '--max-removals', '8')
+    budget = option(old_args, '--budget-seconds', '90')
+    if (maximum, budget) == ('2', '30'):
+        maximum, budget = '8', '90'
+    cursor = option(old_args, '--state-file', str(maintenance / 'prune-merged-worktrees.cursor.json'))
+    program = [str(node), str(bundle / FILES[2]), '--label', 'pipeline-merged-worktree-retention',
+               '--wait-ms', '0', '--', sys.executable, str(bundle / FILES[0]), '--repo', str(repo)]
+    for root in roots:
+        program.extend(['--allowed-root', root])
+    program.extend(['--apply', '--fetch', '--max-removals', maximum, '--budget-seconds', budget,
+                    '--state-file', cursor])
+    defaults = {'Label': LABEL, 'EnvironmentVariables': {'PATH': os.environ.get('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')},
+                'RunAtLoad': True, 'StartInterval': 300, 'ProcessType': 'Standard', 'Nice': 15,
+                'StandardOutPath': str(maintenance / 'prune-merged-worktrees.log'),
+                'StandardErrorPath': str(maintenance / 'prune-merged-worktrees.err')}
+    config = {**defaults, **previous, 'ProgramArguments': program}
+    if 'StartCalendarInterval' in previous and 'StartInterval' not in previous:
+        config.pop('StartInterval', None)
+    domain = 'gui/' + str(os.getuid())
+    service = domain + '/' + LABEL
+    native = run(['/bin/launchctl', 'print', service])
+    loaded = native.returncode == 0
+    if loaded and before is None:
+        raise RuntimeError('Loaded maintenance has no original selector; preserve it')
+    if loaded and re.search(rb'^\s*pid = [1-9]', native.stdout, re.M):
+        raise RuntimeError('Existing cleanup is running; defer installation')
+    disabled = checked(['/bin/launchctl', 'print-disabled', domain])
+    paused = config.get('Disabled') is True or re.search(rb'"' + LABEL.encode() + rb'"\s*=>\s*true', disabled) is not None
+    # An existing unloaded service may be intentionally stopped. Updating its
+    # files must not silently resume it.
+    should_load = not paused and (loaded or before is None)
+    summary = {'bundle': str(bundle), 'sourceRevision': revision, 'sourceHashes': manifest['files'],
+               'launchAgent': str(selector), 'intervalSeconds': config.get('StartInterval'),
+               'preservedPause': paused or before is not None and not loaded,
+               'maxRemovals': maximum, 'budgetSeconds': budget, 'checkoutIndependent': True}
+    if args.plan:
+        print(json.dumps({'action': 'would-install-existing-cleaner', **summary}))
+        return
+    directory(storage)
+    directory(selector.parent)
+    if bundle.exists() or bundle.is_symlink():
+        validate_bundle(bundle, files, sealed)
+    else:
+        temporary = Path(tempfile.mkdtemp(prefix='.install-', dir=storage))
+        try:
+            for name, data in {**files, 'source-hashes.json': sealed}.items():
+                (temporary / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                write_new(temporary / name, data)
+            validate_bundle(temporary, files, sealed)
+            for parent in [temporary / 'scripts/deploy', temporary / 'scripts/dev',
+                           temporary / 'scripts', temporary]:
+                sync_directory(parent)
+            os.rename(temporary, bundle)
+            sync_directory(storage)
+        finally:
+            if temporary.exists():
+                shutil.rmtree(temporary)
+    validate_bundle(bundle, files, sealed)
+    checked([sys.executable, '-c', 'import ast,sys;ast.parse(open(sys.argv[1]).read())', bundle / FILES[0]])
+    for name in FILES[2:]:
+        checked([node, '--check', bundle / name])
+    current = selector.read_bytes() if selector.exists() else None
+    if current != before:
+        raise RuntimeError('Maintenance selection changed; preserve its owner')
+    if before is not None:
+        backup = maintenance / ('prune-merged-worktrees-before-' + hashlib.sha256(before).hexdigest() + '.plist')
+        if backup.exists():
+            regular(backup, True)
+            if backup.read_bytes() != before:
+                raise RuntimeError('Original maintenance backup changed')
+        else:
+            write_new(backup, before)
+    if loaded:
+        checked(['/bin/launchctl', 'bootout', service])
+    temporary = selector.with_name('.' + selector.name + '.' + str(os.getpid()) + '.tmp')
+    try:
+        write_new(temporary, plistlib.dumps(config), 0o644)
+        os.replace(temporary, selector)
+        sync_directory(selector.parent)
+        if should_load:
+            checked(['/bin/launchctl', 'bootstrap', domain, selector])
+            checked(['/bin/launchctl', 'print', service])
+        if plistlib.loads(selector.read_bytes()) != config:
+            raise RuntimeError('Installed maintenance selection differs')
+        validate_bundle(bundle, files, sealed)
+    except BaseException:
+        if should_load:
+            run(['/bin/launchctl', 'bootout', service])
+        if before is not None:
+            rollback = selector.with_name('.' + selector.name + '.rollback.' + str(os.getpid()))
+            write_new(rollback, before, 0o644)
+            os.replace(rollback, selector)
+        elif selector.exists():
+            selector.unlink()
+        if loaded:
+            run(['/bin/launchctl', 'bootstrap', domain, selector])
+        raise
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+    receipt = {'action': 'installed-existing-cleaner', **summary, 'loaded': should_load, 'verified': True}
+    destination = maintenance / ('prune-merged-worktrees-install-' + bundle_id + '.json')
+    if not destination.exists():
+        write_new(destination, json.dumps(receipt, sort_keys=True).encode() + b'\n')
+    print(json.dumps(receipt))
+
+
+if __name__ == '__main__':
+    main()

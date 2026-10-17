@@ -157,3 +157,18 @@ executing `du`, retaining the inherited CPU nice priority. Each query remains
 bounded to five minutes; incomplete accounting defers idle retention. The
 100 GiB root and 20 GiB store remain idle policy limits, and leased job admission
 continues to enforce the fresh 25 GB free-space reserve without recursive scans.
+
+
+The macOS merged-worktree cleaner must outlive the task checkout that installs
+it. Use its existing `--install-launch-agent` entry point from committed source.
+The installer seals the collector, installer, machine-lease wrapper and CPU
+helper in an owner-private bundle keyed by their content hashes. No dependency
+installation or per-release source copy is needed. The existing LaunchAgent
+uses that bundle through the canonical machine maintenance lease with no wait.
+Reinstallation preserves the original cursor, authorized roots, schedule and
+disabled/unloaded state; active cleanup defers installation. The legacy 2/30
+scan limits advance to 8 removals/90 seconds. Original source files must match
+their commit, and installed bundle hashes and native service selection are
+read back before recording adoption. A changed/unknown selector or bundle is
+protected; installation failures restore the original selection. A successful
+installation is separate from a completed cleanup pass and measured free bytes.
