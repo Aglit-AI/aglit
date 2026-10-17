@@ -89,7 +89,12 @@ function beginResourceLifecycle(config,job){
  const value={version:1,kind:'aglit-pipeline-resource-lifecycle-v1',jobId:job.id,source:job.sha,resourceId:job.resourceId,outputs:workspace.outputs,createdAt:Date.now(),leaseSha256:hash(job.lease),owner:identity(process.pid),children:[],observedChildren:[],sourceRoot:null,laneLock:null,publication:'unknown',completionAcknowledged:false,completionProof:null,executionFinishedAt:null,success:null,finished:false,publicationSettlement:null,retainedReceipt:null};
  validate(value);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});privatePath(workspace.root,true);write(workspace,value,true);return workspace;
 }
-function recordResourceLane(workspace,lane){const v=load(workspace);if(!path.isAbsolute(lane.source)||path.resolve(lane.source)!==lane.source||fs.realpathSync(lane.source)!==lane.source||path.basename(lane.source)!=='source'||lane.source!==path.join(lane.lane,'source'))throw Error('Invalid resource source lease');v.sourceRoot=lane.source;v.laneLock=path.join(lane.lane,'.build-lock');write(workspace,v);}
+function resourceLaneMatches(source,lock,sha){
+ if(!path.isAbsolute(source)||path.resolve(source)!==source||!path.isAbsolute(lock)||path.resolve(lock)!==lock||path.basename(lock)!=='.build-lock')return false;
+ const lane=path.dirname(lock);
+ return source===path.join(lane,'source')||/^[a-f0-9]{40}$/.test(sha)&&source===path.join(lane,'sources',sha,'source');
+}
+function recordResourceLane(workspace,lane){const v=load(workspace),lock=path.join(lane.lane,'.build-lock');if(!resourceLaneMatches(lane.source,lock,v.source)||fs.realpathSync(lane.source)!==lane.source)throw Error('Invalid resource source lease');v.sourceRoot=lane.source;v.laneLock=lock;write(workspace,v);}
 function recordResourceChild(workspace,pid,add,close){
  const v=load(workspace);
  if(add){
@@ -153,7 +158,7 @@ function collectResourcePayloads(config){
   // A succeeded job is immutable: retries/reconciliation use a new occurrence.
   // An acknowledged failure remains uncertain and cannot retire payloads.
   if(!v.finished||!v.completionAcknowledged||v.completionProof?.state!=='succeeded'||v.publication!=='settled'||!v.publicationSettlement||!v.retainedReceipt){preserve('resource-outcome-unsettled');continue;}
-  if(!v.sourceRoot||!v.laneLock||path.resolve(v.sourceRoot)!==v.sourceRoot||!v.sourceRoot.startsWith(pipelineRoot(config)+path.sep)||v.laneLock!==path.join(path.dirname(v.sourceRoot),'.build-lock')||fs.existsSync(v.laneLock)){preserve('resource-source-lease-unavailable');continue;}
+  if(!v.sourceRoot||!v.laneLock||!v.sourceRoot.startsWith(pipelineRoot(config)+path.sep)||!resourceLaneMatches(v.sourceRoot,v.laneLock,v.source)||fs.existsSync(v.laneLock)){preserve('resource-source-lease-unavailable');continue;}
   if(!ownerMatchesOrAbsent(v.owner)||v.children.length){preserve('resource-process-protected');continue;}
   try{
    if(!jobProcessesAbsent(workspace,v))throw Error('Resource descendants remain');
