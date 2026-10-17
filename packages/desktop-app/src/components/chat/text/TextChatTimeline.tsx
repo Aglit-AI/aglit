@@ -3912,6 +3912,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       let previousScrollTop = node.scrollTop;
       let previousScrollHeight = node.scrollHeight;
       let previousClientHeight = node.clientHeight;
+      let pendingUpwardScroll = false;
       const updateScrollState = (allowOlderHistoryRequest = false) => {
         const currentScrollTop = node.scrollTop;
         // Minimized panes may have zero-height layout by the time they unmount.
@@ -3924,7 +3925,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             node.clientHeight
           );
         }
-        const isScrollingTowardStart = currentScrollTop < previousScrollTop;
+        // The synchronous update consumes the scroll delta before the RAF may request
+        // history. Retain the latest actual direction until that request check runs.
+        if (currentScrollTop !== previousScrollTop) {
+          pendingUpwardScroll = currentScrollTop < previousScrollTop;
+        }
+        const isScrollingTowardStart = pendingUpwardScroll;
+        if (allowOlderHistoryRequest) pendingUpwardScroll = false;
         const nextIsAtBottom = isTimelineAtBottom(
           node.scrollHeight,
           currentScrollTop,
