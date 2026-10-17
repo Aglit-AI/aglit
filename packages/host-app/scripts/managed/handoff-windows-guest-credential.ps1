@@ -39,8 +39,14 @@ function AssertScope($budget=$null){
   [AglitEnrollmentPipe]::CloseChildInput($scopeChild)
   $out=[AglitEnrollmentPipe]::Capture($scopeChild.StandardOutput);$err=[AglitEnrollmentPipe]::Capture($scopeChild.StandardError)
   if(!$scopeChild.WaitForExit((ScopeMs))){Fail};$scopeExited=$scopeChild.HasExited
-  if(!$out.Wait((ScopeMs)) -or !$err.Wait((ScopeMs)) -or $scopeChild.ExitCode -ne 0){Fail}
-  $proof=$out.Result|ConvertFrom-Json;ExactKeys $proof @('kind','deviceId','vmId','hostUuid','runtimeSid','scopeConfirmed')
+  if(!$out.Wait((ScopeMs)) -or !$err.Wait((ScopeMs))){Fail}
+  $proof=$out.Result|ConvertFrom-Json
+  if($scopeChild.ExitCode -ne 0){
+   ExactKeys $proof @('kind','scopeConfirmed','failureStage')
+   if($proof.kind -cne 'aglit-managed-windows-scope-proof-v1' -or $proof.scopeConfirmed -ne $false -or $proof.failureStage -isnot [string] -or $proof.failureStage -cnotin @('runtime-user','physical-host','sealed-registry','registered-device','existing-vm','registered-host-address')){Fail}
+   [Console]::Out.WriteLine(([pscustomobject]@{kind='aglit-managed-windows-scope-rejected-v1';requestId=$scopeRequestId;failureStage=$proof.failureStage}|ConvertTo-Json -Compress));[Console]::Out.Flush();Fail
+  }
+  ExactKeys $proof @('kind','deviceId','vmId','hostUuid','runtimeSid','scopeConfirmed')
   if($proof.kind -cne 'aglit-managed-windows-scope-proof-v1' -or $proof.deviceId -cne $DeviceId -or $proof.vmId -cne $VmId -or $proof.hostUuid -cne $ExpectedHostUuid.ToLowerInvariant() -or $proof.runtimeSid -cne $ExpectedRuntimeSid -or $proof.scopeConfirmed -ne $true -or (HashFile $scopeProbe) -cne $scopeProbeHash){Fail}
  }finally{
   if($scopeChild -and $scopeStarted){
