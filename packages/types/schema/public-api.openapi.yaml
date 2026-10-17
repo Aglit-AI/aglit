@@ -3985,11 +3985,40 @@ components:
         reason: { type: string, enum: [none, running, approval-required, task-failed, cancelled, disk-below-minimum, capacity-unavailable] }
         diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
         minimumFreeBytes: { type: integer, const: 50000000000, description: "Cleanup target retained under its original wire name; not a deployment admission threshold." }
+    PipelineHostProducerSummary:
+      type: object
+      additionalProperties: false
+      required: [platform, observedAt, count, producers]
+      properties:
+        platform: { type: string, enum: [mac, win] }
+        observedAt: { type: integer, minimum: 0 }
+        count: { type: integer, minimum: 0, maximum: 100 }
+        producers:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [platform, sourceCommit, deviceIds, buildFlavor]
+            properties:
+              platform: { type: string, enum: [mac, win] }
+              sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+              deviceIds:
+                type: array
+                minItems: 1
+                maxItems: 32
+                uniqueItems: true
+                items: { type: string, pattern: '^[a-f0-9]{16}$' }
+              buildFlavor: { type: string, enum: [customer-full, managed-existing-vm] }
     PipelineSource:
       type: object
       additionalProperties: false
       required: [branch, headSha, checkedAt, commits]
       properties:
+        hostProducers:
+          type: array
+          maxItems: 2
+          items: { $ref: '#/components/schemas/PipelineHostProducerSummary' }
         runtimeBranches:
           type: array
           maxItems: 20
@@ -4669,6 +4698,11 @@ components:
                       type: string
                     host:
                       type: string
+        hostRolloutJobs:
+          type: array
+          maxItems: 160
+          description: Latest original-host build, deployment intent, non-cancelled deployment, successful installation and linked release records retained independently of recent job history. These historical receipts do not prove a currently running host app.
+          items: { $ref: '#/components/schemas/PipelineJob' }
         jobs:
           type: array
           maxItems: 50
