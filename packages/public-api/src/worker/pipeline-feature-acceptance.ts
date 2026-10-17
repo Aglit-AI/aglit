@@ -6,7 +6,7 @@ import registry from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 export const featureNames = ['identity','sdk','audited-terminal','file-search','native-control','delegation','aide-hello','aide-work','proxy','browser-thumbnails','terminal-lifecycle','recent-chats','chat-ui'] as const;
-export const featureSteps = ['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','recent-chats','aide-hello','aide-work','proxy-response'] as const;
+export const featureSteps = ['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response'] as const;
 type PublicAcceptance = components['schemas']['PipelineFeatureAcceptance'];
 export type Acceptance = PublicAcceptance & { lease: string|null; leaseExpiresAt: number };
 type Gate = Acceptance['gates'][typeof featureNames[number]];

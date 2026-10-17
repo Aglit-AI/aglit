@@ -3,7 +3,7 @@
 // a mutation, changes SDK discovery, chooses another transport, or decides approval.
 async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-guest-authority.cjs').openGuestAuthority,probeProxy=require('./pipeline-feature-proxy.cjs').probeProxyEvidence){
  const check=input.check,scope=input.context,reason='Verify the existing Pipeline feature workflow';
- const steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','recent-chats','aide-hello','aide-work','proxy-response'];
+ const steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response'];
  if(!check||check.deviceId!==input.deviceId||check.physicalHost!==input.physicalHost||check.deviceFingerprint!==input.fingerprint||!steps.every(s=>typeof check.steps?.[s]?.executionId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(check.steps[s].executionId)))throw Error('Feature plan identity mismatch');
  const authority=await openAuthority({expectedGuestIdentity:check,deviceId:input.deviceId,physicalHost:input.physicalHost,fingerprint:input.fingerprint,context:scope,reason,packageSha256:input.packageSha256,requireValidationRejection:true});
  if(!authority.ready)return authority.observation;
@@ -91,15 +91,20 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
    resultSuccess=m?.agentId===scope.agentId&&m?.sessionId===scope.sessionId&&m?.completionMode==='finalized'&&m?.awaitFinalMessage===true&&m?.awaitFinalMessageTimedOut===false&&m?.awaitFinalMessageBlockedByUnresolvedTodos!==true&&['respond_to_user','assistant_message'].includes(m?.finalMessageSource)&&reply.trim().length>0;
    output=JSON.stringify({kind:'aglit-hello-proof-v1',agentId:scope.agentId,sessionId:scope.sessionId,provider:typeof m?.provider==='string'?m.provider:'',finalMessageSource:typeof m?.finalMessageSource==='string'?m.finalMessageSource:'',replySha256:digest(reply),replyLength:reply.length,finalized:resultSuccess});
   }
-  if(step==='aide-work'&&state==='completed'){
+  if(step==='aide-work'&&['completed','failed'].includes(state)){
    const m=response?._meta;
-   if(m?.aideController!==true||m?.agentId!==scope.agentId||m?.sessionId!==scope.sessionId||m?.taskId!==scope.taskId||typeof m?.runId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(m.runId)){resultSuccess=false;output='Original Aide controller admission receipt required';}
+   if(m?.aideController!==true||m?.agentId!==scope.agentId||m?.sessionId!==scope.sessionId||m?.taskId!==scope.taskId||typeof m?.runId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(m.runId)){state='pending';resultSuccess=false;output='Original Aide controller admission is unconfirmed; preserve its work owner';}
    else{
     // Inspection is a fresh authenticated read of the exact admitted occurrence.
     // A missing original send receipt is never replaced by a latest-run search.
     const freshRun=unpack(await call('p1_task',{action:'get_run',taskId:m.taskId,runId:m.runId},crypto.randomUUID()));
     const e=freshRun?.aideEvidence;
-    if(!e||e.state==='pending'){state='pending';resultSuccess=false;output='Original independently reviewed Aide work is pending';}
+    const run=freshRun?.run,durable=freshRun?.durable_state;
+    const terminal=freshRun?.success===true&&run?.id===m.runId&&run?.taskId===m.taskId&&run?.chatSessionId===m.sessionId&&['succeeded','failed','cancelled'].includes(run?.status)&&durable?.status===run.status&&Number.isFinite(Date.parse(run.finishedAt));
+    // A blocked verifier can mean a goal amendment during active child work.
+    // Neither a completed send nor a semantic failure releases that custody.
+    if(e?.state!=='verified'&&!terminal){state='pending';resultSuccess=false;output='Original independently reviewed Aide work is active or uncertain';}
+    else if(!e){resultSuccess=false;output='Terminal original Aide run has no accepted independent work proof';}
     else{resultSuccess=e.state==='verified'&&e.reason==='none'&&Array.isArray(e.requests)&&e.requests.some(r=>r.messageId===check.steps['aide-work'].executionId&&r.messageSha256===digest(workGoal)&&Date.parse(r.acceptedAt)>=check.steps['aide-work'].attemptedAt);output=JSON.stringify({kind:'aglit-pipeline-aide-proof-v1',generationPid:generation.pid,requestedGoalSha256:digest(workGoal),evidence:e});if(output.length>4096){resultSuccess=false;output='Bounded original Aide evidence required';}}
    }
   }

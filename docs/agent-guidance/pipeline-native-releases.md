@@ -166,7 +166,7 @@ resets still require new canary proof. Legacy promotion gates remain unchanged.
 ### Original guest product evidence producers
 
 Guest feature verification preserves each original execution ID across observer
-restarts. New plans append `recent-chats`, `aide-hello`, `aide-work`, and
+restarts. New plans append `aide-hello`, `recent-chats`, `aide-work`, and
 `proxy-response` after the owned terminal has closed. Upgrading an older plan adds
 only never-dispatched intents; existing attempts, outcomes, approvals and holds
 are preserved. A missing original response stays uncertain and is never resent.
@@ -174,8 +174,8 @@ are preserved. A missing original response stays uncertain and is never resent.
 The protected `featureAcceptanceContexts[deviceId]` must bind the intended existing
 QA task and its canonical agent/chat, plus the bounded search fixture. Verification
 sends the ordinary message `hello` and one release-specific artifact goal in that
-QA task. It does not send work to the migration conversation. Hello requires a
-real finalized reply. Work reads only the exact controller run returned by the
+QA task. It does not send work to the migration conversation. Hello runs before the one-shot recent-chat read so a new QA chat has a real
+message before it must appear in Recents. Hello requires a real finalized reply. Work reads only the exact controller run returned by the
 original admitted message; `get_run.aideEvidence` must bind the raw message digest,
 original task/run/session/device, immutable criterion and actual inspected
 artifact bytes, a separate subsequent reviewer, and the authoritative acceptance

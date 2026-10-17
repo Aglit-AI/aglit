@@ -28,13 +28,16 @@ async function probeProxyEvidence(input,authority,dispatch=false){
   const installedHash=digest(readPrivate(signerFile,5*1024*1024,false));
   const child=require('node:child_process');let signerPid;
   if(process.platform==='win32'){
-   const command="$ErrorActionPreference='Stop';$ids=@(Get-NetTCPConnection -LocalPort $env:AGLIT_FEATURE_PROXY_PORT -State Listen | Select-Object -ExpandProperty OwningProcess -Unique);if($ids.Count -ne 1){exit 1};$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$ids[0]);if([IO.Path]::GetFileName($p.ExecutablePath) -ne 'node.exe' -or -not $p.CommandLine.Contains($env:AGLIT_FEATURE_SIGNER)){exit 1};[Console]::Out.Write($ids[0])";
-   signerPid=Number(child.execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:10000,maxBuffer:4096,windowsHide:true,env:{...process.env,AGLIT_FEATURE_PROXY_PORT:String(scope.proxyPort),AGLIT_FEATURE_SIGNER:signerFile}}).trim());
+   const command="$ErrorActionPreference='Stop';$ids=@(Get-NetTCPConnection -LocalPort $env:AGLIT_FEATURE_PROXY_PORT -State Listen | Select-Object -ExpandProperty OwningProcess -Unique);if($ids.Count -ne 1){exit 1};$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$ids[0]);[ordered]@{pid=[int]$ids[0];executable=$p.ExecutablePath;command=$p.CommandLine}|ConvertTo-Json -Compress";
+   const owner=JSON.parse(child.execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:10000,maxBuffer:16384,windowsHide:true,env:{...process.env,AGLIT_FEATURE_PROXY_PORT:String(scope.proxyPort)}}));
+   if(typeof owner.executable!=='string'||path.basename(owner.executable).toLowerCase()!=='node.exe'||typeof owner.command!=='string')throw Error('Original installed model signer process differs');
+   const programs=['"'+owner.executable+'"','node','node.exe',...(/\s/.test(owner.executable)?[]:[owner.executable])],scripts=['"'+signerFile+'"',...(/\s/.test(signerFile)?[]:[signerFile])];
+   if(!programs.some(program=>scripts.some(script=>(program+' '+script).toLowerCase()===owner.command.trim().toLowerCase())))throw Error('Exact installed model signer argv required');signerPid=owner.pid;
   }else{
    const owners=child.execFileSync('/usr/sbin/lsof',['-nP','-a','-iTCP:'+scope.proxyPort,'-sTCP:LISTEN','-Fp'],{encoding:'utf8',timeout:5000,maxBuffer:8192}).split('\n').filter(line=>/^p[1-9][0-9]*$/.test(line)).map(line=>Number(line.slice(1)));
    if(new Set(owners).size!==1)throw Error('One original model signer owner required');signerPid=owners[0];
    const executable=child.execFileSync('/bin/ps',['-p',String(signerPid),'-o','comm='],{encoding:'utf8',timeout:5000,maxBuffer:8192}).trim(),command=child.execFileSync('/bin/ps',['-p',String(signerPid),'-o','command='],{encoding:'utf8',timeout:5000,maxBuffer:16384});
-   if(path.basename(executable)!=='node'||!command.includes(signerFile))throw Error('Original installed model signer process differs');
+   if(path.basename(executable)!=='node'||/[\s\x22\x27\\]/.test(executable)||/[\s\x22\x27\\]/.test(signerFile)||![executable+' '+signerFile,'node '+signerFile].includes(command.trim()))throw Error('Exact installed model signer argv required');
   }
   if(!Number.isSafeInteger(signerPid)||signerPid<1)throw Error('Original installed model signer process unavailable');
   if(health.ok!==true||health.authMode!=='managed-device'||health.deviceId!==check.deviceId||health.authenticatedPreflightVersion!==1||health.publicApiTarget!==true||health.targetBaseUrl!=='https://console.aglit.ai'||health.loadedSourceSha256!==installedHash)throw Error('Original installed public model signer identity differs');

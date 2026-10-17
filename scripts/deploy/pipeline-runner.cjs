@@ -280,7 +280,7 @@ const ownedFeatureChecks=new Map();
 async function observeFeatureAcceptance(){
  const {checks}=await api({action:'feature-pending'});
  if(!Array.isArray(checks)||checks.length>20)throw Error('Invalid pending feature workflow list');
- const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','recent-chats','aide-hello','aide-work','proxy-response'];
+ const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response'];
  for(const proposed of checks.slice(0,4)){
   if(stopping)break;
   const device=devices[proposed.deviceId];
