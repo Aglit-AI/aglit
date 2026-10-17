@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "deviceId",
+    "deviceFingerprint",
+    "hostSource",
+    "executionId",
+    "reconnect"
+  ],
+  "properties": {
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "deviceFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "hostSource": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "executionId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,128}$"
+    },
+    "reconnect": {
+      "type": "boolean"
+    }
+  }
+}

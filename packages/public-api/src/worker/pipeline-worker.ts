@@ -34,7 +34,7 @@ pipelineApp.use('*',async(c,next)=>{
 });
 pipelineApp.get('/pipeline/login', c => c.redirect('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent('https://pipeline.aglit.ai/pipeline'),302));
 pipelineApp.get('/pipeline', c => {
-  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
+  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   return c.html(pipelineShell(nonce));
 });
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
@@ -69,7 +69,8 @@ pipelineApp.post('/api/pipeline/runner',async c=>{
   if(!scope)return c.json({error:'Runner authentication required'},401);
   try { const text=await c.req.text();if(text.length>128000)throw Error('Runner payload too large');const body=JSON.parse(text);
     const featureFields:Record<string,string[]>={'feature-pending':['action'],'feature-claim':['action','deploymentId','deviceId','expectedRevision'],'feature-attempt':['action','deploymentId','deviceId','expectedRevision','lease','step'],'feature-observe':['action','deploymentId','deviceId','expectedRevision','lease','observation'],'feature-block':['action','deploymentId','deviceId','expectedRevision','lease','reason']};
+    const hostFields:Record<string,string[]>={'host-feature-pending':['action'],'host-feature-claim':['action','deploymentId','deviceId','expectedRevision'],'host-feature-observe':['action','deploymentId','deviceId','expectedRevision','lease','observation'],'host-feature-block':['action','deploymentId','deviceId','expectedRevision','lease','reason']};
     const listenerFields:Record<string,string[]>={'listener-prepare':['action','jobId','lease','planDigest','oldPid','listenerKind'],'listener-attempt':['action','jobId','lease','ticket','planDigest','listenerKind'],'listener-status':['action','jobId','lease','ticket','planDigest','listenerKind'],'listener-ready':['action','jobId','ticket','planDigest','source','pid','birthDigest','listenerKind']};
-    strictObject(body,(body?.action==='claim-build'?['action','jobId','platform','listenerCapability','listenerSource']:undefined)??listenerFields[body?.action]??featureFields[body?.action]??['action','jobId','platform','lease','success','error','results','build','source','observations','reconciliation','maintenance','completions','resourceReceipt']);return state(c,scope,body); }
+    strictObject(body,(body?.action==='claim-build'?['action','jobId','platform','listenerCapability','listenerSource']:undefined)??hostFields[body?.action]??listenerFields[body?.action]??featureFields[body?.action]??['action','jobId','platform','lease','success','error','results','build','source','observations','reconciliation','maintenance','completions','resourceReceipt']);return state(c,scope,body); }
   catch{return c.json({error:'Invalid runner payload'},400);}
 });

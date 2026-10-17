@@ -1,3 +1,7 @@
+import {randomUUID} from 'node:crypto';
+import type {Socket} from 'node:net';
+import {parseCustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
+import type {CustomerHostControlTransport} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
 import type {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import { createCustomerHostVoiceSocket } from './customer-host-voice-socket';
 import http from 'node:http';
@@ -12,17 +16,32 @@ const visibleHeaders=(headers:http.IncomingHttpHeaders)=>Object.fromEntries(['co
 function parse(input:unknown):CustomerHostRequest {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Closed native request required');
   const value=input as Record<string,unknown>;
-  if(Object.keys(value).some(key=>!['version','operationId','pathParams','query','body'].includes(key))||value.version!==1||typeof value.operationId!=='string'||value.operationId.length>256)throw new Error('Closed native request required');
+  if(Object.keys(value).some(key=>!['version','operationId','pathParams','query','body','diagnosticBinding'].includes(key))||value.version!==1||typeof value.operationId!=='string'||value.operationId.length>256)throw new Error('Closed native request required');
   for(const key of ['pathParams','query']){
     const entry=value[key];if(!entry||typeof entry!=='object'||Array.isArray(entry)||Object.keys(entry).length>100)throw new Error('Closed native request parameters required');
     for(const [name,item]of Object.entries(entry))if(!name||name.length>128||/[\u0000-\u001f\u007f]/.test(name)||!(typeof item==='string'&&item.length<=16384||key==='query'&&Array.isArray(item)&&item.length<=100&&item.every(v=>typeof v==='string'&&v.length<=16384)))throw new Error('Invalid native request parameters');
   }
+  if(value.diagnosticBinding!==undefined)parseCustomerHostDiagnosticBinding(value.diagnosticBinding);
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
 export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
   let closed=false;
   const pending=new Set<http.ClientRequest>();
+  const admissions=new Set<symbol>();
+  type SocketEpoch={id:string;socket:Socket;connected:boolean;closed:boolean};
+  type DiagnosticTransport={connection:CustomerHostProductConnection;agent:http.Agent;epochs:Map<Socket,SocketEpoch>};
+  const transports=new WeakMap<object,DiagnosticTransport>(),ownedTransports=new Set<DiagnosticTransport>();
+  let diagnosticInFlight=0,transportMaintenance=false;
+  function transport(connection:CustomerHostProductConnection){let value=transports.get(connection);if(!value){value={connection,agent:new http.Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1}),epochs:new Map()};transports.set(connection,value);ownedTransports.add(value);}return value;}
+  async function reconnect(value:DiagnosticTransport){
+    if(pending.size||streams.size||diagnosticInFlight||admissions.size>1||transportMaintenance)throw Error('Preserve in-flight native work before reconnect');
+    const old=[...value.epochs.values()].filter(e=>e.connected);if(!old.length)throw Error('Original live host control transport required');
+    transportMaintenance=true;const previous=old[old.length-1];
+    try{if(!previous.closed)await new Promise<void>((resolve,reject)=>{const timer=setTimeout(()=>{previous.socket.removeListener('close',closed);reject(Error('Original host control close unconfirmed'));},2000);const closed=()=>{clearTimeout(timer);resolve();};previous.socket.once('close',closed);value.agent.destroy();});else value.agent.destroy();if(!previous.closed)throw Error('Original host control close unconfirmed');value.agent=new http.Agent({keepAlive:true,maxSockets:1,maxFreeSockets:1});return previous;}
+    catch(error){transportMaintenance=false;throw error;}
+  }
+
   const streams=new Map<string,{request:http.ClientRequest;frame:Electron.WebFrameMain;timer:ReturnType<typeof setInterval>}>();
   const assertSender=async(event:IpcMainInvokeEvent)=>{
     const window=deps.window();
@@ -49,7 +68,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
   ipcMain.handle(channel,async(event,input:unknown)=>{
     if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Closed native action required');
     const action=input as Record<string,unknown>;
-    if(Object.keys(action).some(key=>!['action','request','id','query','frame'].includes(key)))throw new Error('Closed native action required');
+    if(Object.keys(action).some(key=>!['action','request','id','query','frame','diagnosticBinding'].includes(key)))throw new Error('Closed native action required');
     await assertSender(event);
     if(['open-voice','send-voice','close-voice'].includes(action.action as string)){
       if(typeof action.id!=='string'||!/^[A-Za-z0-9-]{16,64}$/.test(action.id)||Object.keys(action).length!==(action.action==='close-voice'?2:3))throw new Error('Closed native voice action required');
@@ -58,16 +77,27 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
       if(action.action==='send-voice'){if(!('frame'in action)||'query'in action||'request'in action)throw new Error('Closed voice frame required');await voice.send(action.id,action.frame);return;}
       voice.close(action.id);return;
     }
-    if(action.action==='state'&&Object.keys(action).length===1)return{version:1,state:deps.state()};
+    if(action.action==='state'&&Object.keys(action).length===(action.diagnosticBinding===undefined?1:2)){
+      if(action.diagnosticBinding!==undefined){const binding=parseCustomerHostDiagnosticBinding(action.diagnosticBinding),connection=await deps.connection();if(!connection||!deps.audit)throw Error('Original managed connection unavailable');await deps.audit.inspect(binding,connection);await assertSender(event);if(await deps.connection()!==connection)throw Error('Original connection changed');}
+      return{version:1,state:deps.state(),...(action.diagnosticBinding!==undefined&&deps.audit?{capabilities:{diagnosticBinding:1,controlTransportEpoch:1}}:{}),...(action.diagnosticBinding!==undefined?{diagnosticTargetReady:true}:{})};
+    }
     if(action.action==='close-stream'&&Object.keys(action).length===2&&typeof action.id==='string'&&/^[a-zA-Z0-9-]{16,64}$/.test(action.id)){const stream=streams.get(action.id);if(stream&&stream.frame!==event.senderFrame)throw new Error('Original stream frame required');stop(action.id);return;}
     if(!['request','open-stream'].includes(action.action as string)||Object.keys(action).length!==(action.action==='request'?2:3))throw new Error('Closed native action required');
     const streaming=action.action==='open-stream';
     if(streaming&&(typeof action.id!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(action.id)||streams.has(action.id)||streams.size>=8))throw new Error('Bounded native stream required');
+    if(transportMaintenance)throw Error('Original host control reconnect in progress');
     if(pending.size>=16)throw new Error('Native product requests busy');
+    const admission=Symbol();admissions.add(admission);try{
     const prepared=await prepare(event,action.request),id=action.id as string;
+    const diagnostic=(action.request as CustomerHostRequest).diagnosticBinding;
+    if(diagnostic&&(streaming||!deps.audit))throw Error('Audited native request required');
     const auditTicket=!streaming?await deps.audit?.begin(action.request as CustomerHostRequest,prepared.connection):undefined;
-    if(auditTicket){await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}
-    if(pending.size>=16||streaming&&(streams.has(id)||streams.size>=8))throw new Error('Native product transport busy');
+    const diagnosticTransport=auditTicket?transport(prepared.connection):undefined;
+    const previous=diagnostic?.reconnect&&diagnosticTransport?await reconnect(diagnosticTransport):undefined;
+
+    if(auditTicket){try{await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}catch(error){transportMaintenance=false;throw error;}}
+    if(pending.size>=16||streaming&&(streams.has(id)||streams.size>=8)){transportMaintenance=false;throw new Error('Native product transport busy');}
+    if(auditTicket)diagnosticInFlight++;
     if(streaming&&prepared.operation.method!=='GET' && !(prepared.operation.method==='POST' &&
       ['providerStreamPublic','streamTerminalSessionPublicPost'].includes((action.request as CustomerHostRequest).operationId)))throw new Error('Declared native event stream required');
     if(streaming && (action.request as CustomerHostRequest).operationId==='streamTerminalSessionPublicPost' && prepared.body!==undefined)throw new Error('Empty terminal stream body required');
@@ -75,7 +105,8 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
       let settled=false,failed=false,total=0,delivery=Promise.resolve();const chunks:Buffer[]=[];
       const send=(value:CustomerHostStreamEvent)=>{if(event.senderFrame===event.sender.mainFrame&&!event.sender.isDestroyed()&&event.senderFrame&&new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)event.sender.send(events,{id,...value});};
       const fail=()=>{if(failed)return;failed=true;pending.delete(request);request.destroy();if(streaming){send({type:'error'});stop(id);}else for(const chunk of chunks)chunk.fill(0);if(!settled){settled=true;reject(new Error('Native product request unavailable'));}};
-      const request=http.request(prepared.target,{method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
+      let socketEpoch:SocketEpoch|undefined;
+      const request=http.request(prepared.target,{...(diagnosticTransport?{agent:diagnosticTransport.agent}:{}),method:prepared.operation.method,headers:{'x-aglit-local-guest-token':prepared.connection.token,...(prepared.body!==undefined?{'content-type':'application/json','content-length':Buffer.byteLength(prepared.body)}:{}),...(streaming?{accept:'text/event-stream'}:{})}},response=>{
         void assertSender(event).then(()=>{
           if(streaming&&!String(response.headers['content-type']??'').toLowerCase().startsWith('text/event-stream'))throw new Error('Native event stream required');
           if(streaming){send({type:'open',status:response.statusCode??502,headers:visibleHeaders(response.headers)});settled=true;resolve(undefined);}
@@ -91,16 +122,20 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
             }
             else chunks.push(Buffer.from(chunk));
           });
-          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');await deps.audit!.complete(auditTicket,response.statusCode,bytes);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;settled=true;resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:bytes.toString('base64')});}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(fail);}});
+          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');if(!socketEpoch?.connected||previous&&(!previous.closed||previous.id===socketEpoch.id))throw Error('Actual host control transport outcome required');const observed:CustomerHostControlTransport={kind:'authenticated-product-http',connectionId:socketEpoch.id,previousConnectionId:previous?.id??null,reconnected:Boolean(previous),previousClosed:previous?.closed??false};await deps.audit!.complete(auditTicket,response.statusCode,bytes,observed);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;settled=true;resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:bytes.toString('base64')});}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(fail);}});
           response.once('error',fail);
         }).catch(()=>{response.destroy();fail();});
+      });
+      if(diagnosticTransport)request.once('socket',socket=>{
+        let epoch=diagnosticTransport.epochs.get(socket);if(!epoch){epoch={id:randomUUID(),socket,connected:false,closed:false};diagnosticTransport.epochs.set(socket,epoch);const held=epoch;socket.once('close',()=>{held.closed=true;if(diagnosticTransport.epochs.size>64)for(const [key,item]of diagnosticTransport.epochs){if(item.closed&&key!==socket){diagnosticTransport.epochs.delete(key);break;}}});const connected=()=>{if(socket.remoteAddress!=='127.0.0.1'||socket.remotePort!==Number(prepared.target.port)){fail();return;}held.connected=true;};if(socket.connecting)socket.once('connect',connected);else connected();}socketEpoch=epoch;
       });
       pending.add(request);request.once('error',fail);request.setTimeout(streaming?60000:30000,()=>{request.destroy();fail();});
       if(streaming){const timer=setInterval(()=>{void assertSender(event).then(()=>deps.connection()).then(connection=>{if(connection?.url!==prepared.connection.url||connection.token!==prepared.connection.token)throw new Error();}).catch(()=>{send({type:'error'});stop(id);});},5000);streams.set(id,{request,frame:event.senderFrame!,timer});}
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
-    });
+    }).finally(()=>{if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});
+    }finally{admissions.delete(admission);}
   });
-  const revoke=()=>{voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();};
+  const revoke=()=>{voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
   return {revoke,dispose:()=>{closed=true;revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }

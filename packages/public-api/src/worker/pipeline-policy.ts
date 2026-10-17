@@ -1,3 +1,4 @@
+import {parseHostControl} from './pipeline-host-acceptance';
 import { parseVerifyFeatures } from './pipeline-feature-acceptance';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
@@ -8,6 +9,7 @@ export type Policy = components['schemas']['PipelinePolicy'];
 export type Control = components['schemas']['PipelineControlRequest'];
 export class PipelinePolicyConflict extends Error {}
 export function parseControl(value:unknown):Control {
+  if(value&&typeof value==='object'&&['verify-host-features','attempt-host-feature','review-host-features','authorize-host-prompt'].includes(String((value as {action?:string}).action)))return parseHostControl(value);
   if(value&&typeof value==='object'&&(value as {action?:string}).action==='verify-features')return parseVerifyFeatures(value);
   strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps','releaseId','stepId','deploymentId','workflowId','reason']);
   if(!['configure','complete-step','bypass-workflow','retry-workflow','bypass-capacity'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
@@ -40,7 +42,7 @@ export class PipelinePolicies {
     return row?{autoRollbackEnabled:false,...JSON.parse(row.data)}:{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
   }
   all(){return pipelineFlows.flatMap(f=>(['canary','production'] as const).map(c=>this.read(f.id,c)));}
-  update(control:Exclude<Control,{action:'verify-features'}>,release:PipelineJob|undefined,actor:string):Policy {
+  update(control:Exclude<Control,{action:'verify-features'|'verify-host-features'|'attempt-host-feature'|'review-host-features'|'authorize-host-prompt'}>,release:PipelineJob|undefined,actor:string):Policy {
     if(control.action==='bypass-workflow'||control.action==='retry-workflow'||control.action==='bypass-capacity')throw new PipelinePolicyConflict('Workflow bypass belongs to its exact deployment');
     return this.ctx.storage.transactionSync(()=>{
       const old=[...this.ctx.storage.sql.exec<{inputs:string;result:string;actor:string}>('SELECT inputs,result,actor FROM policy_events WHERE request_id = ?',control.requestId)][0];

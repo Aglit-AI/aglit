@@ -1,3 +1,4 @@
+import type {CustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
 import type { CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
 const request = (action: string, input?: unknown) => ipcRenderer.invoke('customer-first-party-setup',
@@ -6,7 +7,7 @@ const request = (action: string, input?: unknown) => ipcRenderer.invoke('custome
 contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   platform: process.platform,
   customerHost: Object.freeze({
-    getConnectionState: () => ipcRenderer.invoke('customer-host-sdk-v1', { action:'state' }),
+    getConnectionState: (diagnosticBinding?:CustomerHostDiagnosticBinding) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'state',...(diagnosticBinding?{diagnosticBinding}:{}) }),
     request: (request:CustomerHostRequest) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'request', request }),
     openVoice: async (query:CustomerHostVoiceQuery, listener:(event:CustomerHostVoiceEvent)=>void) => {
       const id=globalThis.crypto.randomUUID();

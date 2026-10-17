@@ -129,16 +129,17 @@ function managedWindowsCredential(id){
 async function deviceInventory(id,job){
  const device=trustedDevices()[id];if(!device?.connection)throw Error('Guest control is not configured for '+id);
  if(job?.action==='runtime-update')throw Error('GitHub runtime updates are retired; deploy an admitted native installer');
- const input={action:job?.action==='feature-check'?'feature-check':job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
-  ...(job?.action==='feature-check'?{check:job.check,context:config.featureAcceptanceContexts?.[id]??null,step:job.step??null,packageSha256:job.packageSha256,physicalHost:device.rolloutHostDns||device.dns}:{}),
+ const input={action:['feature-check','host-feature-check'].includes(job?.action)?job.action:job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
+  ...(['feature-check','host-feature-check'].includes(job?.action)?{check:job.check,context:config.featureAcceptanceContexts?.[id]??null,step:job.step??null,packageSha256:job.packageSha256,physicalHost:device.rolloutHostDns||device.dns}:{}),
   ...(job?.action==='managed-runtime'?{jobId:job.id,source:job.sha,archiveSha256:job.runtimeArtifact.sha256,baselineFingerprint:job.runtimeArtifact.baseline.fingerprint}:{}),
   ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(path.resolve(__dirname,'../..'))}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
  const safeGuestErrors=['Original SDK transport unavailable','Original SDK endpoint unavailable','Original SDK authentication denied','Original serving generation changed','Device identity mismatch','Explicit bounded original source fixture required','Canonical bounded search fixture required','Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
- const collector=input.action==='feature-check'?collectFeatureAcceptance:control;
- const script=input.action==='feature-check'?'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const proofCollection=['feature-check','host-feature-check'].includes(input.action);
+ const collector=input.action==='host-feature-check'?require('./pipeline-host-guest-evidence.cjs').collectHostGuestEvidence:input.action==='feature-check'?collectFeatureAcceptance:control;
+ const script=proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')).then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
@@ -162,7 +163,7 @@ async function deviceInventory(id,job){
    ['inventory','metrics'].includes(input.action);
   if(!localAgle&&!localEglitBuild)throw Error('Local control is restricted to registered native builder scope');
   if(input.action==='managed-runtime')input.localArchive=job.runtimeArtifact.archive;
-  const result=await collector(input);if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return input.action==='feature-check'?result:verifyPublicAlias(id,result);
+  const result=await collector(input);if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return proofCollection?result:verifyPublicAlias(id,result);
  }
  if(device.connection.transport==='hyper-v'){
   const probe=fs.readFileSync(path.join(__dirname,'probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
@@ -207,10 +208,10 @@ raise SystemExit(subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHost
  }
  const destination=(device.connection.sshUser?device.connection.sshUser+'@':'')+(['tart','hyper-v'].includes(device.connection.transport)?device.connection.physicalHost:device.connection.guestDns);
  if(!/^[A-Za-z0-9@._-]+$/.test(destination)||destination.startsWith('-'))throw Error('Invalid SSH destination');
- const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,runtimeTransfer:input.action==='managed-runtime'&&device.connection.transport==='hyper-v',...(input.action==='managed-runtime'&&device.connection.transport==='tart'?{inputFile:job.runtimeArtifact.archive}:{}),timeout:input.action==='feature-check'?180000:['managed-runtime','rollback','maintenance'].includes(input.action)?240000:45000});
+ const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ConnectTimeout=10',destination,command],{capture:true,input:transportInput,runtimeTransfer:input.action==='managed-runtime'&&device.connection.transport==='hyper-v',...(input.action==='managed-runtime'&&device.connection.transport==='tart'?{inputFile:job.runtimeArtifact.archive}:{}),timeout:proofCollection?180000:['managed-runtime','rollback','maintenance'].includes(input.action)?240000:45000});
  if(!text.trim())throw Error('Guest transport returned no control result');
  let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
- if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return input.action==='feature-check'?result:verifyPublicAlias(id,result);
+ if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return proofCollection?result:verifyPublicAlias(id,result);
 }
 async function verifyPublicAlias(deviceId,result){
  const source=result?.health;if(!source||typeof source!=='object')return result;
@@ -303,6 +304,28 @@ async function observeFeatureAcceptance(){
    logger.error('Feature workflow blocked or outcome unconfirmed; original execution IDs retained for '+proposed.deviceId);
   }
  }
+}
+const hostAcceptanceArtifacts=new Map();
+async function observeHostAcceptance(){
+ const {checks}=await api({action:'host-feature-pending'});if(!Array.isArray(checks)||checks.length>4)throw Error('Invalid host acceptance list');const devices=trustedDevices();
+ for(const proposed of checks){let check;try{
+  const device=devices[proposed.deviceId];if(!device?.connection||proposed.physicalHost!==(device.rolloutHostDns||device.dns)||proposed.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint)throw Error('Original host acceptance identity differs');
+  check=(await api({action:'host-feature-claim',deploymentId:proposed.deploymentId,deviceId:proposed.deviceId,expectedRevision:proposed.revision})).check;
+  const host=require('./pipeline-host-controller-update.cjs'),binding=host.selectHostControllerUpdate(config,{deploymentTarget:'host-controller',action:'canary',releaseId:check.releaseId,receiptDigest:check.releaseReceiptDigest,sha:check.hostSource,deviceIds:[check.deviceId]},devices,config.stateDirectory);
+  const artifactKey=check.releaseId+':'+device.platform+':'+check.releaseReceiptDigest;let artifact=hostAcceptanceArtifacts.get(artifactKey);if(!artifact){artifact=await host.admitHostControllerInstaller(binding,device.platform,false);if(hostAcceptanceArtifacts.size>=16)hostAcceptanceArtifacts.delete(hostAcceptanceArtifacts.keys().next().value);hostAcceptanceArtifacts.set(artifactKey,artifact);}artifact.assertUnchanged();
+  if(artifact.manifest.sha256!==check.installerSha256)throw Error('Exact installed package binding differs');
+  const guest=await deviceInventory(check.deviceId,{action:'host-feature-check',check,packageSha256:null});
+  const executable=config.hostAcceptanceNodeExecutables?.[check.deviceId];if(typeof executable!=='string'||(device.platform==='mac'?!/^\/[A-Za-z0-9/._ -]+$/.test(executable):! /^[A-Za-z]:\\[^\r\n]*\.exe$/.test(executable)))throw Error('Original physical host Node executable required');
+  const physicalUser=require('./pipeline-host-controller-transport.cjs').hostSshUser(device.connection),input={deviceId:check.deviceId,physicalHost:check.physicalHost,deviceFingerprint:check.deviceFingerprint,hostSource:check.hostSource,installerSha256:check.installerSha256,windowsPublisher:artifact.windowsPublisher??null,executionIds:Object.values(check.steps).map(s=>s.executionId)};
+  const script='Promise.resolve(('+require('./pipeline-host-bridge-evidence.cjs').collectHostBridgeEvidence.toString()+')('+JSON.stringify(input)+')).then(r=>process.stdout.write(JSON.stringify(r))).catch(()=>{process.stderr.write("Original host bridge evidence unavailable");process.exitCode=1;})';
+  const evalSource='eval(Buffer.from("'+Buffer.from(script).toString('base64')+'","base64").toString())',quote=v=>"'"+v.replace(/'/g,"'\\''")+"'",psQuote=v=>"'"+v.replace(/'/g,"''")+"'";
+  const command=device.platform==='mac'?quote(executable)+' -e '+quote(evalSource):'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from('& '+psQuote(executable)+' -e '+psQuote(evalSource),'utf16le').toString('base64');
+  artifact.assertUnchanged();const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',physicalUser+'@'+check.physicalHost,command],{capture:true,timeout:120000}),observed=JSON.parse(text);
+  // Re-read current authenticated guest after physical host inspection; an old
+  // generation snapshot cannot be returned with a fresh host timestamp.
+  const fresh=await deviceInventory(check.deviceId,{action:'host-feature-check',check,packageSha256:null});if(fresh.pid!==guest.pid||fresh.sourceCommit!==guest.sourceCommit||fresh.generationId!==guest.generationId)throw Error('Original serving generation changed');
+  await api({action:'host-feature-observe',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,observation:{host:observed,guest:fresh}});
+ }catch(error){if(!check)continue;try{await api({action:'host-feature-block',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,reason:String(error.message)==='Original serving generation changed'||['source-mismatch','identity-mismatch'].includes(error.featureReason)?'source-mismatch':error.featureReason?'sdk-unavailable':'host-unavailable'});}catch{}logger.error('Original host acceptance blocked; persisted execution IDs preserved for '+proposed.deviceId);}}
 }
 async function observeMaintenance(probe=deviceInventory){
  const {jobs}=await api({action:'maintenance-pending'});
@@ -817,7 +840,7 @@ async function execute(job){
     else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){logger.error(String(error.message).slice(0,500));}
-   if(!listeningBuilds&&!stopping){runnerBusy=true;try{await observeFeatureAcceptance();}catch{logger.error('Feature workflow inspection unavailable; original attempts preserved');}finally{runnerBusy=false;}}
+   if(!listeningBuilds&&!stopping){runnerBusy=true;try{await observeFeatureAcceptance();await observeHostAcceptance();}catch{logger.error('Feature workflow inspection unavailable; original attempts preserved');}finally{runnerBusy=false;}}
    if(process.argv.includes('--once'))break;
   }
   }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
