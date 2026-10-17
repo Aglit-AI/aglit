@@ -10858,7 +10858,8 @@ function readCommittedDeployTooling({ repoRoot, sourceCommit }) {
 
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const publicApiOnly = args.includes('--managed-public-api-only');
-  const dependencyScope = publicApiOnly ? 'public-api' : 'desktop';
+  // Version the closure: older public-api caches omitted renderer dependencies.
+  const dependencyScope = publicApiOnly ? 'public-api-renderer-scriptless-v1' : 'desktop';
   const launcherCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
     normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();

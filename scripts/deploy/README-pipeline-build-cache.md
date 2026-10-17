@@ -67,3 +67,6 @@ Measure a cold build and same-source warm build through Pipeline on the upgraded
 runner, then record GitHub publication, original-VM activation and rollback
 separately before reporting an after-change release time. Do not report the local
 cache custody check or a different native/runtime path as that measurement.
+
+Public API dependency caches use `public-api-renderer-scriptless-v1` so older
+API-only caches that omitted renderer dependencies cannot seed this closure.
