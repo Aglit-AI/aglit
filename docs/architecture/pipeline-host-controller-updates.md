@@ -52,3 +52,13 @@ the original VM to satisfy adoption.
 The source schema is `packages/types/schema/public-api.openapi.yaml`. Existing
 schema generation materializes ignored API types during builds; no new endpoint,
 manual generated client contract or independent permission surface is introduced.
+
+Native Windows builders can observe versioned host recipes through the same
+source observer. Admission records live under an owner/SYSTEM-only protected
+directory. Reading an inherited record ACL requires holding and rechecking that
+original protected parent, the current user's ownership, every effective ACL,
+the exact native file identity and bounded bytes. An elevated writer that creates
+an Administrators-owned record fails admission. Source/tree, recipe revision,
+target bindings and revocations retain the existing closed contract. Recipe
+observation does not establish a usable Windows publisher or a signed installer;
+the native signing and original-host acceptance gates remain separate.
