@@ -365,6 +365,10 @@ tmp-*
 /main.js
 
 # Deploy assets and generated bundles (build output, not source of truth)
+# Canonical public Worker remote UI build outputs.
+packages/desktop-app/dist-remote-access/
+packages/public-api/remote-access-dist/.well-known/
+packages/public-api/remote-access-dist/_headers
 packages/public-api/remote-access-dist/assets/
 packages/public-api/remote-access-dist/remote-access/assets/.company-assets-staging-*/
 .aglit-deploys/
