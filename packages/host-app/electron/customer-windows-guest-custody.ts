@@ -1,3 +1,4 @@
+import {customerWindowsDefaultGuestCredential,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -179,7 +180,7 @@ export class CustomerWindowsGuestCustody {
     await fs.promises.writeFile(temp, JSON.stringify(v), { flag: 'wx' });
     await fs.promises.rename(temp, path.win32.join(this.root, 'current.json'));
   }
-  async prepareUnattended(passwordFile:string,signal?:AbortSignal):Promise<void>{
+  async prepareUnattended(passwordFile:string,user:CustomerWindowsGuestUser,signal?:AbortSignal):Promise<void>{
     const record=await this.ownerRecord();const state=await this.verifyVm(record);
     if(state!=='poweroff')throw new Error('Stopped new mini computer required');
     const folder=path.win32.join(this.root,'machines','aglit-'+record.vmId);
@@ -187,7 +188,9 @@ export class CustomerWindowsGuestCustody {
     if(disk.size>32*1024**2)throw new Error('Existing guest installation preserved');
     if(path.win32.dirname(passwordFile).toLowerCase()!==this.root.toLowerCase()||!/^guest-password-[a-f0-9-]{36}\.tmp$/.test(path.win32.basename(passwordFile)))throw new Error('Private generated guest password required');
     const p=await fs.promises.lstat(passwordFile);
-    if(!p.isFile()||p.isSymbolicLink()||p.nlink!==1||p.size<16||p.size>256||(await fs.promises.realpath(passwordFile)).toLowerCase()!==passwordFile.toLowerCase())throw new Error('Canonical guest password file required');
+    if(!p.isFile()||p.isSymbolicLink()||p.nlink!==1||p.size<6||p.size>256||(await fs.promises.realpath(passwordFile)).toLowerCase()!==passwordFile.toLowerCase())throw new Error('Canonical guest password file required');
+    if(user!=='aglit'&&user!=='admin')throw new Error('Owned customer guest user required');
+    if(p.size<16){const bytes=await fs.promises.readFile(passwordFile);try{if(user!==customerWindowsDefaultGuestCredential.user||!bytes.equals(Buffer.from(customerWindowsDefaultGuestCredential.password+'\n')))throw new Error('Explicit fresh customer guest default required');}finally{bytes.fill(0);}}
     const facts=await this.ready();const original=path.win32.join(facts.programFiles,'Oracle','VirtualBox','VBoxGuestAdditions.iso');
     const hash=createHash('sha256');for await(const chunk of fs.createReadStream(original))hash.update(chunk);
     if(hash.digest('hex')!=='4c6ba898e37b307cf9088be8ff480d9aec13bb0e395aaf31c78d564bb35916e7')throw new Error('Verified VirtualBox guest additions required');
@@ -202,7 +205,7 @@ export class CustomerWindowsGuestCustody {
     const postStat=await fs.promises.lstat(postTemplate);
     if(!postStat.isFile()||postStat.isSymbolicLink()||postStat.size>16384||createHash('sha256').update(await fs.promises.readFile(postTemplate)).digest('hex')!=='6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9')throw new Error('Reviewed guest integration template required');
     await this.run(['unattended','install',record.vmId,'--script-template',template,'--post-install-template',postTemplate,'--iso',path.win32.join(this.root,'installation.iso'),
-      '--user','aglit','--user-password-file',passwordFile,'--admin-password-file',passwordFile,
+      '--user',user,'--user-password-file',passwordFile,'--admin-password-file',passwordFile,
       '--full-user-name','Aglit','--install-additions','--additions-iso',additions,'--no-install-txs',
       '--hostname','aglit-'+record.vmId.slice(0,8)+'.local','--image-index','1','--locale','en_US','--language','en-US',
       '--auxiliary-base-path',path.win32.join(folder,'Unattended-'+record.vmId+'-'),'--start-vm','none'],120000,undefined,signal);

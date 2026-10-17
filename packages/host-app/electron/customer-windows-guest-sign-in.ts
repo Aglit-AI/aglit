@@ -5,6 +5,7 @@ $ErrorActionPreference='Stop'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($sid -ne $r.owner.guestSid -or (Get-CimInstance Win32_ComputerSystem).Model -ne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -ne $r.owner.guestHardwareId){throw 'Original native Windows guest required'}
+if($r.user -cnotin @('aglit','admin') -or [Security.Principal.WindowsIdentity]::GetCurrent().Name.Split('\')[-1] -cne $r.user){throw 'Original customer guest account required'}
 if($r.mode -notin @('automatic','password')){throw 'Explicit guest sign-in choice required'}
 Add-Type -TypeDefinition @'
 using System;
@@ -28,12 +29,12 @@ public static class AglitGuestLsa {
 '@
 $winlogon='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 if($r.mode -eq 'password'){
- if($r.changePassword){$account=[ADSI]('WinNT://'+$env:COMPUTERNAME+'/aglit,user');$account.ChangePassword([string]$r.oldPassword,[string]$r.newPassword)}
+ if($r.changePassword){$account=[ADSI]('WinNT://'+$env:COMPUTERNAME+'/'+$r.user+',user');$account.ChangePassword([string]$r.oldPassword,[string]$r.newPassword)}
  Set-ItemProperty -LiteralPath $winlogon -Name AutoAdminLogon -Value '0'
  [AglitGuestLsa]::SetPassword($null)
 }else{
  [AglitGuestLsa]::SetPassword([string]$r.password)
- Set-ItemProperty -LiteralPath $winlogon -Name DefaultUserName -Value 'aglit'
+ Set-ItemProperty -LiteralPath $winlogon -Name DefaultUserName -Value ([string]$r.user)
  Set-ItemProperty -LiteralPath $winlogon -Name DefaultDomainName -Value $env:COMPUTERNAME
  Set-ItemProperty -LiteralPath $winlogon -Name AutoAdminLogon -Value '1'
 }
