@@ -23,6 +23,12 @@ receipt only after capacity verification. All updated writers share a private pa
 store lock. Unknown locks are preserved, including after interruption. A store lock
 must be reconciled with its original owner and children, never cleared by age/PID alone.
 
+Host pending-install evidence remains inside the isolated `host-source-v4` lane.
+Its writable source must match the canonical lane resolved from the job's frozen
+reuse policy: reviewed reusable sources use `reusable-v1/source`; older frozen
+sources retain their original `sources/<sha>/source` path. Pending evidence is still
+invalidated before writes and admitted only after the full capacity check passes.
+
 On macOS, cold dependency installs measure allocated bytes before and after installation:
 100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
 25 GB (25,000,000,000 bytes) of filesystem free space. These are admission limits, not filesystem quotas:
