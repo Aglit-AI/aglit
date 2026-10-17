@@ -293,8 +293,11 @@ def extract_7z(program, archive, target):
 def inspect_windows(installer, zipped):
     need(sys.platform == 'win32', 'native-windows-inspection-required')
     # No installer execution or installation. Native Authenticode is read-only.
-    script = "$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){exit 1}"
-    run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8'))
+    script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){exit 1};[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))"
+    publisher = json.loads(run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8')))
+    need(set(publisher) == {'subject', 'certificateThumbprint'} and isinstance(publisher['subject'], str) and 0 < len(publisher['subject']) <= 1024 and not re.search(r'[\r\n\x00]', publisher['subject']) and re.fullmatch('[A-F0-9]{40}', publisher['certificateThumbprint']), 'windows-publisher')
+    encoded_publisher = json.dumps(publisher, separators=(',', ':')).encode()
+    scan_stream(io.BytesIO(encoded_publisher), len(encoded_publisher))
     program = shutil.which('7z') or str(pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files'), '7-Zip/7z.exe'))
     need(pathlib.Path(program).is_file(), 'native-7zip-required')
     with tempfile.TemporaryDirectory(prefix='aglit-release-nsis-') as temporary:
@@ -309,6 +312,7 @@ def inspect_windows(installer, zipped):
                     inspect_entry(file.relative_to(root / 'installer').as_posix(), data, file.stat().st_size, 0)
         extract_7z(program, archive, root / 'app')
         need(directory_inventory(root / 'app') == zipped, 'installer-zip-payload-mismatch')
+    return publisher
 
 def asset_names(version, platform, package):
     brand = 'Aglit.Customer' if package == 'host-app' else 'Aglit.AI'
@@ -347,10 +351,11 @@ def main():
             info = json.loads(archive.read(marker))
         need(info.get('gitCommit') == source and info.get('dirty') is False and re.fullmatch('[a-f0-9]{64}', info.get('fingerprint', '')), 'desktop-source-binding')
     installer = root / names[0]
+    publisher = None
     if platform == 'mac':
         inspect_mac(installer, comparison_inventory, package)
     else:
-        inspect_windows(installer, inventory)
+        publisher = inspect_windows(installer, inventory)
     assets = []
     for name in names:
         file = root / name
@@ -375,7 +380,10 @@ def main():
             need(isinstance(row, dict) and set(row) == {'name', 'offset', 'checksums', 'sizes'} and row['name'] == 'file' and row['offset'] == 0 and isinstance(row['checksums'], list) and isinstance(row['sizes'], list) and len(row['checksums']) == len(row['sizes']) and 0 < len(row['sizes']) <= 1000000, 'blockmap-format')
             need(all(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9+/]{24}', value) for value in row['checksums']) and all(type(value) is int and value > 0 for value in row['sizes']), 'blockmap-format')
         assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
-    print(json.dumps({'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}, separators=(',', ':')))
+    receipt = {'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}
+    if package == 'host-app' and platform == 'win':
+        receipt['publisher'] = publisher
+    print(json.dumps(receipt, separators=(',', ':')))
 
 if __name__ == '__main__':
     try:

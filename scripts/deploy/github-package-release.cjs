@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
+const {assetNames,updater,parseReceipt}=require('./github-package-contract.cjs');
 const root = path.resolve(__dirname, '../..');
 const SOURCE_REPO = 'Aglit-AI/monorepo';
 function need(value, reason) { if (!value) throw Error(reason); }
@@ -21,17 +22,6 @@ function repository(packageName, platform) {
 function releaseTag(packageName,version) {
   need(['desktop-app','host-app'].includes(packageName) && /^\d+\.\d+\.\d+$/.test(version),'package-version');
   return packageName === 'host-app' ? `host-v${version}` : `v${version}`;
-}
-function assetNames(version, platform, packageName = 'desktop-app') {
-  const stem = `${packageName === 'host-app' ? 'Aglit.Customer' : 'Aglit.AI'}-${version}-${platform === 'mac' ? 'mac-arm64' : packageName === 'host-app' ? 'windows-x64' : 'win-x64'}`;
-  return platform === 'mac' ? [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] : [stem + '.exe', stem + '.exe.blockmap', stem + '.zip'];
-}
-function updater(receipt) {
-  const selected = receipt.platform === 'mac' ? [receipt.assets[1], receipt.assets[0]] : [receipt.assets[0]];
-  const lines = [`version: ${receipt.version}`, 'files:'];
-  for (const asset of selected) lines.push(`  - url: ${asset.name}`, `    sha512: ${asset.sha512}`, `    size: ${asset.size}`);
-  lines.push(`path: ${selected[0].name}`, `sha512: ${selected[0].sha512}`);
-  return lines.join('\n') + '\n';
 }
 function sourceAdmission(packageName, version, source) {
   need(/^\d+\.\d+\.\d+$/.test(version) && /^[a-f0-9]{40}$/.test(source), 'source-version');
@@ -57,7 +47,7 @@ function inspect(directory, packageName, platform, version, source) {
     const category = /^GitHub release rejected: ([a-z-]{1,64})\s*$/.exec(error?.stderr?.toString() ?? '')?.[1];
     throw Error(category ?? 'inspection-incomplete');
   }
-  const receipt = JSON.parse(output);
+  const receipt = parseReceipt(JSON.parse(output));
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
 }

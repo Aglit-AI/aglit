@@ -1,0 +1,44 @@
+'use strict';
+// Pure release data contract: safe to bundle in the public worker. No OS, I/O or credentials.
+const receiptSchema=require('./github-package-release.schema.json');
+const macSchema=require('./customer-installer-manifest.schema.json');
+const windowsSchema=require('./customer-installer-windows-manifest.schema.json');
+function fields(value,rule){
+ if(rule.$ref){if(rule.$ref!=='customer-installer-windows-manifest.schema.json#/properties/publisher')return false;return fields(value,windowsSchema.properties.publisher);}
+ if(Object.hasOwn(rule,'const')&&value!==rule.const)return false;
+ if(rule.enum&&!rule.enum.includes(value))return false;
+ switch(rule.type){
+  case 'boolean':return typeof value==='boolean';
+  case 'integer':return Number.isSafeInteger(value)&&(rule.minimum===undefined||value>=rule.minimum)&&(rule.maximum===undefined||value<=rule.maximum);
+  case 'string':return typeof value==='string'&&(rule.minLength===undefined||value.length>=rule.minLength)&&(rule.maxLength===undefined||value.length<=rule.maxLength)&&(!rule.pattern||new RegExp(rule.pattern).test(value));
+  case 'array':return Array.isArray(value)&&value.length>=rule.minItems&&value.length<=rule.maxItems&&value.every(item=>fields(item,rule.items));
+  case 'object':return value!==null&&typeof value==='object'&&!Array.isArray(value)&&rule.required.every(key=>Object.hasOwn(value,key))&&Object.keys(value).every(key=>Object.hasOwn(rule.properties,key)&&fields(value[key],rule.properties[key]));
+  default:return Object.hasOwn(rule,'const')||Boolean(rule.enum);
+ }
+}
+function assetNames(version,platform,packageName='desktop-app'){
+ if(!/^\d+\.\d+\.\d+$/.test(version)||!['mac','win'].includes(platform)||!['host-app','desktop-app'].includes(packageName))throw Error('package-platform-version');
+ const stem=`${packageName==='host-app'?'Aglit.Customer':'Aglit.AI'}-${version}-${platform==='mac'?'mac-arm64':packageName==='host-app'?'windows-x64':'win-x64'}`;
+ return platform==='mac'?[stem+'.dmg',stem+'.zip',stem+'.zip.blockmap']:[stem+'.exe',stem+'.exe.blockmap',stem+'.zip'];
+}
+function parseReceipt(value){
+ if(!fields(value,receiptSchema)||Object.hasOwn(value,'publisher')!==(value.package==='host-app'&&value.platform==='win')||JSON.stringify(value.assets.map(a=>a.name))!==JSON.stringify(assetNames(value.version,value.platform,value.package)))throw Error('closed-inspection-receipt');
+ for(const row of value.assets)Object.freeze(row);Object.freeze(value.assets);if(value.publisher)Object.freeze(value.publisher);return Object.freeze(value);
+}
+function updater(receipt,assetPath=name=>name){
+ parseReceipt(receipt);
+ const selected=receipt.platform==='mac'?[receipt.assets[1],receipt.assets[0]]:[receipt.assets[0]];
+ const lines=[`version: ${receipt.version}`,'files:'];
+ for(const asset of selected)lines.push(`  - url: ${assetPath(asset.name)}`,`    sha512: ${asset.sha512}`,`    size: ${asset.size}`);
+ lines.push(`path: ${assetPath(selected[0].name)}`,`sha512: ${selected[0].sha512}`);return lines.join('\n')+'\n';
+}
+function validCustomerInstaller(value,windows){
+ return fields(value,windows?windowsSchema:macSchema)&&(!windows||Object.hasOwn(value,'publisher')===(value.signed===true));
+}
+function customerInstaller(receipt){
+ parseReceipt(receipt);if(receipt.package!=='host-app')throw Error('host-release-required');
+ const asset=receipt.assets[0],windows=receipt.platform==='win';
+ const value={kind:'aglit-customer-installer',version:receipt.version,platform:windows?'windows':'mac',arch:windows?'x64':'arm64',sourceCommit:receipt.sourceCommit,fileName:asset.name,sha256:asset.sha256,size:asset.size,signed:true,notarized:!windows,...(windows?{publisher:receipt.publisher}:{})};
+ if(!validCustomerInstaller(value,windows))throw Error('customer-installer-contract');return Object.freeze(value);
+}
+module.exports={assetNames,parseReceipt,updater,customerInstaller,validCustomerInstaller};

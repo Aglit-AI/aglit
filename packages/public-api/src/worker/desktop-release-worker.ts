@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
-import customerInstallerSchema from '../../../../scripts/deploy/customer-installer-manifest.schema.json';
-import customerWindowsInstallerSchema from '../../../../scripts/deploy/customer-installer-windows-manifest.schema.json';
+import { validCustomerInstaller as validCustomerInstallerManifest } from '../../../../scripts/deploy/github-package-contract.cjs';
+import { fetchGitHubCustomerRelease, usesGitHubCustomerReleases } from './customer-github-release';
 import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
@@ -35,6 +35,7 @@ type DesktopReleaseTarget = {
 
 type DesktopReleaseWorkerEnv = ThirdPartyDeviceAuthEnv & {
   AGLIT_ARTIFACTS?: R2Bucket;
+  PUBLIC_API_CUSTOMER_RELEASE_STORAGE?: string;
   PUBLIC_API_DESKTOP_RELEASE_STORAGE?: string;
   PUBLIC_API_DESKTOP_RELEASE_ALLOW_GITHUB_FALLBACK?: string;
   PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_DEFAULT?: string;
@@ -493,43 +494,6 @@ const buildR2MetadataFromRaw = (
   };
 };
 
-/** The closed installer schemas contain scalar fields and one publisher object. */
-const validInstallerFields = (value: unknown, rule: Record<string, unknown>): boolean => {
-  if ('const' in rule && value !== rule.const) return false;
-  if (rule.type === 'boolean') return typeof value === 'boolean';
-  if (rule.type === 'integer') {
-    return typeof value === 'number' && Number.isSafeInteger(value) &&
-      (typeof rule.minimum !== 'number' || value >= rule.minimum);
-  }
-  if (rule.type === 'string') {
-    return typeof value === 'string' &&
-      (typeof rule.minLength !== 'number' || value.length >= rule.minLength) &&
-      (typeof rule.maxLength !== 'number' || value.length <= rule.maxLength) &&
-      (typeof rule.pattern !== 'string' || new RegExp(rule.pattern).test(value));
-  }
-  if (rule.type === 'object') {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const fields = value as Record<string, unknown>;
-    const properties = rule.properties as Record<string, Record<string, unknown>>;
-    const required = rule.required as string[];
-    return required.every(name => Object.hasOwn(fields, name)) &&
-      Object.keys(fields).every(name => Object.hasOwn(properties, name) &&
-        validInstallerFields(fields[name], properties[name]));
-  }
-  return 'const' in rule;
-};
-
-const validCustomerInstallerManifest = (value: unknown, windows: boolean): value is Record<string, unknown> => {
-  const schema = windows ? customerWindowsInstallerSchema : customerInstallerSchema;
-  if (!validInstallerFields(value, schema)) return false;
-  const fields = value as Record<string, unknown>;
-  // Windows signatures require the schema's closed publisher binding. Unsigned
-  // legacy releases cannot claim a publisher; Mac has no publisher field.
-  return !windows || (fields.signed === true
-    ? Object.hasOwn(fields, 'publisher')
-    : !Object.hasOwn(fields, 'publisher'));
-};
-
 /** Validate untrusted customer release files against the publisher-owned contract. */
 const hasValidCustomerInstaller = async (
   env: DesktopReleaseWorkerEnv,
@@ -752,6 +716,11 @@ export const createDesktopReleaseWorker = (
       return c.json({ error: 'Bad Request', message: 'Unsupported desktop platform' }, 400);
     }
 
+    if (customerChannel && usesGitHubCustomerReleases(c.env)) {
+      const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform);
+      return release ? c.json(release.metadata) : c.json({error: 'Not Found'}, 404);
+    }
+
     const r2Metadata = await fetchR2ReleaseMetadata(releaseEnv(c.env), platform, c.req.url);
     if (r2Metadata) {
       if (customerChannel && !(await hasValidCustomerInstaller(releaseEnv(c.env), r2Metadata))) {
@@ -844,6 +813,10 @@ export const createDesktopReleaseWorker = (
         400
       );
     }
+    if (customerChannel && usesGitHubCustomerReleases(c.env)) {
+      const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform, version);
+      return await release?.getAsset(sanitizedAssetName) ?? c.json({error: 'Not Found'}, 404);
+    }
     const r2Asset = await findFirstR2Object(releaseEnv(c.env), [
       buildR2Key(prefix, 'assets', sanitizedAssetName),
       buildR2Key(prefix, sanitizedAssetName),
@@ -902,6 +875,11 @@ export const createDesktopReleaseWorker = (
     }
 
     if (customerChannel) {
+      if (usesGitHubCustomerReleases(c.env)) {
+        const release = platform === 'linux' ? null : await fetchGitHubCustomerRelease(c.env, platform);
+        if (!release || release.metadata.manifestName !== manifestName) return c.json({error: 'Not Found'}, 404);
+        return new Response(release.updateText, {headers: {'Content-Type': 'text/yaml; charset=utf-8', 'Cache-Control': 'private, no-store'}});
+      }
       const env = releaseEnv(c.env);
       const metadata = await fetchR2ReleaseMetadata(env, platform, c.req.url);
       if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) {
@@ -1026,6 +1004,10 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
     PUBLIC_API_DESKTOP_RELEASE_R2_PREFIX_WIN: 'desktop/customer-releases/win',
   });
   const admitted = async (c: DesktopReleaseContext) => {
+    if (usesGitHubCustomerReleases(c.env)) {
+      const github = await fetchGitHubCustomerRelease(c.env, target, c.req.param('version'));
+      return github ? {env: c.env, metadata: github.metadata, manifest: github.manifest, github} : null;
+    }
     const env = envForCustomer(c.env);
     const metadata = await fetchR2ReleaseMetadata(env, target, c.req.url);
     if (!metadata || !(await hasValidCustomerInstaller(env, metadata))) return null;
@@ -1039,7 +1021,7 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
         typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sha256) ||
         manifest.kind !== 'aglit-customer-installer' || manifest.platform !== (windows ? 'windows' : 'mac') ||
         manifest.arch !== (windows ? 'x64' : 'arm64')) return null;
-    return { env, metadata, manifest };
+    return { env, metadata, manifest, github: null };
   };
   app.get(base, async c => {
     if (new URL(c.req.url).search) return c.json({ error: 'Bad Request' }, 400);
@@ -1073,6 +1055,7 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
       c.header('Cache-Control', 'no-store');
       return c.json(release.manifest);
     }
+    if (release.github) return await release.github.getAsset(name) ?? c.json({error: 'Not Found'}, 404);
     const prefix = buildR2Key(releasePrefix, 'versions', version);
     const object = await fetchR2Object(release.env, buildR2Key(prefix, 'assets', name));
     const expectedSize = release.manifest.size as number;
