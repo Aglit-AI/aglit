@@ -42,7 +42,9 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
   const pin = path.join(s.uses, process.pid + '-' + crypto.randomUUID() + '.json');
   const bytes = JSON.stringify({ version: 1, pid: process.pid, source, startedAt: Date.now(), ...(jobId ? { jobId } : {}) });
   fs.writeFileSync(pin, bytes, { flag: 'wx', mode: 0o600 });
-  return () => {
+  let closed = false;
+  const close = () => {
+    if (closed) return;
     const unlock = lifecycleLock(s.parent);
     try {
     if (fs.readFileSync(pin, 'utf8') !== bytes) throw Error('Tooling runtime pin changed; preserved');
@@ -50,8 +52,17 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
     // either step conservatively protects the snapshot.
     write(s.file, { ...receipt, completedAt: Date.now() });
     fs.unlinkSync(pin);
+    closed = true;
+    process.removeListener('exit', onExit);
     } finally { unlock(); }
   };
+  // Standalone source preparation also owns a use pin. Successful natural exit
+  // closes that exact use; signals, crashes and failed exits remain protected.
+  const onExit = code => {
+    if (code === 0) try { close(); } catch (error) { console.error('Tooling normal-exit completion deferred: ' + error.message); }
+  };
+  process.once('exit', onExit);
+  return close;
   } finally { unlock(); }
 }
 function linkedWorktreesPin(source) {
