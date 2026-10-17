@@ -403,7 +403,7 @@ const extractAssetNameFromManifestUrl = (rawValue: string): string | null => {
 };
 
 const extractManifestAssetName = (manifestText: string): string | null => {
-  const match = manifestText.match(/^\s*url:\s*(.+)$/im);
+  const match = manifestText.match(/^\s*(?:-\s*)?url:\s*(.+)$/im);
   return match ? extractAssetNameFromManifestUrl(match[1]) : null;
 };
 
@@ -674,33 +674,10 @@ const rewriteDesktopReleaseManifest = (
   platform: DesktopPlatform,
   release: GitHubRelease
 ): string => {
-  const assetPathByName = new Map(
+  return rewriteManifestAssetUrls(manifestText, platform,
     (Array.isArray(release.assets) ? release.assets : [])
       .map(asset => (typeof asset.name === 'string' ? asset.name.trim() : ''))
       .filter((name): name is string => name.length > 0)
-      .map(name => [name.toLowerCase(), buildApiAssetPath(platform, name)] as const)
-  );
-
-  return manifestText.replace(
-    /(^\s*url:\s*)(.+)$/gim,
-    (_match, prefix: string, rawValue: string) => {
-      const trimmedValue = rawValue.trim().replace(/^['"]|['"]$/g, '');
-      if (!trimmedValue) {
-        return `${prefix}${rawValue}`;
-      }
-
-      let assetName = trimmedValue;
-      try {
-        const candidateUrl = new URL(trimmedValue);
-        const pathParts = candidateUrl.pathname.split('/').filter(Boolean);
-        assetName = decodeURIComponent(pathParts[pathParts.length - 1] || trimmedValue);
-      } catch {
-        assetName = decodeURIComponent(trimmedValue.split('/').pop() || trimmedValue);
-      }
-
-      const proxiedPath = assetPathByName.get(assetName.toLowerCase());
-      return proxiedPath ? `${prefix}${proxiedPath}` : `${prefix}${rawValue}`;
-    }
   );
 };
 
