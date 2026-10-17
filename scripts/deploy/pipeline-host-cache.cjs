@@ -83,8 +83,8 @@ function nativeAdmission(artifact,producer) {
  if(artifact.manifest.signed!==true)throw Error('Only signed host artifacts may be cached');
  if(producer.platform==='win')return require('./customer-windows-signature.cjs').admitWindowsSignature(artifact.installer,producer.windowsPublisher,false);
  const team=/\(([A-Z0-9]{10})\)$/.exec(producer.publisherIdentity)?.[1];if(!team||artifact.manifest.notarized!==true)throw Error('Notarized host publisher required');
- const command=(file,args)=>{const r=spawnSync(file,args,{encoding:'utf8',timeout:120000,maxBuffer:262144});if(r.error||r.status!==0)throw Error('Cached host native signature/notary admission failed');return r;};
- command('/usr/bin/codesign',['--verify','--strict','-R','anchor apple generic and certificate leaf[subject.OU] = "'+team+'"',artifact.installer]);
+ const command=(file,args)=>{const started=Date.now(),r=spawnSync(file,args,{encoding:'utf8',timeout:120000,maxBuffer:262144});if(r.error||r.status!==0){const stage=file==='/usr/bin/codesign'?(args.includes('--display')?'publisher-metadata':'publisher-signature'):file==='/usr/bin/xcrun'?'stapled-ticket':'gatekeeper';throw Error('Cached host native admission failed '+JSON.stringify({stage,status:r.status,signal:r.signal,code:['ENOENT','EACCES','ETIMEDOUT','ENOBUFS'].includes(r.error?.code)?r.error.code:r.error?'subprocess-error':null,elapsedMs:Date.now()-started}));}return r;};
+ command('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "'+team+'"',artifact.installer]);
  const signature=command('/usr/bin/codesign',['--display','--verbose=4',artifact.installer]);
  if(!signature.stderr.split('\n').includes('Authority='+producer.publisherIdentity))throw Error('Cached host publisher differs');
  command('/usr/bin/xcrun',['stapler','validate',artifact.installer]);
