@@ -8,6 +8,7 @@ type Qualification = components['schemas']['PipelineNativeDesktopQualification']
 type Attachment = { scope: PipelineRunnerScope; credential: string; ingress: string; channel: string; qualification?: Qualification };
 /** Metadata-free wakeups and existing strict runner operations over hibernating sockets. */
 export class PipelineRunnerSockets {
+  private qualifiedMacBuild: Qualification | null = null;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv, private qualifies: (proof: Qualification, channel: string, ticket?: string) => boolean) {}
   async connect(request: Request): Promise<Response> {
     const scope = await pipelineRunnerScope(request, this.env);
@@ -45,8 +46,12 @@ export class PipelineRunnerSockets {
       const attachment = await this.current(socket), proof = attachment?.qualification;
       if (attachment && proof && Date.now() >= proof.checkedAt && Date.now() - proof.checkedAt < 150000 && this.qualifies(proof, attachment.channel)) proofs.push({channel: attachment.channel, proof});
     }
+    this.qualifiedMacBuild=null;
     return proofs.some(a => a.channel === 'builds' && proofs.some(b => b.channel === 'commands' &&
-      a.proof.jobId === b.proof.jobId && a.proof.source === b.proof.source && a.proof.configurationDigest === b.proof.configurationDigest));
+      a.proof.jobId === b.proof.jobId && a.proof.source === b.proof.source && a.proof.configurationDigest === b.proof.configurationDigest && Boolean(this.qualifiedMacBuild=a.proof)));
+  }
+  matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>): boolean {
+    const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof]));
   }
   async hasBuildRunner(): Promise<boolean> {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;

@@ -459,8 +459,8 @@ export class PipelineState {
         if(!target||!(target.state==='uncertain'||target.state==='failed'&&target.reconciliation?.resource?.preparationState==='unsigned')||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
         if(target.action==='resource-release'&&(!['testflight','google-play','public-worker','website','web-app'].includes(target.resourceId??'')||target.resourceReceipt||!this.env.PIPELINE_BUILD_TOKEN))throw new Conflict('Only unconfirmed supported resource releases can be reconciled');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
-        if(target.deploymentTarget==='host-controller')throw new Conflict('Host installer reconciliation requires its original native receipt; guest reconciliation is unavailable');
-        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'||target.action==='resource-release'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,...(target.action==='resource-release'?{flowId:target.flowId,resourceId:target.resourceId,channel:target.channel,...(target.resourceResume?{resourceResume:target.resourceResume}:{})}:{}),createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+        if(target.deploymentTarget==='host-controller'&&(target.action!=='build'||target.state!=='uncertain'||target.build||target.hostControllerReceipts||command.verifyLegacyController||!this.nativeMacDesktopQualified||!target.deviceIds.length||target.deviceIds.some(id=>pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===id)?.platform!=='mac')))throw new Conflict('Only an unsealed uncertain Mac host build with a qualified canonical native listener can be inspected');
+        const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:target.action==='build'||target.action==='resource-release'?[]:pipelineOwnedDeviceIds(target),releaseId:target.releaseId,reconciliationTargetAction:target.action as NonNullable<PipelineJob['reconciliationTargetAction']>,sha:target.sha,...(target.deploymentTarget==='host-controller'?{deploymentTarget:'host-controller' as const}:{}),...(target.action==='resource-release'?{flowId:target.flowId,resourceId:target.resourceId,channel:target.channel,...(target.resourceResume?{resourceResume:target.resourceResume}:{})}:{}),createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         if(command.verifyLegacyController){
           const squad=pipelineTargets().find(t=>t.channel==='canary')!.devices.map(d=>d.deviceId);
           if(target.action==='build'||target.action==='resource-release'||!job.deviceIds.length||job.deviceIds.some(id=>!squad.includes(id)))throw new Conflict('Legacy controller verification is restricted to quarantined Squad devices');
@@ -1157,7 +1157,7 @@ export class PipelineState {
         if(body.listenerCapability!==undefined&&(!listenerClaim||body.action!=='claim-build'||typeof body.jobId!=='string'||body.platform!=='mac'||typeof body.listenerSource!=='string'||!/^[a-f0-9]{40}$/.test(body.listenerSource)))throw Error('Exact original listener updater capability required');
         if(body.listenerSource!==undefined&&!listenerClaim)throw Error('Listener source requires exact updater capability');
         const nativePlatform=body.platform??'mac';
-        const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&candidate.reconciliationTargetAction==='resource-release';
+        const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&(candidate.reconciliationTargetAction==='resource-release'||candidate.reconciliationTargetAction==='build'&&candidate.deploymentTarget==='host-controller');
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
         const matchesPlatform=(candidate:PipelineJob)=>candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
@@ -1175,7 +1175,8 @@ export class PipelineState {
           }else{
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
-            job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
+            job=this.active().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified);
+            if(!job)job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
               job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&j.buildMode==='managed-shell'||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
@@ -1193,7 +1194,7 @@ export class PipelineState {
       strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','resourceReceipt','hostControllerReceipts'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
-      const resourceReconciliation=job?.action==='reconcile'&&job.reconciliationTargetAction==='resource-release';
+      const resourceReconciliation=job?.action==='reconcile'&&(job.reconciliationTargetAction==='resource-release'||job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller');
       if (operation === 'build-runner' && !(['build','resource-release'].includes(job?.action??'')||resourceReconciliation)) throw new Conflict('Build credential is scoped to candidate builds');
       if (operation === 'runner' && (['build','resource-release'].includes(job?.action??'')||resourceReconciliation)) throw new Conflict('Device credential cannot complete builds');
       if (body.action==='complete' && job?.action==='reconcile' && job.state==='succeeded' && job.lease===body.lease && job.reconciliation) return Response.json({job,reconciliation:job.reconciliation,replayed:true});
@@ -1213,8 +1214,13 @@ export class PipelineState {
           const originalTarget=this.read(job.targetJobId!);
           if(!originalTarget||!(originalTarget.state==='uncertain'||originalTarget.state==='failed'&&originalTarget.reconciliation?.resource?.preparationState==='unsigned')||originalTarget.updatedAt!==job.expectedUpdatedAt||(originalTarget.leaseExpiresAt??0)>=Date.now())throw new Conflict('Stale command ownership changed; evidence was not applied');
           let target:PipelineJob=originalTarget;
+          if(target.deploymentTarget==='host-controller'&&(target.action!=='build'||target.state!=='uncertain'||target.build||target.hostControllerReceipts||job.deploymentTarget!=='host-controller'||job.sha!==target.sha||!this.nativeMacDesktopQualified||!target.deviceIds.length||target.deviceIds.some(id=>pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===id)?.platform!=='mac')))throw new Conflict('Original unsealed Mac host build scope changed');
           if(target.action!=='build'&&target.action!=='resource-release'&&this.active().some(j=>j.id!==job.id&&j.id!==target.id&&!['build','inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).some(id=>pipelineOwnedDeviceIds(target).includes(id))))throw new Conflict('Another command owns these devices');
-          const parsedReceipt=parseReconciliation(body.reconciliation,target,results,job.verifyLegacyController===true);const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
+          const parsedReceipt=parseReconciliation(body.reconciliation,target,results,job.verifyLegacyController===true,n=>{
+            const listener=this.read(n.jobId)?.listenerUpdate;
+            const stage=[...this.ctx.storage.sql.exec<{ticket:string;plan_digest:string}>('SELECT ticket,plan_digest FROM listener_stage_handoffs WHERE job_id=? AND kind=?',n.jobId,'build')][0];
+            return this.nativeMacDesktopQualified&&this.runnerSockets.matchesQualifiedMacBuild(n)&&listener?.state==='verified'&&listener.deviceId==='6274c588cc041450'&&listener.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&listener.source===n.source&&listener.buildNewPid===n.pid&&listener.buildBirthDigest===n.birthDigest&&stage?.plan_digest===n.planDigest&&stage.ticket===n.ticket;
+          });const receipt={...parsedReceipt,outcome:reconciliationOutcome(target,parsedReceipt,results)};
           job.reconciliation=receipt;job.results=Object.fromEntries(results.map(r=>[r.deviceId,r]));job.state='succeeded';
           for(const r of results){if((this.inventory(r.deviceId)?.observedAt??0)<=r.observedAt)this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data',r.deviceId,JSON.stringify(r));}
           if(target.action==='resource-release' && receipt.outcome==='failed'){

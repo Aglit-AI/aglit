@@ -531,6 +531,12 @@ async function execute(job){
    try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value));}
    catch{logger.error('Durable Nx cache unavailable; compiling without cache for this job');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'false',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
   }
+  if(job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'){
+   if(buildPlatform!=='mac')throw Error('Stopped host build inspection requires the canonical Mac listener');
+   await authorize();
+   const raw=await run(process.execPath,[path.join(__dirname,'pipeline-host-build-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:60000});
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation:JSON.parse(raw)});return;
+  }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
    if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
    await authorize();
@@ -862,7 +868,8 @@ async function execute(job){
   // Resource inspections use the same authenticated native build claim. They
   // may need reviewed inspection code before an older listener is replaced.
   const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform==='mac'&&['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
-  if(!['build','resource-release'].includes(job.action)&&!resourceInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
+  const hostBuildInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'&&buildPlatform==='mac'&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
+  if(!['build','resource-release'].includes(job.action)&&!resourceInspection&&!hostBuildInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
   await api({action:'authorize',jobId:job.id,lease:job.lease});
   await execute(job);return;
  }
@@ -931,7 +938,7 @@ async function execute(job){
      }
     }
     const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);
-    if(job&&listeningBuilds&&['build','resource-release'].includes(job.action)){
+    if(job&&listeningBuilds&&(['build','resource-release'].includes(job.action)||job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller')){
      const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job)}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
      buildWorkers.add(worker);
     }else if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}

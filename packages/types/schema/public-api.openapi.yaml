@@ -4332,6 +4332,30 @@ components:
         expectedUpdatedAt: { type: integer }
         checkedAt: { type: integer }
         runnerState: { type: string, enum: [idle, active, unknown] }
+        hostBuild:
+          type: object
+          additionalProperties: false
+          required: [source, manifestSha256, outputPlanSha256, ownerPid, manifestFinished, childrenClosed, outputsAbsent, releaseAbsent, nativeListener]
+          properties:
+            source: { type: string, pattern: '^[a-f0-9]{40}$' }
+            manifestSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+            outputPlanSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+            ownerPid: { type: integer, minimum: 1 }
+            manifestFinished: { type: boolean, const: true }
+            childrenClosed: { type: boolean, const: true }
+            outputsAbsent: { type: boolean, const: true }
+            releaseAbsent: { type: boolean, const: true }
+            nativeListener:
+              type: object
+              additionalProperties: false
+              required: [jobId, source, planDigest, pid, birthDigest]
+              properties:
+                jobId: { type: string, format: uuid }
+                source: { type: string, pattern: '^[a-f0-9]{40}$' }
+                planDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+                pid: { type: integer, minimum: 1 }
+                birthDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+                ticket: { type: string, format: uuid, writeOnly: true, description: Original private build-listener handoff ticket; validated then removed before persistence or projection. }
         resource:
           type: object
           additionalProperties: false
