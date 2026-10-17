@@ -112,3 +112,7 @@ fallback when that observation is unavailable; it cannot infer release capabilit
 Do not discard native capabilities merely because a server GitHub token exists.
 
 Pipeline managed guest shell/runtime modes and their native/public boundaries are documented in [managed VM releases](../architecture/pipeline-managed-runtime.md). The host app retains VM setup/adoption ownership; direct runtime artifacts never restore Git update feeds.
+
+Guest delegation acceptance uses one persisted `delegation-check` intent through the ordinary signed `p1_employee` path. The original enrolled source squad and public-key fingerprints must match the new SDK capability digest. An eligible peer must complete the exact original task/run, show the terminal marker in a successful persisted native tool result, and return the marker after work is terminal with no provider owner. Never select a later run or replay an uncertain create. A valid enrolled singleton squad instead needs the actual audited normal create denial bound to the original execution and exact request digest, explicitly before task/run admission; missing roster, enrollment, capability, or SDK support remains blocked. Reporting lines grant no permission. This is source plumbing until the matching Worker contract, listener, and SDK are adopted and the actual original device evidence is observed.
+
+The separate host-app migration dashboard is removed. Use the standard package Source, Staging, Production and per-device workflow controls; migration acceptance state remains authoritative backend evidence.

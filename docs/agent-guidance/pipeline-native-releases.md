@@ -207,6 +207,37 @@ collectors run only after a guarded listener update loads the reviewed source;
 the Aide SDK proof also requires the new guest build. Source checks do not prove
 any installed device has passed acceptance.
 
+
+### Review original product images and renew a guest-bound host check
+
+The backend exposes at most eight `currentGuestDeployments`, using the indexed
+original-device deployment projection and fresh matching live inventory. It does
+not find a canary through the recent job page. Pending or failed replacements do
+not expose an eligible proof-renewal target.
+
+A new guest generation needs a fresh host control plan. `renew-host-features`
+requires the exact new successful current guest deployment, the current host
+check revision, no unresolved original execution, no active feature observer and
+no unresolved bound native security operation. It archives the old immutable
+check before creating new execution IDs; the check revision remains monotonic.
+It does not reuse the old guest's visual pass, resolve approvals, change accounts
+or restart a VM. Re-reading identical original frames can retain an existing
+review only while every original execution/image/target/bridge receipt remains
+unchanged and native source and scope checks continue to pass.
+
+`review-guest-ui` is a scoped review of actual original native images, not a
+standalone verification flag. It binds the exact guest and host revisions,
+source, generation, original QA task, completed native execution IDs, image
+hashes and native target/bridge receipts. At least two distinct actual frames of
+the same target are required, plus the complete current host control acceptance.
+A reviewer must inspect browser thumbnail decoding and the matching opened page,
+or the actual QA chat's user and finalized assistant messages and interaction.
+Generic disposable-app frames, source presence, queue/health status and image
+links alone cannot establish either product journey. The Pipeline control records
+the reviewer and concrete visible observations. Changed source, guest, target or
+image evidence invalidates the current visual gate. Native tools keep their
+ordinary permissions and approvals.
+
 Mobile CD source pins remain available beyond GitHub’s latest-20 commit page.
 The authenticated runner cursor supplies at most two desired native source SHAs.
 The observer fetches each missing commit by exact SHA and proves it is an ancestor
