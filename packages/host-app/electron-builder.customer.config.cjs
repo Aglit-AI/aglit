@@ -6,6 +6,7 @@ const repo=path.resolve(__dirname,'../..');
 const {createRequire}=require('node:module'),controllerRequire=createRequire(path.join(repo,'packages/host-app/package.json'));
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
+const {measure}=require('../../scripts/deploy/release-timings.cjs');
 const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
 const restoreSchema=require('../../scripts/deploy/customer-controller-restore.schema.json');
@@ -71,12 +72,12 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
   sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:factory.signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
-   await builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{ignore:file=>path.resolve(file)===fixed||inherited(file)})});verifyCopied(root);}},
+   await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{verifyInputs();verifyCopied(resources(context));},
  afterSign:async context=>{const root=resources(context);verifyCopied(root);const profile=process.env.APPLE_NOTARY_PROFILE;
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
   const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');
-  await notary.notarize({appPath,tool:'notarytool',keychainProfile:profile});command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
+  await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
  extraResources:[...(!managed?factory.resources:[]),...trustResources,{from:entryPath,to:'customer-host-entry.json'},...(!managed?[{from:baselinePath,to:'customer-guest-baseline.json'},
   {from:restorePath,to:'customer-restore-image'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'}]:[]),
   {from:path.join(__dirname,'resources/PrivacyInfo.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};

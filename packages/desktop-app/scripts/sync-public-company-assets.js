@@ -9,6 +9,15 @@ const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '..', '..');
 const sourceRoot = path.join(repoRoot, 'packages', 'public-api', 'company-assets');
 const targetRoot = path.join(desktopRoot, 'public', 'remote-access', 'assets', 'company-assets');
+// Public installer builds must start with an empty company-asset output.
+// Existing output is not silently reused, copied, or deleted.
+if (process.env.AGLIT_GITHUB_RELEASE === '1') {
+  fs.mkdirSync(targetRoot, { recursive: true });
+  if (fs.readdirSync(targetRoot).some(name => name !== '.keep'))
+    throw new Error('GitHub packaging requires a clean company-asset output');
+  process.exit(0);
+}
+
 const syncKey = crypto.createHash('sha256').update(repoRoot).digest('hex').slice(0, 12);
 const temporaryRoot = path.join(os.tmpdir(), `aglit-company-assets-${syncKey}`);
 const stagingRoot = path.join(temporaryRoot, `staging-${process.pid}`);

@@ -578,12 +578,6 @@ importers:
 
   packages/host-app:
     dependencies:
-      react:
-        specifier: ^19.2.8
-        version: 19.2.8
-      react-dom:
-        specifier: ^19.2.8
-        version: 19.2.8(react@19.2.8)
       ws:
         specifier: 8.21.0
         version: 8.21.0
@@ -603,15 +597,9 @@ importers:
       esbuild:
         specifier: ^0.23.0
         version: 0.23.1
-      postcss:
-        specifier: 8.5.18
-        version: 8.5.18
       protobufjs:
         specifier: 7.6.1
         version: 7.6.1
-      tailwindcss:
-        specifier: ^3.4.10
-        version: 3.4.19(tsx@4.21.0)(yaml@2.8.4)
       wrangler:
         specifier: ^4.123.0
         version: 4.123.0

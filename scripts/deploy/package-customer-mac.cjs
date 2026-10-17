@@ -4,6 +4,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { measureSync } = require('./release-timings.cjs');
 const { spawnSync } = require("node:child_process");
 const entrySchema = require("./customer-host-entry.schema.json");
 const manifestSchema = require("./customer-installer-manifest.schema.json");
@@ -39,17 +40,13 @@ function validate(schema, value) {
 
 function command(program, args, timeout = 120000) {
   const started = Date.now();
-  const result = spawnSync(program, args, {
-    encoding: "utf8",
-    timeout,
-    maxBuffer: 1024 * 1024,
-  });
-  if (result.error || result.status !== 0)
-    throw new Error(program + " failed (" + JSON.stringify({
-      status: result.status, signal: result.signal,
-      code: ['ENOENT','EACCES','ETIMEDOUT','ENOBUFS'].includes(result.error?.code) ? result.error.code : result.error ? 'subprocess-error' : null,
-      elapsedMs: Date.now() - started,
-    }) + ")");
+  const stage = program === 'codesign' && args.includes('--sign') ? 'dmg-sign' : program === 'xcrun' && args[0] === 'notarytool' && args[1] === 'submit' ? 'dmg-notarize' : program === 'hdiutil' && args[0] === 'create' ? 'dmg-create' : program === 'ditto' && args.includes('-c') ? 'zip-create' : null;
+  const invoke = () => {
+    const result=spawnSync(program,args,{encoding:'utf8',timeout,maxBuffer:1024*1024});
+    if(result.error||result.status!==0)throw new Error(program+' failed ('+JSON.stringify({status:result.status,signal:result.signal,code:['ENOENT','EACCES','ETIMEDOUT','ENOBUFS'].includes(result.error?.code)?result.error.code:result.error?'subprocess-error':null,elapsedMs:Date.now()-started})+')');
+    return result;
+  };
+  const result = stage ? measureSync(stage,invoke) : invoke();
   return result.stdout.trim();
 }
 

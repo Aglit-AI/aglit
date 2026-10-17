@@ -123,7 +123,8 @@
     "build:deps:raw": "pnpm --filter @aglit-ai/types run build && pnpm --filter @aglit-ai/crypto run build && pnpm --filter @aglit-ai/public-api-client run build && pnpm --filter @aglit-ai/sdk run build",
     "build:control-plane": "node scripts/build-electron-main.js --control-plane-only",
     "build:pipeline": "node scripts/build-pipeline.cjs",
-    "package:pipeline": "node scripts/load-env.js \"NODE_ENV=production pnpm run build:pipeline && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\""
+    "package:pipeline": "node scripts/load-env.js \"NODE_ENV=production pnpm run build:pipeline && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
+    "release:github": "node ../../scripts/deploy/github-package-release.cjs desktop-app"
   },
   "dependencies": {
     "@aglit-ai/crypto": "workspace:*",

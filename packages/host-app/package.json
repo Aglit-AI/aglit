@@ -29,11 +29,10 @@
     "vm:backup:mac": "node scripts/vm-images.mjs stage --device mac",
     "vm:backup:windows": "node scripts/vm-images.mjs stage --device windows",
     "vm:clear": "bash scripts/clear-managed-vm.sh",
-    "package:windows": "electron-builder --config electron-builder.windows-controller.config.cjs --win --x64"
+    "package:windows": "electron-builder --config electron-builder.windows-controller.config.cjs --win --x64",
+    "release:github": "node ../../scripts/deploy/github-package-release.cjs host-app"
   },
   "dependencies": {
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
     "ws": "8.21.0"
   },
   "devDependencies": {
@@ -42,9 +41,7 @@
     "electron": "^43.4.1",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.23.0",
-    "postcss": "8.5.18",
     "protobufjs": "7.6.1",
-    "tailwindcss": "^3.4.10",
     "wrangler": "^4.123.0"
   }
 }
