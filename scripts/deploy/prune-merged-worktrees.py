@@ -257,6 +257,11 @@ def removal_receipt(repo, path, intent):
         json.dump(value, out, sort_keys=True)
         out.flush()
         os.fsync(out.fileno())
+    directory = os.open(Path(receipt).parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
     return receipt
 
 

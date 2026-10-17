@@ -55,7 +55,11 @@ immediately. Legacy `--min-age-hours` arguments do not restore a waiting period.
 Preserve primary/launching/locked checkouts, protected ignored content and desktop
 compiler generations. Keep branch recovery refs and every skipped ledger row; use
 non-force removal with bounded batches. Failed fetch/native inventory defers deletion.
-Lock paused reusable checkouts explicitly. See
+Lock paused reusable checkouts explicitly. Large native removals need their full
+bounded removal window: the former 30-second timeout left partial checkouts that
+then failed clean-state checks forever. Keep the outside-Git removal intent and
+completion receipt; never force-remove a partial checkout or infer its original
+state from age. Recover only proven changes made by the interrupted removal. See
 [deploy startup cleanup](../../scripts/deploy/deploy-startup-cleanup.md).
 
 Managed cleanup workflows must ship the canonical code-owned runbook and required
