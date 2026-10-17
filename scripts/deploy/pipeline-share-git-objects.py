@@ -183,7 +183,7 @@ def main():
             missing.difference_update(covered)
         if not missing:
             break
-    if len(coverage) > 256 or sum(row['packIdentity'][2] for row in coverage) > 16 * 1024**3:
+    if len(coverage) > 512 or sum(row['packIdentity'][2] for row in coverage) > 16 * 1024**3:
         raise ValueError('Bounded preservation verification exceeded: ' + str(len(coverage)) + ' packs')
     state = source_state(source)
     missing_sizes = git(source, 'cat-file', '--batch-check=%(objectname) %(objectsize)',
@@ -234,7 +234,7 @@ def main():
         identity(keep)
         if identity(idx) != row['identity'] or identity(idx.with_suffix('.pack')) != row['packIdentity']:
             raise ValueError('Canonical pack changed before verification')
-        git(config['repo'], 'verify-pack', str(idx), timeout=300)
+    git(config['repo'], 'verify-pack', *(row['index'] for row in coverage), timeout=600)
     if missing:
         # Native pack-objects accepts individual IDs, including unreachable objects.
         # No --revs, --thin, GC, fetch, ref rewrite or private source deletion.
