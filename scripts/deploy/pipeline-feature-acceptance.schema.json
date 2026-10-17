@@ -1392,6 +1392,273 @@
     "workerActive": {
       "type": "boolean",
       "readOnly": true
+    },
+    "uiReviews": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "browser-thumbnails": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "checkedAt",
+            "feature",
+            "decision",
+            "reason",
+            "deploymentId",
+            "releaseId",
+            "deviceId",
+            "sourceCommit",
+            "generationId",
+            "hostDeploymentId",
+            "hostAcceptanceRevision",
+            "frames"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-guest-ui-review-v1"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "feature": {
+              "enum": [
+                "browser-thumbnails",
+                "chat-ui"
+              ]
+            },
+            "decision": {
+              "enum": [
+                "verified",
+                "failed"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 40,
+              "maxLength": 2000
+            },
+            "deploymentId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "releaseId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "deviceId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{16}$"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "generationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "hostDeploymentId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "hostAcceptanceRevision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "frames": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "executionId",
+                  "imageSha256",
+                  "imageAssetUri",
+                  "appId",
+                  "windowId",
+                  "streamId",
+                  "completedAt"
+                ],
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                  },
+                  "imageSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "imageAssetUri": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "appId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 180
+                  },
+                  "windowId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 180
+                  },
+                  "streamId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 180
+                  },
+                  "completedAt": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "chat-ui": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "checkedAt",
+            "feature",
+            "decision",
+            "reason",
+            "deploymentId",
+            "releaseId",
+            "deviceId",
+            "sourceCommit",
+            "generationId",
+            "hostDeploymentId",
+            "hostAcceptanceRevision",
+            "frames"
+          ],
+          "properties": {
+            "kind": {
+              "const": "aglit-guest-ui-review-v1"
+            },
+            "actor": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 320
+            },
+            "checkedAt": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "feature": {
+              "enum": [
+                "browser-thumbnails",
+                "chat-ui"
+              ]
+            },
+            "decision": {
+              "enum": [
+                "verified",
+                "failed"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 40,
+              "maxLength": 2000
+            },
+            "deploymentId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "releaseId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "deviceId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{16}$"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "generationId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "hostDeploymentId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "hostAcceptanceRevision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "frames": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 6,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "executionId",
+                  "imageSha256",
+                  "imageAssetUri",
+                  "appId",
+                  "windowId",
+                  "streamId",
+                  "completedAt"
+                ],
+                "properties": {
+                  "executionId": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                  },
+                  "imageSha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "imageAssetUri": {
+                    "type": "string",
+                    "maxLength": 2048
+                  },
+                  "appId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 180
+                  },
+                  "windowId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 180
+                  },
+                  "streamId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 180
+                  },
+                  "completedAt": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "readOnly": true
     }
   }
 }
