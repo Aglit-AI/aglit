@@ -37,6 +37,8 @@ Use this skill when remote web or mobile fails to authenticate, repeatedly calls
 
 ## Common Failures
 
+- The Pipeline hostname terminates non-Pipeline routes after its router; forwarding private-origin email login or `/api/users/me` there cannot establish a session/profile. Use the existing canonical console email-code/user service with the same actual browser authentication, keep the separate consolidated Pipeline operator check, and distinguish a missing human session from native admission failure. A private reverse proxy may return the canonical login's host-scoped cookies; agents must never borrow or copy an existing person's session as a substitute.
+
 - Public API auth missing but device signing/encryption keys restored.
 - `x-aglit-public-chat-session` used as if it authenticates every public API route.
 - Workspace/device selection inferred from stale local storage.

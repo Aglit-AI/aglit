@@ -446,7 +446,100 @@
             }
           },
           "503": {
-            "description": "Consumer not installed; no operation started"
+            "description": "Canonical authority unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "reason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "login-required",
+                        "operator-denied",
+                        "authority-unavailable",
+                        "authority-invalid",
+                        "admission-or-outcome-unconfirmed"
+                      ]
+                    },
+                    "loginUrl": {
+                      "const": "/pipeline/login"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Normal human sign-in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "reason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "login-required",
+                        "operator-denied",
+                        "authority-unavailable",
+                        "authority-invalid",
+                        "admission-or-outcome-unconfirmed"
+                      ]
+                    },
+                    "loginUrl": {
+                      "const": "/pipeline/login"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Canonical operator authority denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "reason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "login-required",
+                        "operator-denied",
+                        "authority-unavailable",
+                        "authority-invalid",
+                        "admission-or-outcome-unconfirmed"
+                      ]
+                    },
+                    "loginUrl": {
+                      "const": "/pipeline/login"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -840,6 +933,102 @@
           },
           "409": {
             "description": "Admission or original outcome requires inspection; ownership preserved"
+          },
+          "401": {
+            "description": "Normal human sign-in required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "reason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "login-required",
+                        "operator-denied",
+                        "authority-unavailable",
+                        "authority-invalid",
+                        "admission-or-outcome-unconfirmed"
+                      ]
+                    },
+                    "loginUrl": {
+                      "const": "/pipeline/login"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Canonical operator authority denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "reason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "login-required",
+                        "operator-denied",
+                        "authority-unavailable",
+                        "authority-invalid",
+                        "admission-or-outcome-unconfirmed"
+                      ]
+                    },
+                    "loginUrl": {
+                      "const": "/pipeline/login"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Canonical authority unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "error",
+                    "reason"
+                  ],
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "enum": [
+                        "login-required",
+                        "operator-denied",
+                        "authority-unavailable",
+                        "authority-invalid",
+                        "admission-or-outcome-unconfirmed"
+                      ]
+                    },
+                    "loginUrl": {
+                      "const": "/pipeline/login"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -914,6 +1103,144 @@
           },
           "403": {
             "description": "Original live child authorization denied"
+          }
+        }
+      }
+    },
+    "/pipeline/login": {
+      "get": {
+        "operationId": "get_native_pipeline_login",
+        "security": [],
+        "description": "Metadata-free original private Pipeline sign-in UI. Uses existing canonical corporate email-code endpoints; no runner credential actor or borrowed session.",
+        "responses": {
+          "200": {
+            "description": "Corporate email sign-in view",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/email/request-code": {
+      "post": {
+        "operationId": "post_native_pipeline_email_request_code",
+        "security": [],
+        "description": "Same-origin proxy of this exact canonical console.aglit.ai public authentication route. Unknown fields rejected before challenge side effects. Actual canonical cookies only; token/refresh JSON never returned.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Canonical authentication result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "requested"
+                  ],
+                  "properties": {
+                    "requested": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid closed login input"
+          },
+          "403": {
+            "description": "Same-origin or operator account denied"
+          },
+          "429": {
+            "description": "Canonical login rate limit"
+          }
+        }
+      }
+    },
+    "/auth/email/verify-code": {
+      "post": {
+        "operationId": "post_native_pipeline_email_verify_code",
+        "security": [],
+        "description": "Same-origin proxy of this exact canonical console.aglit.ai public authentication route. Unknown fields rejected before challenge side effects. Actual canonical cookies only; token/refresh JSON never returned.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "code"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "maxLength": 254
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Canonical authentication result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "authenticated"
+                  ],
+                  "properties": {
+                    "authenticated": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid closed login input"
+          },
+          "403": {
+            "description": "Same-origin or operator account denied"
+          },
+          "429": {
+            "description": "Canonical login rate limit"
           }
         }
       }

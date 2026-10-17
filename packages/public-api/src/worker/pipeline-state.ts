@@ -1,3 +1,4 @@
+import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps} from './pipeline-host-acceptance';
 import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps, type Acceptance } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
@@ -472,17 +473,31 @@ export class PipelineState {
         const resourceChecks=active.filter(j=>j.action==='resource-release'&&['testflight','public-worker'].includes(j.resourceId??'')&&j.state==='uncertain').flatMap(j=>
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
+        const hostVisible=new Map<string,PipelineJob>();
+        for(const device of pipelineTargets().flatMap(team=>team.devices)){
+          const target="json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS(SELECT 1 FROM json_each(json_extract(jobs.data,'$.deviceIds')) WHERE value=?)";
+          for(const filter of ["json_extract(data,'$.action')='build'", "json_extract(data,'$.action')='build' AND state='succeeded'", "json_extract(data,'$.action') IN ('canary','promote')", "json_extract(data,'$.action') IN ('canary','promote') AND state!='cancelled'", "json_extract(data,'$.action') IN ('canary','promote') AND state='succeeded' AND json_type(data,?)='object'"]){
+            const receiptPath='$.hostControllerReceipts."'+device.deviceId+'"',hasReceipt=filter.includes('json_type');
+            const args=hasReceipt?[device.deviceId,receiptPath,receiptPath+'.checkedAt']:[device.deviceId];
+            const order=hasReceipt?'json_extract(data,?) DESC, created_at DESC':'created_at DESC';
+            const rows=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE '+target+' AND '+filter+' ORDER BY '+order+' LIMIT 1',...args)];
+            for(const row of rows){const job=JSON.parse(row.data) as PipelineJob;hostVisible.set(job.id,job);if(job.releaseId){const release=this.read(job.releaseId);if(release?.deploymentTarget==='host-controller')hostVisible.set(release.id,release);}}
+          }
+        }
         const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
-        const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.hostAcceptance)job.hostAcceptance=Object.fromEntries(Object.entries(job.hostAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
+        const projectJob=(value:PipelineJob)=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.hostAcceptance)job.hostAcceptance=Object.fromEntries(Object.entries(job.hostAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};};
+        const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(projectJob);
+        const hostRolloutJobs=[...hostVisible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(projectJob);
         const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
-        return Response.json({ flows, policies:this.policies.all(), teams: pipelineTargets(), jobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
+        return Response.json({ flows, policies:this.policies.all(), teams: pipelineTargets(), jobs, hostRolloutJobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
       if(operation==='source') {
         const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
-        return Response.json(source);
+        const hostProducers=(await Promise.all(['mac','win'].map(platform=>this.ctx.storage.get<components['schemas']['PipelineHostProducerSummary']>('host-producers-'+platform)))).filter(Boolean);
+        return Response.json({...source,hostProducers});
       }
       if(operation==='control'&&['verify-host-features','attempt-host-feature','review-host-features','authorize-host-prompt'].includes(String((body as {action?:string})?.action))){
         const control=parseHostControl(body);
@@ -684,15 +699,34 @@ export class PipelineState {
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches']);const source=value as {branch:string;headSha:string;checkedAt:number;runtimeBranches?:{name:string;sha:string}[];resourceAdapters?:string[];commits:{sha:string;message:string;committedAt:string;url:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosCompileOnly?:boolean}[]};
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers']);const source=value as components['schemas']['PipelineSource'];
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
         for(const c of source.commits){strictObject(c,['sha','message','committedAt','url','pairedMobileRelease','iosReviewSubmission','iosCompileOnly']);if(!/^[a-f0-9]{40}$/.test(c.sha)||c.pairedMobileRelease!==undefined&&typeof c.pairedMobileRelease!=='boolean'||c.iosReviewSubmission!==undefined&&typeof c.iosReviewSubmission!=='boolean'||c.iosCompileOnly!==undefined&&typeof c.iosCompileOnly!=='boolean'||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
         if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>5||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app'].includes(id))))throw Error('Invalid resource adapter observation');
+        if(source.hostProducers!==undefined){
+          if(!Array.isArray(source.hostProducers)||source.hostProducers.length>2||new Set(source.hostProducers.map(s=>s?.platform)).size!==source.hostProducers.length)throw Error('Invalid platform host producer observation');
+          const targets=pipelineTargets().flatMap(team=>team.devices);
+          for(const summary of source.hostProducers){
+            strictObject(summary,['platform','observedAt','count','producers']);
+            if(Object.keys(summary).length!==4||!['mac','win'].includes(summary.platform)||summary.observedAt!==source.checkedAt||!Number.isSafeInteger(summary.observedAt)||!Number.isSafeInteger(summary.count)||summary.count<0||summary.count>100||!Array.isArray(summary.producers)||summary.count!==summary.producers.length)throw Error('Invalid host producer observation');
+            for(const producer of summary.producers){
+              strictObject(producer,['platform','sourceCommit','deviceIds','buildFlavor']);
+              if(Object.keys(producer).length!==4||producer.platform!==summary.platform||!['customer-full','managed-existing-vm'].includes(producer.buildFlavor)||typeof producer.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(producer.sourceCommit)||!Array.isArray(producer.deviceIds)||producer.deviceIds.length<1||producer.deviceIds.length>32||new Set(producer.deviceIds).size!==producer.deviceIds.length||producer.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)||!targets.some(target=>target.deviceId===id&&target.platform===producer.platform)))throw Error('Closed original host producer targets required');
+            }
+          }
+        }
         if(source.runtimeBranches!==undefined){
           if(!Array.isArray(source.runtimeBranches)||source.runtimeBranches.length>20||new Set(source.runtimeBranches.map(b=>b?.name)).size!==source.runtimeBranches.length)throw Error('Invalid runtime branch observation');
           for(const b of source.runtimeBranches){strictObject(b,['name','sha']);if(typeof b.name!=='string'||!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(b.name)||!/^([a-f0-9]{40})$/.test(b.sha))throw Error('Invalid runtime branch head');}
         }
-        if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');await this.ctx.storage.put('github-source',source);return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true});
+        if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');
+        await this.ctx.storage.transaction(async tx=>{
+          const prior=await tx.get<{checkedAt:number}>('github-source'),updates:Record<string,unknown>={};
+          if(!prior||prior.checkedAt<=source.checkedAt)updates['github-source']=source;
+          for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
+          if(Object.keys(updates).length)await tx.put(updates);
+        });
+        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
         strictObject(body,['action','results','observations']);const values=(body as {results:unknown[]}).results;
