@@ -4593,6 +4593,15 @@ components:
         hostProducerAdmission: { allOf: [{ $ref: '#/components/schemas/PipelineHostProducerAdmission' }], readOnly: true }
         hostProducerObservedAt: { type: integer, minimum: 0, readOnly: true }
         listenerUpdateOnly: { type: boolean }
+        listenerContinuedBy:
+          type: object
+          readOnly: true
+          additionalProperties: false
+          required: [jobId, source, verifiedAt]
+          properties:
+            jobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+            source: { type: string, pattern: '^[a-f0-9]{40}$' }
+            verifiedAt: { type: integer, minimum: 1 }
         listenerContinuation: { allOf: [{ $ref: '#/components/schemas/PipelineListenerContinuation' }], readOnly: true }
         listenerUpdate: { $ref: '#/components/schemas/PipelineListenerUpdate' }
         hostAcceptance:

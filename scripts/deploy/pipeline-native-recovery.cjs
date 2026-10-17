@@ -55,7 +55,7 @@ function createNativeRecovery({config,configPath,root}){
   // dispatch; current cloud publishers of this same resource also exclude it.
   if(snapshot.jobs.some(j=>j.id!==target.id&&j.action==='resource-release'&&j.resourceId==='public-worker'&&['queued','running','dispatching'].includes(j.state)))throw Error('Another public Worker workflow owns publication');
  }
- const publicState=fresh=>({version:1,installed:true,source:installed.source,deviceId,physicalHost,jobs:store.list().filter(j=>j.actor.userId===fresh.actor.userId).map(store.publicJob),publicationContinuations:require('./pipeline-native-recovery-continuation.cjs').offeredContinuations({config,configPath,root,store,source:installed.source,snapshot:fresh.snapshot,actor:fresh.actor})});
+ const publicState=fresh=>({version:1,installed:true,source:installed.source,deviceId,physicalHost,canRequestRepair:!store.list().some(j=>!['verified','failed'].includes(j.state)&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,j)),jobs:store.list().filter(j=>j.actor.userId===fresh.actor.userId).map(store.publicJob),publicationContinuations:require('./pipeline-native-recovery-continuation.cjs').offeredContinuations({config,configPath,root,store,source:installed.source,snapshot:fresh.snapshot,actor:fresh.actor})});
  function verifyJob(job){if(!sameCustody(installed,original(config,configPath,root))||!sameCustody(job,installed)||job.deviceId!==deviceId||job.physicalHost!==physicalHost)throw Error('Original native repair custody changed');}
  function verifyPublicationContinuation(job,fresh){
   if(!job.publicationContinuation)return;
@@ -103,7 +103,12 @@ function createNativeRecovery({config,configPath,root}){
   // Worker and Durable Object code. A publication receipt alone cannot pass it.
   const capabilities=await cloud(headers,'/api/pipeline/native-recovery-capabilities');
   if(Object.keys(capabilities).sort().join(',')!=='listenerCapability,version'||capabilities.version!==1||capabilities.listenerCapability!=='guarded-listeners-v2')throw Error('Loaded guarded listener consumer unavailable');
-  const response=await cloud(headers,'/api/pipeline/commands',{method:'POST',headers:{Origin:upstream,'Content-Type':'application/json'},body:JSON.stringify({action:'resource-release',flowId:'public-api',resourceId:'public-worker',channel:'production',sha:job.source,listenerUpdateOnly:true,requestId:'native-listeners-'+job.id})});
+  const fresh=await authority(headers);if(fresh.actor.userId!==job.actor.userId)throw Error('Original recovery operator changed');policy(fresh.snapshot,job);
+  const unresolved=fresh.snapshot.jobs.filter(j=>j.listenerUpdateOnly&&j.listenerUpdate?.state!=='verified'&&!j.listenerContinuedBy&&['queued','running','dispatching','uncertain'].includes(j.state));
+  const partial=unresolved.filter(j=>j.state==='uncertain'&&j.listenerUpdate?.version===2&&j.listenerUpdate.state==='build-ready'&&j.listenerUpdate.revision===3&&!j.listenerContinuation&&!fresh.snapshot.jobs.some(c=>c.listenerContinuation?.parentJobId===j.id));
+  if(unresolved.length&&(unresolved.length!==1||partial.length!==1))throw Error('One exact unowned partial listener checkpoint required');
+  const continuation=partial.length?{continueListenerJobId:partial[0].id,expectedListenerUpdatedAt:partial[0].updatedAt}:{};
+  const response=await cloud(headers,'/api/pipeline/commands',{method:'POST',headers:{Origin:upstream,'Content-Type':'application/json'},body:JSON.stringify({action:'resource-release',flowId:'public-api',resourceId:'public-worker',channel:'production',sha:job.source,listenerUpdateOnly:true,...continuation,requestId:'native-listeners-'+job.id})});
   const cloudJob=response.job;
   if(!cloudJob||cloudJob.action!=='resource-release'||cloudJob.resourceId!=='public-worker'||cloudJob.sha!==job.source||cloudJob.listenerUpdateOnly!==true||cloudJob.listenerUpdate?.version!==2||cloudJob.state!=='queued'||!/^[a-f0-9-]{36}$/.test(cloudJob.id))throw Error('Actual guarded listener job unconfirmed; inspect original request without replay');
   store.transaction(()=>{const current=store.get(job.id);if(current.state!=='listeners-claiming')throw Error('Native listener claim changed');current.listenerJobId=cloudJob.id;current.state='listeners-running';current.updatedAt=Date.now();current.revision++;store.save(current);});

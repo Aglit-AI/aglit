@@ -11,10 +11,10 @@ function browser(){
   request.replaceChildren();jobs.replaceChildren();
   if(!state.installed){request.append(el('p','The reviewed native recovery consumer is not installed. No repair was started.'));return;}
   request.append(el('small','Installed reviewed source '+state.source+' · '+state.physicalHost));
-  const choices=snapshot.jobs.filter(j=>j.action==='resource-release'&&j.resourceId==='public-worker'&&j.state==='uncertain'&&!j.resourceReceipt),select=el('select');
+  const choices=snapshot.jobs.filter(j=>j.action==='resource-release'&&j.resourceId==='public-worker'&&!j.listenerUpdateOnly&&j.state==='uncertain'&&!j.resourceReceipt),select=el('select');
   for(const job of choices){const o=el('option',job.id+' · '+String(job.sha).slice(0,12));o.value=job.id;select.append(o);}
   const create=button('Request exact-source repair',()=>{const target=choices.find(j=>j.id===select.value);if(!target)throw Error('Select the original quarantined publication');return api({action:'request',requestId:crypto.randomUUID(),source:state.source,targetJobId:target.id,expectedUpdatedAt:target.updatedAt});});
-  create.disabled=!choices.length||!snapshot.policies.some(p=>p.flowId==='public-api'&&p.channel==='production'&&p.deployEnabled===true)||state.jobs.some(j=>!['verified','failed'].includes(j.state));request.append(select,create);
+  create.disabled=!choices.length||!snapshot.policies.some(p=>p.flowId==='public-api'&&p.channel==='production'&&p.deployEnabled===true)||state.canRequestRepair!==true;request.append(select,create);
   for(const offer of state.publicationContinuations||[]){
    const row=el('article');row.append(el('p','Continue recovery with a new publication attempt. Both original uncertain jobs remain preserved.'),el('small','Closed native attempt '+offer.checkpoint.predecessorJobId+' · partial listener '+offer.checkpoint.listenerJobId));
    row.append(button('Request publication continuation',()=>api({action:'request-publication-continuation',requestId:crypto.randomUUID(),source:state.source,targetJobId:offer.targetJobId,expectedUpdatedAt:offer.targetUpdatedAt,publicationContinuation:offer.checkpoint})));request.append(row);

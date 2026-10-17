@@ -6,6 +6,7 @@ const {read,hash}=require('./pipeline-native-recovery-store.cjs');
 const {validate}=require('./pipeline-native-recovery-contract.cjs');
 const schema=require('../../packages/types/schema/pipeline-native-recovery-checkpoint.schema.json');
 const listenerKeyOf=c=>JSON.stringify(['listenerJobId','listenerUpdatedAt','listenerDigest','listenerSource','listenerBuildPid','listenerBuildBirthDigest','listenerBuildPlanDigest'].map(key=>c[key]));
+const listenerDigestOf=job=>{const {listenerContinuedBy,...checkpoint}=job;return hash(JSON.stringify(checkpoint));};
 function parentContinuation(c){return {parentJobId:c.listenerJobId,parentUpdatedAt:c.listenerUpdatedAt,parentSource:c.listenerSource,parentBuildPid:c.listenerBuildPid,parentBuildBirthDigest:c.listenerBuildBirthDigest,parentBuildPlanDigest:c.listenerBuildPlanDigest,continuedAt:1};}
 function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snapshot,actor,targetJobId,sourceOnlyInstallation=false,successorJobId,visited=new Set(),expectedListenerKey}){
  validate(c,schema);
@@ -25,7 +26,7 @@ function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snap
  git(['merge-base','--is-ancestor',old.source,source]);
  require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root,config,configPath});
  if(snapshot){const p=snapshot.jobs?.find(j=>j.id===c.listenerJobId),u=p?.listenerUpdate;
-  if(!p||hash(JSON.stringify(p))!==c.listenerDigest||p.updatedAt!==c.listenerUpdatedAt||p.state!=='uncertain'||p.sha!==c.listenerSource||p.listenerUpdateOnly!==true||u?.version!==2||u.state!=='build-ready'||u.revision!==3||u.buildNewPid!==c.listenerBuildPid||u.buildBirthDigest!==c.listenerBuildBirthDigest||u.oldPid!==null||u.newPid!==null||snapshot.jobs.some(j=>j.listenerContinuation?.parentJobId===p.id))throw Error('Canonical partial listener checkpoint changed');
+  if(!p||listenerDigestOf(p)!==c.listenerDigest||p.updatedAt!==c.listenerUpdatedAt||p.state!=='uncertain'||p.sha!==c.listenerSource||p.listenerUpdateOnly!==true||u?.version!==2||u.state!=='build-ready'||u.revision!==3||u.buildNewPid!==c.listenerBuildPid||u.buildBirthDigest!==c.listenerBuildBirthDigest||u.oldPid!==null||u.newPid!==null||snapshot.jobs.some(j=>j.listenerContinuation?.parentJobId===p.id))throw Error('Canonical partial listener checkpoint changed');
  }
  if(!snapshot&&!sourceOnlyInstallation)throw Error('Fresh authenticated canonical listener checkpoint required');
  require('./pipeline-listener-update.cjs').verifyContinuation({source,sourceOnlyInstallation,authorization:{configurationPath:configPath,listenerContinuation:parentContinuation(c),continuationParentVerified:!!snapshot}},config);
@@ -60,9 +61,9 @@ function offeredContinuations(input){
   if(old.actor.userId!==actor.userId||old.state!=='uncertain'||store.list().some(j=>j.publicationContinuation?.predecessorJobId===old.id))continue;
   const target=snapshot.jobs?.find(j=>j.id===old.targetJobId);
   if(!target||target.state!=='uncertain'||target.listenerUpdateOnly||target.resourceReceipt)continue;
-  for(const p of snapshot.jobs.filter(j=>j.listenerUpdateOnly&&j.state==='uncertain'&&j.listenerUpdate?.state==='build-ready'))try{
+  for(const p of snapshot.jobs.filter(j=>j.listenerUpdateOnly&&!j.listenerContinuedBy&&j.state==='uncertain'&&j.listenerUpdate?.state==='build-ready'))try{
    const h=JSON.parse(read(path.join(input.config.stateDirectory,'listener-handoffs',p.id+'-build.json'))),u=p.listenerUpdate;
-   const checkpoint={predecessorJobId:old.id,predecessorRevision:old.revision,predecessorDigest:hash(read(store.jobFile(old.id))),listenerJobId:p.id,listenerUpdatedAt:p.updatedAt,listenerDigest:hash(JSON.stringify(p)),listenerSource:p.sha,listenerBuildPid:u.buildNewPid,listenerBuildBirthDigest:u.buildBirthDigest,listenerBuildPlanDigest:h.planDigest};
+   const checkpoint={predecessorJobId:old.id,predecessorRevision:old.revision,predecessorDigest:hash(read(store.jobFile(old.id))),listenerJobId:p.id,listenerUpdatedAt:p.updatedAt,listenerDigest:listenerDigestOf(p),listenerSource:p.sha,listenerBuildPid:u.buildNewPid,listenerBuildBirthDigest:u.buildBirthDigest,listenerBuildPlanDigest:h.planDigest};
    verifyCheckpoint({...input,checkpoint});offers.push({checkpoint,targetJobId:target.id,targetUpdatedAt:target.updatedAt});
   }catch{/* No eligibility is inferred when exact custody is unavailable. */}
  }
