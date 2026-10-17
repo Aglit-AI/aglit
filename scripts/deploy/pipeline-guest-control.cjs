@@ -265,7 +265,9 @@ async function control(input) {
         // provider turn whose task remains active. Conditional/user waits and
         // automatic deployment workflows retain their pause.
         const manualPaused=input.buildsOnly===true&&durable?.status==='paused'&&durable.wait_reason===null&&durable.wait_condition===null&&value.task?.status==='active'&&value.activity?.provider_owner_present===false&&!value.activity?.blocker;
-        if(value.run.status==='running'&&(durable?.status==='running'||manualPaused)&&value.activity?.status==='available'&&value.activity?.blocker?.kind!=='input'){
+        // An approval wait is also a blocker. A pre-deploy cleanup request must
+        // preserve it rather than restarting the provider with a follow-up.
+        if(value.run.status==='running'&&(durable?.status==='running'||manualPaused)&&value.activity?.status==='available'&&!value.activity?.blocker){
           {
             const sessionId=prior.receipt.sessionId;
             if(!sessionId)throw Error('Existing cleanup session is unavailable; preserve the run');

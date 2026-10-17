@@ -1088,6 +1088,19 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('}');
   lines.push('');
 
+  // Static segments must win before parameters, independent of schema order.
+  // Otherwise /chats/active inherits /chats/:sessionId's authorization scope.
+  lines.push('const MATCH_ROUTE_DEFS = Object.entries(RUNTIME_API_ROUTE_DEFS).sort(([, a], [, b]) => {');
+  lines.push("  const left = a.expressPath.split('/');");
+  lines.push("  const right = b.expressPath.split('/');");
+  lines.push('  for (let i = 0; i < Math.min(left.length, right.length); i++) {');
+  lines.push("    const priority = Number(left[i].startsWith(':')) - Number(right[i].startsWith(':'));");
+  lines.push('    if (priority) return priority;');
+  lines.push('  }');
+  lines.push('  return right.length - left.length;');
+  lines.push('});');
+  lines.push('');
+
   // Add route matching helper
   lines.push('/**');
   lines.push(' * Check if a path matches a route pattern.');
@@ -1103,7 +1116,7 @@ const buildContextRoutes = (baseOps, remoteOps) => {
   lines.push('    ? path.slice(prefix.length)');
   lines.push('    : path;');
   lines.push('');
-  lines.push('  for (const [opId, def] of Object.entries(RUNTIME_API_ROUTE_DEFS)) {');
+  lines.push('  for (const [opId, def] of MATCH_ROUTE_DEFS) {');
   lines.push('    if (def.method !== method.toUpperCase()) continue;');
   lines.push('');
   lines.push('    // Build regex from express path');

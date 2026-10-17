@@ -146,6 +146,7 @@ const eventDigest = (value: unknown): { digest: string; type: string } | null =>
 
 async function readEvents(
   url: string,
+  stream: string,
   token: string,
   signal: AbortSignal,
   receive: (event: unknown) => Promise<void>
@@ -159,7 +160,10 @@ async function readEvents(
     !response.body ||
     !response.headers.get('content-type')?.includes('text/event-stream')
   ) {
-    throw new Error('candidate_event_stream_rejected');
+    await response.body?.cancel().catch(() => {});
+    // Persist only the code-owned stream label and HTTP status, never response
+    // bodies, native events, SDK credentials, or session-bearing request URLs.
+    throw new Error(`candidate_event_stream_rejected:${stream}:http_${response.status}`);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -290,12 +294,14 @@ async function verifyOwner(
           { sessionId: session.sessionId },
           { baseUrl, query: { agentId: session.agentId } }
         ),
+        `${label}:session`,
         token,
         control.signal,
         receive(`${label}:session`, false)
       ),
       readEvents(
         buildRuntimeApiUrl(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM, {}, { baseUrl }),
+        `${label}:global`,
         token,
         control.signal,
         receive(`${label}:global`, true)
