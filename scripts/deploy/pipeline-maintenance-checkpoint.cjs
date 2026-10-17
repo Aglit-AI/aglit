@@ -149,6 +149,7 @@ async function main(input) {
   const revision = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 3000 }).trim();
   const owned = ['scripts/deploy/pipeline-maintenance-checkpoint.cjs',
     'packages/desktop-app/api/src/services/core/pipeline-maintenance-checkpoint-store.cjs',
+    'packages/desktop-app/api/src/services/core/pipeline-maintenance-checkpoint-fence.cjs',
     'packages/types/schema/pipeline-maintenance-checkpoint.schema.json'];
   check(revision === input.sourceRevision && !execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=no', '--', ...owned],
     { encoding: 'utf8', timeout: 3000 }).trim(), 'Exact clean reviewed native source required');

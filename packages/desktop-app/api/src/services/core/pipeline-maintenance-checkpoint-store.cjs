@@ -3,6 +3,7 @@
 // Backend-owned, point-scoped task lifecycle operation. Native tooling enters
 // this store API; no ad-hoc operator SQL or general storage mutation is accepted.
 const { createHash } = require('node:crypto');
+const writerFence = require('./pipeline-maintenance-checkpoint-fence.cjs');
 const hash = value => createHash('sha256').update(typeof value === 'string' ? value : JSON.stringify(value)).digest('hex');
 const requireMatch = (condition, reason) => { if (!condition) throw Error(reason); };
 
@@ -80,6 +81,7 @@ module.exports = function createMaintenanceCheckpointStore(database, transaction
     requireMatch(!event(checkpointKey(input)), 'Checkpoint already recorded; inspect before quiesce');
     const current = load(input); assertRunning(input, current);
     requireMatch(hash(snapshot(input, current, custody)) === input.expectedSnapshotSha256, 'Maintenance checkpoint compare-and-set failed');
+    writerFence.install(database);
     const now = Date.now(), reason = `Pipeline maintenance checkpoint ${input.checkpointId}`;
     const task = { ...current.task.value, status: 'paused', nextRunAt: null, waitingReason: reason,
       waitingCondition: null, updatedAt: new Date(now).toISOString() };
@@ -96,13 +98,15 @@ module.exports = function createMaintenanceCheckpointStore(database, transaction
     database.prepare('DELETE FROM task_runtime_leases WHERE run_id=? AND owner_id=?')
       .run(input.runId, `${input.generationId}:${input.ownerPid}`);
     const receipt = { ...snapshot(input, current, custody), snapshotSha256: input.expectedSnapshotSha256,
-      pausedTaskSha256: hash(taskBytes), pausedProjectionSha256: hash(projectionBytes), checkpointedAt: now, reason };
+      pausedTaskSha256: hash(taskBytes), pausedProjectionSha256: hash(projectionBytes), checkpointedAt: now, reason, writerFenceVersion: 1 };
     writeEvent(input, 'run.maintenance_checkpoint', checkpointKey(input), receipt, now);
     return receipt;
   });
   const verifyPaused = (input, custody) => {
     const row = event(checkpointKey(input)); requireMatch(row, 'Original checkpoint required before stopping provider');
     const receipt = JSON.parse(row.payload), current = load(input);
+    requireMatch(receipt.writerFenceVersion === 1, 'Checkpoint predates the installed-writer fence; preserve it for recovery');
+    writerFence.verify(database);
     const identity = ['deviceId','fingerprint','taskId','runId','sessionId','generationId','ownerPid','providerPid','providerBirth',
       'providerStartTime','sourceRevision','jobId','checkpointId'];
     requireMatch(identity.every(key => receipt[key] === input[key]) && receipt.snapshotSha256 === input.expectedSnapshotSha256,

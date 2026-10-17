@@ -29,6 +29,10 @@ HEAD. Unknown inputs fail before any operation.
    exact lease, and persists an idempotently named checkpoint audit event.
    Approvals and history are not written. A prior checkpoint is observed rather
    than replayed. The serving app and provider are not signalled in this phase.
+   The same transaction installs and verifies canonical writer-fence triggers.
+   Once its checkpoint event commits, old writers cannot insert, update or delete
+   this task, its run projection, durable run or lease, even when their earlier
+   application-level pause check preceded an await. Other tasks are unaffected.
 3. **quiesce**: a separate explicit request, with the original snapshot hash,
    verifies the persisted checkpoint, unchanged approvals/recovery files and
    original owner/process identity again. It sends SIGTERM only to the exact held
@@ -44,10 +48,16 @@ The empty-reason paused-run exception is not resume authority.
 ## Installed-owner limits and acceptance
 
 The backend store opens the existing database without importing legacy data,
-starting a general worker/scheduler or running schema migrations. The installed
+starting a general worker/scheduler or running general schema migrations. The installed
 owner must already have the required tables and storage/task revision triggers.
 Unsupported schemas require separate reviewed adoption. The native entry
 currently supports the exact macOS Grok cleanup provider boundary only.
+The explicit checkpoint installs nine dedicated fence triggers atomically with
+its pause. Unknown trigger definitions abort that transaction. An older
+checkpoint without this fence cannot quiesce. The hold persists after provider
+exit; ordinary resume/terminal writes are rejected until a separately reviewed
+explicit maintenance-release operation is adopted. This entry provides no
+automatic release, audit deletion or resume path.
 
 Source checks and read-only inspection do not prove quiescence. Before native
 execution, review the exact source and checkpoint request. After an authorized
