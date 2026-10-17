@@ -258,12 +258,57 @@ def manual_inspect(repo, state, source, sha):
             "manual-pnpm-producer-or-layout-changed")
     projects = json.loads((source / "node_modules/.pnpm-workspace-state-v1.json").read_text())["projects"]
     workspace_projects = {Path(project): identity["name"] for project, identity in projects.items()}
+    sparse_workspace_links = []
 
     def original_workspace_link(entry):
         if not entry.is_symlink():
             return False
         name = entry.parent.name + "/" + entry.name if entry.parent.name.startswith("@") else entry.name
-        return workspace_projects.get(entry.resolve(strict=True)) == name
+        try:
+            target = entry.resolve(strict=True)
+            if workspace_projects.get(target) == name:
+                return True
+            # Native package preparation can link a package's dependency to
+            # this same install's original hoisted location. It is still inside
+            # the selected generated payload, never another checkout's install.
+            if source not in target.parents:
+                return False
+            relative = str(target.relative_to(source))
+            if not any(relative in locations for locations in modules["hoistedLocations"].values()):
+                return False
+            manifest = target / "package.json"
+            st = manifest.lstat()
+            if not stat.S_ISREG(st.st_mode) or manifest.is_symlink() or st.st_uid != os.getuid() or not 0 < st.st_size <= 1024 ** 2:
+                return False
+            raw = manifest.read_bytes()
+            if json.loads(raw).get("name") != name:
+                return False
+            st = entry.lstat()
+            sparse_workspace_links.append({"path": str(entry), "link": os.readlink(entry), "dev": st.st_dev,
+                                           "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
+                                           "ctimeNs": st.st_ctime_ns,
+                                           "packageSha256": hashlib.sha256(raw).hexdigest()})
+            return True
+        except FileNotFoundError:
+            # Filtered sparse installs can retain links to committed workspace
+            # packages that were never materialized. Only recognize a relative
+            # link into this checkout's exact packages directory, using the
+            # original frozen package identity; never follow an external link.
+            link = os.readlink(entry)
+            target = Path(os.path.abspath(entry.parent / link))
+            if Path(link).is_absolute() or target.parent != source / "packages" or os.path.lexists(target):
+                return False
+            directory(target.parent)
+            frozen = guards.git(source, "show", sha + ":" + str((target / "package.json").relative_to(source)),
+                                timeout=10, check=False)
+            if frozen.returncode or json.loads(frozen.stdout).get("name") != name or os.readlink(entry) != link:
+                return False
+            st = entry.lstat()
+            sparse_workspace_links.append({"path": str(entry), "link": link, "dev": st.st_dev,
+                                           "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
+                                           "ctimeNs": st.st_ctime_ns,
+                                           "packageSha256": hashlib.sha256(frozen.stdout.encode()).hexdigest()})
+            return True
     # Only top-level entries named by the original pnpm producer are disposable.
     # Unknown additions defer the entire exact plan; scoped packages are checked too.
     for target in snapshot["targets"]:
@@ -289,7 +334,8 @@ def manual_inspect(repo, state, source, sha):
             else:
                 require(child.name in fixed or child.name in known or original_workspace_link(child),
                         "manual-unknown-dependency-entry")
-    return {"path": str(source), "head": sha, "branch": branch, **snapshot}
+    return {"path": str(source), "head": sha, "branch": branch, **snapshot,
+            "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"])}
 
 
 def manual_main(args):

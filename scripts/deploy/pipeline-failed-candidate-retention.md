@@ -129,6 +129,15 @@ named by the original pnpm hoisted-location metadata; unknown additions defer th
 Exact selected-path pgrep and recursive scoped lsof protect live commands, cwd, mapped
 and open files. Missing, partial, warning or timed-out native queries defer collection;
 raw global process or open-file inventories are not collected or reported.
+An original relative workspace link may point to an unmaterialized sparse package.
+The collector recognizes it only inside the selected checkout's exact `packages/`
+directory when that frozen commit's package manifest names the same dependency.
+The reviewed plan retains its link bytes, inode/times and frozen manifest hash.
+External, changed, unknown and otherwise unverified links remain protected.
+Package-level links into this same checkout's original pnpm hoisted locations
+also qualify when the target's owned regular package manifest names the same
+dependency. Cross-checkout links never qualify. Their original link/inode/times
+and target package hash are bound into the reviewed plan too.
 
 The dry run persists a private exact plan covering source/branch/HEAD, original pnpm
 metadata and install-input hashes, target directory identities and timestamps, and
