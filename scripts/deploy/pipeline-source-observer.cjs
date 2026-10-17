@@ -19,7 +19,10 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
    // Publish the legacy shape first so an older API can still admit its own update.
    const observed=await api({action:'source',source});
-   const enriched={...source,checkedAt:Date.now(),commits};let publish=false;
+   let modelProxy;
+   if(buildPlatform==='mac'&&observed.modelProxyServiceSupported===true)modelProxy=await require('./pipeline-model-proxy.cjs').observe(config);
+   const enriched={...source,checkedAt:Date.now(),commits,...(modelProxy?{modelProxy,resourceAdapters:[...source.resourceAdapters,'model-proxy']}:{})};let publish=Boolean(modelProxy);
+
    if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
     mobileSource.pairedMobileRelease=pairedSourceCapability;
     if(observed.iosReviewSubmissionSupported===true)mobileSource.iosReviewSubmission=iosReviewSourceCapability;

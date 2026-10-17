@@ -67,6 +67,53 @@ after an earlier fallback. A request reaches the Grok homes only when its model
 starts with `grok-`. GLM is used only when the request names
 `glm-5.3-flash-cloudflare`.
 
+## Pipeline service management
+
+`model-proxy-service` has its own package flow in the shared Pipeline UI. Its
+production resource is fixed to the original registered Mike host and the
+existing `models.aglit.ai` tunnel. The normal transition switch, QA/time steps,
+operator authentication, build lease, history and automatic deployment policy
+apply. A source observer reports sanitized health for the tunnel's actual Mike
+origin, including the retained release/version and source commit when recorded.
+An unavailable route or stale observation is shown as unknown; a healthy legacy
+release without a source manifest never acquires an invented commit.
+
+The native release lane uses only the service source and its runtime import
+closure. `modelProxyCompilerRoot` must point to an existing completed native
+dependency root with the exact TypeScript version in the selected lockfile;
+`runnerDependencyRoot` is the fallback only when it meets that same contract.
+Its protected completion receipt must match that root’s original owner and actual
+Git HEAD; the configured root is included in existing tooling retention pins.
+The compiler reads that provisioned root without modifying it. No full workspace
+dependency install is performed. The ordinary Pipeline allocation/reserve gates
+remain in force.
+
+Deployment calls the existing Mike adapter with an unused service directory,
+launchd label and listener pair. It inherits the active service's account-pool
+paths and GLM sidecar references on Mike, retaining the existing worker signer.
+Candidate admission binds the listening PID to the exact loaded launchd selector,
+Node executable and unchanged source entry/manifest. Native child authorization
+is refreshed before activation and immediately before routing writes, after the
+serving-process check. After candidate health and signed inference checks, the existing promotion path
+changes the tunnel origin and verifies a signed public response. Candidate and
+public admission separately require native Codex discovery with the admitted CLI
+version query and active GPT models, plus the unchanged generic `/v1/models`
+list envelope. Previous model
+processes, active streams and direct HTTP/2 clients remain on their original
+processes. Pipeline records source-bound native promotion evidence; it does not
+stop old instances or treat service health as a managed-device chat proof.
+
+```mermaid
+flowchart LR
+  UI[Pipeline model proxy package] --> Policy[Existing production policy and lease]
+  Policy --> Compile[Native service import closure]
+  Compile --> Candidate[Isolated candidate on original Mike]
+  Candidate --> Signed[Existing signed inference verification]
+  Signed --> Tunnel[Promote existing model tunnel origin]
+  Tunnel --> Receipt[Source-bound native release receipt]
+  Observer[Read-only native origin and public health] --> UI
+```
+
 ## Gateway request memory
 
 The public Worker authenticates a managed model request from its original bytes
