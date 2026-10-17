@@ -31,18 +31,23 @@ function workerBinding(root,config){
  if(text.match(/^name\s*=\s*"([^"]+)"/m)?.[1]!==workers[config]||text.match(/^account_id\s*=\s*"([^"]+)"/m)?.[1]!=='8ccd8a0c0c37fbe50594937c55680004')throw Error('Original worker/account binding changed');
  return{config,name:workers[config],accountId:'8ccd8a0c0c37fbe50594937c55680004',configSha256:hash(bytes)};
 }
-function verifyPublication(proof,{root,jobId,source,createdAt=0}){
+function verifyPublication(proof,{root,jobId,source,createdAt=0,verifyAssets=false}){
  validate(proof);
  if(proof.jobId!==jobId||proof.source!==source||proof.startedAt<createdAt-120000||proof.verifiedAt<proof.startedAt||proof.verifiedAt>Date.now()+120000)throw Error('Original publication identity or time changed');
  if(new Set(proof.workers.map(w=>w.config)).size!==3)throw Error('Incomplete original worker publication');
  for(const w of proof.workers){const expected=workerBinding(root,w.config);if(Object.entries(expected).some(([k,v])=>w[k]!==v)||w.completedAt<proof.startedAt||w.completedAt>proof.verifiedAt)throw Error('Original native worker completion changed');}
- const actual=snapshotRemoteUi(path.join(root,'packages/public-api/remote-access-dist'));
- if(new Set(proof.uiAssets.map(a=>a.asset)).size!==proof.uiAssets.length||actual.length!==proof.uiAssets.length||actual.some(a=>!proof.uiAssets.some(p=>p.asset===a.asset&&p.sha256===a.sha256)))throw Error('Original verified UI bytes changed');
+ // Production asset bytes are checked while writing the native proof. Later
+ // readers bind that protected proof; source restoration may remove its chunks.
+ if(new Set(proof.uiAssets.map(a=>a.asset)).size!==proof.uiAssets.length)throw Error('Duplicate original verified UI assets');
+ if(verifyAssets){
+  const actual=snapshotRemoteUi(path.join(root,'packages/public-api/remote-access-dist'));
+  if(actual.length!==proof.uiAssets.length||actual.some(a=>!proof.uiAssets.some(p=>p.asset===a.asset&&p.sha256===a.sha256)))throw Error('Original verified UI bytes changed');
+ }
  return proof;
 }
 function writePublication({root,file,jobId,source,startedAt,verifiedAt,workers:completed,uiAssets}){
  const proof={version:1,kind:'aglit-native-public-worker-publication-v1',jobId,source,resourceId:'public-worker',startedAt,verifiedAt,workers:completed,uiAssets};
- verifyPublication(proof,{root,jobId,source});
+ verifyPublication(proof,{root,jobId,source,verifyAssets:true});
  fs.writeFileSync(file,JSON.stringify(proof)+'\n',{flag:'wx',mode:0o600});return proof;
 }
 function readPublication(file,context){return verifyPublication(JSON.parse(readRegular(file,true)),context);}
