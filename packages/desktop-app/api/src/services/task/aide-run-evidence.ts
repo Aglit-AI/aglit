@@ -133,6 +133,10 @@ export async function readAideRunEvidence(input: {
     }
     const currentTask = await tasks.getTaskForLifecycle(task.id);
     const currentJournal = await controller.read(run.id, task.id);
+    const currentRoot = await durable.get(run.id);
+    if (currentRoot?.state !== 'succeeded' || currentRoot.taskId !== task.id ||
+        currentRoot.sessionId !== rootSessionId || currentRoot.finishedAt !== root.finishedAt)
+      return blocked('canonical-acceptance-pending');
     if (!currentTask || aideTaskDefinitionSha256(currentTask) !== journal.definitionSha256 ||
         currentJournal?.root.runId !== run.id || currentJournal.definitionSha256 !== journal.definitionSha256 ||
         currentJournal.goalSha256 !== journal.goalSha256 || currentJournal.terminal !== 'accepted')
