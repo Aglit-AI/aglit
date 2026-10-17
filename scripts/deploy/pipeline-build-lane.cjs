@@ -11,7 +11,7 @@ function pipelineRoot(config) {
   return path.resolve(root);
 }
 function lanePaths(config, job) {
-  const id = job.resourceId;
+  const id = job.deploymentTarget === 'host-controller' ? 'host-app' : job.resourceId;
   const target = id ? resources[id] || (/^[a-z][a-z0-9-]{0,63}$/.test(id) ? id : null) : 'desktop';
   if (!target) throw Error('Unknown Pipeline build target');
   if (!/^[a-f0-9]{40}$/.test(job.sha)) throw Error('Invalid Pipeline source revision');
