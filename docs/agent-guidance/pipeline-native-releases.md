@@ -64,3 +64,11 @@ point read of that exact record, its source/job/completion revision, absent nati
 owner, and zero admitted children or lane to report no preparation. Unknown or
 changed records, extra files, active owners and any admitted native child retain
 quarantine. This ends only the stopped attempt and never certifies publication.
+
+A source-only preparation may also retain the modern resource lifecycle record
+beside its provenance. Recovery requires its exact acknowledged failure revision,
+finished original owner, closed and absent native children, bound idle source lane,
+and no publication settlement or receipt. The adapter marks publication pending
+before dependency installation; that intent alone never proves an upload. Existing source-owner,
+frozen Git, native identity and empty output checks still apply. The record is
+preserved; recognizing it does not authorize candidate reuse or publication.

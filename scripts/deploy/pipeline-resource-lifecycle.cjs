@@ -150,6 +150,21 @@ function inspectStoppedResourcePreflight(config,job){
   return read(file).equals(before)&&fs.readdirSync(workspace.outputs).length===0;
  }catch{return false;}
 }
+// A modern source-only attempt retains its closed lifecycle beside provenance.
+// This validates native occurrence custody; the caller must still verify frozen
+// source, owner, empty outputs and the absence of every candidate/upload marker.
+function inspectStoppedResourcePreparation(config,job,source){
+ try{
+  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight'||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
+  const workspace=buildWorkspace(config,job.targetJobId);
+  canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
+  if(fs.readdirSync(workspace.root).sort().join(',')!=='outputs,resource-lifecycle.json,source-provenance.json')return false;
+  const file=manifestPath(workspace),before=read(file),v=load(workspace);
+  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!v.finished||!v.completionAcknowledged||v.success!==false||v.completionProof?.updatedAt!==job.expectedUpdatedAt||!['failed','uncertain'].includes(v.completionProof.state)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
+  if(!processAbsent(v.owner)||!jobProcessesAbsent(workspace,v))return false;
+  return read(file).equals(before);
+ }catch{return false;}
+}
 function inspectResourcePayloads(config){
  const root=path.join(artifactRoot(config),'jobs'),rows=[],resources=[];
  if(!fs.existsSync(root))return{rows,resources};
@@ -189,4 +204,4 @@ function collectResourcePayloads(config){
  }
  return rows;
 }
-module.exports={beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectStoppedResourcePreflight,inspectResourcePayloads,collectResourcePayloads};
+module.exports={beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectStoppedResourcePreflight,inspectStoppedResourcePreparation,inspectResourcePayloads,collectResourcePayloads};

@@ -204,7 +204,7 @@ function inspect(config,job){
   const persistentPreparation=root=>{
    if(root!==workspace.root)return false;
    const privateEntry=(file,directory=false)=>{const st=fs.lstatSync(file);return !st.isSymbolicLink()&&fs.realpathSync(file)===file&&st.uid===process.getuid()&&!(st.mode&0o077)&&(directory?st.isDirectory():st.isFile()&&st.size<=32768);};
-   if(!privateEntry(root,true)||fs.readdirSync(root).sort().join(',')!=='outputs,source-provenance.json'||!emptyMobilePreparation(workspace.outputs))return false;
+   if(!privateEntry(root,true)||!['outputs,source-provenance.json','outputs,resource-lifecycle.json,source-provenance.json'].includes(fs.readdirSync(root).sort().join(','))||!emptyMobilePreparation(workspace.outputs))return false;
    const marker=path.join(root,'source-provenance.json');if(!privateEntry(marker))return false;
    const provenance=JSON.parse(fs.readFileSync(marker,'utf8')),source=provenance.sourceRoot;
    if(Object.keys(provenance).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||provenance.version!==1||provenance.jobId!==job.targetJobId||provenance.sourceCommit!==job.sha||typeof source!=='string'||!path.isAbsolute(source))return false;
@@ -219,6 +219,7 @@ function inspect(config,job){
    const ownerPath=path.join(path.dirname(source),'source-owner.json');if(!privateEntry(ownerPath))return false;
    const owner=JSON.parse(fs.readFileSync(ownerPath,'utf8'));
    if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||fs.existsSync(path.join(lane,'.build-lock')))return false;
+   if(fs.existsSync(path.join(root,'resource-lifecycle.json'))&&!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source))return false;
    sourceRoots.add(source);roots.push(source);persistentSourceOnly=true;return true;
   };
   const emptyDirectory=root=>{const s=fs.lstatSync(root);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(root)===root&&!fs.readdirSync(root).length;};
