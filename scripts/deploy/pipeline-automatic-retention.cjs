@@ -9,7 +9,23 @@ const planLegacy=process.argv[2]==='--plan-legacy-dependencies';
 const recoverLegacy=process.argv[2]==='--recover-legacy-dependencies';
 const planGradle=process.argv.length===3&&process.argv[2]==='--plan-gradle-cache';
 const recoverGradle=process.argv.length===3&&process.argv[2]==='--recover-gradle-cache';
-if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle)throw Error('Unknown Pipeline retention arguments');
+const planManual=process.argv[2]==='--plan-manual-dependencies';
+const recoverManual=process.argv[2]==='--recover-manual-dependencies';
+const manualWorktree=process.argv[4],manualHead=process.argv[6];
+if(planManual||recoverManual){
+ if(process.argv.length!==7||process.argv[3]!=='--worktree'||!path.isAbsolute(manualWorktree)||path.resolve(manualWorktree)!==manualWorktree||process.argv[5]!=='--expected-head'||! /^[a-f0-9]{40}$/.test(manualHead))throw Error('Select one exact absolute manual worktree and expected source');
+}
+const planTooling=process.argv[2]==='--plan-tooling-use';
+const recoverTooling=process.argv[2]==='--recover-tooling-use';
+const toolingObservation=process.argv[4];
+const retireSelectedTooling=process.argv[2]==='--retire-tooling';
+const toolingShas=[];
+if(retireSelectedTooling){
+ const args=process.argv.slice(3);if(args.length<2||args.length>4||args.length%2)throw Error('Select one or two exact tooling sources');
+ for(let i=0;i<args.length;i+=2){if(args[i]!=='--source-sha'||! /^[a-f0-9]{40}$/.test(args[i+1])||toolingShas.includes(args[i+1]))throw Error('Invalid tooling source selection');toolingShas.push(args[i+1]);}
+}
+if(planTooling||recoverTooling){if(process.argv.length!==5||process.argv[3]!=='--owner-observation'||!path.isAbsolute(toolingObservation))throw Error('Exact private tooling owner observation required');}
+if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle&&!planTooling&&!recoverTooling&&!retireSelectedTooling&&!planManual&&!recoverManual)throw Error('Unknown Pipeline retention arguments');
 const legacyJobIds=[];
 if(planLegacy||recoverLegacy){
  const args=process.argv.slice(3);
@@ -29,7 +45,7 @@ function assertRecoveryLease(){
  const owner=JSON.parse(fs.readFileSync(file,'utf8'));
  if(Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)!==process.ppid||owner.pid!==process.ppid||owner.family!=='build'||!execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js')))throw Error('Recovery must be the original heavy lease child');
 }
-if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle)assertRecoveryLease();
+if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle||planTooling||recoverTooling||retireSelectedTooling||planManual||recoverManual)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
@@ -44,6 +60,43 @@ async function api(body){
  const {nativePackageManager}=require('./native-package-manager.cjs');
  const {pipelineRoot}=require('./pipeline-build-lane.cjs');
  const store=path.join(pipelineRoot(config),'shared','package-store');
+ if(planManual||recoverManual){
+  const policy=require('./pipeline-package-store.cjs');
+  const close=await policy.acquireStore({store,jobId:'idle-manual-worktree-dependency-retention',wait:false});
+  try{
+   assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));
+   const result=spawnSync('python3',[path.join(__dirname,'pipeline-failed-candidate-retention.py'),'--repo',config.repo,'--state-directory',config.stateDirectory,'--manual-worktree',manualWorktree,'--expected-head',manualHead,...(recoverManual?['--apply']:[])],{encoding:'utf8',timeout:240000,maxBuffer:256000});
+   process.stdout.write(result.stdout||'');if(result.stderr)process.stderr.write(result.stderr.slice(-2000));
+   if(result.error||result.status!==0)throw Error('Manual generated-dependency retirement deferred; no fallback');
+  }finally{close();}
+  return;
+ }
+ if(retireSelectedTooling){
+  const policy=require('./pipeline-package-store.cjs');
+  const before=fs.statfsSync(pipelineRoot(config));
+  const evidence=path.join(config.stateDirectory,'tooling-retirement');
+  const close=await policy.acquireStore({store,jobId:'idle-selected-tooling-retention',wait:false});
+  let receipt={version:1,startedAt:Date.now(),sourceShas:toolingShas,freeBytesBefore:before.bavail*before.bsize,rows:[]},failure;
+  const file=path.join(evidence,Date.now()+'-'+process.pid+'.json');
+  const save=()=>{
+   const temporary=file+'.tmp',fd=fs.openSync(temporary,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+   try{fs.writeFileSync(fd,JSON.stringify(receipt)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temporary,file);
+   const dir=fs.openSync(evidence,fs.constants.O_RDONLY);try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
+  };
+  let ready=false;
+  try{
+   if(!fs.existsSync(evidence))fs.mkdirSync(evidence,{mode:0o700});const st=fs.lstatSync(evidence);
+   if(!st.isDirectory()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&0o077)||fs.realpathSync(evidence)!==evidence)throw Error('Private original tooling retirement evidence required');ready=true;save();
+   const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
+   receipt.rows=require('./pipeline-tooling-retention.cjs').retireTooling(config,{sourceShas:toolingShas,assertIdle,onLedger:rows=>{receipt.rows=[...rows];save();}});
+  }catch(error){failure=error;receipt.error=error.message;}
+  finally{try{const after=fs.statfsSync(pipelineRoot(config));receipt={...receipt,completedAt:Date.now(),freeBytesAfter:after.bavail*after.bsize,netFreeBytes:after.bavail*after.bsize-receipt.freeBytesBefore};if(ready)save();}finally{close();}}
+  console.log(JSON.stringify({selectedToolingRetirement:{receipt:file,...receipt}}));if(failure)throw failure;return;
+ }
+ if(planTooling||recoverTooling){
+  await require('./pipeline-tooling-use-settlement.cjs').settleClosedToolingUse({config,apply:recoverTooling,observationFile:toolingObservation,assertRecoveryLease});
+  return;
+ }
  if(planGradle||recoverGradle){
   await require('./pipeline-gradle-cache-retention.cjs').retireGradleCache({config,apply:recoverGradle,assertRecoveryLease});
   return;

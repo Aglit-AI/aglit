@@ -92,7 +92,9 @@ function planHostDependencies(source,revision,dependencyRoot){
   if(Object.hasOwn(selectedPatches,key))files.set(name,bytes);
  }
  if(Object.keys(policy.patchedDependencies??{}).some(key=>!Object.hasOwn(lock.patchedDependencies??{},key)))throw Error('Unresolved frozen patch policy denied');
- const identity=JSON.stringify({protocol:PROTOCOL,source:revision,files:[...files].map(([name,bytes])=>[name,digest(bytes)])});
+ // Frozen Git verification above binds every input to this job's revision.
+ // The reusable install belongs to those bytes, not to a particular commit.
+ const identity=JSON.stringify({protocol:PROTOCOL,files:[...files].map(([name,bytes])=>[name,digest(bytes)])});
  const directory=path.join(source,'node_modules/.pipeline-host');
  const owner=Buffer.from(identity+'\n');
  const ownedDirectory=dir=>{
@@ -100,16 +102,25 @@ function planHostDependencies(source,revision,dependencyRoot){
   const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owned host dependency directory required');
  };
  const same=(file,bytes)=>{const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size!==bytes.length||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077))||!fs.readFileSync(file).equals(bytes))throw Error('Host dependency projection changed; preserve original');};
+ const sameOwner=()=>{
+  const file=path.join(directory,'.inputs.json'),s=fs.lstatSync(file);
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<1||s.size>1024**2||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Protected host dependency inputs required');
+  const bytes=fs.readFileSync(file);if(bytes.equals(owner))return;
+  // Preserve an existing v2 receipt in place when its complete input list is
+  // identical. Unknown records or changed projections never authorize reuse.
+  const previous=JSON.parse(bytes);
+  if(!previous||Object.keys(previous).sort().join(',')!=='files,protocol,source'||! /^[a-f0-9]{40}$/.test(previous.source)||JSON.stringify({protocol:previous.protocol,files:previous.files})!==identity)throw Error('Host dependency projection changed; preserve original');
+ };
  const verify=()=>{
   ownedDirectory(directory);
   const allowed=new Set(['.inputs.json',...Array.from(files.keys(),name=>name.split('/')[0]),'node_modules']);
   if(fs.readdirSync(directory).some(name=>!allowed.has(name)))throw Error('Unknown host dependency project input; preserve original');
-  same(path.join(directory,'.inputs.json'),owner);for(const [name,bytes]of files)same(path.join(directory,name),bytes);
+  sameOwner();for(const [name,bytes]of files)same(path.join(directory,name),bytes);
  };
  const prepare=()=>{
   const modules=path.join(source,'node_modules');ownedDirectory(modules);
   if(fs.readdirSync(modules).some(name=>name!=='.pipeline-host'))throw Error('Host dependency root contains another installation; preserve original');
-  if(fs.existsSync(directory))same(path.join(directory,'.inputs.json'),owner);
+  if(fs.existsSync(directory))sameOwner();
   else{ownedDirectory(directory);fs.writeFileSync(path.join(directory,'.inputs.json'),owner,{flag:'wx',mode:0o600});}
   for(const [name,bytes]of files){const file=path.join(directory,name);let parent=directory;for(const dir of name.split('/').slice(0,-1)){parent=path.join(parent,dir);ownedDirectory(parent);}if(fs.existsSync(file))same(file,bytes);else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}
   verify();

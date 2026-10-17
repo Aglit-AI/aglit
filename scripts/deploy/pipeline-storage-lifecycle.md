@@ -8,6 +8,14 @@ whether installation is needed. Authored edits and unknown publication custody
 block reuse. An unfinished or uncertain publication keeps its original preparation
 until the original job is reconciled; it never causes an unbounded second slot.
 Historical per-revision sources remain under their existing recovery/retention ownership.
+Host dependency projections identify their complete frozen input bytes rather than
+the job's commit SHA. An unchanged projection can reuse its installation across
+commits in the same locked slot. Every input is still compared with the current
+frozen Git revision. Original v2 ownership receipts remain unchanged and are
+accepted only when their exact input list matches; changed or unknown projections
+remain protected. The pending-capacity guard accepts both the original host v4
+revision path and its reusable slot, with the same capacity checks. Existing
+dependency fingerprints transition once to the content-based projection identity.
 Frozen adapters without `pipeline-source-reuse-policy.json` reuse their existing
 legacy source paths. Their pool may not grow past two entries; an already larger
 historical pool never gets another allocation. This preserves older provenance
@@ -23,21 +31,27 @@ receipt only after capacity verification. All updated writers share a private pa
 store lock. Unknown locks are preserved, including after interruption. A store lock
 must be reconciled with its original owner and children, never cleared by age/PID alone.
 
+Host pending-install evidence remains inside the isolated `host-source-v4` lane.
+Its writable source must match the canonical lane resolved from the job's frozen
+reuse policy: reviewed reusable sources use `reusable-v1/source`; older frozen
+sources retain their original `sources/<sha>/source` path. Pending evidence is still
+invalidated before writes and admitted only after the full capacity check passes.
+
 On macOS, cold dependency installs measure allocated bytes before and after installation:
 100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
-32 GiB of filesystem free space. These are admission limits, not filesystem quotas:
+25 GB (25,000,000,000 bytes) of filesystem free space. These are admission limits, not filesystem quotas:
 a single in-flight operation can exceed them, and protected old data can prevent future
-cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 32 GiB filesystem reserve
+cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 25 GB filesystem reserve
 with a constant-time native filesystem query. Warm dependency hits avoid recursive
 allocation measurements, but cannot bypass that free-space reserve. Windows retains its existing artifact admission
 checks; persistent-root allocation limits require a native Windows accounting adapter.
 
 Before claiming a build or resource release, the native listener checks both the
-persistent and artifact volumes for at least 64 GiB free (or a stronger configured
+persistent and artifact volumes for at least 25 GB free (or a stronger configured
 floor). Low capacity leaves the job queued and invokes existing idle retention.
 A claimed worker repeats that admission before creating a source/output candidate.
 During writes it checks native free space once per second and stops its owned
-process groups if either volume reaches the 32 GiB reserve or accounting fails.
+process groups if either volume falls below the same 25 GB reserve or accounting fails.
 This is a circuit breaker, not a filesystem quota for arbitrary non-Pipeline writers.
 An emergency build grant cannot bypass these worker safeguards. Retention remains
 available below the admission floor. Keep these guards in every listener update.
@@ -108,3 +122,25 @@ dependency roots are protected alongside runner and operator roots.
 Workspace package manifests may retain pnpm-created hard links: these read-only
 inputs must still match the frozen Git bytes and original package identity. Their
 source paths remain outside all deletion targets and their hashes are preserved.
+
+
+For an original-profile listener repair, reusing an already prepared immutable
+successor does not require build headroom. Creating a fresh successor does:
+listener-only admission must not grow another source pool below the configured
+machine floor. The source allocator rechecks capacity before checkout.
+
+Agle's historical release-tooling sources can share exact generated input bytes
+without retiring their custody. The share-tooling-inputs.py helper accepts a JSON
+roots list through --roots-file, an outside-Git private --ledger, and a bounded
+--max-files (default one); it previews unless --apply is supplied. Use only
+the recorded exact canonical release-tooling/<snapshot>/source paths. It
+checks the seven explicit generated Google schema/type inputs against both
+HEAD and the index, preserves dirty/ACL-bearing/linked inputs and native
+process/open-file references, and uses native APFS copy-on-write cloning.
+Content, paths, modes, owners, extended attributes and modification times stay
+intact; source indexes, lifecycle receipts, release pins and Git objects remain
+untouched. It verifies the clone before atomic replacement and records intent
+and actual free-byte deltas. It neither adopts unknown lifecycle ownership nor
+authorizes source deletion. Native inventory or cloning failures preserve the
+file; there is no full-copy or hard-link fallback. Review the ledger and actual
+filesystem free-space change before counting recovery.

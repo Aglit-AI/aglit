@@ -1,3 +1,4 @@
+import { canonicalPipelinePagePath, pipelinePageRoutes } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
 import { isPipelineOperator } from './pipeline-access';
 import { parseControl } from './pipeline-policy';
@@ -6,6 +7,7 @@ import { parsePipelineCommand, strictObject } from './pipeline-contract';
 import { github, type PipelineEnv } from './pipeline-state';
 import { pipelineShell } from './pipeline-shell';
 export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipeline.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
+export function isPipelinePageRequest(url:URL){return url.pathname==='/pipeline'||url.hostname==='pipeline.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
 export async function isPipelineIngress(request: Request, env: PipelineEnv): Promise<boolean> {
   if (!env.PIPELINE_INGRESS_TOKEN) return false;
@@ -32,11 +34,20 @@ pipelineApp.use('*',async(c,next)=>{
   if(c.req.path==='/api/pipeline/runner/connection'&&c.req.header('Upgrade')?.toLowerCase()==='websocket'){await next();if(c.res.status!==101)c.header('Cache-Control','private, no-store');}
   else{c.header('Cache-Control','private, no-store');await next();}
 });
-pipelineApp.get('/pipeline/login', c => c.redirect('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent('https://pipeline.aglit.ai/pipeline'),302));
-pipelineApp.get('/pipeline', c => {
+function renderPipelinePage(c:Context){
   const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   return c.html(pipelineShell(nonce));
+}
+// The parent has already enforced the same human/operator authentication.
+// These closed page aliases introduce no API or public authorization exception.
+pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipeline.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
+pipelineApp.get('/pipeline/login', c => {
+  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`);
+  // Fragments never reach the server. Preserve legacy deep links through the
+  // existing login handoff, accepting only code-owned package/flow names.
+  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Sign in to Pipeline</title><p>Continue to Aglit sign-in.</p><a href="https://aglit.ai/?login=1&amp;redirectTo=https%3A%2F%2Fpipeline.aglit.ai%2F">Sign in</a><script nonce="${nonce}">const pages=${JSON.stringify(pipelinePageRoutes)};let name='';try{name=decodeURIComponent(location.hash.slice(1));}catch{}const page=pages.find(page=>page.name===name||page.aliases.includes('/'+name));location.replace('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent('https://pipeline.aglit.ai'+(page?.path||'/')));</script></html>`);
 });
+pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
 pipelineApp.get('/api/pipeline/native-recovery-capabilities',c=>state(c,'recovery-capabilities'));
 pipelineApp.get('/api/pipeline/commits', async c => {

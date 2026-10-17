@@ -138,3 +138,63 @@ On alert, split sampled events by `caller`, `flow`, `keyPrefix`, and `cache`; co
 4. Wait for a comparable production window and capture Cloudflare rates again.
 5. Require at least a 40% write-rate reduction and a 30% combined read/list reduction during comparable desktop-stream traffic, with no increase in errors or reconnects.
 6. Keep the deployment only if the product journeys pass and the direct-index cache hit rate exceeds 95% after the 24-hour migration window.
+
+
+## Shared browser inventory and public asset routing (2026-10-17)
+
+`remoteDeviceInventoryStore` is a memory-only Zustand vanilla store shared by remote
+bootstrap, device-name projection, header refresh and global recent-chat target discovery.
+The account inventory is global to the authenticated account; device/workspace selection
+is not an authorization scope and does not create a separate roster cache.
+
+The store shares in-flight work, caches valid empty snapshots, and revalidates after
+30 seconds. Explicit refreshes join pending work. Credentials remain in a private
+scope-fingerprint closure, never in Zustand state, devtools or persistence. Changed
+auth headers, account email, auth generation or origin select a fresh cache epoch.
+Logout, auth-change events, relevant cross-tab storage events, and device mutations
+invalidate the store. Late pre-invalidation responses cannot repopulate the snapshot.
+401/403 evict the old roster; transient failures retain only the previous UI snapshot,
+without refreshing its timestamp. Server-side authorization still runs for every API.
+
+```mermaid
+sequenceDiagram
+  participant C as Bootstrap / names / header / history
+  participant Z as Account inventory Zustand store
+  participant A as Authorized device-list API
+  C->>Z: Load account inventory
+  alt Fresh snapshot or pending request
+    Z-->>C: Reuse snapshot or same promise
+  else Expired or explicitly refreshed
+    Z->>A: One device-list request
+    A-->>Z: Authorized snapshot
+    Z->>Z: Check account epoch and invalidation revision
+    Z-->>C: Publish current snapshot
+  end
+```
+
+Worker-first routing remains enabled for every path except the already-public
+`/assets/*` build files and `/favicon.png`. API namespaces, scoped HTML, notification
+capabilities and unknown paths still enter the Worker. `copy-chat-dist.cjs` copies the
+static asset response protections into `_headers`, since direct assets no longer run
+through the Worker security-header middleware. Apply routing changes to production
+and dev Wrangler configurations together.
+
+The existing `request-kv.ts` middleware already coalesces supported KV reads inside
+one request. This change retains its authorization, mutation invalidation and bypass
+semantics rather than adding another backend cache.
+
+### Controlled measurement
+
+Run `node scripts/benchmarks/measure-cloudflare-efficiency.cjs <before-revision>`
+with the normal public-api development dependencies installed. An isolated dependency
+package can be selected via `AGLIT_BENCH_DEPENDENCY_PACKAGE`; an optional
+`AGLIT_BENCH_REPORT` saves JSON. The harness runs a local HTTP inventory endpoint
+and the Cloudflare local runtime; it never deploys or calls production.
+
+Against `33b35efd540b`, concurrent bootstrap/names/header/history followed by ten
+history refreshes inside 30 seconds made 12 HTTP inventory requests before and 1
+after (91.7% fewer). Twenty static requests made 20 Worker invocations before and 0
+after. Four API/capability/scoped/unknown routing checks reached the Worker in both
+configurations, and direct asset security headers were verified. These figures are
+controlled measurements, not measured production invoice savings. Production savings
+must compare stable traffic windows after the committed revision is deployed.

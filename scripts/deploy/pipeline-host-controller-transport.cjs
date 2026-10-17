@@ -6,7 +6,9 @@ const quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
 const psQuote=value=>"'"+value.replace(/'/g,"''")+"'";
 // Permit the reviewed local adapter in this child only; managed Group Policy wins.
 const encoded=source=>'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand '+Buffer.from(source,'utf16le').toString('base64');
-async function installPipelineHostController({job,id,device,artifact,run,authorize,stateDirectory}){
+async function installPipelineHostController({job,id,device,artifact,run,authorize,stateDirectory,allowUnsignedWindows=false}){
+ // Artifact metadata alone cannot select the native unsigned installer switch.
+ if(typeof allowUnsignedWindows!=='boolean'||device.platform==='win'&&(typeof artifact.manifest.signed!=='boolean'||!artifact.manifest.signed&&(allowUnsignedWindows!==true||artifact.windowsPublisher)))throw Error('Existing explicit unsigned Windows policy required');
  const connection=device.connection,host=device.rolloutHostDns||device.dns,user=hostSshUser(connection);
  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user||'')||!/^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$/.test(host||'')||connection.physicalHost!==host||connection.vmName!==device.vmName)throw Error('Original registered physical host transport required');
  const destination=user+'@'+host,ssh=['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',destination];

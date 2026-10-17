@@ -6,9 +6,13 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
  let capabilities=new Map();
  const reportSource=async()=>{
    let cursor;if(buildPlatform==='mac')try{cursor=await api({action:'cd-cursor'});}catch{/* Older Worker: no automatic release claim. */}
+   if(buildPlatform==='win'){
+    cursor=await api({action:'cd-cursor'});
+    if(cursor?.version!==1||cursor.platformHostSourceObservationSupported!==true)throw Error('Windows host source observation isolation is unavailable; source unchanged');
+   }
    const github=route=>JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/'+route],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:4000000}));
    const latest=github('commits?sha=master&per_page=20');
-   const pins=cursor?.mobileSourceShas??[];
+   const pins=buildPlatform==='mac'?(cursor?.mobileSourceShas??[]):[];
    if(!Array.isArray(pins)||pins.length>2||pins.some(sha=>typeof sha!=='string'||!/^[a-f0-9]{40}$/.test(sha)))throw Error('Invalid mobile CD source pins');
    const verifiedCommits=require('./pipeline-mobile-source-history.cjs').verifiedMobileHistory(latest,[...pins,...(mobileSourceSha?[mobileSourceSha]:[])],github);
    const commits=verifiedCommits.map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
@@ -30,6 +34,29 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
    const selected=capabilities.get(mobileSource.sha)??{paired:false,review:false,automaticPublication:false,compileOnly:false};
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
+   const observeHostProducers=async admissionSupported=>{
+    const configured=config.hostControllerProducers;
+    if(configured!==undefined&&(!Array.isArray(configured)||configured.length>100))throw Error('Invalid host producer configuration');
+    const producers=(configured??[]).map(value=>{
+      const p=require('./pipeline-host-producer.cjs').parse(value);
+      return {platform:p.platform,sourceCommit:p.sourceCommit,deviceIds:[...p.deviceIds],buildFlavor:p.buildFlavor??'customer-full'};
+    }).filter(p=>p.platform===buildPlatform);
+    if(!['mac','win'].includes(buildPlatform))throw Error('Native host producer observation required');
+    if(admissionSupported&&config.hostControllerProducerRecipes!==undefined){
+      const head=verifiedCommits[0];
+      if(head?.sha!==source.headSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
+      producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
+    }
+    if(producers.length>100)throw Error('Host producer observation bound reached');
+    return producers;
+   };
+   if(buildPlatform==='win'){
+    // Negotiate read-only first. An older Worker must never receive the empty
+    // legacy source shape and overwrite the independent Mac adapter observation.
+    const producers=await observeHostProducers(true),checkedAt=Date.now();
+    const observed=await api({action:'source',source:{...source,checkedAt,hostProducers:[{platform:'win',observedAt:checkedAt,count:producers.length,producers}]}});
+    return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:false,iosCompileOnlyObserved:false};
+   }
    // Publish the legacy shape first so an older API can still admit its own update.
    const observed=await api({action:'source',source});
    let modelProxy;
@@ -49,19 +76,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
    if(observed.hostProducerSummarySupported===true){
     // Report the actually loaded configuration only. Do not publish private
     // paths, signer identities, profiles or credentials, or imply qualification.
-    const configured=config.hostControllerProducers;
-    if(configured!==undefined&&(!Array.isArray(configured)||configured.length>100))throw Error('Invalid host producer configuration');
-    const producers=(configured??[]).map(value=>{
-      const p=require('./pipeline-host-producer.cjs').parse(value);
-      return {platform:p.platform,sourceCommit:p.sourceCommit,deviceIds:[...p.deviceIds],buildFlavor:p.buildFlavor??'customer-full'};
-    }).filter(p=>p.platform===buildPlatform);
-    if(!['mac','win'].includes(buildPlatform))throw Error('Native host producer observation required');
-    if(observed.hostProducerAdmissionSupported===true&&config.hostControllerProducerRecipes!==undefined){
-      const head=verifiedCommits[0];
-      if(head?.sha!==source.headSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
-      producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
-    }
-    if(producers.length>100)throw Error('Host producer observation bound reached');
+    const producers=await observeHostProducers(observed.hostProducerAdmissionSupported===true);
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
    }
    if(publish)await api({action:'source',source:enriched});

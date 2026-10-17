@@ -66,7 +66,24 @@ def discover_ids():
                     ids.append(extension_id)
     return ids
 
-extension_ids = sorted({*known_ids, *discover_ids()})
+# Resolve the existing per-device Aglit identity without walking browser data.
+managed_ids_from_metadata = []
+policy_home = os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~")
+metadata_support = "Library/Application Support/Aglit AI" if os.uname().sysname == "Darwin" else ".config/Aglit AI"
+metadata_file = os.path.join(policy_home, metadata_support, "deploy", "chrome-extension-managed", "metadata.json")
+try:
+    if not os.path.islink(metadata_file) and os.path.getsize(metadata_file) <= 4096:
+        with open(metadata_file, encoding="utf-8") as handle:
+            managed_metadata = json.load(handle)
+        managed_id = managed_metadata.get("extensionId") if isinstance(managed_metadata, dict) else None
+        if isinstance(managed_id, str) and len(managed_id) == 32 and all(char in "abcdefghijklmnop" for char in managed_id):
+            managed_ids_from_metadata.append(managed_id)
+except (OSError, ValueError):
+    pass
+
+# Keep native Codex IDs separate from legacy Aglit retirement candidates.
+codex_ids = {"hehggadaopoacecdllhhajmbjkdcmajg", "odlomjlbamekndcpllcnffbgeohgkmjh"}
+extension_ids = sorted({*known_ids, *discover_ids(), *managed_ids_from_metadata, *codex_ids})
 if not extension_ids:
     raise SystemExit("No Aglit Chrome extension ids resolved for policy install")
 
@@ -93,7 +110,7 @@ for extension_id in extension_ids:
     settings[extension_id] = record
 
 payload["ExtensionSettings"] = settings
-# Default Store install; deliberately separate from Aglit file URL grants.
+# Third-party Store defaults remain separate from Aglit/Codex file URL grants.
 # Official identity/permission review: docs/managed-default-chrome-extensions.md.
 replacement_ready = False
 try:
@@ -139,6 +156,12 @@ for default_store_id in default_store_ids:
 native_settings = managed_payload.setdefault("ExtensionSettings", {})
 if not isinstance(native_settings, dict):
     raise ValueError("Existing mandatory ExtensionSettings must be an object")
+# Put file navigation grants in the effective mandatory layer as well.
+for extension_id in extension_ids:
+    file_record = native_settings.setdefault(extension_id, {})
+    if not isinstance(file_record, dict):
+        raise ValueError("Existing extension setting must be an object")
+    file_record["file_url_navigation_allowed"] = True
 native_record = native_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
 if not isinstance(native_record, dict):
     raise ValueError("Existing native Codex extension setting must be an object")
@@ -174,6 +197,12 @@ for default_store_id in default_store_ids:
 user_settings = user_payload.setdefault("ExtensionSettings", {})
 if not isinstance(user_settings, dict):
     raise ValueError("Existing per-user ExtensionSettings must be an object")
+# Put file navigation grants in the effective mandatory layer as well.
+for extension_id in extension_ids:
+    file_record = user_settings.setdefault(extension_id, {})
+    if not isinstance(file_record, dict):
+        raise ValueError("Existing extension setting must be an object")
+    file_record["file_url_navigation_allowed"] = True
 user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
 if not isinstance(user_native, dict):
     raise ValueError("Existing per-user Codex setting must be an object")
@@ -257,7 +286,24 @@ def discover_ids():
                     ids.append(extension_id)
     return ids
 
-extension_ids = sorted({*known_ids, *discover_ids()})
+# Resolve the existing per-device Aglit identity without walking browser data.
+managed_ids_from_metadata = []
+policy_home = os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~")
+metadata_support = "Library/Application Support/Aglit AI" if os.uname().sysname == "Darwin" else ".config/Aglit AI"
+metadata_file = os.path.join(policy_home, metadata_support, "deploy", "chrome-extension-managed", "metadata.json")
+try:
+    if not os.path.islink(metadata_file) and os.path.getsize(metadata_file) <= 4096:
+        with open(metadata_file, encoding="utf-8") as handle:
+            managed_metadata = json.load(handle)
+        managed_id = managed_metadata.get("extensionId") if isinstance(managed_metadata, dict) else None
+        if isinstance(managed_id, str) and len(managed_id) == 32 and all(char in "abcdefghijklmnop" for char in managed_id):
+            managed_ids_from_metadata.append(managed_id)
+except (OSError, ValueError):
+    pass
+
+# Keep native Codex IDs separate from legacy Aglit retirement candidates.
+codex_ids = {"hehggadaopoacecdllhhajmbjkdcmajg", "odlomjlbamekndcpllcnffbgeohgkmjh"}
+extension_ids = sorted({*known_ids, *discover_ids(), *managed_ids_from_metadata, *codex_ids})
 if not extension_ids:
     raise SystemExit("No Aglit Chrome extension ids resolved for policy install")
 
@@ -284,7 +330,7 @@ for directory in (
         if not isinstance(record, dict):
             raise ValueError("Existing extension settings must be an object")
         record["file_url_navigation_allowed"] = True
-    # Default Store install stays outside Aglit's file URL permission set.
+    # Third-party Store defaults stay outside the Aglit/Codex file URL grant set.
     replacement_ready = False
     try:
         support = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"

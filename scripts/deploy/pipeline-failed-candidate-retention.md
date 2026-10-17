@@ -107,3 +107,65 @@ Fresh bounded macOS process/open-file inventories preserve output on any observe
 reference, stderr, timeout or incomplete inventory. Platforms without a supported
 output-reference guard preserve output and record that reason; this does not invalidate
 the already admitted archive. Output retention is auxiliary to release admission.
+
+## Explicit manual worktree generated dependencies
+
+A manually created mobile worktree has no failed Pipeline job authority. An operator
+may separately select exactly one registered worktree and its exact merged HEAD through
+`pipeline-automatic-retention.cjs --plan-manual-dependencies --worktree <absolute-path>
+--expected-head <40-character-SHA>`. This scope is limited to immediate children of the
+owning repository's sibling `aglit-task-worktrees` directory. It never adopts a job,
+claims task completion, removes a checkout, edits source, or changes Git recovery refs.
+It requires explicit cleanup authorization; it is not enrolled in automatic retention.
+
+Invoke the wrapper through the same source's absolute `with-heavy-deploy-lease.js`
+path under the existing runner config, with zero wait. The wrapper holds the canonical
+machine heavy lease, nonwaiting shared package-store lease and idle-lane admission.
+The Python collector additionally verifies original linked-worktree administration,
+unlocked exact registration, durable merged branch/HEAD, configured runtime pins,
+closed pnpm producer metadata, committed byte-matching install inputs and project
+manifests, and no tracked dependency content. Top-level dependency entries must be
+named by the original pnpm hoisted-location metadata; unknown additions defer the plan.
+Exact selected-path pgrep and recursive scoped lsof protect live commands, cwd, mapped
+and open files. Missing, partial, warning or timed-out native queries defer collection;
+raw global process or open-file inventories are not collected or reported.
+An original relative workspace link may point to an unmaterialized sparse package.
+The collector recognizes it only inside the selected checkout's exact `packages/`
+directory when that frozen commit's package manifest names the same dependency.
+The reviewed plan retains its link bytes, inode/times and frozen manifest hash.
+External, changed, unknown and otherwise unverified links remain protected.
+Package-level links into this same checkout's original pnpm hoisted locations
+also qualify when the target's owned regular package manifest names the same
+dependency. Cross-checkout links never qualify. Their original link/inode/times
+and target package hash are bound into the reviewed plan too.
+
+The dry run persists a private exact plan covering source/branch/HEAD, original pnpm
+metadata and install-input hashes, target directory identities and timestamps, and
+preserved Git status/diff hashes. Review that saved plan before the matching
+`--recover-manual-dependencies --worktree <same-path> --expected-head <same-SHA>` action.
+Apply reruns every guard, requires equality with the original plan, writes a durable
+intent before mutation, and rechecks idle/native/identity guards before each exact
+root or package `node_modules` removal. Interrupted intents remain protected for
+review. Every other tracked, staged, untracked and ignored path stays outside the
+removal targets, including build outputs and authored mobile changes. Original source
+status/content and recovery refs are verified afterward, and the durable ledger records
+actual before/after filesystem free bytes rather than claiming allocated-byte estimates.
+
+```mermaid
+flowchart LR
+  A[Explicit path and merged HEAD] --> B[Heavy, store and idle guards]
+  B --> C[Pnpm provenance and scoped native guards]
+  C --> D[Saved exact plan reviewed]
+  D --> E[Fresh identical plan and durable intent]
+  E --> F[Generated dependencies only]
+  F --> G[Source, refs and actual free bytes verified]
+```
+
+Historical committed manifests may predate `packageManager`. In that case the original
+pnpm metadata must still identify a versioned pnpm producer; a declared committed pin,
+when present, must match. The current collector's newer package-manager version is not
+substituted as historical install evidence. Original workspace links are admitted only
+when the entry is a symlink resolving to an exact project in the validated original
+pnpm workspace metadata and its scoped package name matches that project's frozen
+manifest identity. Their source targets remain outside all removal roots. Arbitrary
+links, unknown files and empty unknown scope directories remain protected.

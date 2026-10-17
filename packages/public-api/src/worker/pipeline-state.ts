@@ -966,7 +966,7 @@ export class PipelineState {
         return Response.json({ job });
       }
       if(operation==='build-runner'&&(body as {action?:string}).action==='cd-cursor'){
-        strictObject(body,['action']);return Response.json({version:1,headSha:this.cdCursor()?.head_sha??null,mobileSourceShas:[...new Set(this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha))]});
+        strictObject(body,['action']);return Response.json({version:1,platformHostSourceObservationSupported:true,headSha:this.cdCursor()?.head_sha??null,mobileSourceShas:[...new Set(this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha))]});
       }
       if(operation==='build-runner'&&(body as {action?:string}).action==='cd-report'){
         strictObject(body,['action','baseSha','headSha','checkedAt','paths','truncated']);
@@ -1020,9 +1020,13 @@ export class PipelineState {
           for(const b of source.runtimeBranches){strictObject(b,['name','sha']);if(typeof b.name!=='string'||!/^codex\/runtime-[A-Za-z0-9_-]{1,100}$/.test(b.name)||!/^([a-f0-9]{40})$/.test(b.sha))throw Error('Invalid runtime branch head');}
         }
         if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');
+        // A native Windows producer summary is independent of Mac release
+        // adapters. It must not replace or refresh their source observation.
+        const platformHostOnly=source.hostProducers?.length===1&&source.hostProducers[0].platform==='win';
+        if(platformHostOnly&&(source.resourceAdapters?.length||source.runtimeBranches?.length||source.modelProxy!==undefined||source.commits.some(c=>c.pairedMobileRelease!==undefined||c.iosReviewSubmission!==undefined||c.iosCompileOnly!==undefined)))throw Error('Windows host summaries cannot advertise Mac release capabilities');
         await this.ctx.storage.transaction(async tx=>{
           const prior=await tx.get<components['schemas']['PipelineSource']>('github-source'),updates:Record<string,unknown>={};
-          if(!prior||prior.checkedAt<=source.checkedAt)updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),commits:retainMobileCapabilities(retainPinnedMobileSources(source.commits,prior?.commits??[],this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha),prior?.headSha),prior?.commits??[])};
+          if(!platformHostOnly&&(!prior||prior.checkedAt<=source.checkedAt))updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),commits:retainMobileCapabilities(retainPinnedMobileSources(source.commits,prior?.commits??[],this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha),prior?.headSha),prior?.commits??[])};
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });

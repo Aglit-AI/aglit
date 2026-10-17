@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit operator disposal of one verified terminal failed build; dry-run default."""
+"""Explicit guarded failed-build or manual generated-dependency retention; dry-run default."""
 import argparse
 import fcntl
 import hashlib
@@ -97,6 +97,12 @@ def legacy_inspect(repo, state, observation, refs):
     updated = observation.get("failedUpdatedAt")
     require(type(updated) is int and 0 < updated <= observation["observedAt"] * 1000,
             "legacy-failed-completion-time-required")
+    return {"path": str(source), "jobId": job, "head": sha, "branch": branch,
+            **dependency_snapshot(source, sha, updated)}
+
+
+def dependency_snapshot(source, sha, updated):
+    """Read original pnpm provenance; never mutate source or install metadata."""
     modules = source / "node_modules"
     directory(modules)
     metadata = {}
@@ -172,13 +178,12 @@ def legacy_inspect(repo, state, observation, refs):
     # Dirty source is deliberately retained. Hash its status to detect concurrent
     # edits; no checkout, reset, worktree removal or output cleanup occurs here.
     status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
-    return {"path": str(source), "jobId": job, "head": sha, "branch": branch,
-            "metadata": metadata, "packageInputs": manifests, "targets": targets,
+    return {"metadata": metadata, "packageInputs": manifests, "targets": targets,
             "preservedSourceStatusSha256": hashlib.sha256(status.encode()).hexdigest(),
             "preservedSourceDiffSha256": hashlib.sha256(guards.git(source, "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout.encode()).hexdigest()}
 
 
-def require_legacy_guard(state):
+def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retention"):
     """Only the canonical idle heavy/store owner may invoke this new mode."""
     owner = json.loads((Path.home() / ".aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json").read_text())
     require(owner.get("pid") == int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))
@@ -192,11 +197,226 @@ def require_legacy_guard(state):
     root = Path(config.get("releasePipelineDirectory", str(Path.home() / "Projects/aglit-ai-release-pipeline")))
     directory(root)
     store = json.loads((root / "shared/.package-store-lock/owner.json").read_text())
-    require(store.get("pid") == os.getppid() and store.get("jobId") == "idle-legacy-failed-dependency-retention",
+    require(store.get("pid") == os.getppid() and store.get("jobId") == store_job,
             "original-legacy-store-lease-required")
     node = guards.run(["/bin/ps", "-p", str(os.getppid()), "-o", "comm="], timeout=5).stdout.strip()
     guards.run([node, "-e", "require(process.argv[1]).assertIdleLanes(process.argv[2])",
                 str(Path(__file__).with_name("pipeline-package-store.cjs")), str(root)], timeout=5)
+
+
+def scoped_manual_references(source):
+    """Native queries are restricted to the exact operator-selected checkout."""
+    pattern = re.escape(str(source))
+    found = guards.run(["/usr/bin/pgrep", "-f", pattern], timeout=10, check=False)
+    require(found.returncode in (0, 1) and not found.stderr.strip(), "manual-scoped-pgrep-unavailable")
+    allowed = {os.getpid(), os.getppid(), int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))}
+    require(all(int(pid) in allowed for pid in found.stdout.split()), "manual-live-command-reference")
+    opened = guards.run(["/usr/sbin/lsof", "-nP", "-Fpn", "+D", str(source)], timeout=45, check=False)
+    require(opened.returncode == 1 and not opened.stdout.strip() and not opened.stderr.strip(),
+            "manual-live-open-cwd-map-reference-or-incomplete-inventory")
+
+
+def manual_inspect(repo, state, source, sha):
+    require(source.is_absolute(), "absolute-manual-worktree-required")
+    directory(source)
+    common = Path(guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+    directory(common)
+    require(common.name == ".git", "manual-original-main-git-administration-required")
+    allowed = common.parent.parent / "aglit-task-worktrees"
+    require(source.parent == allowed and source != repo, "manual-worktree-outside-exact-owning-parent")
+    entry = next((row for row in guards.worktrees(repo) if row["worktree"] == str(source)), None)
+    require(entry and "locked" not in entry and "prunable" not in entry and entry.get("HEAD") == sha
+            and entry.get("branch", "").startswith("refs/heads/")
+            and entry.get("branch") != "refs/heads/master", "manual-registration-head-or-lock-changed")
+    branch = entry["branch"]
+    require((source / ".git").is_file() and not (source / ".git").is_symlink(), "manual-linked-worktree-required")
+    require(guards.git(source, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+            == guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip(),
+            "manual-original-git-administration-changed")
+    require(guards.git(repo, "rev-parse", "--verify", branch).stdout.strip() == sha
+            and guards.git(source, "rev-parse", "HEAD").stdout.strip() == sha
+            and guards.merged(repo, sha) == "origin/master", "manual-merged-recovery-reference-changed")
+    config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
+    for selected in (config.get("repo"), config.get("runnerDependencyRoot"),
+                     config.get("modelProxyCompilerRoot"), config.get("operatorConfigRoot")):
+        if selected:
+            target = Path(selected).resolve()
+            require(target != source and source not in target.parents, "manual-configured-runtime-root-pin")
+    scoped_manual_references(source)
+    snapshot = dependency_snapshot(source, sha, int(time.time() * 1000))
+    modules = json.loads((source / "node_modules/.modules.yaml").read_text())
+    require(set(modules) == {"allowBuilds", "hoistPattern", "hoistedLocations", "ignoredBuilds", "included",
+                            "injectedDeps", "layoutVersion", "nodeLinker", "packageManager", "pendingBuilds",
+                            "prunedAt", "publicHoistPattern", "registries", "skipped", "storeDir",
+                            "virtualStoreDir", "virtualStoreDirMaxLength"}, "manual-unknown-pnpm-metadata")
+    declared_manager = json.loads((source / "package.json").read_text()).get("packageManager")
+    require(isinstance(modules["packageManager"], str)
+            and re.fullmatch(r"pnpm@[0-9]+\.[0-9]+\.[0-9]+", modules["packageManager"])
+            and (declared_manager is None or isinstance(declared_manager, str)
+                 and modules["packageManager"] == declared_manager.split("+")[0])
+            and modules["virtualStoreDir"] == ".pnpm" and isinstance(modules["hoistedLocations"], dict),
+            "manual-pnpm-producer-or-layout-changed")
+    projects = json.loads((source / "node_modules/.pnpm-workspace-state-v1.json").read_text())["projects"]
+    workspace_projects = {Path(project): identity["name"] for project, identity in projects.items()}
+    sparse_workspace_links = []
+
+    def original_workspace_link(entry):
+        if not entry.is_symlink():
+            return False
+        name = entry.parent.name + "/" + entry.name if entry.parent.name.startswith("@") else entry.name
+        try:
+            target = entry.resolve(strict=True)
+            if workspace_projects.get(target) == name:
+                return True
+            # Native package preparation can link a package's dependency to
+            # this same install's original hoisted location. It is still inside
+            # the selected generated payload, never another checkout's install.
+            if source not in target.parents:
+                return False
+            relative = str(target.relative_to(source))
+            if not any(relative in locations for locations in modules["hoistedLocations"].values()):
+                return False
+            manifest = target / "package.json"
+            st = manifest.lstat()
+            if not stat.S_ISREG(st.st_mode) or manifest.is_symlink() or st.st_uid != os.getuid() or not 0 < st.st_size <= 1024 ** 2:
+                return False
+            raw = manifest.read_bytes()
+            if json.loads(raw).get("name") != name:
+                return False
+            st = entry.lstat()
+            sparse_workspace_links.append({"path": str(entry), "link": os.readlink(entry), "dev": st.st_dev,
+                                           "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
+                                           "ctimeNs": st.st_ctime_ns,
+                                           "packageSha256": hashlib.sha256(raw).hexdigest()})
+            return True
+        except FileNotFoundError:
+            # Filtered sparse installs can retain links to committed workspace
+            # packages that were never materialized. Only recognize a relative
+            # link into this checkout's exact packages directory, using the
+            # original frozen package identity; never follow an external link.
+            link = os.readlink(entry)
+            target = Path(os.path.abspath(entry.parent / link))
+            if Path(link).is_absolute() or target.parent != source / "packages" or os.path.lexists(target):
+                return False
+            directory(target.parent)
+            frozen = guards.git(source, "show", sha + ":" + str((target / "package.json").relative_to(source)),
+                                timeout=10, check=False)
+            if frozen.returncode or json.loads(frozen.stdout).get("name") != name or os.readlink(entry) != link:
+                return False
+            st = entry.lstat()
+            sparse_workspace_links.append({"path": str(entry), "link": link, "dev": st.st_dev,
+                                           "ino": st.st_ino, "mtimeNs": st.st_mtime_ns,
+                                           "ctimeNs": st.st_ctime_ns,
+                                           "packageSha256": hashlib.sha256(frozen.stdout.encode()).hexdigest()})
+            return True
+    # Only top-level entries named by the original pnpm producer are disposable.
+    # Unknown additions defer the entire exact plan; scoped packages are checked too.
+    for target in snapshot["targets"]:
+        root = Path(target["path"])
+        relative = root.relative_to(source)
+        known = set()
+        for locations in modules["hoistedLocations"].values():
+            require(isinstance(locations, list), "manual-invalid-pnpm-locations")
+            for location in locations:
+                require(isinstance(location, str) and not Path(location).is_absolute()
+                        and ".." not in Path(location).parts, "manual-pnpm-location-escape")
+                location = Path(location)
+                if relative in location.parents:
+                    child = location.relative_to(relative).parts
+                    known.add(child[0] + ("/" + child[1] if child[0].startswith("@") and len(child) > 1 else ""))
+        fixed = {".bin", ".pnpm", ".modules.yaml", ".pnpm-workspace-state-v1.json"} if root == source / "node_modules" else {".bin"}
+        for child in root.iterdir():
+            if child.name.startswith("@") and child.is_dir() and not child.is_symlink():
+                members = list(child.iterdir())
+                require(members and all(child.name + "/" + member.name in known or original_workspace_link(member)
+                                        for member in members),
+                        "manual-unknown-scoped-dependency-entry")
+            else:
+                require(child.name in fixed or child.name in known or original_workspace_link(child),
+                        "manual-unknown-dependency-entry")
+    return {"path": str(source), "head": sha, "branch": branch, **snapshot,
+            "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"])}
+
+
+def manual_main(args):
+    """Explicit generated-only operator selection; never assert failed-job authority."""
+    require(args.owner_observation is None and not args.legacy_dependencies_only
+            and args.expected_head and re.fullmatch(r"[a-f0-9]{40}", args.expected_head),
+            "manual-selection-rejects-job-authority-or-unknown-head")
+    state, source, sha = args.state_directory, args.manual_worktree, args.expected_head
+    require_legacy_guard(state, "idle-manual-worktree-dependency-retention")
+    ledger = state / "manual-worktree-dependency-retention"
+    require(not os.path.lexists(ledger) or ledger.is_dir() and not ledger.is_symlink(), "manual-invalid-ledger")
+    ledger.mkdir(mode=0o700, exist_ok=True)
+    ledger_stat = ledger.lstat()
+    require(ledger_stat.st_uid == os.getuid() and not (ledger_stat.st_mode & 0o077),
+            "manual-private-owned-ledger-required")
+    require(shutil.rmtree.avoids_symlink_attacks, "manual-fd-safe-removal-required")
+    identity = hashlib.sha256(str(source).encode()).hexdigest()
+    plan_path, intent = ledger / (identity + "-plan.json"), ledger / (identity + "-intent.json")
+    fd = os.open(ledger / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        before = free_bytes(state)
+        record = {"action": "keep", "scope": "explicit-manual-generated-dependencies", "path": str(source), "head": sha}
+        try:
+            guards.git(args.repo, "fetch", "origin", "master", timeout=15)
+            selection = manual_inspect(args.repo, state, source, sha)
+            plan = {"version": 1, "scope": record["scope"], "selection": selection}
+            if args.apply:
+                st = plan_path.lstat()
+                require(stat.S_ISREG(st.st_mode) and not plan_path.is_symlink() and st.st_nlink == 1
+                        and st.st_uid == os.getuid() and not (st.st_mode & 0o077) and st.st_size <= 65536,
+                        "manual-private-original-plan-required")
+                require(json.loads(plan_path.read_text()) == plan, "manual-selection-differs-from-reviewed-plan")
+                require(not os.path.lexists(intent), "manual-prior-intent-protected")
+                require_legacy_guard(state, "idle-manual-worktree-dependency-retention")
+                require(manual_inspect(args.repo, state, source, sha) == selection, "manual-selection-changed")
+                with open(intent, "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                    json.dump({"state": "retiring", "plan": plan}, out); out.flush(); os.fsync(out.fileno())
+                directory_fd = os.open(ledger, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+                record["intentPath"] = str(intent)
+                for target in selection["targets"]:
+                    require_legacy_guard(state, "idle-manual-worktree-dependency-retention")
+                    scoped_manual_references(source)
+                    directory(source)
+                    path = Path(target["path"])
+                    directory(path)
+                    st = path.lstat()
+                    require(not path.is_symlink() and st.st_dev == target["dev"] and st.st_ino == target["ino"]
+                            and st.st_mtime_ns == target["mtimeNs"] and st.st_ctime_ns == target["ctimeNs"],
+                            "manual-dependency-root-changed-after-intent")
+                    shutil.rmtree(path)
+                status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
+                diff = guards.git(source, "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout
+                require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]
+                        and hashlib.sha256(diff.encode()).hexdigest() == selection["preservedSourceDiffSha256"]
+                        and guards.git(args.repo, "rev-parse", "--verify", selection["branch"]).stdout.strip() == sha
+                        and source.is_dir(), "manual-preserved-source-or-reference-changed")
+                with intent.open("w") as out:
+                    json.dump({"state": "completed", "plan": plan}, out); out.flush(); os.fsync(out.fileno())
+                record["action"] = "retired-manual-generated-dependencies"
+            else:
+                temporary = ledger / (plan_path.name + "." + str(time.time_ns()) + ".tmp")
+                with open(temporary, "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                    json.dump(plan, out); out.flush(); os.fsync(out.fileno())
+                os.replace(temporary, plan_path)
+                record["action"] = "would-retire-manual-generated-dependencies"
+            record.update(selection=selection, planPath=str(plan_path))
+        except Exception as error:
+            record.update(action="interrupted-manual-dependency-retirement" if record.get("intentPath") else "keep",
+                          reason=str(error) if isinstance(error, ValueError) else "manual-guard-unavailable",
+                          errorCategory=type(error).__name__)
+        record.update(freeBytesBefore=before, freeBytesAfter=free_bytes(state))
+        record["netFreeBytes"] = record["freeBytesAfter"] - before
+        with open(ledger / (str(time.time_ns()) + ".json"), "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+            json.dump(record, out); out.flush(); os.fsync(out.fileno())
+        print(json.dumps(record, sort_keys=True))
+        return 0 if record["action"] in ("would-retire-manual-generated-dependencies", "retired-manual-generated-dependencies") else 1
 
 
 def ignored_disposable(source, name):
@@ -265,7 +485,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--state-directory", type=Path, required=True)
-    parser.add_argument("--owner-observation", type=Path, required=True)
+    parser.add_argument("--owner-observation", type=Path)
+    parser.add_argument("--manual-worktree", type=Path)
+    parser.add_argument("--expected-head")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--legacy-dependencies-only", action="store_true",
                         help="Retire only proven generated dependencies in the original legacy source; preserve dirty source")
@@ -274,6 +496,9 @@ def main():
     for p in (args.repo, args.state_directory):
         require(p.is_absolute(), "absolute-path-required")
         directory(p)
+    if args.manual_worktree:
+        return manual_main(args)
+    require(args.owner_observation is not None and args.expected_head is None, "original-owner-observation-required")
     observation, observation_digest = proof(args.owner_observation, args.legacy_dependencies_only)
     inspect_source = legacy_inspect if args.legacy_dependencies_only else inspect
     if args.legacy_dependencies_only:

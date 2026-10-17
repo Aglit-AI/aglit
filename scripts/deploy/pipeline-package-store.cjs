@@ -4,6 +4,7 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const GiB = 1024 ** 3;
+const MINIMUM_FREE_BYTES = require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES;
 function privateDirectory(directory) {
   for (let p = directory; ; p = path.dirname(p)) {
     if (fs.existsSync(p)) { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink()) throw Error('Unsafe Pipeline store path'); }
@@ -80,14 +81,14 @@ async function capacity(store) {
   const rootBytes = await allocation(root), storeBytes = await allocation(store), disk = fs.statfsSync(root);
   // Deliberately separate from the stronger job-specific artifact admission floor.
   const value = { version: 1, observedAt: Date.now(), rootBytes, storeBytes, freeBytes: disk.bavail * disk.bsize,
-    rootLimitBytes: 100 * GiB, storeLimitBytes: 20 * GiB, minimumFreeBytes: 32 * GiB };
+    rootLimitBytes: 100 * GiB, storeLimitBytes: 20 * GiB, minimumFreeBytes: MINIMUM_FREE_BYTES };
   value.admitted = value.rootBytes < value.rootLimitBytes && value.storeBytes < value.storeLimitBytes && value.freeBytes >= value.minimumFreeBytes;
   return value;
 }
 function assertFreeSpace(store) {
   const root = storeRoot(store), disk = fs.statfsSync(root);
   const freeBytes = disk.bavail * disk.bsize;
-  if (!Number.isSafeInteger(freeBytes) || freeBytes < 32 * GiB) throw Error('Pipeline disk reserve exhausted; at least 32 GiB free is required, including for cache hits');
+  if (!Number.isSafeInteger(freeBytes) || freeBytes < MINIMUM_FREE_BYTES) throw Error('Pipeline disk reserve exhausted; at least 25 GB free is required, including for cache hits');
   return freeBytes;
 }
 async function assertCapacity(store) {

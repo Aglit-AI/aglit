@@ -1,5 +1,5 @@
 'use strict';
-// Runner-local explicit release mode. Sealed flavor selects customer-full or enrolled-VM-only signed artifacts.
+// Runner-local explicit release mode. Sealed flavor preserves customer-full or enrolled-VM-only scope.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const schema=require('./pipeline-host-controller-update.schema.json');
 const {parseWindowsPublisher,parseWindowsInstallerManifest,admitWindowsSignature}=require('./customer-windows-signature.cjs');
@@ -50,7 +50,7 @@ async function admitHostControllerInstaller(binding,platform,allowUnsignedWindow
  const manifestBytes=privateBytes(selected.manifestPath,16384);if(sha(manifestBytes)!==selected.manifestSha256)throw Error('Shared host installer manifest changed');
  const managed=binding.buildFlavor==='managed-existing-vm';
  const manifest=platform==='mac'?validate(managed?require('./managed-host-installer-manifest.schema.json'):macSchema,JSON.parse(manifestBytes)):parseWindowsInstallerManifest(JSON.parse(manifestBytes),managed);
- if(managed&&manifest.signed!==true)throw Error('Signed existing-VM host artifact required');
+ if(managed&&manifest.signed!==true&&(platform!=='win'||allowUnsignedWindows!==true))throw Error('Signed existing-VM host artifact or explicit internal Windows policy required');
  if(platform==='win'){if(manifest.signed){if(!selected.windowsPublisher||manifest.publisher.subject!==selected.windowsPublisher.subject||manifest.publisher.certificateThumbprint!==selected.windowsPublisher.certificateThumbprint)throw Error('Windows artifact publisher differs from protected release binding');}else if(selected.windowsPublisher||allowUnsignedWindows!==true)throw Error('Signed Windows release cannot downgrade to unsigned');}
  if(manifest.sourceCommit!==(selected.artifactSourceCommit??binding.sourceCommit)||manifest.fileName!==path.basename(selected.installerPath))throw Error('Shared host installer source or unsigned policy mismatch');
  const file=selected.installerPath,st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==manifest.size||st.size>(platform==='mac'?32:8)*1024**3||fs.realpathSync(file)!==file)throw Error('Exact shared customer installer required');
