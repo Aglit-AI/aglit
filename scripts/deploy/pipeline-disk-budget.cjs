@@ -2,9 +2,8 @@
 // Machine free space is checked before claiming work and throughout its writes.
 // Retention can defer safely; low capacity must keep work queued, never bypass it.
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
-const GiB = 1024 ** 3;
-const BUILD_HEADROOM_BYTES = 64 * GiB;
-const RUNNING_RESERVE_BYTES = 32 * GiB;
+const BUILD_HEADROOM_BYTES = 25_000_000_000;
+const RUNNING_RESERVE_BYTES = 25_000_000_000;
 function existingAncestor(target) {
   if (!path.isAbsolute(target)) throw Error('Absolute Pipeline storage path required');
   for (let current = target; ; current = path.dirname(current)) {
@@ -28,7 +27,7 @@ function inspect(config, { minimum = BUILD_HEADROOM_BYTES, statfs = fs.statfsSyn
 }
 function assertBuildCapacity(config, options) {
   const value = inspect(config, options);
-  if (!value.admitted) throw Error('Insufficient disk headroom: Pipeline requires 64 GiB before starting work; outputs preserved');
+  if (!value.admitted) throw Error('Insufficient disk headroom: Pipeline requires ' + value.requiredBytes + ' bytes (25 GB default) before starting work; outputs preserved');
   return value;
 }
 function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, schedule = setInterval, cancel = clearInterval } = {}) {
@@ -38,7 +37,7 @@ function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, 
     if (failed) return;
     try { if (inspect(config, { minimum: RUNNING_RESERVE_BYTES, statfs }).admitted) return; } catch { /* Unknown capacity also stops writes. */ }
     failed = true;
-    onPressure(Error('Pipeline disk reserve reached: stopping owned build work with 32 GiB reserved; outputs preserved'));
+    onPressure(Error('Pipeline disk reserve reached or unavailable: stopping owned build work with at least 25 GB required; outputs preserved'));
   };
   const timer = schedule(check, intervalMs);
   timer.unref?.();

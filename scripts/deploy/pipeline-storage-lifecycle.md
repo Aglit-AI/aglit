@@ -33,19 +33,19 @@ must be reconciled with its original owner and children, never cleared by age/PI
 
 On macOS, cold dependency installs measure allocated bytes before and after installation:
 100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
-32 GiB of filesystem free space. These are admission limits, not filesystem quotas:
+25 GB (25,000,000,000 bytes) of filesystem free space. These are admission limits, not filesystem quotas:
 a single in-flight operation can exceed them, and protected old data can prevent future
-cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 32 GiB filesystem reserve
+cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 25 GB filesystem reserve
 with a constant-time native filesystem query. Warm dependency hits avoid recursive
 allocation measurements, but cannot bypass that free-space reserve. Windows retains its existing artifact admission
 checks; persistent-root allocation limits require a native Windows accounting adapter.
 
 Before claiming a build or resource release, the native listener checks both the
-persistent and artifact volumes for at least 64 GiB free (or a stronger configured
+persistent and artifact volumes for at least 25 GB free (or a stronger configured
 floor). Low capacity leaves the job queued and invokes existing idle retention.
 A claimed worker repeats that admission before creating a source/output candidate.
 During writes it checks native free space once per second and stops its owned
-process groups if either volume reaches the 32 GiB reserve or accounting fails.
+process groups if either volume falls below the same 25 GB reserve or accounting fails.
 This is a circuit breaker, not a filesystem quota for arbitrary non-Pipeline writers.
 An emergency build grant cannot bypass these worker safeguards. Retention remains
 available below the admission floor. Keep these guards in every listener update.
