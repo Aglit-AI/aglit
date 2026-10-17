@@ -29,7 +29,10 @@ module.exports = function createMaintenanceCheckpointStore(database, transaction
     const node = task.value.sequence?.tool;
     requireMatch(task.value.id === input.taskId && task.value.source === 'system' && task.value.isSystemTask === true &&
       task.value.systemTaskKey === `pipeline-device-maintenance:${input.deviceId}` &&
-      target?.deviceId === input.deviceId && target.agentId === 'root-agent' && target.sessionId === input.sessionId &&
+      // TaskService projects chatTarget at read time for legacy system tasks.
+      // Its absence is not an owner: the run, private journal and canonical
+      // session config must independently bind the exact original chat.
+      (!target || (target.deviceId === input.deviceId && target.agentId === 'root-agent' && target.sessionId === input.sessionId)) &&
       node?.id === 'pipeline-device-cleanup' && node.type === 'call-tool' &&
       node.config?.toolId === 'p1_chat' && node.config.agentId === 'root-agent' &&
       Array.isArray(task.value.trigger) && task.value.trigger.length === 0,

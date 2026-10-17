@@ -173,6 +173,7 @@ async function main(input) {
     if (input.action === 'inspect') {
       providerIdentity(input, Boolean(observed.checkpoint)); registryIdentity(input, Boolean(observed.checkpoint));
       const result = store.inspect(input, proof);
+      if (result.checkpoint) store.verifyPaused({ ...input, expectedSnapshotSha256: result.checkpoint.snapshotSha256 }, proof);
       console.log(JSON.stringify({ state: result.checkpoint ? 'checkpointed' : 'running',
         snapshotSha256: result.snapshotSha256 ?? result.checkpoint.snapshotSha256,
         checkpointId: input.checkpointId, pendingApprovalIds: result.approvals.map(row => row.id),
