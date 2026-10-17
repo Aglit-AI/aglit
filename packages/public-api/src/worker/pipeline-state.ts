@@ -73,9 +73,15 @@ export class PipelineState {
   private desktopCd:PipelineDesktopCd;
   private featureHostProof:PipelineFeatureHostProof;
   private runnerSockets:PipelineRunnerSockets;
+  private nativeMacDesktopQualified=false;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
-    this.runnerSockets=new PipelineRunnerSockets(ctx, env);
+    this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
+      const job=this.read(proof.jobId),u=job?.listenerUpdate,build=channel==='builds';
+      const stage=[...ctx.storage.sql.exec<{plan_digest:string;ticket:string}>('SELECT plan_digest,ticket FROM listener_stage_handoffs WHERE job_id=? AND kind=?',proof.jobId,build?'build':'commands')][0];
+      return Boolean(job?.listenerUpdateOnly&&u?.version===2&&u.state==='verified'&&u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&job.sha===proof.source&&u.source===proof.source&&stage?.plan_digest===proof.planDigest&&(ticket===undefined||stage.ticket===ticket)&&
+        proof.pid===(build?u.buildNewPid:u.newPid)&&proof.birthDigest===(build?u.buildBirthDigest:u.newBirthDigest));
+    });
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_master (id INTEGER PRIMARY KEY CHECK(id=1), head_sha TEXT NOT NULL, checked_at INTEGER NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_observations (platform TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, head_sha TEXT NOT NULL, data TEXT NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS cd_cursor (id INTEGER PRIMARY KEY CHECK (id=1), head_sha TEXT NOT NULL, unsupported TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cd_targets (resource_id TEXT PRIMARY KEY, desired_sha TEXT NOT NULL, reported_at INTEGER NOT NULL);');
@@ -111,9 +117,7 @@ export class PipelineState {
     });
     this.desktopCd=new PipelineDesktopCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),policy:channel=>this.policies.read('desktop',channel),
-      // The reviewed GitHub workflow is Mac-only. A Windows host recipe or
-      // legacy installation cannot qualify a native Windows desktop builder.
-      builder:platform=>platform==='mac'&&Boolean(env.PIPELINE_GITHUB_TOKEN&&env.PIPELINE_BUILD_TOKEN&&env.PIPELINE_RUNNER_TOKEN),
+      builder:platform=>platform==='mac'&&this.nativeMacDesktopQualified,
       enqueue:command=>{try{return this.command(command,'pipeline-cd',true).job;}catch(error){if(error instanceof Conflict)throw new DesktopCdConflict(error.message);throw error;}},
       acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
     });
@@ -571,7 +575,7 @@ export class PipelineState {
           baselineBuildMode:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineBuildMode:runtimeBaseline.buildMode==='managed-shell'?'managed-shell' as const:'native' as const,
           baselineSource:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineSource:runtimeBaseline.sha,
           baselineReceiptDigest:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReceiptDigest:runtimeBaseline.build!.receiptDigest}:{}),
-        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
+        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && !(actor==='pipeline-cd'&&command.deploymentTarget==='guest-desktop'&&command.buildMode==='managed-shell') && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       this.prepareWorkflows(job);
       return { job, created:true };
@@ -593,6 +597,7 @@ export class PipelineState {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       return this.runnerSockets.connect(request);
+    this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
     const result = await this.handleRequest(request);
     if(result.ok&&payload&&(payload.operation==='control'||['complete','observe','maintenance-observe','host-feature-observe','feature-observe'].includes(payload.body?.action??'')))await this.scheduleCd();
@@ -641,6 +646,7 @@ export class PipelineState {
     const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
   }
   private async scheduleCd():Promise<void>{
+    this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
     if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN){await this.hostCd.schedule(source);for(const job of this.desktopCd.schedule(source))if(job.state==='dispatching')this.ctx.waitUntil(this.dispatchBuild(job));}
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
@@ -1168,7 +1174,7 @@ export class PipelineState {
             // a GitHub credential only changes dispatch for desktop candidates.
             job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
-              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
+              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&j.buildMode==='managed-shell'||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }

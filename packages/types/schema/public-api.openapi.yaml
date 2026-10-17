@@ -4133,6 +4133,30 @@ components:
         reason: { type: string, maxLength: 400 }
         createdAt: { type: integer, minimum: 0 }
         updatedAt: { type: integer, minimum: 0 }
+    PipelineNativeDesktopQualificationFrame:
+      type: object
+      additionalProperties: false
+      required: [type, proof, ticket]
+      properties:
+        ticket: { type: string, format: uuid, writeOnly: true, description: Original private per-kind listener handoff ticket; never projected or persisted in socket metadata. }
+        type: { type: string, const: native-desktop-qualification }
+        proof: { $ref: '#/components/schemas/PipelineNativeDesktopQualification' }
+    PipelineNativeDesktopQualification:
+      description: Authenticated socket proof from an original verified native listener pair. Contains no private paths or credentials.
+      type: object
+      additionalProperties: false
+      required: [version, platform, producer, jobId, source, configurationDigest, planDigest, pid, birthDigest, checkedAt]
+      properties:
+        version: { type: integer, const: 1 }
+        platform: { type: string, const: mac }
+        producer: { type: string, const: managed-shell-v1 }
+        jobId: { type: string, format: uuid }
+        source: { type: string, pattern: '^[a-f0-9]{40}$' }
+        configurationDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        planDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        pid: { type: integer, minimum: 1 }
+        birthDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        checkedAt: { type: integer, minimum: 0 }
     PipelineDesktopCdStatus:
       type: object
       additionalProperties: false
@@ -4150,7 +4174,7 @@ components:
               platform: { type: string, enum: [mac, win] }
               canaryEnabled: { type: boolean }
               productionEnabled: { type: boolean }
-              builder: { type: string, enum: [github-mac, unqualified] }
+              builder: { type: string, enum: [native-mac, unqualified] }
               reason: { type: string, maxLength: 400 }
         rollouts:
           type: array
