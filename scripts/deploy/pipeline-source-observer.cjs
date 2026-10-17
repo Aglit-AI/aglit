@@ -15,12 +15,26 @@ function createSourceObserver({config,buildPlatform,api}){
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
    // Publish the legacy shape first so an older API can still admit its own update.
    const observed=await api({action:'source',source});
+   const enriched={...source,checkedAt:Date.now(),commits};let publish=false;
    if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
     commits[0].pairedMobileRelease=pairedSourceCapability;
     if(observed.iosReviewSubmissionSupported===true)commits[0].iosReviewSubmission=iosReviewSourceCapability;
     if(observed.iosCompileOnlySupported===true)commits[0].iosCompileOnly=iosCompileOnlyCapability;
-    await api({action:'source',source:{...source,checkedAt:Date.now(),commits}});
+    publish=true;
    }
+   if(observed.hostProducerSummarySupported===true){
+    // Report the actually loaded configuration only. Do not publish private
+    // paths, signer identities, profiles or credentials, or imply qualification.
+    const configured=config.hostControllerProducers;
+    if(configured!==undefined&&(!Array.isArray(configured)||configured.length>100))throw Error('Invalid host producer configuration');
+    const producers=(configured??[]).map(value=>{
+      const p=require('./pipeline-host-producer.cjs').parse(value);
+      return {platform:p.platform,sourceCommit:p.sourceCommit,deviceIds:[...p.deviceIds],buildFlavor:p.buildFlavor??'customer-full'};
+    }).filter(p=>p.platform===buildPlatform);
+    if(!['mac','win'].includes(buildPlatform))throw Error('Native host producer observation required');
+    enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
+   }
+   if(publish)await api({action:'source',source:enriched});
    return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&iosCompileOnlyCapability};
   };
  return reportSource;
