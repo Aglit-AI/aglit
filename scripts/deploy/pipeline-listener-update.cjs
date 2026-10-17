@@ -70,8 +70,22 @@ function assertOriginalDevice(root,config){
 function sourceIdentity(config,source,sha){
  if(source!==path.join(pipelineRoot(config),'release-tooling','runner-'+sha,'source')||fs.realpathSync(source)!==source)throw Error('Immutable listener source layout changed');
  const owner=JSON.parse(regular(path.join(path.dirname(source),'source-owner.json')).bytes);
- if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||native('git',['-C',source,'rev-parse','HEAD'])!==sha||native('git',['-C',source,'status','--porcelain','--untracked-files=all']))throw Error('Immutable listener source custody unavailable');
+ if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||native('git',['-C',source,'rev-parse','HEAD'])!==sha||native('git',['--no-optional-locks','-C',source,'status','--porcelain','--untracked-files=all']))throw Error('Immutable listener source custody unavailable');
  return native('git',['-C',source,'rev-parse',sha+'^{tree}']);
+}
+async function prepareListenerSource({config,source,jobId,run}){
+ if(!/^[a-f0-9]{40}$/.test(source)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId))throw Error('Original listener source/job required');
+ const sourceRoot=path.join(pipelineRoot(config),'release-tooling','runner-'+source,'source');
+ const fresh=!fs.existsSync(sourceRoot);
+ // An installed successor owns its Git refs as well as its working tree. Read
+ // ancestry from the durable integration checkout instead of fetching into it.
+ native('git',['-C',config.repo,'merge-base','--is-ancestor',source,'refs/remotes/origin/master']);
+ if(fresh)await checkout(config,sourceRoot,source,run);
+ sourceIdentity(config,sourceRoot,source);
+ // Only this fresh preparation may create lifecycle custody. Historical
+ // snapshots without a receipt remain protected rather than being adopted.
+ const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId):()=>{};
+ return{sourceRoot,closeTooling};
 }
 function readHandoff(file){const data=JSON.parse(regular(file).bytes);validate(data);if(hash(JSON.stringify(data.plan))!==data.planDigest)throw Error('Original listener plan digest changed');return data;}
 function writeHandoff(file,value,exclusive=false){validate(value);if(exclusive){fs.writeFileSync(file,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});return;}const old=readHandoff(file);if(old.planDigest!==value.planDigest||old.ticket!==value.ticket)throw Error('Original listener plan owner changed');const temp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
@@ -147,11 +161,8 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
    const c=authorization.listenerContinuation;if(old.pid!==c.parentBuildPid||old.birthDigest!==c.parentBuildBirthDigest)throw Error('Original continuation owner changed before native lock');
   }
   const file=path.join(directory,jobId+'-'+kind+'.json');if(fs.existsSync(file))throw Error('Original native handoff already exists; inspect it without replay');
-  const sourceRoot=path.join(pipelineRoot(config),'release-tooling','runner-'+source,'source');
-  if(!fs.existsSync(sourceRoot)){
-   const run=(exe,args,options={})=>new Promise((resolve,reject)=>{if(stopping)return reject(Error('Original listener preparation stopped'));const child=ownedChild=spawn(exe,args,{cwd:options.cwd||config.repo,env:{...process.env,...options.env},stdio:['ignore','ignore','ignore']});let timedOut=false;const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');},120000);child.once('error',error=>{clearTimeout(timer);reject(error);});child.once('close',code=>{clearTimeout(timer);if(ownedChild===child)ownedChild=undefined;code===0&&!timedOut&&!stopping?resolve():reject(Error('Immutable listener source preparation failed'));});});
-   await checkout(config,sourceRoot,source,run);
-  }
+  const run=(exe,args,options={})=>new Promise((resolve,reject)=>{if(stopping)return reject(Error('Original listener preparation stopped'));const child=ownedChild=spawn(exe,args,{cwd:options.cwd||config.repo,env:{...process.env,...options.env},stdio:['ignore','ignore','ignore']});let timedOut=false;const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');},120000);child.once('error',error=>{clearTimeout(timer);reject(error);});child.once('close',code=>{clearTimeout(timer);if(ownedChild===child)ownedChild=undefined;code===0&&!timedOut&&!stopping?resolve():reject(Error('Immutable listener source preparation failed'));});});
+  const {sourceRoot,closeTooling}=await prepareListenerSource({config,source,jobId,run});
   const sourceTree=sourceIdentity(config,sourceRoot,source),newScript=path.join(sourceRoot,'scripts/deploy/pipeline-runner.cjs');
   const plan={version:1,kind:'aglit-private-listener-handoff-v1',listenerKind:kind,jobId,source,deviceId,physicalHost:host,configurationPath,configurationSha256:hash(configuration.bytes),credentials:credentials.map(({file,stat})=>({file,stat})),selector,selectorSha256:hash(old.original.bytes),oldPid:old.pid,oldBirthDigest:old.birthDigest,nodeExecutable:old.plist.ProgramArguments[0],oldScript:old.plist.ProgramArguments[1],sourceRoot,sourceTree,newScript,newScriptSha256:hash(regular(newScript,{privateFile:false}).bytes),preparedAt:Date.now()};
   const planDigest=hash(JSON.stringify(plan));
@@ -186,6 +197,7 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
   const current=selectorState(selector,kind);
   if(result?.listenerUpdate?.state!==readyState||current.pid!==(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)||current.birthDigest!==(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)||current.plist.ProgramArguments[1]!==newScript||!regular(selector,{privateFile:false}).bytes.equals(bytes)||!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original successor outcome unconfirmed; inspect existing handoff');
   writeHandoff(file,{...handoff,phase:'verified'});
+  try{closeTooling();}catch{console.error('Verified listener tooling pin retained; lifecycle finalization deferred');}
   return{jobId,source,deviceId,physicalHost:host,oldPid:old.pid,newPid:current.pid,planDigest,verifiedAt:Date.now()};
  }finally{process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);fs.rmdirSync(lock);}
 }
@@ -207,4 +219,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,classifyListenerFailure,verifyUpdaterProfile};
+module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
