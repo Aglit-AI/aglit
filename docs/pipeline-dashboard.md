@@ -4,6 +4,12 @@
 
 The home page reports each flow's Staging and Production state, the latest build outcome, and each managed device's observed revision against its environment's latest requested deployment. A newer master commit or build is not treated as a deployment request. Disabled transitions, disconnected release adapters and local-only resources remain explicit, even when another part of a flow is healthy. Device and workflow links open the existing team, cleanup and sanity controls; the summary itself dispatches no commands.
 
+Pipeline's hostname is dispatched after consolidated operator authentication and
+before the Console root-page handlers. Its `/` and package pages use the Pipeline
+shell; unknown paths remain closed. The existing authenticated session-sync POST
+retains its separate handler. Pipeline does not create or borrow a Console remote
+context to render its dashboard.
+
 A device is shown as verified only when its matching successful deployment is recorded, current inventory and app health are fresh, disk meets the 50 GB minimum, the controller reports idle, and its recorded cleanup and sanity workflows succeeded. Missing, stale, bypassed, failed or pending evidence stays visible. Squad verification also requires post-deploy sanity and no subsequent permission reset. Devices excluded from the latest request are labeled not targeted when they do not serve its revision. Another active owning command, untracked runtimes or a more recent unresolved cleanup prevent verification. Backend blocking reasons are displayed using device names where available. Fresh fallback main and remote health stays visible independently from missing controller inventory capability; an unavailable inventory endpoint is not presented as an app outage.
 
 These summaries reflect the snapshot's evidence. They do not certify that a candidate has admitted signed installer archives: admission availability is absent from this contract and remains checked by deployment preflight. Build receipts alone are not an archive-readiness signal. A historical failed listener log is never substituted for the current snapshot.
