@@ -1,4 +1,4 @@
-import type { components } from '@aglit-ai/types/generated/runtime-api-types';
+import type { LocalSdkIpcValidationRejection } from '@aglit-ai/types/generated/runtime-api-types';
 import crypto from 'crypto';
 import fs from 'fs';
 import net from 'net';
@@ -45,7 +45,7 @@ type IpcResponse = {
   ok?: boolean;
   result?: unknown;
   error?: string;
-  validationRejection?: components['schemas']['LocalSdkIpcValidationRejection'];
+  validationRejection?: LocalSdkIpcValidationRejection;
   type?: string;
 };
 
