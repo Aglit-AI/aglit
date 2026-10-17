@@ -1,12 +1,16 @@
 import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools } from '../../../utils/native-control-ui';
-import { memo } from 'react';
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStream, ToolExecutionRecord } from '@aglit-ai/types';
 
 import { p1_codex_browserTools, p1_codex_computerTools } from '../../../generated/tool-client';
+import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
+import { ExpandableSecureImage, type ExpandableSecureImageProps } from '../../shared/ExpandableSecureMedia';
+import { resolveToolPreviewMetadata } from '../utils/toolPreview';
+import { useToolPreviewScope } from './ToolPreviewScopeContext';
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
 import { extractNumericId, resolveBrowserStreamTarget } from '../live-stream/visualStreamIdentity';
-import type { ToolPreviewFocusTarget } from './preview-focus-target';
+import { resolveToolPreviewFocusTarget, type ToolPreviewFocusTarget } from './preview-focus-target';
 
 export { type ToolPreviewFocusTarget, resolveToolPreviewFocusTarget } from './preview-focus-target';
 
@@ -37,10 +41,23 @@ const assertToolSucceeded = (
       ? (result.data as { success?: boolean; error?: string })
       : undefined;
   // Older runtimes can wrap a rejected browser activation in a successful tool envelope.
-  if (result?.success === false || data?.success === false) {
+  if (result?.success === false || data?.success === false ||
+      (result?.success !== true && data?.success !== true)) {
     throw new Error(
       result?.error || data?.error || 'The requested tab or window could not be focused.'
     );
+  }
+};
+
+const assertNativeFocusSucceeded = (result: unknown, streamId: string): void => {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    value && typeof value === 'object' ? value as Record<string, unknown> : undefined;
+  const outer = record(result);
+  const envelopes = [outer, record(outer?.data), record(outer?.raw)];
+  const receipts = envelopes.flatMap(value => [value, record(value?.structuredContent)]).filter(Boolean);
+  if (receipts.some(value => value?.isError === true || value?.success === false) ||
+      !receipts.some(value => value?.success === true && value?.streamId === streamId)) {
+    throw new Error('Exact native target activation was not confirmed.');
   }
 };
 
@@ -56,6 +73,19 @@ export const focusToolPreviewTarget = async ({
   deviceId?: string | null;
 }): Promise<void> => {
   const context = buildFocusContext({ agentId, sessionId, deviceId });
+
+  if (target.kind === 'native-stream') {
+    const focus = target.surface === 'browser'
+      ? p1_codex_browserTools.browser
+      : p1_codex_computerTools.computer;
+    const result = await focus(
+      { action: 'focus', stream_id: target.streamId },
+      'UI: Focus exact saved native target from tool preview',
+      context
+    );
+    assertNativeFocusSucceeded(result, target.streamId);
+    return;
+  }
 
   if (target.kind === 'browser-tab') {
     const result = await p1_browserTools.browser(
@@ -88,7 +118,7 @@ export const focusToolPreviewTarget = async ({
   }
 
   if (target.windowId == null) {
-    return;
+    throw new Error('The saved target has no exact window.');
   }
 
   const numericWindowId =
@@ -96,7 +126,7 @@ export const focusToolPreviewTarget = async ({
       ? target.windowId
       : extractNumericId(String(target.windowId), { prefix: 'window' });
   if (numericWindowId == null) {
-    return;
+    throw new Error('The saved target has no supported exact window.');
   }
 
   const result = await p1_desktopTools.desktop(
@@ -151,7 +181,7 @@ export const focusLiveStreamPreviewTarget = async ({
       'UI: Focus saved native stream from thumbnail',
       context
     );
-    assertToolSucceeded(result);
+    assertNativeFocusSucceeded(result, stream.streamId);
     return true;
   }
 
@@ -208,14 +238,110 @@ export const focusLiveStreamPreviewTarget = async ({
   return true;
 };
 
+const ToolPreviewFocusContext = createContext<(() => void) | undefined>(undefined);
+export const useToolPreviewFocus = () => useContext(ToolPreviewFocusContext);
+
+export const ToolPreviewImage = (props: ExpandableSecureImageProps) => {
+  const activate = useToolPreviewFocus();
+  return <ExpandableSecureImage {...props} onActivate={activate} />;
+};
+
+/** The containing chat supplies routing scope; backend metadata supplies the saved target. */
+export function ToolExecutionPreviewFocusProvider({ execution, sessionId, enabled = true, onFocused, children }: {
+  execution: ToolExecutionRecord | null;
+  sessionId?: string | null;
+  enabled?: boolean;
+  onFocused?: () => void;
+  children?: React.ReactNode;
+}) {
+  const chatScope = useToolPreviewScope();
+  const metadata = execution ? resolveToolPreviewMetadata(execution) : undefined;
+  const agent = execution?.metadata?.agentId;
+  const recordedSession = execution?.metadata?.sessionId;
+  const device = execution?.metadata?.deviceId;
+  const topLevelSession = (execution as (ToolExecutionRecord & { sessionId?: unknown }) | null)?.sessionId;
+  const scoped = chatScope && (sessionId ?? recordedSession ?? chatScope.sessionId) === chatScope.sessionId &&
+    (agent == null || agent === chatScope.agentId) &&
+    (recordedSession == null || recordedSession === chatScope.sessionId) &&
+    (topLevelSession == null || topLevelSession === chatScope.sessionId) &&
+    (device == null || device === chatScope.deviceId) &&
+    (metadata?.agentId == null || metadata.agentId === chatScope.agentId) &&
+    (metadata?.sessionId == null || metadata.sessionId === chatScope.sessionId) &&
+    (metadata?.deviceId == null || metadata.deviceId === chatScope.deviceId) ? chatScope : null;
+  const target = enabled && execution ? resolveToolPreviewFocusTarget({
+    args: execution.arguments as Record<string, unknown> | undefined,
+    metadata,
+  }) : null;
+  return (
+    <ToolPreviewFocusProvider target={target} agentId={scoped?.agentId} sessionId={scoped?.sessionId}
+      deviceId={scoped?.deviceId} streamId={typeof metadata?.streamId === 'string' ? metadata.streamId : undefined}
+      onFocused={onFocused}>
+      {children}
+    </ToolPreviewFocusProvider>
+  );
+}
+
 export const ToolPreviewFocusProvider = memo(
   ({
     children,
+    target,
+    agentId,
+    sessionId,
+    deviceId,
+    streamId,
+    onFocused,
   }: {
     target: ToolPreviewFocusTarget | null;
     agentId?: string;
     sessionId?: string;
+    deviceId?: string | null;
+    streamId?: string;
+    onFocused?: () => void;
     children?: React.ReactNode;
-  }) => children
+  }) => {
+    const busy = useRef(false);
+    const generation = useRef(0);
+    const [status, setStatus] = useState('');
+    const targetKey = JSON.stringify(target);
+    useLayoutEffect(() => {
+      generation.current += 1;
+      setStatus('');
+      return () => { generation.current += 1; };
+    }, [targetKey, agentId, sessionId, deviceId, streamId]);
+    const activate = useCallback(() => {
+      if (busy.current || !target) return;
+      if (!agentId || !sessionId) {
+        setStatus('The original conversation for this saved target is unavailable.');
+        return;
+      }
+      busy.current = true;
+      const started = generation.current;
+      setStatus('Opening saved target…');
+      void focusToolPreviewTarget({ target, agentId, sessionId, deviceId }).then(() => {
+        if (generation.current !== started) return;
+        const savedStreamId = target.kind === 'native-stream' ? target.streamId : streamId;
+        if (savedStreamId) {
+          useFocusedLiveStreamStore.getState().focusStream({
+            sessionId, streamId: savedStreamId, source: 'tool_preview_thumbnail',
+          });
+          window.dispatchEvent(new CustomEvent(`aglit-session-event-${sessionId}`, {
+            detail: { type: 'live_stream_expand', streamId: savedStreamId },
+          }));
+        }
+        setStatus('');
+        onFocused?.();
+      }).catch(() => {
+        if (generation.current === started) {
+          setStatus('The saved tab or window could not be focused. Restore this exact target in its original conversation.');
+        }
+      }).finally(() => { busy.current = false; });
+    }, [target, agentId, sessionId, deviceId, streamId, onFocused]);
+    return (
+      <ToolPreviewFocusContext.Provider value={target ? activate : undefined}>
+        {children}
+        {status ? <span role="status" className="fixed bottom-4 left-1/2 z-[100050] max-w-[90vw] -translate-x-1/2 rounded bg-neutral-950 px-3 py-2 text-xs text-white shadow-lg">{status}</span> : null}
+      </ToolPreviewFocusContext.Provider>
+    );
+  }
 );
 ToolPreviewFocusProvider.displayName = 'ToolPreviewFocusProvider';

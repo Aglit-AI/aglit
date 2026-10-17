@@ -2,6 +2,11 @@ type FocusIdentifier = string | number;
 
 export type ToolPreviewFocusTarget =
   | {
+      kind: 'native-stream';
+      streamId: string;
+      surface: 'browser' | 'computer';
+    }
+  | {
       kind: 'browser-tab';
       tabId: FocusIdentifier;
       windowId?: FocusIdentifier;
@@ -44,6 +49,20 @@ export const resolveToolPreviewFocusTarget = ({
   args?: Record<string, unknown> | null;
   metadata?: Record<string, unknown> | null;
 }): ToolPreviewFocusTarget | null => {
+  // Native target bindings are persisted by the backend in the original session.
+  // A URL, live selected tab, or a replacement capture cannot identify this proof.
+  if (metadata?.source === 'codex_native_control') {
+    if (metadata.focusSupported !== true) return null;
+    const streamId = toStringIdentifier(metadata.streamId);
+    if (streamId) {
+      return {
+        kind: 'native-stream',
+        streamId,
+        surface: toIdentifier(metadata.tabId) != null ? 'browser' : 'computer',
+      };
+    }
+    return null;
+  }
   const explicitTarget =
     asRecord(metadata?.previewFocusTarget) ??
     asRecord(metadata?.focusTarget) ??

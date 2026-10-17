@@ -1,3 +1,4 @@
+import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { SessionAudioPlayer } from './SessionAudioPlayer';
 import { useSessionAudioPlayback } from './useSessionAudioPlayback';
@@ -8096,7 +8097,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     dialogContent
   ) : null;
 
+  const toolPreviewScope = useMemo(() => sessionIdForStreams ? {
+    agentId, sessionId: sessionIdForStreams, deviceId: effectiveRemoteDeviceId,
+  } : null, [agentId, sessionIdForStreams, effectiveRemoteDeviceId]);
   return (
+    <ToolPreviewScopeContext.Provider value={toolPreviewScope}>
     <RemoteCameraProvider {...remoteCameraProviderProps}>
       <>
         {mainContent}
@@ -8175,5 +8180,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         />
       </>
     </RemoteCameraProvider>
+    </ToolPreviewScopeContext.Provider>
   );
 });
