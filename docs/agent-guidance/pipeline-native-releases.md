@@ -100,3 +100,10 @@ claim), CD may create a distinct retry job. Original failures and inspections
 remain immutable. Active, uncertain, retained artifacts and verified publication
 never trigger this retry. Each retry needs its own failure inspection before
 another attempt; ordinary native admission, policy and quarantine gates apply.
+
+Native pnpm 12 defaults to cloned package files. Mobile installs explicitly use
+`--package-import-method=hardlink` and include that choice in their dependency
+fingerprint, sharing package content across source revisions. The idle build
+listener may use `pnpm_config_package_import_method=hardlink` while older frozen
+runner tooling remains enrolled. The `npm_config_` variant was ignored by the
+installed native manager; verify real file link counts rather than config intent.

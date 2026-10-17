@@ -152,7 +152,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
-    const desktopJobs=(hostPage?hostJobs:data.jobs).filter(j=>(!j.flowId||j.flowId==='desktop')&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
+    const desktopJobs=(hostPage?hostJobs:data.jobs).filter(j=>!j.flowId&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
     const releases=desktopJobs.filter(j=>j.action==='build'&&j.state==='succeeded');
     const deploymentFor=(channel:string)=>desktopJobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
     const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
