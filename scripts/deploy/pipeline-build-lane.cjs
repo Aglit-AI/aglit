@@ -14,9 +14,13 @@ function lanePaths(config, job) {
   const id = job.resourceId;
   const target = id ? resources[id] || (/^[a-z][a-z0-9-]{0,63}$/.test(id) ? id : null) : 'desktop';
   if (!target) throw Error('Unknown Pipeline build target');
+  if (!/^[a-f0-9]{40}$/.test(job.sha)) throw Error('Invalid Pipeline source revision');
   const root = pipelineRoot(config);
   const lane = path.join(root, target, `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
-  return { root, lane, source: path.join(lane, 'source'), cache: path.join(lane, 'cache'), store: path.join(root, 'shared', 'package-store') };
+  // Keep the resource lock shared while preserving every older revision's
+  // source index and preparation bytes, including uncertain publications.
+  const revision = path.join(lane, 'sources', job.sha);
+  return { root, lane, source: path.join(revision, 'source'), cache: path.join(revision, 'cache'), store: path.join(root, 'shared', 'package-store') };
 }
 function directory(dir) {
   for (let p = dir; ; p = path.dirname(p)) {
