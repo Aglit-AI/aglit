@@ -25,7 +25,8 @@
     "startedAt",
     "completedAt",
     "status",
-    "responseSha256"
+    "responseSha256",
+    "transport"
   ],
   "properties": {
     "kind": {
@@ -134,6 +135,43 @@
     "responseSha256": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
+    },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "connectionId",
+        "previousConnectionId",
+        "reconnected",
+        "previousClosed"
+      ],
+      "properties": {
+        "kind": {
+          "const": "authenticated-product-http"
+        },
+        "connectionId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "previousConnectionId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reconnected": {
+          "type": "boolean"
+        },
+        "previousClosed": {
+          "type": "boolean"
+        }
+      }
     }
   }
 }

@@ -1,3 +1,4 @@
+import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps} from './pipeline-host-acceptance';
 import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps, type Acceptance } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { pipelineWakeChannels } from './pipeline-runner-wake';
@@ -57,6 +58,8 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS maintenance_waiters (job_id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS retention_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS maintenance_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS host_feature_waiters (job_id TEXT NOT NULL, device_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
+      CREATE TABLE IF NOT EXISTS host_feature_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL, device_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS feature_waiters (job_id TEXT NOT NULL, device_id TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
       CREATE INDEX IF NOT EXISTS feature_waiters_cursor ON feature_waiters(created_at,job_id,device_id);
       CREATE TABLE IF NOT EXISTS feature_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL, device_id TEXT NOT NULL);
@@ -450,7 +453,7 @@ export class PipelineState {
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
-        const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
+        const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(value=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.hostAcceptance)job.hostAcceptance=Object.fromEntries(Object.entries(job.hostAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};});
         const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
@@ -460,6 +463,68 @@ export class PipelineState {
         const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
         return Response.json(source);
+      }
+      if(operation==='control'&&['verify-host-features','attempt-host-feature','review-host-features','authorize-host-prompt'].includes(String((body as {action?:string})?.action))){
+        const control=parseHostControl(body);
+        const result=this.ctx.storage.transactionSync(()=>{
+          const prior=[...this.ctx.storage.sql.exec<{inputs:string;actor:string;result:string}>('SELECT inputs,actor,result FROM workflow_decisions WHERE request_id=?',control.requestId)][0];
+          if(prior){if(prior.actor!==actor||prior.inputs!==JSON.stringify(control))throw new Conflict('Original host acceptance request changed');return JSON.parse(prior.result);}
+          const job=this.read(control.deploymentId),release=job?.releaseId?this.read(job.releaseId):undefined;
+          if(!job||!release||job.state!=='succeeded'||job.deploymentTarget!=='host-controller')throw new Conflict('Successful original host installation required');
+          const current=job.hostAcceptance?.[control.deviceId];if((current?.revision??0)!==control.expectedRevision)throw new Conflict('Original host workflow changed; refresh');
+          if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',control.deviceId,Date.now())].length)throw new Conflict('Original feature observer still owns this device');
+          const held=[...this.ctx.storage.sql.exec<{job_id:string}>('SELECT job_id FROM feature_holds WHERE device_id=?',control.deviceId)][0];if(held&&held.job_id!==job.id)throw new Conflict('Another original execution holds this device');
+          if(this.active().some(other=>!['inventory','sanity','reconcile'].includes(other.action)&&pipelineOwnedDeviceIds(other).includes(control.deviceId)))throw new Conflict('Existing deployment owns the original device');
+          let next=current;
+          if(control.action==='verify-host-features'){
+            if(this.listenerFence()&&!current?.ownershipHeld)throw new Conflict('Listener handoff fences new acceptance');
+            const guest=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='succeeded' AND json_extract(data,'$.deploymentTarget') IS NOT 'host-controller' AND json_extract(data,'$.action') IN ('canary','promote') ORDER BY created_at DESC")].map(r=>JSON.parse(r.data) as PipelineJob).find(j=>j.deviceIds.includes(control.deviceId));
+            if(!guest)throw new Conflict('Successful original guest deployment required');
+            next=current?{...current,requested:true,revision:current.revision+1,updatedAt:Date.now()}:createHostAcceptance(job,release,guest,control.deviceId);
+          }else{
+            if(!current||!current.requested)throw new Conflict('Original host acceptance plan required');
+            if(control.action==='authorize-host-prompt'){
+              if((control.kind==='windows-uac')!==(pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===current.deviceId)?.platform==='win'))throw Error('Native prompt kind differs from original guest platform');
+              if(current.promptAuthorization||current.steps['native-prompt-before'].phase!=='prepared'||!current.scope)throw new Conflict('Preserve the original native prompt authorization');
+              if(Object.values(current.steps).some(s=>s.executionId===control.originatingExecutionId))throw Error('Prompt origin must be the actual requested operation, not the diagnostic');
+              next=structuredClone(current);next.promptAuthorization={originatingExecutionId:control.originatingExecutionId,kind:control.kind,operationDescription:control.operationDescription,authorization:control.authorization,actor:actor!,createdAt:Date.now()};next.updatedAt=Date.now();next.revision++;
+            }else if(control.action==='review-host-features')next=reviewHostOutcome(current,control,actor!);
+            else{
+              if(this.listenerFence()||current.gates['original-guest'].state!=='verified'||!current.scope)throw new Conflict('Authenticated original task and idle listener required');
+              const step=control.step,index=hostSteps.indexOf(step);if(step==='native-prompt-resolve'&&!hasNativePromptTarget(current))throw new Conflict('The actual OS prompt has no verified canonical native target; preserve native controls and tool approvals');if(step.startsWith('native-prompt-')&&(!current.promptAuthorization||!current.evidence?.guest.originatingAudit||current.evidence.guest.originatingAudit.executionId!==current.promptAuthorization.originatingExecutionId||current.evidence.guest.originatingAudit.approvalPending))throw new Conflict('Actual originating operation and native authorization required; tool approvals remain pending');if(current.steps[step].phase!=='prepared'||hostSteps.slice(0,index).some(s=>current.steps[s].phase!=='observed'))throw new Conflict('Inspect earlier original execution; never replay');
+              next=structuredClone(current);next.steps[step]={...next.steps[step],phase:'attempted',attemptedAt:Date.now(),codeSha256:control.codeSha256};next.ownershipHeld=true;next.updatedAt=Date.now();next.revision++;
+              this.ctx.storage.sql.exec('INSERT INTO feature_holds VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET job_id=excluded.job_id',control.deviceId,job.id);
+            }
+          }
+          job.hostAcceptance={...job.hostAcceptance,[control.deviceId]:next!};this.save(job);this.ctx.storage.sql.exec('INSERT OR IGNORE INTO host_feature_waiters VALUES (?,?,?)',job.id,control.deviceId,job.createdAt);
+          const response={job};this.ctx.storage.sql.exec('INSERT INTO workflow_decisions VALUES (?,?,?,?)',control.requestId,JSON.stringify(control),actor!,JSON.stringify(response));return response;
+        });await this.runnerSockets.notify(new Set(['commands']));return Response.json(result);
+      }
+      if(operation==='runner'&&['host-feature-pending','host-feature-claim','host-feature-observe','host-feature-block'].includes(String((body as {action?:string})?.action))){
+        const input=body as Record<string,unknown>,action=input.action;strictObject(input,action==='host-feature-pending'?['action']:action==='host-feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='host-feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
+        return this.ctx.storage.transactionSync(()=>{
+          if(action==='host-feature-pending'){
+            const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM host_feature_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
+            type Row={created_at:number;job_id:string;device_id:string;data:string};const query='SELECT w.created_at,w.job_id,w.device_id,jobs.data FROM host_feature_waiters w JOIN jobs ON jobs.id=w.job_id WHERE (w.created_at,w.job_id,w.device_id)';
+            const rows=[...this.ctx.storage.sql.exec<Row>(query+'> (?,?,?) ORDER BY w.created_at,w.job_id,w.device_id LIMIT 4',cursor.created_at,cursor.job_id,cursor.device_id)];if(rows.length<4)rows.push(...this.ctx.storage.sql.exec<Row>(query+'<= (?,?,?) ORDER BY w.created_at,w.job_id,w.device_id LIMIT ?',cursor.created_at,cursor.job_id,cursor.device_id,4-rows.length));const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO host_feature_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);return Response.json({checks:rows.flatMap(r=>{const check=(JSON.parse(r.data) as PipelineJob).hostAcceptance?.[r.device_id];return check?.requested?[check]:[];})});
+          }
+          if(typeof input.deploymentId!=='string'||!idPattern.test(input.deploymentId)||typeof input.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(input.deviceId)||!Number.isSafeInteger(input.expectedRevision))throw Error('Closed original host outcome required');
+          const job=this.read(input.deploymentId),current=job?.hostAcceptance?.[input.deviceId];if(!job||job.state!=='succeeded'||!current?.requested||current.revision!==input.expectedRevision)throw new Conflict('Host workflow changed');
+          const owner=[...this.ctx.storage.sql.exec<{lease:string;expires_at:number}>('SELECT lease,expires_at FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId)][0];
+          if(action==='host-feature-claim'){
+            if(this.listenerFence()&&!current.ownershipHeld||this.active().some(j=>!['inventory','sanity','reconcile'].includes(j.action)&&pipelineOwnedDeviceIds(j).includes(current.deviceId)))throw new Conflict('Existing operation owns device');
+            const held=[...this.ctx.storage.sql.exec<{job_id:string}>('SELECT job_id FROM feature_holds WHERE device_id=?',current.deviceId)][0];if(held&&held.job_id!==job.id||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',current.deviceId,Date.now())].length)throw new Conflict('Original device already has an observer');const lease=crypto.randomUUID(),leaseExpiresAt=Date.now()+600000;this.ctx.storage.sql.exec('INSERT INTO feature_leases VALUES (?,?,?,?) ON CONFLICT(job_id,device_id) DO UPDATE SET lease=excluded.lease,expires_at=excluded.expires_at',job.id,current.deviceId,lease,leaseExpiresAt);return Response.json({check:{...current,lease,leaseExpiresAt}});
+          }
+          if(!owner||owner.lease!==input.lease||owner.expires_at<=Date.now())throw new Conflict('Original host observer lease expired');
+          let next=current;
+          if(action==='host-feature-observe')next=applyHostObservation(current,input.observation);
+          else{if(!['ownership-uncertain','scope-unavailable','host-unavailable','source-mismatch','sdk-unavailable'].includes(String(input.reason)))throw Error('Closed host blocker required');next=structuredClone(current);next.updatedAt=Date.now();next.revision++;for(const g of Object.values(next.gates)){g.state='blocked';g.reason=input.reason as 'ownership-uncertain';g.checkedAt=Date.now();}this.ctx.storage.sql.exec('DELETE FROM host_feature_waiters WHERE job_id=? AND device_id=?',job.id,current.deviceId);}
+          // Observer never dispatches; release only its short worker lease. Durable
+          // original-execution hold remains until real outcomes and owned close exist.
+          this.ctx.storage.sql.exec('DELETE FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId);if(!next.ownershipHeld)this.ctx.storage.sql.exec('DELETE FROM feature_holds WHERE device_id=? AND job_id=?',current.deviceId,job.id);
+          if(!next.ownershipHeld||hostSteps.some(s=>next.steps[s].phase==='attempted'&&Date.now()-next.steps[s].attemptedAt>300000))this.ctx.storage.sql.exec('DELETE FROM host_feature_waiters WHERE job_id=? AND device_id=?',job.id,current.deviceId);
+          job.hostAcceptance={...job.hostAcceptance,[current.deviceId]:next};this.save(job);return Response.json({check:next});
+        });
       }
       if(operation==='control'&&(body as {action?:string})?.action==='verify-features'){
         const control=parseVerifyFeatures(body);
@@ -536,6 +601,7 @@ export class PipelineState {
       }
       if(operation==='control'){
         const control=parseControl(body);
+        if(control.action==='verify-host-features'||control.action==='attempt-host-feature'||control.action==='review-host-features'||control.action==='authorize-host-prompt')throw Error('Host acceptance uses its dedicated transaction');
         if(control.action==='verify-features')throw Error('Feature controls use their dedicated acceptance transaction');
         if(control.action==='bypass-workflow'||control.action==='retry-workflow'||control.action==='bypass-capacity')return this.ctx.storage.transactionSync(()=>{
           const prior=[...this.ctx.storage.sql.exec<{inputs:string;actor:string;result:string}>('SELECT inputs,actor,result FROM workflow_decisions WHERE request_id = ?',control.requestId)][0];

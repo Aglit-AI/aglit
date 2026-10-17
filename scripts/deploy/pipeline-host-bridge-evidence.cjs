@@ -22,7 +22,7 @@ function collectHostBridgeEvidence(input){
   const s=fs.lstatSync(file);if(s.isSymbolicLink()||s.isDirectory()!==isDirectory||fs.realpathSync(file)!==path.resolve(file)||!win&&(s.uid!==process.getuid()||(s.mode&0o077)!==0))throw Error('Private native bridge owner unavailable');
   if(win){const result=powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=Get-Acl -LiteralPath $r.path;if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){exit 1};foreach($rule in $acl.Access){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18')){exit 1}};[Console]::Write('private')",{path:file});if(result!=='private')throw Error('Private native bridge owner unavailable');}
  }
- privatePath(profile,true);privatePath(directory,true);
+ privatePath(profile,true);if(fs.existsSync(directory))privatePath(directory,true);
  const appCandidates=win?[path.join(process.env.LOCALAPPDATA,'Programs/Aglit AI')]:[path.join(os.homedir(),'Applications/Aglit AI.app'),'/Applications/Aglit AI.app'];
  const apps=[];for(const app of appCandidates){const resources=path.join(app,win?'resources':'Contents/Resources'),entryFile=path.join(resources,'customer-host-entry.json');if(!fs.existsSync(entryFile))continue;const bytes=read(entryFile,16384),entry=JSON.parse(bytes);if(entry.kind==='aglit-customer-controller-entry-v1'&&entry.sourceCommit===input.hostSource)apps.push({app,entryFile,entryDigest:hash(bytes),executable:path.join(app,win?'Aglit AI.exe':'Contents/MacOS/Aglit AI')});}
  if(apps.length!==1)throw Error('Exact installed host source is missing or ambiguous');const installed=apps[0];
@@ -57,7 +57,8 @@ function collectHostBridgeEvidence(input){
   assertNativeOwner(intent);if(owners.length&&owners.some(v=>v.pid!==intent.pid||v.instanceId!==intent.instanceId))throw Error('Original host controller occurrence changed');owners.push(intent);
   if(!fs.existsSync(resultFile)){records.push({executionId,state:'pending',receipt:null});continue;}
   privatePath(resultFile,false);const receipt=JSON.parse(read(resultFile,65536,true));
-  if(!closed(receipt,[...keys,'completedAt','status','responseSha256'])||keys.some(k=>receipt[k]!==intent[k])||!Number.isSafeInteger(receipt.completedAt)||receipt.completedAt<receipt.startedAt||receipt.completedAt>Date.now()+5000||!Number.isInteger(receipt.status)||receipt.status<100||receipt.status>599||!/^[a-f0-9]{64}$/.test(receipt.responseSha256))throw Error('Actual host bridge response differs');
+  if(!closed(receipt,[...keys,'completedAt','status','responseSha256','transport'])||keys.some(k=>receipt[k]!==intent[k])||!Number.isSafeInteger(receipt.completedAt)||receipt.completedAt<receipt.startedAt||receipt.completedAt>Date.now()+5000||!Number.isInteger(receipt.status)||receipt.status<100||receipt.status>599||!/^[a-f0-9]{64}$/.test(receipt.responseSha256))throw Error('Actual host bridge response differs');
+  const t=receipt.transport;if(!closed(t,['kind','connectionId','previousConnectionId','reconnected','previousClosed'])||t.kind!=='authenticated-product-http'||!id(t.connectionId)||t.previousConnectionId!==null&&!id(t.previousConnectionId)||typeof t.reconnected!=='boolean'||typeof t.previousClosed!=='boolean'||t.reconnected&&(!t.previousClosed||!t.previousConnectionId||t.previousConnectionId===t.connectionId))throw Error('Actual host control transport evidence required');
   records.push({executionId,state:'observed',receipt});
  }
  for(const owner of owners)assertNativeOwner(owner);
