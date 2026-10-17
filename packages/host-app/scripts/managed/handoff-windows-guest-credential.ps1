@@ -169,8 +169,7 @@ try{
   try{$encrypted=[Security.Cryptography.ProtectedData]::Protect($clear,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);$round=[Security.Cryptography.ProtectedData]::Unprotect($encrypted,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);if([Convert]::ToBase64String($clear) -cne [Convert]::ToBase64String($round)){Fail}}finally{foreach($buffer in @($clear,$encrypted,$round)){if($buffer){[Array]::Clear($buffer,0,$buffer.Length)}}}
   $requestId=[guid]::NewGuid().ToString();$random=New-Object byte[] 32;$rng=[Security.Cryptography.RandomNumberGenerator]::Create();try{$rng.GetBytes($random)}finally{$rng.Dispose()};$nonce=([BitConverter]::ToString($random)).Replace('-','').ToLowerInvariant();[Array]::Clear($random,0,$random.Length)
   $pipeName='aglit-managed-enrollment-'+$requestId
-  $acl=New-Object IO.Pipes.PipeSecurity;$sid=New-Object Security.Principal.SecurityIdentifier($ExpectedRuntimeSid);$network=New-Object Security.Principal.SecurityIdentifier('S-1-5-2');$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
-  $acl.AddAccessRule((New-Object IO.Pipes.PipeAccessRule($network,[IO.Pipes.PipeAccessRights]::FullControl,[Security.AccessControl.AccessControlType]::Deny)))
+  $acl=New-Object IO.Pipes.PipeSecurity;$sid=New-Object Security.Principal.SecurityIdentifier($ExpectedRuntimeSid);$acl.SetOwner($sid);$acl.SetAccessRuleProtection($true,$false)
   $acl.AddAccessRule([IO.Pipes.PipeAccessRule]::new($sid,([IO.Pipes.PipeAccessRights]::ReadWrite -bor [IO.Pipes.PipeAccessRights]::Synchronize),[Security.AccessControl.AccessControlType]::Allow))
   $pipe=[AglitEnrollmentPipe]::Create(('\\.\pipe\'+$pipeName),$acl.GetSecurityDescriptorBinaryForm())
   $now=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
