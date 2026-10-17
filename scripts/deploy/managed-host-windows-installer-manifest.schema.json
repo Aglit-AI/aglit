@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Private signed managed existing-VM Windows installer",
+  "title": "Private managed existing-VM Windows installer",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -46,7 +46,7 @@
       "minimum": 1
     },
     "signed": {
-      "const": true
+      "type": "boolean"
     },
     "publisher": {
       "type": "object",
@@ -92,5 +92,6 @@
         }
       }
     }
-  ]
+  ],
+  "description": "Signed by default. An unsigned manifest is admissible only under the protected runner explicit unsigned-Windows policy; original enrollment and immutable release binding remain required."
 }

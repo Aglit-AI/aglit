@@ -619,7 +619,7 @@ async function execute(job){
      await run('git',['merge-base','--is-ancestor',job.sha,'FETCH_HEAD'],{cwd:source,capture:true});
     }
     await installDependencies({lane:pipelineLane,job,run,authorize,stopped:()=>stopping||lostLease,log:value=>logger.log(value)});
-    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value)}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
+    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value),allowUnsignedWindows:config.allowUnsignedWindows===true}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
    }else binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
    await authorize();
    // These are the same customer producer artifacts, never guest runtime ZIPs.
@@ -635,7 +635,7 @@ async function execute(job){
    hostControllerReceipts=[];const originalGuests={};
    for(const id of job.deviceIds){
     await authorize();const device=registered[id];originalGuests[id]=await deviceInventory(id);
-    const receipt=await require('./pipeline-host-controller-transport.cjs').installPipelineHostController({job,id,device,artifact:admitted[device.platform],run,authorize,stateDirectory:config.stateDirectory});
+    const receipt=await require('./pipeline-host-controller-transport.cjs').installPipelineHostController({job,id,device,artifact:admitted[device.platform],run,authorize,stateDirectory:config.stateDirectory,allowUnsignedWindows:config.allowUnsignedWindows===true});
     hostControllerReceipts.push(receipt);logger.log('Installed shared host controller for '+id+' at '+receipt.sourceCommit+'; guest runtime acceptance remains separate');
    }
    // Renew every successful host observation after serial installation.

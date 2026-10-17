@@ -68,8 +68,41 @@ the original VM to satisfy adoption.
 Windows host delivery launches its reviewed local PowerShell adapter with
 process-only `RemoteSigned` execution. This supports the default client policy
 without writing machine or user policy; managed Group Policy remains effective.
-Native installer signatures, original enrollment and VM preservation remain
+Native installer admission, original enrollment and VM preservation remain
 mandatory before a successful host receipt.
+
+Managed Windows hosts use the protected runner's existing
+`allowUnsignedWindows === true` policy for internal fleet releases. Its absence,
+`false`, or any nonboolean value does not permit unsigned production or delivery.
+An unsigned producer must omit the publisher pin; a supplied publisher always
+selects signed mode and requires its exact valid Authenticode signature. Signed
+builds and native installs reject an unsigned-mode request rather than falling
+back when signing fails. This policy creates no certificate, trusted root, IAM
+permission or guest access.
+
+```mermaid
+flowchart LR
+  Config[Protected runner policy] --> Producer[Exact source and target producer]
+  Producer --> Build[Native managed host build]
+  Build --> Manifest[Closed source and SHA-256 manifest]
+  Manifest --> Admission[Current protected policy and sealed release admission]
+  Admission --> Transport[Explicit original-host policy delivery]
+  Transport --> Install[Native installer policy and enrollment checks]
+  Install --> Receipt[Installer receipt and unchanged original VM]
+```
+
+Only an exact Boolean policy opt-in reaches an unsigned native build or delivery.
+The build translates it into a dedicated managed-only environment setting;
+manifest creation independently requires that setting's explicit opt-in. Sealed
+release admission rechecks the current runner policy, so disabling it prevents
+later deployment of an earlier unsigned build. The transport accepts the policy
+separately from artifact metadata and passes `-AllowUnsignedWindows` only for an
+unsigned artifact. The native adapter requires that switch, no publisher pin,
+an actually `NotSigned` installer, exact source and installer hash, and the
+administrator-owned original device/VM enrollment. The managed artifact flavor,
+private source custody and guest-preservation checks do not change. This remains
+an internal Pipeline release; it does not publish an installer or establish guest
+runtime, account, desktop or reconnect acceptance.
 
 A closed failed host CD build can be retried explicitly in Pipeline after its
 blocker is resolved. The existing audited policy transaction advances its
@@ -100,5 +133,5 @@ original protected parent, the current user's ownership, every effective ACL,
 the exact native file identity and bounded bytes. An elevated writer that creates
 an Administrators-owned record fails admission. Source/tree, recipe revision,
 target bindings and revocations retain the existing closed contract. Recipe
-observation does not establish a usable Windows publisher or a signed installer;
-the native signing and original-host acceptance gates remain separate.
+observation does not establish native installer admission or original-host
+acceptance; those gates remain separate.
