@@ -46,9 +46,15 @@ function retainFailedWebPreparation({root,output,jobId,sha,recovery=false}){
  fs.writeFileSync(path.join(target,'manifest.json'),JSON.stringify(manifest)+'\n',{flag:'wx',mode:0o600});
  return {artifactCount:files.length,totalBytes:files.reduce((n,f)=>n+f.size,0)};
 }
-function readRetainedWebPreparation({root,output,jobId,sha,gitRoot}){
+function readRetainedWebPreparation({root,output,jobId,sha,gitRoot,config,job}){
  const p=sourceBinding(root,output,jobId,sha),target=path.join(output,'failed-web-preparation');directory(target,true);
- if(fs.readdirSync(output).join(',')!=='failed-web-preparation'||fs.readdirSync(path.dirname(output)).some(n=>!['outputs','source-provenance.json','release-authorization.json'].includes(n)))throw Error('Unknown failed web output remains protected');
+ const jobEntries=fs.readdirSync(path.dirname(output)).sort();
+ if(fs.readdirSync(output).join(',')!=='failed-web-preparation'||jobEntries.some(n=>!['outputs','source-provenance.json','release-authorization.json','resource-lifecycle.json'].includes(n)))throw Error('Unknown failed web output remains protected');
+ const checkLifecycle=()=>{
+  if(jobEntries.includes('resource-lifecycle.json')&&(!config||job?.targetJobId!==jobId||job.sha!==sha||job.resourceId!=='public-worker'||!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,root)))throw Error('Original stopped web lifecycle remains protected');
+  if(JSON.stringify(fs.readdirSync(path.dirname(output)).sort())!==JSON.stringify(jobEntries))throw Error('Retained web job changed');
+ };
+ checkLifecycle();
  const file=path.join(target,'manifest.json');regular(file,32768);const bytes=fs.readFileSync(file),m=JSON.parse(bytes);
  if(!keys(m,['version','kind','jobId','source','sourceTree','publicationState','retainedAt','artifacts'])||m.version!==1||m.kind!=='retained-failed-web-preparation'||m.jobId!==jobId||m.source!==sha||m.sourceTree!==p.sourceTree||m.publicationState!=='unknown'||!Number.isSafeInteger(m.retainedAt)||m.retainedAt>Date.now()||!Array.isArray(m.artifacts)||m.artifacts.length>64)throw Error('Invalid retained web manifest');
  if(execFileSync('git',['rev-parse',sha+'^{tree}'],{cwd:gitRoot,encoding:'utf8'}).trim()!==m.sourceTree)throw Error('Retained web tree mismatch');
@@ -61,6 +67,7 @@ function readRetainedWebPreparation({root,output,jobId,sha,gitRoot}){
  }
  const actual=[];if(fs.existsSync(path.join(target,'bundles'))){directory(path.join(target,'bundles'),true);for(const worker of fs.readdirSync(path.join(target,'bundles'))){if(!workers[worker])throw Error('Unknown retained output');directory(path.join(target,'bundles',worker),true);for(const name of fs.readdirSync(path.join(target,'bundles',worker)))actual.push(worker+'/'+name);}}
  if(actual.length!==seen.size||actual.some(n=>!seen.has(n))||fs.readdirSync(target).some(n=>!['manifest.json','bundles'].includes(n)))throw Error('Unmanifested retained web output');
+ checkLifecycle();
  // The private snapshot is independent of the reusable compiler lane. A later
  // exact checkout may advance that lane; it must not invalidate retained bytes.
  return {manifestSha256:digest(bytes),artifactCount:seen.size,totalBytes};
