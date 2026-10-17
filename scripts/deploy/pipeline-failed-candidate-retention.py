@@ -249,9 +249,21 @@ def manual_inspect(repo, state, source, sha):
                             "injectedDeps", "layoutVersion", "nodeLinker", "packageManager", "pendingBuilds",
                             "prunedAt", "publicHoistPattern", "registries", "skipped", "storeDir",
                             "virtualStoreDir", "virtualStoreDirMaxLength"}, "manual-unknown-pnpm-metadata")
-    require(modules["packageManager"] == json.loads((source / "package.json").read_text())["packageManager"].split("+")[0]
+    declared_manager = json.loads((source / "package.json").read_text()).get("packageManager")
+    require(isinstance(modules["packageManager"], str)
+            and re.fullmatch(r"pnpm@[0-9]+\.[0-9]+\.[0-9]+", modules["packageManager"])
+            and (declared_manager is None or isinstance(declared_manager, str)
+                 and modules["packageManager"] == declared_manager.split("+")[0])
             and modules["virtualStoreDir"] == ".pnpm" and isinstance(modules["hoistedLocations"], dict),
             "manual-pnpm-producer-or-layout-changed")
+    projects = json.loads((source / "node_modules/.pnpm-workspace-state-v1.json").read_text())["projects"]
+    workspace_projects = {Path(project): identity["name"] for project, identity in projects.items()}
+
+    def original_workspace_link(entry):
+        if not entry.is_symlink():
+            return False
+        name = entry.parent.name + "/" + entry.name if entry.parent.name.startswith("@") else entry.name
+        return workspace_projects.get(entry.resolve(strict=True)) == name
     # Only top-level entries named by the original pnpm producer are disposable.
     # Unknown additions defer the entire exact plan; scoped packages are checked too.
     for target in snapshot["targets"]:
@@ -270,10 +282,13 @@ def manual_inspect(repo, state, source, sha):
         fixed = {".bin", ".pnpm", ".modules.yaml", ".pnpm-workspace-state-v1.json"} if root == source / "node_modules" else {".bin"}
         for child in root.iterdir():
             if child.name.startswith("@") and child.is_dir() and not child.is_symlink():
-                require(all(child.name + "/" + member.name in known for member in child.iterdir()),
+                members = list(child.iterdir())
+                require(members and all(child.name + "/" + member.name in known or original_workspace_link(member)
+                                        for member in members),
                         "manual-unknown-scoped-dependency-entry")
             else:
-                require(child.name in fixed or child.name in known, "manual-unknown-dependency-entry")
+                require(child.name in fixed or child.name in known or original_workspace_link(child),
+                        "manual-unknown-dependency-entry")
     return {"path": str(source), "head": sha, "branch": branch, **snapshot}
 
 
