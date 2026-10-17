@@ -11,6 +11,9 @@ $defs:
         const: false
       error:
         type: string
+      delegationDenial:
+        $ref: './delegation_capability.yaml#/$defs/P1EmployeeDelegationDenial'
+        readOnly: true
       message:
         type: string
     additionalProperties: false
