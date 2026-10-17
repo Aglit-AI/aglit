@@ -50,7 +50,8 @@ function dependencyIdentity(lock, yaml) {
  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
  return digest(JSON.stringify(stable(selected)));
 }
-function identity({source,producer}) {
+function identity({source,producer,recipeSha256}) {
+ if(recipeSha256!==undefined&&(typeof recipeSha256!=='string'||!/^[a-f0-9]{64}$/.test(recipeSha256)))throw Error('Stable frozen host recipe policy digest required');
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  // tailwind's resolved YAML peer is part of the same frozen host dependency closure.
  const yaml=createRequire(own.resolve('tailwindcss/package.json'))('yaml');
@@ -63,7 +64,7 @@ function identity({source,producer}) {
  const toolchain={node:process.version,nodeSha256:digest(fs.readFileSync(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
  if(process.platform==='darwin')toolchain.osBuild=execFileSync('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','ignore']}).trim();
  if(process.platform==='darwin')toolchain.xcode=execFileSync('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore']}).trim();
- const value={sourceSha256:digest(JSON.stringify(files)),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
+ const value={sourceSha256:digest(JSON.stringify(recipeSha256===undefined?files:{files,recipeSha256})),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
  return {value,sha256:digest(JSON.stringify(value))};
 }
 function parse(value) {
@@ -82,8 +83,8 @@ function nativeAdmission(artifact,producer) {
  if(artifact.manifest.signed!==true)throw Error('Only signed host artifacts may be cached');
  if(producer.platform==='win')return require('./customer-windows-signature.cjs').admitWindowsSignature(artifact.installer,producer.windowsPublisher,false);
  const team=/\(([A-Z0-9]{10})\)$/.exec(producer.publisherIdentity)?.[1];if(!team||artifact.manifest.notarized!==true)throw Error('Notarized host publisher required');
- const command=(file,args)=>{const r=spawnSync(file,args,{encoding:'utf8',timeout:120000,maxBuffer:262144});if(r.error||r.status!==0)throw Error('Cached host native signature/notary admission failed');return r;};
- command('/usr/bin/codesign',['--verify','--strict','-R','anchor apple generic and certificate leaf[subject.OU] = "'+team+'"',artifact.installer]);
+ const command=(file,args)=>{const started=Date.now(),r=spawnSync(file,args,{encoding:'utf8',timeout:120000,maxBuffer:262144});if(r.error||r.status!==0){const stage=file==='/usr/bin/codesign'?(args.includes('--display')?'publisher-metadata':'publisher-signature'):file==='/usr/bin/xcrun'?'stapled-ticket':'gatekeeper';throw Error('Cached host native admission failed '+JSON.stringify({stage,status:r.status,signal:r.signal,code:['ENOENT','EACCES','ETIMEDOUT','ENOBUFS'].includes(r.error?.code)?r.error.code:r.error?'subprocess-error':null,elapsedMs:Date.now()-started}));}return r;};
+ command('/usr/bin/codesign',['--verify','--strict','-R','=anchor apple generic and certificate leaf[subject.OU] = "'+team+'"',artifact.installer]);
  const signature=command('/usr/bin/codesign',['--display','--verbose=4',artifact.installer]);
  if(!signature.stderr.split('\n').includes('Authority='+producer.publisherIdentity))throw Error('Cached host publisher differs');
  command('/usr/bin/xcrun',['stapler','validate',artifact.installer]);

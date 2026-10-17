@@ -56,6 +56,81 @@
           "$ref": "#/$defs/installer"
         }
       }
+    },
+    "hostProducerAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "repository",
+        "branch",
+        "sourceCommit",
+        "sourceTree",
+        "platform",
+        "deviceIds",
+        "buildFlavor",
+        "recipeId",
+        "policyRevision",
+        "recipeSha256",
+        "admissionSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-pipeline-host-producer-admission-ref-v1"
+        },
+        "repository": {
+          "const": "Aglit-AI/monorepo"
+        },
+        "branch": {
+          "const": "master"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "sourceTree": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "platform": {
+          "enum": [
+            "mac",
+            "win"
+          ]
+        },
+        "deviceIds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{16}$"
+          }
+        },
+        "buildFlavor": {
+          "enum": [
+            "customer-full",
+            "managed-existing-vm"
+          ]
+        },
+        "recipeId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "policyRevision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "recipeSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "admissionSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   },
   "$defs": {

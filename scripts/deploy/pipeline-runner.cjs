@@ -581,21 +581,24 @@ async function execute(job){
   if(job.deploymentTarget==='host-controller'){
    const host=require('./pipeline-host-controller-update.cjs');
    let binding;
-   if(job.action==='build'&&config.hostControllerProducers!==undefined){
+   const recipeJob=Object.hasOwn(job,'hostProducerRecipeId')||Object.hasOwn(job,'hostProducerAdmission');
+   if(job.action==='build'&&(recipeJob||config.hostControllerProducers!==undefined)){
     const producer=require('./pipeline-host-producer.cjs');
-    const selected=producer.select(config,job,registered,buildPlatform);
+    const admission=recipeJob?require('./pipeline-host-producer-admission.cjs'):null;
+    const selected=admission?admission.materialize({config,job,registered,platform:buildPlatform}):producer.select(config,job,registered,buildPlatform);
     await producer.admitInputs(selected);await authorize();
     const workspace=buildWorkspace(config,job.id);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
     fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',buildMode:'host-controller',outputs:workspace.outputs,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
     activeBuild=workspace;
     pipelineLane=await acquireLane({config,job:{...job,resourceId:'host-app'},run,authorize,outputs:workspace.outputs});
     const source=pipelineLane.source;
+    if(admission)admission.assertSource(job,source);
     if(!job.sourceBranch){
      await run('git',['fetch','--no-tags','--no-auto-maintenance','origin','master'],{cwd:source,capture:true});
      await run('git',['merge-base','--is-ancestor',job.sha,'FETCH_HEAD'],{cwd:source,capture:true});
     }
     await installDependencies({lane:pipelineLane,job,run,authorize,stopped:()=>stopping||lostLease,log:value=>logger.log(value)});
-    binding=host.parseHostControllerUpdate(await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value)}));
+    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value)}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
    }else binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
    await authorize();
    // These are the same customer producer artifacts, never guest runtime ZIPs.
@@ -605,7 +608,7 @@ async function execute(job){
     const sealed=await host.sealHostControllerRelease(config.stateDirectory,job,binding,admitted,config.allowUnsignedWindows===true);await authorize();
     if(activeBuild){const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now(),receiptDigest:sealed.receiptDigest,hostOwnedOutputs:require('./pipeline-host-retention.cjs').recordOutputs(config,job,pipelineLane.source)});}
     const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version,...(binding.installers[platform].hostInputSha256?{requestedSourceCommit:job.sha,hostInputSha256:binding.installers[platform].hostInputSha256}:{})}]));
-    build={receiptDigest:sealed.receiptDigest,packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
+    build={receiptDigest:sealed.receiptDigest,...(job.hostProducerAdmission?{hostProducerAdmissionSha256:job.hostProducerAdmission.admissionSha256}:{}),packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
     await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],build});return;
    }
    hostControllerReceipts=[];const originalGuests={};
