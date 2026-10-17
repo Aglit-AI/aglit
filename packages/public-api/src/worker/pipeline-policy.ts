@@ -21,7 +21,7 @@ export function parseControl(value:unknown):Control {
     strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','steps']);
     if(typeof value.deployEnabled!=='boolean'||typeof value.rollbackEnabled!=='boolean'||!Array.isArray(value.steps)||value.steps.length>10)throw Error('Invalid transition policy');
     if(value.autoRollbackEnabled!==undefined&&typeof value.autoRollbackEnabled!=='boolean'||value.autoRollbackEnabled===true&&(value.flowId!=='desktop'||value.rollbackEnabled!==true))throw Error('Automatic rollback requires Desktop rollbacks to be enabled');
-    if(value.autoDeployEnabled!==undefined&&(typeof value.autoDeployEnabled!=='boolean'||value.autoDeployEnabled&&(!value.deployEnabled||value.steps.length!==0||value.flowId==='desktop')))throw Error('Automatic release requires an enabled, ungated connected resource flow');
+    if(value.autoDeployEnabled!==undefined&&(typeof value.autoDeployEnabled!=='boolean'||value.autoDeployEnabled&&(!value.deployEnabled||value.flowId!=='desktop'&&value.steps.length!==0)))throw Error('Automatic release requires an enabled transition; resource releases require no manual gates');
     const ids=new Set<string>();
     for(const step of value.steps){
       strictObject(step,['id','type','label','notBefore']);

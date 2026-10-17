@@ -4091,6 +4091,48 @@ components:
           uniqueItems: true
           items: { type: string, minLength: 1, maxLength: 300 }
         truncated: { type: boolean }
+    PipelineDesktopCdRollout:
+      description: Frozen guest desktop native installer rollout; enrollment never establishes completion.
+      type: object
+      additionalProperties: false
+      required: [id, platform, channel, source, canaryPolicyRevision, productionPolicyRevision, buildJobId, canaryJobIds, productionJobIds, state, createdAt, updatedAt]
+      properties:
+        id: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        platform: { type: string, enum: [mac, win] }
+        channel: { type: string, enum: [canary, production] }
+        source: { type: string, pattern: '^[a-f0-9]{40}$' }
+        canaryPolicyRevision: { type: integer, minimum: 0 }
+        productionPolicyRevision: { type: integer, minimum: 0 }
+        buildJobId: { type: string }
+        canaryJobIds: { type: array, maxItems: 32, uniqueItems: true, items: { type: string } }
+        productionJobIds: { type: array, maxItems: 32, uniqueItems: true, items: { type: string } }
+        state: { type: string, enum: [building, canary, acceptance, promoting, production-acceptance, verified, blocked, failed] }
+        reason: { type: string, maxLength: 400 }
+        createdAt: { type: integer, minimum: 0 }
+        updatedAt: { type: integer, minimum: 0 }
+    PipelineDesktopCdStatus:
+      type: object
+      additionalProperties: false
+      required: [desiredSource, platforms, rollouts]
+      properties:
+        desiredSource: { type: [string, 'null'], pattern: '^[a-f0-9]{40}$' }
+        platforms:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [platform, canaryEnabled, productionEnabled, builder, reason]
+            properties:
+              platform: { type: string, enum: [mac, win] }
+              canaryEnabled: { type: boolean }
+              productionEnabled: { type: boolean }
+              builder: { type: string, enum: [github-mac, unqualified] }
+              reason: { type: string, maxLength: 400 }
+        rollouts:
+          type: array
+          maxItems: 2
+          items: { $ref: '#/components/schemas/PipelineDesktopCdRollout' }
     PipelineHostCdControl:
       type: object
       additionalProperties: false
@@ -4707,10 +4749,12 @@ components:
         platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
         hostCdRolloutId: { type: string, readOnly: true }
+        desktopCdRolloutId: { type: string, readOnly: true }
+        desktopCdInstalledAt: { type: integer, minimum: 1, readOnly: true, description: Immutable successful native guest install time for the original desktop CD rollout. }
         postDeployForJobId:
           type: string
           readOnly: true
-          description: Exact completed host deployment that scheduled this post-install guest sanity check.
+          description: Exact completed host or desktop CD deployment that scheduled this post-install guest sanity check.
         workflowPolicyRevision: { type: integer, readOnly: true }
         workflowAttempt: { type: integer, minimum: 1, maximum: 10, readOnly: true }
         workflowBypasses:
@@ -4857,6 +4901,11 @@ components:
                       type: string
                     host:
                       type: string
+        desktopRolloutJobs:
+          type: array
+          maxItems: 160
+          description: Original current desktop CD build/deployment jobs and linked native workflows retained independently of the recent job page.
+          items: { $ref: '#/components/schemas/PipelineJob' }
         hostRolloutJobs:
           type: array
           maxItems: 160
@@ -4898,6 +4947,7 @@ components:
             $ref: '#/components/schemas/PipelineFlow'
         cd: { $ref: '#/components/schemas/PipelineCdStatus' }
         hostCd: { $ref: '#/components/schemas/PipelineHostCdStatus' }
+        desktopCd: { $ref: '#/components/schemas/PipelineDesktopCdStatus' }
         localCanaryUrl:
           type: string
     PipelineFlow:

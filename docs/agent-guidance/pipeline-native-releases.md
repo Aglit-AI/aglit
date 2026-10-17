@@ -107,3 +107,27 @@ fingerprint, sharing package content across source revisions. The idle build
 listener may use `pnpm_config_package_import_method=hardlink` while older frozen
 runner tooling remains enrolled. The `npm_config_` variant was ignored by the
 installed native manager; verify real file link counts rather than config intent.
+
+
+Guest desktop continuous deployment uses the existing desktop transition policies.
+Enabling automatic Staging delivery admits an exact current-master managed-shell
+native build through the canonical Mac GitHub workflow. Production automatic
+delivery promotes that same sealed platform candidate after every original
+Staging device has passed its deployment-bound post-install sanity and native
+feature acceptance. Cleanup, source/signature admission, native approvals, manual
+QA and release-window gates remain authoritative. Native feature checks retain
+original audited execution ownership and their visual/manual acceptance gaps.
+
+Each platform has an immutable rollout and original physical-host/device bindings.
+A changed head never replaces an active or uncertain attempt; closed failed builds
+require a later explicit desktop policy revision before a retry. Failed or unknown
+deployment outcomes remain held for their original recovery. New native candidates
+do not infer a managed-runtime baseline from a legacy installed guest.
+
+The current desktop build workflow is Mac-only. Windows desktop CD explicitly
+reports missing native builder qualification and dispatches no Windows build.
+Neither a host installer recipe, signing configuration nor an enrolled legacy VM
+qualifies a Windows guest builder. Its future capability must come from a separate,
+closed, authenticated native observation before that route can be enabled. The
+Pipeline CD summary retains this blocker and public-download/store publication
+limitations rather than claiming Full CD from a policy toggle.
