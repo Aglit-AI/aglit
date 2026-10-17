@@ -3705,7 +3705,7 @@ components:
       additionalProperties: false
       required: [flowId, channel, revision, deployEnabled, rollbackEnabled, steps, approvals]
       properties:
-        flowId: { type: string, enum: [mobile, public-api, web, desktop] }
+        flowId: { type: string, enum: [mobile, public-api, web, desktop, model-proxy] }
         channel: { type: string, enum: [canary, production] }
         revision: { type: integer, minimum: 0 }
         deployEnabled: { type: boolean, default: false }
@@ -3742,7 +3742,7 @@ components:
           properties:
             action: { type: string, const: configure }
             requestId: { type: string }
-            flowId: { type: string, enum: [mobile, public-api, web, desktop] }
+            flowId: { type: string, enum: [mobile, public-api, web, desktop, model-proxy] }
             channel: { type: string, enum: [canary, production] }
             expectedRevision: { type: integer, minimum: 0 }
             deployEnabled: { type: boolean }
@@ -3759,7 +3759,7 @@ components:
           properties:
             action: { type: string, const: complete-step }
             requestId: { type: string }
-            flowId: { type: string, enum: [mobile, public-api, web, desktop] }
+            flowId: { type: string, enum: [mobile, public-api, web, desktop, model-proxy] }
             channel: { type: string, enum: [canary, production] }
             expectedRevision: { type: integer, minimum: 0 }
             releaseId: { type: string }
@@ -3800,8 +3800,8 @@ components:
             expectedUpdatedAt: { type: integer, minimum: 1 }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
-            flowId: { type: string, enum: [public-api, mobile, web] }
-            resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
+            flowId: { type: string, enum: [public-api, mobile, web, model-proxy] }
+            resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app, model-proxy] }
             channel: { type: string, enum: [canary, production] }
         - type: object
           additionalProperties: false
@@ -4032,6 +4032,22 @@ components:
                 uniqueItems: true
                 items: { type: string, pattern: '^[a-f0-9]{16}$' }
               buildFlavor: { type: string, enum: [customer-full, managed-existing-vm] }
+    PipelineModelProxyStatus:
+      type: object
+      additionalProperties: false
+      required: [checkedAt, physicalHost, state, publicHealthy, serviceHealthy, releaseId, version, sourceCommit, originPort, trustedWorkerFingerprint, reason]
+      properties:
+        checkedAt: { type: integer, minimum: 1 }
+        physicalHost: { type: string, const: mike.tailnet.ts.net }
+        state: { type: string, enum: [healthy, unhealthy, unknown] }
+        publicHealthy: { type: boolean }
+        serviceHealthy: { type: [boolean, 'null'] }
+        releaseId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        version: { type: [string, 'null'], pattern: '^\d+\.\d+\.\d+$' }
+        sourceCommit: { type: [string, 'null'], pattern: '^[a-f0-9]{40}$' }
+        originPort: { type: [integer, 'null'], minimum: 1024, maximum: 65535 }
+        trustedWorkerFingerprint: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$' }
+        reason: { type: string, enum: [none, public-unhealthy, service-unhealthy, mike-unavailable, routing-unverified, identity-mismatch] }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -4051,11 +4067,12 @@ components:
             properties:
               name: { type: string, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
               sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        modelProxy: { $ref: '#/components/schemas/PipelineModelProxyStatus' }
         resourceAdapters:
           type: array
-          maxItems: 5
+          maxItems: 6
           uniqueItems: true
-          items: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
+          items: { type: string, enum: [public-worker, testflight, google-play, website, web-app, model-proxy] }
         branch: { type: string, const: master }
         headSha: { type: string, pattern: '^[a-f0-9]{40}$' }
         checkedAt: { type: integer }
@@ -4634,7 +4651,7 @@ components:
         nativeSourceSha: { type: string, readOnly: true, pattern: '^[a-f0-9]{40}$' }
         jobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
         sha: { type: string, pattern: '^[a-f0-9]{40}$' }
-        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app, model-proxy] }
         receiptDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
         verifiedAt: { type: integer, minimum: 1 }
         evidence: { type: string, minLength: 1, maxLength: 500 }
@@ -4738,8 +4755,8 @@ components:
           type: object
           additionalProperties: { $ref: '#/components/schemas/PipelineHostControllerReceipt' }
         sourceBranch: { type: string, readOnly: true, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
-        flowId: { type: string, enum: [public-api, mobile, web] }
-        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app] }
+        flowId: { type: string, enum: [public-api, mobile, web, model-proxy] }
+        resourceId: { type: string, enum: [public-worker, testflight, google-play, website, web-app, model-proxy] }
         resourceReceipt: { $ref: '#/components/schemas/PipelineResourceReceipt' }
         resumeFromJobId: { type: string, readOnly: true }
         pairedMobileRelease: { type: boolean }
@@ -4955,7 +4972,7 @@ components:
       additionalProperties: false
       required: [id, name, packages, resources]
       properties:
-        id: { type: string, enum: [mobile, public-api, web, desktop] }
+        id: { type: string, enum: [mobile, public-api, web, desktop, model-proxy] }
         name: { type: string }
         packages:
           type: array

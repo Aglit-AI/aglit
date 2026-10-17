@@ -1,3 +1,4 @@
+import {parseModelProxyStatus} from './pipeline-model-proxy';
 import {PipelineDesktopCd,DesktopCdConflict,changesDesktopDelivery} from './pipeline-desktop-cd';
 import {PipelineHostCd,HostCdConflict,changesHostDelivery,parseHostCdControl} from './pipeline-host-cd';
 import type {components} from '@aglit-ai/types/generated/public-api-types';
@@ -623,8 +624,8 @@ export class PipelineState {
   private cdCursor(){return [...this.ctx.storage.sql.exec<{head_sha:string;unsupported:string}>('SELECT head_sha,unsupported FROM cd_cursor WHERE id=1')][0];}
   private cdTargets(){return [...this.ctx.storage.sql.exec<{resource_id:CdResourceId;desired_sha:string;reported_at:number}>('SELECT resource_id,desired_sha,reported_at FROM cd_targets')];}
   private cdPolicy(resourceId:CdResourceId){
-    const target:Record<CdResourceId,['mobile'|'public-api'|'web','canary'|'production']>={
-      'public-worker':['public-api','production'],testflight:['mobile','canary'],'google-play':['mobile','production'],website:['web','production'],'web-app':['web','production']};
+    const target:Record<CdResourceId,['mobile'|'public-api'|'web'|'model-proxy','canary'|'production']>={
+      'public-worker':['public-api','production'],testflight:['mobile','canary'],'google-play':['mobile','production'],website:['web','production'],'web-app':['web','production'],'model-proxy':['model-proxy','production']};
     const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
   }
   private async scheduleCd():Promise<void>{
@@ -954,10 +955,11 @@ export class PipelineState {
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers']);const source=value as components['schemas']['PipelineSource'];
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers','modelProxy']);const source=value as components['schemas']['PipelineSource'];
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
         for(const c of source.commits){strictObject(c,['sha','message','committedAt','url','pairedMobileRelease','iosReviewSubmission','iosCompileOnly']);if(!/^[a-f0-9]{40}$/.test(c.sha)||c.pairedMobileRelease!==undefined&&typeof c.pairedMobileRelease!=='boolean'||c.iosReviewSubmission!==undefined&&typeof c.iosReviewSubmission!=='boolean'||c.iosCompileOnly!==undefined&&typeof c.iosCompileOnly!=='boolean'||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
-        if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>5||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app'].includes(id))))throw Error('Invalid resource adapter observation');
+        if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>6||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app','model-proxy'].includes(id))))throw Error('Invalid resource adapter observation');
+        if(source.modelProxy!==undefined)parseModelProxyStatus(source.modelProxy);
         if(source.hostProducers!==undefined){
           if(!Array.isArray(source.hostProducers)||source.hostProducers.length>2||new Set(source.hostProducers.map(s=>s?.platform)).size!==source.hostProducers.length)throw Error('Invalid platform host producer observation');
           const targets=pipelineTargets().flatMap(team=>team.devices);
@@ -978,7 +980,7 @@ export class PipelineState {
         if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');
         await this.ctx.storage.transaction(async tx=>{
           const prior=await tx.get<components['schemas']['PipelineSource']>('github-source'),updates:Record<string,unknown>={};
-          if(!prior||prior.checkedAt<=source.checkedAt)updates['github-source']={...source,commits:retainMobileCapabilities(source.commits,prior?.commits??[])};
+          if(!prior||prior.checkedAt<=source.checkedAt)updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),commits:retainMobileCapabilities(source.commits,prior?.commits??[])};
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });
@@ -987,7 +989,7 @@ export class PipelineState {
           for(const summary of source.hostProducers??[])this.ctx.storage.sql.exec('INSERT INTO host_producer_observations(platform,observed_at,head_sha,data) VALUES(?,?,?,?) ON CONFLICT(platform) DO UPDATE SET observed_at=excluded.observed_at,head_sha=excluded.head_sha,data=excluded.data WHERE host_producer_observations.observed_at<=excluded.observed_at',summary.platform,summary.observedAt,source.headSha,JSON.stringify(summary));
         });
         await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();
-        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true});
+        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true,modelProxyServiceSupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
         strictObject(body,['action','results','observations']);const values=(body as {results:unknown[]}).results;
@@ -1143,7 +1145,7 @@ export class PipelineState {
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
       this.assertContinuationParent(job);
-      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{authorized:!job.listenerUpdateOnly,listenerUpdateOnly:job.listenerUpdateOnly===true,...(job.listenerUpdateOnly?{listenerPreparationAuthorized:!this.policies.blocking(job),listenerUpdate:job.listenerUpdate,...(job.listenerContinuation?{listenerContinuation:job.listenerContinuation,continuationParentVerified:true}:{})}:{}),pairedMobileRelease:job.pairedMobileRelease===true,submitForReview:job.submitForReview===true,compileOnly:job.compileOnly===true,sourceSha:job.sha}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
+      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{authorized:!job.listenerUpdateOnly,listenerUpdateOnly:job.listenerUpdateOnly===true,...(job.listenerUpdateOnly?{listenerPreparationAuthorized:!this.policies.blocking(job),listenerUpdate:job.listenerUpdate,...(job.listenerContinuation?{listenerContinuation:job.listenerContinuation,continuationParentVerified:true}:{})}:{}),pairedMobileRelease:job.pairedMobileRelease===true,submitForReview:job.submitForReview===true,compileOnly:job.compileOnly===true,sourceSha:job.sha,flowId:job.flowId,resourceId:job.resourceId}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
       if(job.action==='reconcile' && body.success===false){
         if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
         job.state='failed';job.error=body.error;this.save(job);return Response.json({job,ownershipRetained:true});

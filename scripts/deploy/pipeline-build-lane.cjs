@@ -48,7 +48,7 @@ function legacySourceIdentity(config, source, sha) {
   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
   return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
 }
-async function checkout(config, source, sha, run, { hostApp = false, preservedHostSource } = {}) {
+async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
@@ -124,7 +124,7 @@ async function checkout(config, source, sha, run, { hostApp = false, preservedHo
     '/packages/host-app/', '/packages/host-setup-shared/',
     '/packages/types/src/', '/packages/types/schema/',
     '/packages/desktop-app/scripts/gcp-sign-windows.js',
-  ] : ['/packages/'];
+  ] : modelProxy ? ['/packages/model-proxy-service/','/packages/pipeline/data/managed-device-registry.json'] : ['/packages/'];
   const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), ...packageSources, '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
   if(preservedHostSource){
     // A v2 lane keeps its original full package profile and index. Only a new
@@ -171,7 +171,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', preservedHostSource: paths.preservedHostSource });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // Resolve the frozen repository pin without changing Corepack global defaults.

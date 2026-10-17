@@ -86,7 +86,7 @@ function retireTooling(config) {
     } catch { ledger.push({ name, disposition: 'protected', reason: 'unknown ownership or lifecycle' }); }
   }
   candidates.sort((a, b) => b.receipt.createdAt - a.receipt.createdAt);
-  const pins = [config.repo, config.runnerDependencyRoot, config.operatorConfigRoot, path.resolve(__dirname, '../..')].filter(Boolean);
+  const pins = [config.repo, config.runnerDependencyRoot, config.modelProxyCompilerRoot, config.operatorConfigRoot, path.resolve(__dirname, '../..')].filter(Boolean);
   // Include installed service selectors, even when their process is stopped.
   const agents = path.join(require('node:os').homedir(), 'Library', 'LaunchAgents');
   const selectors = fs.existsSync(agents) ? fs.readdirSync(agents).filter(n => /^ai\.aglit\.pipeline.*\.plist$/.test(n)) : [];
