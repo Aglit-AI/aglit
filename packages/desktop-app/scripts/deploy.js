@@ -11646,8 +11646,10 @@ async function main() {
   }
   prepareDeployWorkspaceDirs();
 
-  const desktopReleaseStorage = resolveDesktopReleaseStorage();
-  log(`Full desktop release storage: ${desktopReleaseStorage}`);
+  if (!managedPublicApiOnly) {
+    const desktopReleaseStorage = resolveDesktopReleaseStorage();
+    log(`Full desktop release storage: ${desktopReleaseStorage}`);
+  }
 
   const requiresGitHubCliAuth =
     !isDryRun &&
@@ -11698,7 +11700,7 @@ async function main() {
         error('Managed rollout requires macOS; native Windows supports --build-only --os win.');
         process.exit(1);
       }
-      if (!isDryRun && !args.includes('--skip-startup-cleanup')) {
+      if (!managedPublicApiOnly && !isDryRun && !args.includes('--skip-startup-cleanup')) {
         pruneStaleManagedDesktopBuildCaches();
       }
     }
@@ -11707,7 +11709,9 @@ async function main() {
     let managedBundleMetadata = null;
     let precomputedReusableManagedBundle = null;
     if (managedRollout) {
-      managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
+      if (!managedPublicApiOnly) {
+        managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
+      }
       if (
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
         !reuseManagedFastPayload

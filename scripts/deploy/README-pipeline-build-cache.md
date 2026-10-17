@@ -37,7 +37,8 @@ environment values, tokens, signing material or raw error content.
 Explicit `--managed-rollout --managed-public-api-only` preparation installs the
 Public API and Pipeline workspace dependency closures. It does not calculate
 Chrome extension history, install the desktop closure, or add a desktop rebuild
-flag. Desktop preparation still verifies complete extension history before
+flag, read desktop bundle metadata, or resolve/prune desktop release storage.
+Desktop preparation still verifies complete extension history before
 installing dependencies; desktop packaging and resource receipt checks remain
 mandatory.
 
@@ -46,11 +47,6 @@ Public API closures cannot seed desktop caches, and older unscoped entries are
 accepted only as desktop entries. A successful Public API publication never
 establishes desktop runtime build provenance. Publication authorization, native
 repair records, listener tickets, and approval requirements are unchanged.
-
-The inert preparation contract check is:
-`node --test --test-concurrency=1 scripts/deploy/committed-source-public-api.test.cjs`.
-It exercises both scopes, inherited extension metadata, failed desktop history,
-and cache selection without installing dependencies or publishing.
 
 ## Measurements available before these cache changes
 
