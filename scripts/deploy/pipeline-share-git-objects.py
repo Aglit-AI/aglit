@@ -158,7 +158,8 @@ def source_state(source):
     return {key: digest(git(source, *args)) for key, args in {
         'head': ['rev-parse', 'HEAD'], 'refs': ['show-ref'],
         'status': ['status', '--porcelain', '--untracked-files=normal'],
-        'diff': ['diff', '--binary', 'HEAD'], 'indexDiff': ['diff', '--cached', '--binary'],
+        'diff': ['diff', '--binary', '--full-index', '--abbrev=40', '--no-ext-diff', '--no-textconv', 'HEAD'],
+        'indexDiff': ['diff', '--cached', '--binary', '--full-index', '--abbrev=40', '--no-ext-diff', '--no-textconv'],
     }.items()}
 
 

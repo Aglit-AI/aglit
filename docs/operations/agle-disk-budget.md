@@ -76,3 +76,8 @@ The October 17 APFS input-sharing trial consolidated fourteen files representing
 544 MB of logical content and recovered essentially no free space. Stop a
 compaction approach after a verified batch produces no material gain; do not
 repeat it across the pool or report logical bytes as reclaimed capacity.
+
+Source preservation hashes use full object IDs and disable external diff and
+text-conversion commands. The iOS migration exposed that Git's automatic ID
+abbreviation can change after adding an alternate even when source bytes have
+not changed; default abbreviated diff text is not stable preservation evidence.

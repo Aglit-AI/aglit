@@ -116,8 +116,9 @@ job-local pnpm download store and removes it in `finally`; do not copy writable
 `node_modules` between task worktrees or create permanent per-job download stores.
 A count bound does not guarantee a byte bound: compare actual allocation and filesystem
 free bytes and block build admission when retention cannot meet its configured floor
-(`minimumBuildFreeBytes`, default 50 decimal GB; the Agle listener installer selects
-300 GB). An operator's requested free-space
+(`minimumBuildFreeBytes`, with the native 25 decimal GB admission baseline and
+any stronger configured floor). Agle's current operator-requested guard is 25 GB;
+its 300 GB cleanup target is separate. An operator's requested free-space
 target, such as Agle's 300 GB cleanup target, remains a separate completion condition.
 
 Runner and child-command diagnostics use `pipeline-bounded-log.cjs`: one 8 MiB active
