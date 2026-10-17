@@ -147,22 +147,25 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       const verified=bound&&!changed&&gates.length>0&&gates.every(([,gate])=>gate.state==='verified')&&!check?.ownershipHeld;
       return {latest,latestNonCancelled,installed,receipt,check,changed,gates,verified};
     };
-    const releases=data.jobs.filter(j=>j.action==='build'&&j.state==='succeeded');
+    const selected=location.hash.slice(1),flows=data.flows||[];
+    const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
+    const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
+    const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
+    const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
+    const desktopJobs=(hostPage?hostJobs:data.jobs).filter(j=>(!j.flowId||j.flowId==='desktop')&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
+    const releases=desktopJobs.filter(j=>j.action==='build'&&j.state==='succeeded');
+    const deploymentFor=(channel:string)=>desktopJobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
     const workflowSteps=(deployment:Job|undefined)=>{const latest=new Map<string,Job>();for(const job of deployment?data.jobs.filter(j=>j.workflowForDeploy===deployment.id):[]){const key=job.action+':'+job.deviceIds.join(',');if(!latest.has(key))latest.set(key,job);}return [...latest.values()];};
     const releaseLabel=(release:Job)=>(release.deploymentTarget==='host-controller'?'Host app · ':'VM app · ')+(release.sha?.slice(0,12)||release.id)+(release.buildMode==='managed-runtime'?' · VM runtime':release.buildMode==='managed-shell'?' · VM shell':' · Native installer')+' · '+Object.keys(release.build?.modes||{}).map(p=>p==='mac'?'macOS':p==='win'?'Windows':p).join(' + ');
     const canaryVerified=(releaseId:string)=>{const release=releases.find(r=>r.id===releaseId);const platforms=Object.keys(release?.build?.modes||{});const devices=devicesInChannel('canary').filter(d=>platforms.includes(d.platform));return !!release&&devices.length>0&&devices.every(d=>{
-      const job=data.jobs.find(j=>j.action==='canary'&&j.deviceIds.includes(d.deviceId)&&(j.deploymentTarget??'guest-desktop')===(release.deploymentTarget??'guest-desktop')),result=job?.results?.[d.deviceId];
+      const job=desktopJobs.find(j=>j.action==='canary'&&j.deviceIds.includes(d.deviceId)&&(j.deploymentTarget??'guest-desktop')===(release.deploymentTarget??'guest-desktop')),result=job?.results?.[d.deviceId];
       if(release.deploymentTarget==='host-controller'){
         const receipt=job?.hostControllerReceipts?.[d.deviceId],installer=release.build?.hostControllerInstallers?.[d.platform as 'mac'|'win'];
         return job?.releaseId===releaseId&&job.state==='succeeded'&&!!receipt&&!!installer&&receipt.sourceCommit===installer.sourceCommit&&receipt.installerSha256===installer.installerSha256&&receipt.installedVersion===installer.installedVersion&&receipt.physicalHost===d.host&&!data.jobs.some(r=>r.action==='permission-reset'&&r.createdAt>=job.createdAt&&r.deviceIds.includes(d.deviceId)&&r.state!=='cancelled')&&data.jobs.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=job.updatedAt&&j.results?.[d.deviceId]?.health?.state==='healthy');
       }
       return job?.releaseId===releaseId&&job.state==='succeeded'&&!!result&&result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha)&&!data.jobs.some(r=>r.action==='permission-reset'&&r.createdAt>=job.createdAt&&r.deviceIds.includes(d.deviceId)&&r.state!=='cancelled')&&data.jobs.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=job.updatedAt&&j.results?.[d.deviceId]?.activeGenerationId===result.activeGenerationId&&j.results[d.deviceId].generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha));
     });};
-    const selected=location.hash.slice(1),flows=data.flows||[];
-    const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
-    const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
-    const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
-    (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow||hostPage;
+    (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow;
     document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
     cdBadge.hidden=data.cd?.full!==true;
@@ -184,10 +187,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     sourceRoot.removeAttribute('hidden');const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href='#';append(root,back);
     for(const flow of selectedFlow?[selectedFlow]:[]){
       const row=element('section',undefined,'flow');const heading=element('div',undefined,'flow-title');append(heading,element('h2',flow.name),element('span',flow.id==='desktop'?'Device canary → managed teams + customer installers':'Independent release flow'));append(row,heading);
-      if(hostPage)append(row,sourceRoot);
+      let migrationPanel:HTMLElement|undefined;
       if(hostPage){
         const devices=migrationDevices;
-        const policy=data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='canary');
         const panel=element('section',undefined,'workflows host-migration');panel.setAttribute('aria-label',flow.name+' deployment and migration');
         const panelHeading=element('div',undefined,'workflow-heading');const progress=element('span',undefined,'status');
         append(panelHeading,element('h2',flow.name+' migration'),progress);append(panel,panelHeading);
@@ -228,37 +230,13 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         }
         append(panel,cdPanel);
         const producerStatus=element('p',undefined,'muted');append(panel,producerStatus);
-        const target=element('select');target.setAttribute('aria-label','Host app rollout device');
-        for(const device of devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows'));option.value=device.deviceId;append(target,option);}restoreSelection(target);
-        const candidate=element('select');candidate.setAttribute('aria-label','Host app release candidate');
-        const build=button('Build '+flow.name,async()=>command({action:'build',sha:select.value,deviceId:target.value,deploymentTarget:'host-controller',...hostBuildInputs(target.value,select.value)}));
-        const deploy=button('Deploy '+flow.name,async()=>{const team=data.teams.find(t=>t.devices.some(d=>d.deviceId===target.value));if(!team)return;if(team.channel==='production'&&!await askOperator('Promote this exact host installer to '+target.selectedOptions[0]?.textContent+' on its original host?'))return;await command({action:team.channel==='canary'?'canary':'promote',releaseId:candidate.value,deviceId:target.value,deploymentTarget:'host-controller'});});
-        const controls=element('div',undefined,'deploy-controls');append(controls,target,candidate,build,deploy);append(panel,controls);
-        const readiness=element('p',undefined,'muted');append(panel,readiness);
-        const rows=element('div');append(panel,rows);append(row,panel);
+        const summaries=source?.hostProducers??[];
+        producerStatus.textContent=['mac','win'].filter(platform=>devices.some(d=>d.platform===platform)).map(platform=>{
+          const observed=summaries.find(s=>s.platform===platform),label=platform==='mac'?'macOS':'Windows';
+          return !observed?label+' · Producer configuration not reported':!fresh(observed.observedAt)?label+' · Producer observation stale':label+' · '+(observed.count===0?'Unconfigured · 0 producers':observed.count+' configured producer'+(observed.count===1?'':'s'))+' · '+new Date(observed.observedAt).toLocaleString();
+        }).join(' | ')+'. Configuration does not prove native signing or artifact qualification.';
+        const rows=element('div');append(panel,rows);migrationPanel=panel;
         const renderMigration=()=>{
-          const device=devices.find(d=>d.deviceId===target.value),summaries=source?.hostProducers??[];
-          const summary=summaries.find(s=>s.platform===device?.platform),reported=!!summary&&fresh(summary.observedAt);
-          producerStatus.textContent=['mac','win'].filter(platform=>devices.some(d=>d.platform===platform)).map(platform=>{
-            const observed=summaries.find(s=>s.platform===platform),label=platform==='mac'?'macOS':'Windows';
-            return !observed?label+' · Producer configuration not reported':!fresh(observed.observedAt)?label+' · Producer observation stale':label+' · '+(observed.count===0?'Unconfigured · 0 producers':observed.count+' configured producer'+(observed.count===1?'':'s'))+' · '+new Date(observed.observedAt).toLocaleString();
-          }).join(' | ')+'. Configuration does not prove native signing or artifact qualification.';
-          const configured=reported?summary!.producers.filter(p=>p.sourceCommit===select.value&&p.platform===device?.platform&&p.deviceIds.includes(target.value)):[];
-          const previous=candidate.value;candidate.replaceChildren();const empty=element('option','Select a signed host installer');empty.value='';append(candidate,empty);
-          for(const release of hostJobs.filter(j=>j.action==='build'&&j.state==='succeeded'&&j.deploymentTarget==='host-controller'&&device&&j.build?.hostControllerInstallers?.[device.platform as 'mac'|'win'])){
-            const installer=release.build!.hostControllerInstallers![device!.platform as 'mac'|'win']!;const option=element('option',installer.installedVersion+' · '+installer.sourceCommit.slice(0,12)+' · Build '+release.id);option.value=release.id;append(candidate,option);
-          }
-          if(Array.from(candidate.options).some(o=>o.value===previous))candidate.value=previous;else restoreSelection(candidate);
-          const active=hostJobs.find(j=>['queued','running','dispatching','uncertain'].includes(j.state)&&j.deviceIds.includes(target.value)&&['build','canary','promote'].includes(j.action));
-          build.disabled=!policy?.deployEnabled||!source?.commits.length||!device||configured.length!==1||configured[0]?.buildFlavor!=='managed-existing-vm'||!hostBuildProducer(target.value,select.value)||!!active;
-          const targetChannel=data.teams.find(t=>t.devices.some(d=>d.deviceId===target.value))?.channel;
-          const targetPolicy=data.policies?.find(p=>p.flowId==='desktop'&&p.channel===targetChannel);
-          deploy.textContent=(targetChannel==='production'?'Promote ':'Deploy ')+flow.name;
-          deploy.disabled=!targetPolicy?.deployEnabled||!device||!candidate.value||!!active||targetChannel==='production'&&!canaryVerified(candidate.value);
-          readiness.textContent=active?'Existing host job '+active.id+' · '+active.state+' · '+(active.blockingReason||active.error||'Inspect this original request before another rollout.'):
-            !policy?.deployEnabled?'Staging deploys are disabled. Existing release switches and native checks remain enforced.':
-            !reported?'Host builds wait for a fresh loaded-runner producer observation.':configured.length!==1||configured[0]?.buildFlavor!=='managed-existing-vm'?'The selected revision and original device need exactly one configured managed-existing-vm producer. No host build or migration is assumed.':
-            'Build the selected revision, deploy its signed host installer, then inspect VM control. Existing Pipeline ownership, source, signing and approval gates still apply.';
           rows.replaceChildren();let migrated=0;
           for(const device of devices){
             const {latest,latestNonCancelled,installed,receipt,check,changed,gates,verified}=hostMigrationFor(device);
@@ -283,18 +261,17 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           }
           progress.textContent=migrated+' of '+devices.length+' migrations verified';
         };
-        target.addEventListener('change',renderMigration);candidate.addEventListener('change',renderMigration);select.addEventListener('change',renderMigration);renderMigration();
+        renderMigration();
       }
-      if(hostPage){append(root,row);finishRender();return;}
       const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
       for(const channel of ['canary','production'] as const){
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
         const arrow=button('→',async()=>editTransition(policy,flow.id==='desktop'?releases:data.jobs.filter(j=>j.action==='resource-release'&&j.flowId===flow.id&&(j.channel===channel||flow.id==='mobile'&&j.pairedMobileRelease)&&j.state==='queued'),devicesInChannel(channel),data));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',policy.deployEnabled?'Enabled':'Disabled'));append(stages,connector);
-        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=data.jobs.find(j=>flow.id==='desktop'?j.action===(channel==='canary'?'canary':'promote'):j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
+        const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=flow.id==='desktop'?deploymentFor(channel):data.jobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
         const failedWorkflow=deployment&&deployment.state!=='cancelled'&&workflowSteps(deployment).some(j=>!deployment.workflowBypasses?.some(b=>b.workflowId===j.id)&&workflowFailed(j));
         if(failedWorkflow)append(stageHeading,element('span','Workflow failed','status failed'));
         append(stage,stageHeading);const cards=element('div',undefined,'resources');append(stage,cards);const stageColumn=element('div',undefined,'stage-column '+(channel==='production'?'production':''));append(stageColumn,stage);append(stages,stageColumn);
-        for(const resource of flow.resources.filter(r=>r.stage===channel)){
+        for(const resource of flow.resources.filter(r=>r.stage===channel&&(!hostPage||r.id!=='desktop-download'))){
           const card=element('article',undefined,'resource');append(cards,card);const top=element('div',undefined,'resource-top');append(top,element('h3',resource.name),element('span',resource.integration==='pending'?'Not connected':resource.integration==='local'?'Local':'No executions','status'));append(card,top,element('small',resource.provider));
           if(resource.url){const link=element('a',resource.url.replace('https://','')) as HTMLAnchorElement;link.href=resource.url;link.target='_blank';link.rel='noopener';const paragraph=element('p');append(paragraph,link);append(card,paragraph);}
           if(resource.integration==='shared-release'){
@@ -324,7 +301,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           if(resource.integration==='desktop-runner'){
             const team={name:data.teams.filter(t=>t.channel===channel).map(t=>t.name).join(' + '),devices:devicesInChannel(channel)};
             top.querySelector('.status')!.textContent=team.devices.length+(team.devices.length===1?' device':' devices');
-            const stageJob=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
+            const stageJob=deploymentFor(channel);
             if(stageJob){const badge=top.querySelector('.status')!;badge.textContent='Last deploy · '+stageJob.state;badge.className='status '+(stageJob.state==='succeeded'?'good':stageJob.state==='failed'?'failed':'running');append(card,element('p',(stageJob.sha||'').slice(0,12)+' · '+new Date(stageJob.updatedAt).toLocaleString(),'mono'));}
             if(channel==='canary'){
               const buildTarget=document.createElement('select');buildTarget.setAttribute('aria-label','Build target');
@@ -332,14 +309,14 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               for(const device of team.devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows')) as HTMLOptionElement;option.value=device.deviceId;append(buildTarget,option);}
               restoreSelection(buildTarget);
               const buildComponent=document.createElement('select');buildComponent.setAttribute('aria-label','Desktop deployment component');
-              for(const [value,label]of [['guest-desktop','VM app'],['host-controller','Host app · shared customer installer']]){const option=element('option',label) as HTMLOptionElement;option.value=value;append(buildComponent,option);}restoreSelection(buildComponent);
+              const component=hostPage?'Host app · shared customer installer':'VM app';const componentOption=element('option',component);componentOption.value=deploymentTarget;append(buildComponent,componentOption);buildComponent.value=deploymentTarget;buildComponent.disabled=true;
               const mode=document.createElement('select');mode.setAttribute('aria-label','Desktop build mode');
               for(const [value,label]of [['managed-shell','Managed VM shell'],['managed-runtime','Managed VM runtime'],['native','Standard native installer']]){const option=element('option',label) as HTMLOptionElement;option.value=value;append(mode,option);}restoreSelection(mode);
               const baseline=document.createElement('select');baseline.setAttribute('aria-label','Native baseline release');
               const updateBaseline=()=>{const previous=baseline.value;baseline.replaceChildren();const platform=team.devices.find(d=>d.deviceId===buildTarget.value)?.platform;for(const r of releases.filter(r=>r.deploymentTarget!=='host-controller'&&r.buildMode!=='managed-runtime'&&platform&&r.build?.modes[platform]==='full')){const option=element('option',releaseLabel(r)) as HTMLOptionElement;option.value=r.id;append(baseline,option);}if(Array.from(baseline.options).some(o=>o.value===previous))baseline.value=previous;restoreSelection(baseline);const host=buildComponent.value==='host-controller';mode.style.display=host?'none':'';baseline.style.display=!host&&mode.value==='managed-runtime'?'':'none';};
               const build=button('Build selected revision',async()=>command({action:'build',sha:select.selectedOptions[0]?.dataset.sha||select.value,deviceId:buildTarget.value,deploymentTarget:buildComponent.value as 'guest-desktop'|'host-controller',...(buildComponent.value==='host-controller'?hostBuildInputs(buildTarget.value,select.selectedOptions[0]?.dataset.sha||select.value):{buildMode:mode.value as 'native'|'managed-shell'|'managed-runtime',...(mode.value==='managed-runtime'?{baselineReleaseId:baseline.value}:{})})}));
-              const updateBuild=()=>{updateBaseline();build.disabled=!source?.commits.length||!buildTarget.value||(buildComponent.value==='host-controller'?!hostBuildProducer(buildTarget.value,select.selectedOptions[0]?.dataset.sha||select.value):mode.value==='managed-runtime'&&!baseline.value);};buildTarget.addEventListener('change',updateBuild);mode.addEventListener('change',updateBuild);buildComponent.addEventListener('change',updateBuild);select.addEventListener('change',updateBuild);updateBuild();build.className='primary';
-              append(sourceRoot,buildComponent,buildTarget,mode,baseline,element('small','Host apps use the shared customer installer. Mac VM shells stay signed and skip notarization; VM runtime builds deliver signed application code against an enrolled shell.'),build);
+              const updateBuild=()=>{updateBaseline();build.disabled=!policy.deployEnabled||!source?.commits.length||!buildTarget.value||desktopJobs.some(j=>['build','canary','promote'].includes(j.action)&&['queued','running','dispatching','uncertain'].includes(j.state)&&j.deviceIds.includes(buildTarget.value))||(buildComponent.value==='host-controller'?!hostBuildProducer(buildTarget.value,select.selectedOptions[0]?.dataset.sha||select.value):mode.value==='managed-runtime'&&!baseline.value);};buildTarget.addEventListener('change',updateBuild);mode.addEventListener('change',updateBuild);buildComponent.addEventListener('change',updateBuild);select.addEventListener('change',updateBuild);updateBuild();build.className='primary';
+              append(sourceRoot,buildComponent,buildTarget,mode,baseline,element('small',hostPage?'Build the shared signed customer installer for the original physical hosts. The existing VMs and enrollment are preserved.':'Mac VM shells stay signed and skip notarization; VM runtime builds deliver signed application code against an enrolled shell.'),build);
             }
 
             const teamPanel=element('details',undefined,'team-panel') as HTMLDetailsElement;teamPanel.dataset.panel=flow.id+'-'+channel+'-team';teamPanel.open=expanded.has(teamPanel.dataset.panel);const teamSummary=element('summary');teamSummary.setAttribute('aria-label',team.name+' agents');append(teamSummary,element('strong',team.name),element('span',team.devices.length+(team.devices.length===1?' device':' devices'),'status'));append(teamPanel,teamSummary);append(card,teamPanel);const teamBody=element('div',undefined,'team-body');append(teamPanel,teamBody);
@@ -352,7 +329,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
             for(const device of team.devices){const inv=data.inventory.find(i=>i.deviceId===device.deviceId);const observation=data.observations?.find(o=>o.deviceId===device.deviceId);const hasInventory=inv&&inv.observedAt!==null;const known=hasInventory&&fresh(inv.observedAt)&&(!observation||observation.status==='available');
               const agent=element('details',undefined,'device');agent.dataset.deviceId=device.deviceId;agent.dataset.panel=flow.id+'-'+channel+'-'+device.deviceId;agent.open=expanded.has(agent.dataset.panel);
               const title=element('summary');title.setAttribute('aria-label',device.name+' details');const status=observation?.status==='unavailable'?'Needs attention':known?'Live sample':'Unknown';append(title,element('strong',device.name),element('span',status,'status'));const d=element('div',undefined,'device-body');append(d,element('small',(device.platform==='mac'?'macOS':'Windows')+' · '+device.host));append(agent,title,d);append(teamBody,agent);
-              const hostInstall=data.jobs.find(job=>job.deploymentTarget==='host-controller'&&job.state==='succeeded'&&job.hostControllerReceipts?.[device.deviceId])?.hostControllerReceipts?.[device.deviceId];if(hostInstall)append(d,element('p','Host controller '+hostInstall.installedVersion+' · '+hostInstall.sourceCommit.slice(0,12)+' · '+hostInstall.nativeSignatureAdmitted,'mono'),element('small','Shared installer admitted. VM and enrollment preserved; desktop and model acceptance are separate.'));
+              const hostInstall=hostJobs.find(job=>job.deploymentTarget==='host-controller'&&job.state==='succeeded'&&job.hostControllerReceipts?.[device.deviceId])?.hostControllerReceipts?.[device.deviceId];if(hostInstall)append(d,element('p','Host controller '+hostInstall.installedVersion+' · '+hostInstall.sourceCommit.slice(0,12)+' · '+hostInstall.nativeSignatureAdmitted,'mono'),element('small','Shared installer admitted. VM and enrollment preserved; desktop and model acceptance are separate.'));
               const healthSamples=[inv&&'health' in inv?inv.health:undefined,observation?.health].filter((h):h is NonNullable<typeof h>=>!!h).sort((a,b)=>b.checkedAt-a.checkedAt);
               const health=healthSamples[0];const healthFresh=health&&fresh(health.checkedAt);const aliasFresh=health&&fresh(health.publicAliasCheckedAt);const aliasVerified=!!healthFresh&&!!aliasFresh&&health.publicAliasHealthy===true&&health.publicAliasGenerationId===health.activeGenerationId;
               const shownHealth=healthFresh&&health.state==='unhealthy'?'unhealthy':healthFresh&&health.state==='healthy'&&aliasVerified?'healthy':'unknown';
@@ -399,7 +376,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               if(hasInventory&&'generations' in inv){
                 for(const generation of inv.generations.filter(g=>g.live||g.rollbackAvailable)){
                   const runtime=element('div',undefined,'runtime-row');const identity=element('div');const observedState=generation.id===inv.activeGenerationId?'serving':generation.live?'running · '+generation.status:'retained for rollback';append(identity,element('strong',generation.gitCommit?.slice(0,12)||'Revision unknown','mono'),element('small',(known?'Observed '+new Date(inv.observedAt).toLocaleTimeString()+' · ': 'Last observed '+new Date(inv.observedAt).toLocaleTimeString()+' · current state unknown · ')+observedState+' · '+(known?'PID ':'PID last observed ')+(generation.pid||'none')));append(runtime,identity);
-                  if(generation.rollbackAvailable&&generation.id!==inv.activeGenerationId){const rollback=button('Rollback',async()=>command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId}));rollback.disabled=!policy.rollbackEnabled||!known;rollback.title=policy.rollbackEnabled?'Restore this revision; let current work drain':'Enable rollbacks using the transition arrow';append(runtime,rollback);const force=button('Stop current',async()=>{if(await askOperator('Rollback to this revision and stop current active work?'))await command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId,force:true});});force.disabled=!policy.rollbackEnabled||!known;force.title='Rollback and terminate the displaced runtime';append(runtime,force);}
+                  if(!hostPage&&generation.rollbackAvailable&&generation.id!==inv.activeGenerationId){const rollback=button('Rollback',async()=>command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId}));rollback.disabled=!policy.rollbackEnabled||!known;rollback.title=policy.rollbackEnabled?'Restore this revision; let current work drain':'Enable rollbacks using the transition arrow';append(runtime,rollback);const force=button('Stop current',async()=>{if(await askOperator('Rollback to this revision and stop current active work?'))await command({action:'rollback',deviceId:device.deviceId,generationId:generation.id,expectedActiveGenerationId:inv.activeGenerationId,force:true});});force.disabled=!policy.rollbackEnabled||!known;force.title='Rollback and terminate the displaced runtime';append(runtime,force);}
                   append(runtimes,runtime);
                 }
                 if(inv.liveRuntimeCount>1)append(runtimes,element('p',(known?'Observed '+new Date(inv.observedAt).toLocaleTimeString()+': ':'Last observed '+new Date(inv.observedAt).toLocaleTimeString()+': ')+inv.liveRuntimeCount+' runtime generations · Older revisions may be draining active work. Inspect statuses before stopping them.','device-issue'));
@@ -408,7 +385,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               }else{append(runtimes,element('small','Refresh inventory to inspect runtime revisions.'));}
               const diagnostic=element('section',undefined,'device-diagnostics');append(diagnostic,element('h3','Runtime & recent deployment details'));
               if(hasInventory&&'generations' in inv){append(diagnostic,element('p',(known?'Observed ':'Last observed '+new Date(inv.observedAt).toLocaleString()+' · current process state unknown · ')+'Supervisor PID '+inv.supervisorPid+' · Active generation '+(inv.activeGenerationId||'none')+' · '+inv.liveRuntimeCount+' runtime roots · '+inv.untrackedRuntimeCount+' untracked','mono'));for(const g of inv.generations)append(diagnostic,element('p',g.id+' · '+g.status+' · '+(known?(g.live?'running':'stopped'):(g.live?'last observed running':'last observed stopped'))+' · PID '+(g.pid||'none')+' · '+(g.gitCommit||'revision unavailable')+(g.rollbackAvailable?' · rollback retained':''),'mono'));}
-              const jobs=data.jobs.filter(j=>j.deviceIds.includes(device.deviceId)).slice(0,5);
+              const jobs=desktopJobs.filter(j=>j.deviceIds.includes(device.deviceId)).slice(0,5);
               for(const job of jobs)append(diagnostic,element('p',job.action+' · '+job.state+' · '+new Date(job.updatedAt).toLocaleString()+' · '+(job.sha?.slice(0,12)||job.releaseId||job.id)+(job.error?' · '+job.error:'')+(job.blockingReason?' · '+job.blockingReason:''),'device-issue'));
               if(!jobs.length)append(diagnostic,element('p','No deployment jobs recorded by this pipeline. CLI releases are not included in this history.'));
               append(d,diagnostic);
@@ -426,9 +403,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const workflows=element('section',undefined,'workflows '+channel);workflows.setAttribute('aria-label',stageLabel+' workflows');const workflowStage=stages.querySelector(channel==='canary'?'.stage:not(.production)':'.stage.production')!;workflowStage.parentNode!.insertBefore(workflows,workflowStage.nextSibling);
         const workflowHeading=element('div',undefined,'workflow-heading');append(workflowHeading,element('h3','Workflows'));append(workflows,workflowHeading);
         const addRow=(title:string,detail:string,action:HTMLButtonElement)=>{const line=element('div',undefined,'workflow-row');const panel=element('details',undefined,'workflow-panel') as HTMLDetailsElement;panel.dataset.panel=flow.id+'-'+channel+'-'+title;panel.open=expanded.has(panel.dataset.panel);append(panel,element('summary',title));const description=element('div');append(description,element('p',detail,'muted'));append(panel,description);append(line,panel,action);append(workflows,line);return description;};
-        const deployment=data.jobs.find(j=>j.action===(channel==='canary'?'canary':'promote'));
+        const deployment=flow.id==='desktop'?deploymentFor(channel):data.jobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
         const children=workflowSteps(deployment?.state==='cancelled'?undefined:deployment);
-        const candidate=data.jobs.find(j=>j.id===deployment?.releaseId),modes=Object.values(candidate?.build?.modes??{});
+        const candidate=releases.find(j=>j.id===deployment?.releaseId),modes=Object.values(candidate?.build?.modes??{});
         const runtimeUpdate=modes.length>0&&modes.every(mode=>mode==='runtime');
         if(flow.id==='desktop')append(workflowHeading,element('small',runtimeUpdate?'Retired code-only candidate · Build a native installer':deployment?.state==='queued'?'Automatic · Deployment waits for every workflow':'Run automatically before deployment'));
         const showGate=(description:HTMLElement,action:string)=>{
@@ -464,7 +441,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           for(const device of devicesInChannel(channel)){const option=element('option',device.name) as HTMLOptionElement;option.value=device.deviceId;append(featureTarget,option);}
           restoreSelection(featureTarget);
           const verify=button('Verify features',async()=>{const verifiedDeployment=verifiedDeploymentFor(featureTarget.value);if(!verifiedDeployment)return;const check=verifiedDeployment.featureAcceptance?.[featureTarget.value];await control({action:'verify-features',deploymentId:verifiedDeployment.id,deviceId:featureTarget.value,expectedRevision:check?.revision??0});});
-          const featureDescription=addRow('Feature acceptance','Native installer deployments: checks the original device through its audited tools. Other release types and missing visual reviews remain unverified.',verify);append(featureDescription,featureTarget);
+          const featureDescription=hostPage?element('div'):addRow('Feature acceptance','Native installer deployments: checks the original device through its audited tools. Other release types and missing visual reviews remain unverified.',verify);if(!hostPage)append(featureDescription,featureTarget);
           const featureResult=element('div');append(featureDescription,featureResult);
           const renderFeatures=()=>{
             featureResult.replaceChildren();const verifiedDeployment=verifiedDeploymentFor(featureTarget.value);verify.disabled=!verifiedDeployment||verifiedDeployment.featureAcceptance?.[featureTarget.value]?.workerActive===true;
@@ -484,9 +461,9 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           };
           featureTarget.addEventListener('change',renderFeatures);renderFeatures();
           const hostResult=element('div');
-          const installedHostFor=(id:string)=>hostJobs.find(j=>j.state==='succeeded'&&['canary','promote'].includes(j.action)&&j.deploymentTarget==='host-controller'&&j.deviceIds.includes(id));
+          const installedHostFor=(id:string)=>{const device=migrationDevices.find(d=>d.deviceId===id);if(!device)return undefined;const migration=hostMigrationFor(device);return migration.receipt&&!migration.changed?migration.installed:undefined;};
           const hostVerify=button('Inspect host connection',async()=>{const job=installedHostFor(featureTarget.value);if(!job)return;await control({action:'verify-host-features',deploymentId:job.id,deviceId:featureTarget.value,expectedRevision:job.hostAcceptance?.[featureTarget.value]?.revision??0});});
-          const hostRow=addRow('Host to VM control','Uses the installed original host and canonical guest task. Native actions require the original host Console, existing tool permissions and approvals. Inspect original outcomes after an uncertain request.',hostVerify);append(hostRow,hostResult);
+          const hostRow=addRow('Host to VM control','Uses the installed original host and canonical guest task. Native actions require the original host Console, existing tool permissions and approvals. Inspect original outcomes after an uncertain request.',hostVerify);if(hostPage)append(hostRow,featureTarget);append(hostRow,hostResult);
           const nativeBridge=()=>(window as unknown as {electronAPI?:{customerHost?:{getConnectionState:(binding?:unknown)=>Promise<{version:number;state:string;capabilities?:{diagnosticBinding:number;controlTransportEpoch:number};diagnosticTargetReady?:boolean}>;request:(r:unknown)=>Promise<{status:number;bodyBase64:string}>}}}).electronAPI?.customerHost;
           const renderHost=()=>{
             hostResult.replaceChildren();const job=installedHostFor(featureTarget.value),check=job?.hostAcceptance?.[featureTarget.value];hostVerify.disabled=!job||check?.workerActive===true;
@@ -511,7 +488,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
                 if(readiness.version!==1||readiness.state!=='ready'||readiness.capabilities?.diagnosticBinding!==1||readiness.capabilities.controlTransportEpoch!==1||readiness.diagnosticTargetReady!==true)throw Error('The installed original host has not loaded verified diagnostic binding and transport observation support. No action was attempted.');
                 const result=await api('control',{action:'attempt-host-feature',requestId:crypto.randomUUID(),deploymentId:job.id,deviceId:check.deviceId,expectedRevision:check.revision,step,codeSha256:hash}) as {job:Job};
                 const admitted=result.job.hostAcceptance![check.deviceId],scope=admitted.scope!,executionId=admitted.steps[step].executionId,windowId='aglit-host-check-'+admitted.deploymentId+'-'+admitted.deviceId,marker='AGLIT_HOST_AUDIT_'+admitted.deploymentId+'_'+admitted.deviceId;
-                const terminalCommand=featureTarget.value==='ecc0ab8810cb1ebf'?"Write-Output '"+marker+"'; $aglitStatus=$?; if($aglitStatus){Write-Output 'COMMAND_EXIT_STATUS=0'}else{Write-Output 'COMMAND_EXIT_STATUS=1'}":"printf '%s\\n' '"+marker+"'; aglit_status=$?; printf 'COMMAND_EXIT_STATUS=%s\\n' \"$aglit_status\"";
+                const terminalCommand=migrationDevices.find(d=>d.deviceId===featureTarget.value)?.platform==='win'?"Write-Output '"+marker+"'; $aglitStatus=$?; if($aglitStatus){Write-Output 'COMMAND_EXIT_STATUS=0'}else{Write-Output 'COMMAND_EXIT_STATUS=1'}":"printf '%s\\n' '"+marker+"'; aglit_status=$?; printf 'COMMAND_EXIT_STATUS=%s\\n' \"$aglit_status\"";
                 const args=terminal?{action:step.slice(9),windowId,...(step==='terminal-open'?{name:'Host VM acceptance',command:terminalCommand}:{})}:{action:'execute',code,title:'Pipeline host VM '+step};
                 // No retry. The backend intent and native bridge O_EXCL receipt keep
                 // this exact execution pending even if renderer delivery is lost.
@@ -527,7 +504,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           featureTarget.addEventListener('change',renderHost);renderHost();
 
         }
-        const latest=data.jobs.find(j=>j.action==='sanity'&&j.channel===channel);
+        const latest=children.find(j=>j.action==='sanity')??data.jobs.find(j=>j.action==='sanity'&&j.channel===channel&&!j.workflowForDeploy);
         const run=button('Run',async()=>{const failed=children.filter(j=>j.action==='sanity'&&j.state==='failed'&&!deployment?.workflowBypasses?.some(b=>b.workflowId===j.id));if(deployment?.state==='queued'&&failed.length){for(const step of failed)await control({action:'retry-workflow',flowId:'desktop',channel,expectedRevision:deployment.workflowPolicyRevision??policy.revision,deploymentId:deployment.id,workflowId:step.id,reason:'Retry requested from Pipeline'});}else await command({action:'sanity',channel});});run.disabled=flow.id!=='desktop'||deployment?.state==='queued'&&children.some(j=>j.action==='sanity')&&!children.some(j=>j.action==='sanity'&&j.state==='failed');
         const sanityDescription=addRow('Runtime sanity check',flow.id==='desktop'?'Identity, serving revision & runtime health · '+(latest?latest.state+' · '+new Date(latest.updatedAt).toLocaleString():'Not run'):'Resource health check · Adapter not connected',run);showGate(sanityDescription,'sanity');
 
@@ -550,9 +527,13 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         }
         addRow('Release gates',policy.steps.length+' configured steps · Deploys '+(policy.deployEnabled?'enabled':'disabled')+' · Rollbacks '+(policy.rollbackEnabled?'enabled':'disabled'),button('Configure',async()=>editTransition(policy,releases,devicesInChannel(channel),data)));
       }
+      if(migrationPanel)append(row,migrationPanel);
     }
-    const history=document.querySelector<HTMLDetailsElement>('#history')!;const historyWasOpen=history.open;const openJobs=new Set(Array.from(history.querySelectorAll<HTMLDetailsElement>('details[open]')).map(d=>d.dataset.jobId));history.replaceChildren(element('summary','Recent desktop executions'));history.open=historyWasOpen;
-    for(const job of data.jobs){
+    const history=document.querySelector<HTMLDetailsElement>('#history')!;const historyWasOpen=history.open;const openJobs=new Set(Array.from(history.querySelectorAll<HTMLDetailsElement>('details[open]')).map(d=>d.dataset.jobId));history.replaceChildren(element('summary','Recent '+selectedFlow.name+' executions'));history.open=historyWasOpen;
+    const packageJobs=selectedFlow.id==='desktop'?desktopJobs:data.jobs.filter(j=>j.flowId===selectedFlow.id);
+    const packageJobIds=new Set(packageJobs.map(j=>j.id));
+    const historyJobs=[...packageJobs,...data.jobs.filter(j=>(!!j.workflowForDeploy&&packageJobIds.has(j.workflowForDeploy))||(j.action==='reconcile'&&!!j.targetJobId&&packageJobIds.has(j.targetJobId)))].filter((j,i,jobs)=>jobs.findIndex(other=>other.id===j.id)===i).sort((a,b)=>b.createdAt-a.createdAt);
+    for(const job of historyJobs){
       const execution=element('details',undefined,'resource');execution.dataset.jobId=job.id;(execution as HTMLDetailsElement).open=openJobs.has(job.id);append(execution,element('summary',(job.listenerUpdateOnly?'listener-update':job.action)+' · '+(job.action==='maintenance'&&job.state==='succeeded'?'Task requested':job.state)+' · '+new Date(job.createdAt).toLocaleString()));
       append(execution,element('p','Requested revision: '+(job.sha||'Not applicable')+' · Operator: '+job.actor,'mono'),element('p','Job: '+job.id,'mono'));
       if(job.listenerUpdate)append(execution,element('p','Command listener: '+job.listenerUpdate.state+' · '+job.listenerUpdate.source+' · original PID '+(job.listenerUpdate.oldPid??'pending')+' · successor '+(job.listenerUpdate.newPid??'pending')+' · '+job.listenerUpdate.reason,'mono'));
