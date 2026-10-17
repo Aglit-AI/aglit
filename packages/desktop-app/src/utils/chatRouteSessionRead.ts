@@ -1,3 +1,4 @@
+import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
 import type { ChatRouteScope } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
@@ -161,9 +162,20 @@ export async function readChatRouteSession(
     }
     return true;
   } catch (error) {
+    if (history?.account) revokeWarmChatRead(history.account, scope.deviceId, sessionId);
     if (identity && [401, 403, 404, 410].includes((error as { status?: number }).status ?? 0))
       void deleteRecentChatSnapshot(identity);
     if ((error as { status?: number }).status === 404) return false;
     throw error;
   }
+}
+
+/** Only already-read in-memory scopes may paint before their background revalidation. */
+export function warmChatHistorySnapshot(
+  account: string | null, deviceId: string | null | undefined, agentId: string | null | undefined,
+  sessionId: string | null | undefined, conversation: SessionConversation | null | undefined
+): AuthorizedChatHistorySnapshot | null {
+  return conversation?.id === sessionId && conversation.agentId === agentId &&
+    hasWarmChatRead(account, deviceId, conversation)
+      ? { conversation, freshHistory: false } : null;
 }

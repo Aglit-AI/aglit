@@ -1,3 +1,6 @@
+import type { SessionConversation } from '@aglit-ai/types';
+import { rememberWarmChatRead, warmChatReadInvalidation, clearWarmChatReads, revokeWarmChatRead } from '../utils/warmChatRead';
+import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { isNativeRemoteSessionContext } from '@aglit-ai/public-api-client/browser-native-bootstrap';
 import { verifyRemoteBootstrapIdentity } from './verified-device-identity';
@@ -183,6 +186,7 @@ async function requestScopedRemote<T>(
     sessionId?: string;
     cache?: RequestCache;
     rawResponse?: boolean;
+    protectedChatRead?: { sessionId: string; agentId: string | null };
   },
   authRecoveryAttempted = false
 ): Promise<T> {
@@ -206,6 +210,7 @@ async function requestScopedRemote<T>(
   };
   if (account !== sessionAccount) {
     sessions.clear();
+    if (sessionAccount !== null) clearWarmChatReads();
     sessionAccount = account;
   }
   // The supervisor can keep a running chat on an older generation during a swap.
@@ -232,6 +237,8 @@ async function requestScopedRemote<T>(
       if (sessions.get(key) === ownPending) sessions.delete(key);
     });
   }
+  const requestEpoch = useRemoteScopeStore.getState().cacheEpoch;
+  const readGeneration = warmChatReadInvalidation(`email:${account}`, scope.deviceId, options?.protectedChatRead?.sessionId);
   const session = await waitForSession(pending, options?.signal);
   if (getRemoteUserEmail()?.trim().toLowerCase() !== account) throw new Error('Remote request account changed');
   const hasBody = method !== 'GET' && method !== 'HEAD';
@@ -282,7 +289,10 @@ async function requestScopedRemote<T>(
     throw new Error('Unencrypted remote response refused');
   }
   if (response.status === 401) {
-    if (sessions.get(key) === pending) sessions.delete(key);
+    if (sessions.get(key) === pending) {
+      sessions.delete(key);
+      if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+    }
     if (diskId) void deleteScopedConnectionCache(diskId);
     if (!authRecoveryAttempted) {
       if (options?.signal?.aborted) {
@@ -295,7 +305,10 @@ async function requestScopedRemote<T>(
     }
   }
   if (response.status === 403 && diskId) {
-    if (sessions.get(key) === pending) sessions.delete(key);
+    if (sessions.get(key) === pending) {
+      sessions.delete(key);
+      if (runtimeSessionId) revokeWarmChatRead(`email:${account}`, scope.deviceId, runtimeSessionId);
+    }
     void deleteScopedConnectionCache(diskId);
   }
   const decoded = await decodeRemoteHttpResponse(response, {
@@ -309,6 +322,22 @@ async function requestScopedRemote<T>(
   const result = await decoded.json();
   assertAccount();
   if (!decoded.ok) throw Object.assign(new Error(result?.message || result?.error || `Request failed (${decoded.status})`), { status: decoded.status, body: result });
+  const chatRead = options?.protectedChatRead;
+  const conversation = (result?.conversation ?? result?.chat) as SessionConversation | undefined;
+  const exactChatPath = chatRead && new URL(path, window.location.origin).pathname ===
+    new URL(buildRuntimeApiPath(RuntimeApiEndpoint.GET_CHAT, { sessionId: chatRead.sessionId }, 'remote'), window.location.origin).pathname;
+  if (method === 'GET' && exactChatPath && chatRead && result?.success !== false && conversation &&
+      conversation.id === chatRead.sessionId &&
+      (!chatRead.agentId || conversation.agentId === chatRead.agentId)) {
+    rememberWarmChatRead(account, scope.deviceId, conversation, () =>
+      sessions.get(key) === pending && sessionAccount === account &&
+      getRemoteUserEmail()?.trim().toLowerCase() === account &&
+      useRemoteScopeStore.getState().cacheEpoch === requestEpoch &&
+      warmChatReadInvalidation(`email:${account}`, scope.deviceId, chatRead.sessionId) === readGeneration
+    );
+  } else if (chatRead) {
+    revokeWarmChatRead(`email:${account}`, scope.deviceId, chatRead.sessionId);
+  }
   return result as T;
 
 }

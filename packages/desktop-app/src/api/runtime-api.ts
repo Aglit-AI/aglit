@@ -1,3 +1,4 @@
+import { rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
 import {isCustomerHostGuestView,customerHostResponse} from './customer-host-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
@@ -594,6 +595,7 @@ type RuntimeRequestOptions = {
   skipRemoteContext?: boolean;
   skipRemoteEncryption?: boolean;
   remoteTunnelRetryLimit?: number;
+  protectedChatRead?: { deviceId: string; sessionId: string; agentId: string | null };
 };
 
 type RuntimeBuildHeadersOptions = RuntimeRequestOptions & {
@@ -2243,6 +2245,16 @@ const makeRequest = async <T>(
     await waitForSharedRemoteTunnelCooldown(path, body, options?.signal);
   }
 
+  // The selected native/WebView transport owns its own authenticated channel.
+  // A completed protected read may retain presentation history only while that
+  // exact security scope, account, device and renderer generation remain current.
+  const chatRead = context === 'remote' ? options?.protectedChatRead : undefined;
+  const readAccount = chatRead ? getRemoteUserEmail()?.trim().toLowerCase() : null;
+  const readScope = chatRead ? remoteSecurity().getAuthenticationScopeKey() : null;
+  const readEpoch = useRemoteScopeStore.getState().cacheEpoch;
+  const readGeneration = chatRead && readAccount
+    ? warmChatReadInvalidation(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId)
+    : null;
   let response: Response;
   assertRequestScope();
   try {
@@ -2262,6 +2274,9 @@ const makeRequest = async <T>(
   }
 
   assertRequestScope();
+  if (chatRead && readAccount && [401, 403, 404, 410].includes(response.status)) {
+    revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);
+  }
   if (
     isRemoteSessionContext &&
     response.ok &&
@@ -2596,6 +2611,19 @@ const makeRequest = async <T>(
     throw error;
   }
 
+  if (chatRead && readAccount) {
+    const conversation = (parsedBody?.conversation ?? parsedBody?.chat) as SessionConversation | undefined;
+    if (parsedBody?.success !== false && conversation?.id === chatRead.sessionId &&
+        (!chatRead.agentId || conversation.agentId === chatRead.agentId)) {
+      rememberWarmChatRead(readAccount, chatRead.deviceId, conversation, () =>
+        getRemoteUserEmail()?.trim().toLowerCase() === readAccount &&
+        getRemoteDeviceId() === chatRead.deviceId &&
+        remoteSecurity().getAuthenticationScopeKey() === readScope &&
+        useRemoteScopeStore.getState().cacheEpoch === readEpoch &&
+        warmChatReadInvalidation(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId) === readGeneration
+      );
+    } else revokeWarmChatRead(`email:${readAccount}`, chatRead.deviceId, chatRead.sessionId);
+  }
   return parsedBody as T;
 };
 
@@ -3406,6 +3434,9 @@ export class RuntimeAPI {
         // were committed, which makes the chat appear to jump back in time after refresh.
         cache: 'no-store',
         signal,
+        ...(readPolicy?.revalidateAuthorization && deviceId
+          ? { protectedChatRead: { deviceId, sessionId: targetSessionId, agentId: normalizedAgentId } }
+          : {}),
       });
       if (!signal) return pending;
       // Authentication repair may be shared with another reader and must keep
@@ -3442,7 +3473,8 @@ export class RuntimeAPI {
           scopedPath,
           'GET',
           undefined,
-          { sessionId: targetSessionId, cache: 'no-store', timeoutMs, signal: readPolicy.signal }
+          { sessionId: targetSessionId, cache: 'no-store', timeoutMs, signal: readPolicy.signal,
+            protectedChatRead: { sessionId: targetSessionId, agentId: normalizedAgentId } }
         );
       }
       return request();

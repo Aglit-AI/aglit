@@ -1,3 +1,4 @@
+import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../../../utils/warmChatRead';
 import {
   type RefObject,
   memo,
@@ -7,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
@@ -14,6 +16,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import {
   readChatRouteSession,
+  warmChatHistorySnapshot,
   type AuthorizedChatHistorySnapshot,
 } from '../../../utils/chatRouteSessionRead';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
@@ -187,6 +190,8 @@ const MiniChat = memo(function MiniChat({
   });
   const persistedTaskTitle = persistedTaskMetadata?.title ?? '';
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
+  const warmHistory = warmChatHistorySnapshot(accountScopeKey, chat.deviceId, chat.agentId, chat.sessionId, conversation);
   const viewerEmail = accountScopeKey?.startsWith('email:') ? accountScopeKey.slice(6) : '';
   const automaticTask = Boolean(linkedTaskId && chat.openReason !== 'explicit');
   const participantEmails = persistedTaskMetadata?.participantEmails ??
@@ -250,6 +255,7 @@ const MiniChat = memo(function MiniChat({
     chat.deviceId ?? null,
     chat.sessionId,
     chat.agentId,
+    warmChatReadInvalidation(accountScopeKey, chat.deviceId, chat.sessionId),
   ]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
   // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
@@ -265,6 +271,7 @@ const MiniChat = memo(function MiniChat({
   const hasPendingLaunch = Boolean(pendingLaunch);
   const hasRenderableConversation = deniedHydrationScopeKey !== hydrationScopeKey && (
     hasAuthoritativeConversation ||
+    Boolean(warmHistory) ||
     hasPendingLaunch ||
     launchInitiatedRef.current === hydrationScopeKey
   );
@@ -461,6 +468,7 @@ const MiniChat = memo(function MiniChat({
       })
       .catch(error => {
         if (cancelled) return;
+        if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         setHydrationError(hydrationScopeKey);
         // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
         // refresh it can come from an unready runtime generation, stale auth binding, or a
@@ -557,6 +565,7 @@ const MiniChat = memo(function MiniChat({
         setLatestTailScopeKey(null);
       } catch (error) {
         if (cancelled) return;
+        if (chat.deviceId) revokeWarmChatRead(accountScopeKey, chat.deviceId, chat.sessionId);
         const denied = [401, 403, 404, 410].includes((error as { status?: number }).status ?? 0);
         if (denied) {
           deniedAttemptRef.current = hydrationAttempt;

@@ -1,3 +1,4 @@
+import { subscribeWarmChatReads, warmChatReadRevision, warmChatReadInvalidation, revokeWarmChatRead } from '../utils/warmChatRead';
 import { shouldEnrollMissingRemoteIdentityProof } from '../utils/remoteSurfaceAuthPayload';
 import { buildSessionAssetUrl } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
@@ -11,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 
 import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
@@ -115,6 +117,7 @@ import {
 import type { ApiAgent } from '../types/api';
 import {
   readChatRouteSession,
+  warmChatHistorySnapshot,
   type AuthorizedChatHistorySnapshot,
 } from '../utils/chatRouteSessionRead';
 import { resolveChatRouteTarget } from '../utils/chatRouteTarget';
@@ -1219,9 +1222,19 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   // A saved owner is a routing hint only. The fresh scoped read still authorizes history.
   const agentId = route.sessionInitAgentId || route.agentId || savedOwner || null;
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
+  const warmRevision = useSyncExternalStore(subscribeWarmChatReads, warmChatReadRevision, warmChatReadRevision);
+  const cachedConversation = useSessionConversationStore(state =>
+    identifier && deviceId && agentId
+      ? state.getConversation(identifier, { deviceId, agentId }) : null
+  );
+  const warmHistory = useMemo(
+    () => warmChatHistorySnapshot(accountScopeKey, deviceId, agentId, identifier, cachedConversation),
+    [accountScopeKey, deviceId, agentId, identifier, cachedConversation, warmRevision]
+  );
   const [retryRevision, setRetryRevision] = useState(0);
   const key = JSON.stringify([
     identifier, deviceId, agentId, scope.cacheEpoch, accountScopeKey, retryRevision,
+    warmChatReadInvalidation(accountScopeKey, deviceId, identifier),
   ]);
   const authorizedHistory = useRef<{
     key: string;
@@ -1298,6 +1311,8 @@ export function RemoteChatPage(props: RemoteChatPageProps = {}) {
   }, [resolution, key, props.onLocalSubmissionResolved]);
 
   if (identifier) {
+    if (resolution === 'loading' && scope.authReady && warmHistory)
+      return <ResolvedRemoteChatPage {...props} routeHistory={warmHistory} />;
     if (resolution === 'loading' && scope.authReady && props.localSubmissionPreview)
       return <>{props.localSubmissionPreview}</>;
     if (resolution === 'loading') return (
@@ -5787,6 +5802,9 @@ function ResolvedRemoteChatPage({
         if (cancelled) {
           return;
         }
+        if (remoteRouteDeviceId) revokeWarmChatRead(
+          useWebChatDockStore.getState().accountScopeKey, remoteRouteDeviceId, sessionIdParam
+        );
         console.warn('[RemoteChatDebug] preload:failed', error);
         const retainedSnapshot = preloadSnapshot(initialSessionSnapshot);
         if (
