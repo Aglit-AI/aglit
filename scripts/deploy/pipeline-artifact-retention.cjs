@@ -127,6 +127,7 @@ function collectArtifacts(config) {
       if (!ID.test(use.releaseId)) throw Error('Unknown artifact release pin');
       if (live(use.pid)) pins.add(use.releaseId); else fs.unlinkSync(file);
     }
+    for(const job of jobs)if(!job.active)rows.push(...require('./pipeline-host-retention.cjs').retireIntermediates(config,job.manifest));
     for (const job of jobs) {
       const { workspace, manifest } = job;
       if (job.active || job === latest || pins.has(manifest.jobId)) continue;

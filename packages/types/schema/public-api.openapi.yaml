@@ -4444,8 +4444,13 @@ components:
       type: object
       additionalProperties: false
       required: [sourceCommit, installerSha256, installedVersion]
+      dependentRequired:
+        requestedSourceCommit: [hostInputSha256]
+        hostInputSha256: [requestedSourceCommit]
       properties:
-        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
+        sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$', description: Actual source of the immutable signed host artifact. }
+        requestedSourceCommit: { type: string, pattern: '^[a-f0-9]{40}$', description: Pipeline requested source whose host inputs were proven equivalent. }
+        hostInputSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         installerSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         installedVersion: { type: string, pattern: '^\d+\.\d+\.\d+$' }
     PipelineHostControllerReceipt:
