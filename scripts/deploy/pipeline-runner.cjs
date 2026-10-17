@@ -51,10 +51,10 @@ const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
 let runnerConnection;
-let stopping=false;const ownedChildren=new Set(),idleWaiters=new Set();
+let stopping=false,diskWatchActive=false;const ownedChildren=new Set(),idleWaiters=new Set();
 process.on('SIGINT',stop);process.on('SIGTERM',stop);
 function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren){
- if(executingBuild&&process.platform!=='win32'&&child.pid){
+ if((executingBuild||diskWatchActive)&&process.platform!=='win32'&&child.pid){
   const pid=child.pid;
   try{process.kill(-pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')child.kill('SIGTERM');}
   // The worker owns this native group, including direct pnpm/compiler children.
@@ -80,7 +80,7 @@ function run(exe,args,options={}){
   const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false,detached:executingBuild&&process.platform!=='win32'});ownedChildren.add(child);
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});ownedChildren.add(child);
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
    const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
@@ -520,7 +520,7 @@ async function execute(job){
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
  const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
-  if(['build','resource-release'].includes(job.action)&&!job.listenerUpdateOnly)closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});
+  if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
   if(['build','resource-release'].includes(job.action)){
@@ -830,6 +830,7 @@ async function execute(job){
   if(hostBuild&&hostSettled&&!lostLease&&failedHostAcknowledged&&finishedHostManifest&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0&&closeJobTooling){
    try{closeJobTooling();closeJobTooling=undefined;}catch{logger.error('Closed failed host tooling pin retained; finalization deferred');}
   }
+  diskWatchActive=false;
   if(hostBuild&&hostNativeCustody?.uncertain)stop();
   if(hostBuild&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0)hostNativeCustody=undefined;
  }
@@ -874,17 +875,23 @@ async function execute(job){
   }
   if(watching){await watchDevices();return;}
   if(!buildMode||listeningBuilds)await require('./pipeline-listener-update.cjs').acknowledgeListenerStartup({config,configPath,api,kind:listeningBuilds?'build':'commands'});
-  let lastRetentionAt=0;
+  let lastRetentionAt=0,lastRetentionAttemptAt=0,retentionPending=false;
   const retainIdleCandidates=async()=>{
-   if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;
-   lastRetentionAt=Date.now();
-   await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
+   const now=Date.now();
+   if(process.platform!=='darwin'||retentionPending||now-lastRetentionAt<3600000||now-lastRetentionAttemptAt<30000)return;
+   lastRetentionAttemptAt=now;retentionPending=true;
+   try{
+    await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
+    // A failed/busy pass must not consume the successful hourly cadence.
+    lastRetentionAt=Date.now();
+    logger.log(JSON.stringify({pipelineRetention:{state:'finished-pass',finishedAt:lastRetentionAt,...diskBudget.inspect(config)}}));
+   }finally{retentionPending=false;}
   };
   const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
   let sourceTimer,retentionTimer,featureTimer,storeWakeTimer;
   let runnerBusy=false;const buildWorkers=new Set();
   if(!listeningBuilds&&!watching&&runnerConnection)featureTimer=setInterval(()=>runnerConnection.wake(),30000);
-  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}
+  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},30000);}
   try{
   while(!stopping){
    if(runnerConnection)await runnerConnection.waitForWake();
