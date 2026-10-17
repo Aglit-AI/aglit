@@ -43,6 +43,12 @@ guest permissions. Host rollback/reconciliation is unavailable until a separatel
 bound native host recovery receipt exists; guest generation reconciliation must
 never be used to settle a host installation.
 
+Managed Mac adoption recognizes existing official Tart bundles in Applications,
+the managed user's `.local/opt/tart.app`, and the exact installed Homebrew wrapper.
+Enrollment and the installed controller both retain canonical-bundle and native
+publisher checks. They never install Tart, search arbitrary versions, or replace
+the original VM to satisfy adoption.
+
 The source schema is `packages/types/schema/public-api.openapi.yaml`. Existing
 schema generation materializes ignored API types during builds; no new endpoint,
 manual generated client contract or independent permission surface is introduced.

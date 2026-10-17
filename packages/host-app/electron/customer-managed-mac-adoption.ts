@@ -89,7 +89,22 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
     if (key.asymmetricKeyType !== 'rsa' || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
       throw new Error('Registered managed device RSA public key required');
     const options = Object.freeze(validateLocalMacGuestOptions(value.options));
-    const candidates = [path.join(os.homedir(), 'Applications/tart.app'), '/Applications/tart.app'];
+    const candidates = [path.join(os.homedir(), 'Applications/tart.app'), '/Applications/tart.app',
+      path.join(os.homedir(), '.local/opt/tart.app')];
+    // Admit the existing Homebrew wrapper's exact installed app, not other versions.
+    try {
+      const executable = fs.realpathSync('/opt/homebrew/bin/tart');
+      const version = path.dirname(path.dirname(executable));
+      const app = path.join(version, 'libexec/tart.app');
+      const wrapper = fs.lstatSync(executable);
+      if (path.basename(executable) === 'tart' && path.basename(path.dirname(executable)) === 'bin' &&
+          path.dirname(version) === '/opt/homebrew/Cellar/tart' &&
+          /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/.test(path.basename(version)) &&
+          wrapper.isFile() && [0, process.getuid?.()].includes(wrapper.uid) &&
+          (wrapper.mode & 0o022) === 0 && wrapper.size <= 512 &&
+          fs.readFileSync(executable, 'utf8') === '#!/bin/bash\nexec "' + path.join(app, 'Contents/MacOS/tart') + '" "$@"\n')
+        candidates.push(app);
+    } catch { /* Absent or unrecognized wrappers grant no native authority. */ }
     const bundle = candidates.find(candidate => {
       try {
         if (fs.realpathSync(candidate) !== candidate) return false;

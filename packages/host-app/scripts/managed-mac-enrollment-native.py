@@ -69,7 +69,8 @@ def main():
     if len(config_bytes) > 65536: raise RuntimeError('Bounded original VM config required')
     step('tart-publisher')
     tart = None
-    apps = [home/'Applications/tart.app', pathlib.Path('/Applications/tart.app')]
+    apps = [home/'Applications/tart.app', pathlib.Path('/Applications/tart.app'),
+            home/'.local/opt/tart.app']
     # Homebrew's existing executable resolves into its installed versioned wrapper.
     # Admit that exact app with the same publisher requirement as direct installs;
     # never install Tart or choose an arbitrary Cellar version during enrollment.
