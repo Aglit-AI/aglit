@@ -97,6 +97,7 @@
         "operation": {
           "enum": [
             "file",
+            "private-child-file",
             "create-directory",
             "queues"
           ]

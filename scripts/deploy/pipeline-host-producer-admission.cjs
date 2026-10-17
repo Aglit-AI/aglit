@@ -35,21 +35,34 @@ function privateDirectory(directory){
  if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(directory)!==directory||st.mode&0o077||process.getuid&&st.uid!==process.getuid())throw Error('Protected host admission directory required');
 }
 function admissionRoot(config,create=false){
- if(process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Windows protected admission storage is not qualified');
+ const native=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
+ if(!native)throw Error('Actual native host platform required');
  if(!path.isAbsolute(config.stateDirectory)||path.resolve(config.stateDirectory)!==config.stateDirectory)throw Error('Canonical Pipeline state required');
- privateDirectory(config.stateDirectory);const root=path.join(config.stateDirectory,'host-producer-admissions');
+ const root=path.join(config.stateDirectory,'host-producer-admissions');
+ if(native==='win'){
+  const custody=require('./customer-controller-windows-custody.cjs');custody.admitWindowsDirectory(config.stateDirectory,false);
+  if(create&&!fs.existsSync(root))custody.createPrivateWindowsChild(config.stateDirectory,root);
+  custody.admitWindowsDirectory(root,true);return root;
+ }
+ privateDirectory(config.stateDirectory);
  if(create)try{fs.mkdirSync(root,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
  privateDirectory(root);return root;
 }
+
 const stamp=s=>[s.dev,s.ino,s.size,s.uid,s.mode,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
+function record(file,bytes){
+ const value=JSON.parse(bytes);closed(value,schema.required);if(value.kind!==schema.properties.kind.const||!Number.isSafeInteger(value.createdAt)||value.createdAt<1||value.createdAt>Date.now()+120000)throw Error('Unknown host admission record');
+ parseRecipe(value.recipe);parseReference(value.admission);if(path.basename(file)!==value.admission.admissionSha256+'.json')throw Error('Host admission filename differs');if(canonical(reference(value.recipe,value.admission.sourceCommit,value.admission.sourceTree))!==canonical(value.admission))throw Error('Frozen recipe differs from host admission');return value;
+}
 function read(file){
+ if(process.platform==='win32')return record(file,require('./customer-controller-windows-custody.cjs').heldPrivateWindowsBytes(file,65536));
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const st=fs.fstatSync(fd);if(!st.isFile()||st.nlink!==1||st.size<1||st.size>65536||st.mode&0o077||process.getuid&&st.uid!==process.getuid()||fs.realpathSync(file)!==file)throw Error('Protected immutable host admission required');
   const bounded=Buffer.alloc(65537);let size=0;while(size<bounded.length){const n=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!n)break;size+=n;}if(size>65536)throw Error('Host admission grew beyond bound');const bytes=bounded.subarray(0,size);if(stamp(st)!==stamp(fs.fstatSync(fd))||stamp(st)!==stamp(fs.lstatSync(file)))throw Error('Host admission changed');
-  const record=JSON.parse(bytes);closed(record,schema.required);if(record.kind!==schema.properties.kind.const||!Number.isSafeInteger(record.createdAt)||record.createdAt<1||record.createdAt>Date.now()+120000)throw Error('Unknown host admission record');
-  parseRecipe(record.recipe);parseReference(record.admission);if(path.basename(file)!==record.admission.admissionSha256+'.json')throw Error('Host admission filename differs');if(canonical(reference(record.recipe,record.admission.sourceCommit,record.admission.sourceTree))!==canonical(record.admission))throw Error('Frozen recipe differs from host admission');return record;
+  return record(file,bytes);
  }finally{fs.closeSync(fd);}
 }
+
 function recipes(config){
  const values=config.hostControllerProducerRecipes??[];if(!Array.isArray(values)||values.length>20)throw Error('Bounded host recipes required');
  const parsed=values.map(value=>JSON.parse(canonical(parseRecipe(value))));if(new Set(parsed.map(r=>r.recipeId)).size!==parsed.length)throw Error('Ambiguous host producer recipe');return parsed;
@@ -103,5 +116,7 @@ function assertSource(job,source){
  const ref=parseReference(job.hostProducerAdmission);if(ref.sourceCommit!==job.sha)throw Error('Host admission differs from job source');const git=args=>require('node:child_process').execFileSync('git',['-C',source,...args],{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','ignore']}).trim();
  if(git(['rev-parse','HEAD'])!==ref.sourceCommit||git(['rev-parse','HEAD^{tree}'])!==ref.sourceTree||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host admission source/tree changed');
 }
-function assertRecipePolicy(config,value){const ref=parseReference(value);if(ref.platform!=='mac')throw Error('Native Windows recipe policy is not qualified');revoked(config,ref);return ref;}
+// Delivery may run on the other platform. Native storage/source admission belongs
+// to the producer; the sealed installer still checks its target platform.
+function assertRecipePolicy(config,value){const ref=parseReference(value);revoked(config,ref);return ref;}
 module.exports={parseRecipe,parseReference,reference,observeAdmissions,materialize,assertSource,assertRecipePolicy};

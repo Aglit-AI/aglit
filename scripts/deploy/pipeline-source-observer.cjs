@@ -33,7 +33,7 @@ function createSourceObserver({config,buildPlatform,api}){
       return {platform:p.platform,sourceCommit:p.sourceCommit,deviceIds:[...p.deviceIds],buildFlavor:p.buildFlavor??'customer-full'};
     }).filter(p=>p.platform===buildPlatform);
     if(!['mac','win'].includes(buildPlatform))throw Error('Native host producer observation required');
-    if(observed.hostProducerAdmissionSupported===true&&buildPlatform==='mac'&&config.hostControllerProducerRecipes!==undefined){
+    if(observed.hostProducerAdmissionSupported===true&&config.hostControllerProducerRecipes!==undefined){
       const head=verifiedCommits[0];
       if(head?.sha!==source.headSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
       producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
