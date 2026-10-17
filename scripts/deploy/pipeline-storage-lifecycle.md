@@ -144,3 +144,8 @@ and actual free-byte deltas. It neither adopts unknown lifecycle ownership nor
 authorizes source deletion. Native inventory or cloning failures preserve the
 file; there is no full-copy or hard-link fallback. Review the ledger and actual
 filesystem free-space change before counting recovery.
+
+On macOS the allocation child clears only its own Darwin background role before
+executing `du`, retaining the inherited CPU nice priority. Each query remains
+bounded to five minutes; incomplete accounting still refuses admission. The
+100 GiB root, 20 GiB store and 25 GB free-space limits remain unchanged.
