@@ -125,7 +125,7 @@ async function control(input) {
     const health={checkedAt:Date.now(),sdk,supervisorReachable:false,guardedRollback:false,supervisorPid:null,activeGenerationId:null,generationId:null,healthCheckedAt:null,mainHealthy:null,remoteHealthy:null,publicAliasCheckedAt:null,publicAliasHealthy:null,publicAliasGenerationId:null,state:'unknown',reason:'probe-unavailable'};
     try{
       const credential=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
-      const endpoint=new URL(credential.httpBaseUrl);
+      const endpoint=new URL(credential.httpBaseUrl||'http://127.0.0.1:49118');
       if(!credential.token||endpoint.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(endpoint.hostname)||endpoint.username||endpoint.password)return health;
       const response=await fetch(new URL('/__aglit/deploy/status',endpoint),{headers:{'x-aglit-sdk-authorization':credential.token,'Connection':'close'},signal:AbortSignal.timeout(5000)});
       const value=await response.json(),state=value.supervisor;

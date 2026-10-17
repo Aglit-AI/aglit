@@ -263,3 +263,18 @@ frozen Git bytes while holding its original lane and fresh authorization. It
 retains the checkpoint, dependencies and compiler caches; it never resets source.
 Older observers retain already verified pins only when their fresh master page
 contains the previously verified head, preserving the original ancestry chain.
+
+Windows build-only source observers first negotiate
+`platformHostSourceObservationSupported` through the existing read-only CD cursor.
+Without that acknowledgement they publish no source observation. Adopt the Worker
+before the revised Windows listener and keep older Windows observers paused during
+that handoff. Windows publishes one actual native host-producer summary; its
+existing per-platform summary and master records update independently, while the
+Mac `github-source` record, release adapters and freshness timestamp remain intact.
+Windows summaries cannot advertise Mac resource, mobile or model-proxy capability.
+The legacy Mac observation sequence remains compatible with older Workers.
+
+Original guest health inspection uses the same loopback HTTP fallback as inventory
+when legacy SDK metadata has no `httpBaseUrl`. This compatibility does not repair
+or replace SDK socket credentials: a refused socket or denied handshake remains
+explicitly blocked even when the authenticated supervisor reports a healthy runtime.
