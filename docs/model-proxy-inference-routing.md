@@ -82,6 +82,8 @@ The native release lane uses only the service source and its runtime import
 closure. `modelProxyCompilerRoot` must point to an existing completed native
 dependency root with the exact TypeScript version in the selected lockfile;
 `runnerDependencyRoot` is the fallback only when it meets that same contract.
+Its protected completion receipt must match that root’s original owner and actual
+Git HEAD; the configured root is included in existing tooling retention pins.
 The compiler reads that provisioned root without modifying it. No full workspace
 dependency install is performed. The ordinary Pipeline allocation/reserve gates
 remain in force.
@@ -89,8 +91,14 @@ remain in force.
 Deployment calls the existing Mike adapter with an unused service directory,
 launchd label and listener pair. It inherits the active service's account-pool
 paths and GLM sidecar references on Mike, retaining the existing worker signer.
-After candidate health and signed inference checks, the existing promotion path
-changes the tunnel origin and verifies a signed public response. Previous model
+Candidate admission binds the listening PID to the exact loaded launchd selector,
+Node executable and unchanged source entry/manifest. Native child authorization
+is refreshed before activation and immediately before routing writes, after the
+serving-process check. After candidate health and signed inference checks, the existing promotion path
+changes the tunnel origin and verifies a signed public response. Candidate and
+public admission separately require native Codex discovery with the admitted CLI
+version query and active GPT models, plus the unchanged generic `/v1/models`
+list envelope. Previous model
 processes, active streams and direct HTTP/2 clients remain on their original
 processes. Pipeline records source-bound native promotion evidence; it does not
 stop old instances or treat service health as a managed-device chat proof.

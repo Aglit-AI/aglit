@@ -137,6 +137,30 @@ const forceReasoningEffort =
   flagValue('--force-reasoning-effort') ||
   process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
   null;
+async function authorizePipelineModelProxy(verifyServing = false) {
+  if (!process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) return;
+  const authority = await import('../../../scripts/deploy/pipeline-release-authorize.cjs');
+  const a = await authority.default.authorizePipelineRelease();
+  if (a?.authorized !== true || a.flowId !== 'model-proxy' || a.resourceId !== 'model-proxy' || a.sourceSha !== sourceCommit) {
+    throw new Error('Fresh exact Pipeline model proxy authority required.');
+  }
+  if (verifyServing) {
+    const native = await import('../../../scripts/deploy/pipeline-model-proxy.cjs');
+    native.default.assertServingCandidate({
+      config: JSON.parse(readFileSync(a.configurationPath, 'utf8')),
+      source: sourceCommit, jobId: process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID,
+      port: httpPort, directory: serviceDir, label: launchdLabel,
+      serverSha256: createHash('sha256').update(readFileSync(localServerPath)).digest('hex'),
+    });
+    // Socket/process inspection is bounded but can take time. The final policy
+    // check must follow it, immediately before the caller's routing write.
+    const fresh = await authority.default.authorizePipelineRelease();
+    if (fresh?.authorized !== true || fresh.flowId !== 'model-proxy' || fresh.resourceId !== 'model-proxy' || fresh.sourceSha !== sourceCommit) {
+      throw new Error('Pipeline model proxy authority changed before promotion.');
+    }
+  }
+}
+
 const remote = `${user}@${host}`;
 const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
 const scpBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'scp'] : ['scp'];
@@ -162,6 +186,7 @@ const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), 
 
 // Promotion changes the existing connector's origin, never its process or an old model process.
 if (args.includes('--promote-existing')) {
+  await authorizePipelineModelProxy();
   const expectedDisableFast = expectedDisableFastPriority(disableFastPriorityServiceTier);
   const smokeBody = promotionSmokeBody(
     flagValue('--smoke-model') || process.env.MODEL_PROXY_SMOKE_MODEL || 'gpt-6.1-sol',
@@ -263,6 +288,38 @@ if (args.includes('--promote-existing')) {
     if (!completed || output.trim() !== 'OK')
       throw new Error('Model response did not complete correctly.');
   };
+  const signedModelsGet = async (baseUrl, requestPath) => {
+    const timestamp = new Date().toISOString(), nonce = randomUUID();
+    const hash = createHash('sha256').update('').digest('hex');
+    const canonical = [`method=GET`, `path=${requestPath}`, `timestamp=${timestamp}`, `nonce=${nonce}`, 'workerId=mike', `bodySha256=${hash}`].join('\n');
+    const response = await fetch(baseUrl + requestPath, {
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: 'application/json', 'x-aglit-worker-id': 'mike',
+        'x-aglit-dispatch-id': randomUUID(), 'x-aglit-request-timestamp': timestamp,
+        'x-aglit-request-nonce': nonce, 'x-aglit-body-sha256': hash,
+        'x-aglit-signature-version': 'v1', 'x-aglit-signature-algorithm': 'RSA-SHA256',
+        'x-aglit-request-signature': sign('RSA-SHA256', Buffer.from(canonical), {key: privateKey, padding: constants.RSA_PKCS1_PADDING}).toString('base64url'),
+      },
+    });
+    if (!response.ok) throw new Error(`Signed model discovery failed (${response.status}).`);
+    let bytes = 0; const chunks = [];
+    for await (const chunk of response.body) {
+      bytes += chunk.length; if (bytes > 1024 * 1024) throw new Error('Model discovery exceeded its response bound.');
+      chunks.push(Buffer.from(chunk));
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  };
+  const verifyDiscovery = async baseUrl => {
+    // Sign and forward the exact native path INCLUDING the installed CLI query.
+    const native = await signedModelsGet(baseUrl, '/backend-api/codex/models?client_version=' + encodeURIComponent(codexVersion));
+    const ids = Array.isArray(native.models) ? native.models.map(m => m?.slug || m?.id || m?.model).filter(id => typeof id === 'string') : [];
+    if (!Array.isArray(native.models) || native.object === 'list' || !ids.some(id => id.startsWith('gpt-')) || smokeBody.model.startsWith('gpt-') && !ids.includes(smokeBody.model)) {
+      throw new Error('Native Codex discovery did not return the active GPT model array.');
+    }
+    const generic = await signedModelsGet(baseUrl, '/v1/models');
+    if (generic.object !== 'list' || !Array.isArray(generic.data) || Array.isArray(generic.models)) throw new Error('Generic model discovery envelope changed.');
+  };
   const unsigned = await fetch(`${candidate}/v1/responses`, {
     method: 'POST',
     body: '{}',
@@ -271,9 +328,11 @@ if (args.includes('--promote-existing')) {
   });
   if (![401, 403].includes(unsigned.status))
     throw new Error('Candidate accepted an unsigned model request.');
+  await verifyDiscovery(candidate);
   await verifyResponse(candidate);
   const endpoint = `https://api.cloudflare.com/client/v4/accounts/${accountId}/cfd_tunnel/${tunnelId}/configurations`;
-  const tunnelRequest = async config => {
+  const tunnelRequest = async (config, verifyServing = false) => {
+    if (config) await authorizePipelineModelProxy(verifyServing);
     const response = await fetch(endpoint, {
       method: config ? 'PUT' : 'GET',
       signal: AbortSignal.timeout(30_000),
@@ -291,7 +350,7 @@ if (args.includes('--promote-existing')) {
   if (routes.length !== 1) throw new Error('Expected exactly one model tunnel route.');
   const origin = `http://127.0.0.1:${httpPort}`;
   routes[0].service = origin;
-  await tunnelRequest(next);
+  await tunnelRequest(next, true);
   try {
     const after = await tunnelRequest();
     if (after.ingress.find(route => route.hostname === hostname)?.service !== origin)
@@ -316,6 +375,7 @@ if (args.includes('--promote-existing')) {
     }
     if (!publicReady)
       throw new Error('Public model origin did not converge to the verified candidate policy.');
+    await verifyDiscovery(`https://${hostname}`);
     await verifyResponse(`https://${hostname}`);
   } catch (error) {
     // Restore routing only. Both model processes and the connector remain alive.
@@ -328,6 +388,8 @@ if (args.includes('--promote-existing')) {
       hostname,
       origin,
       signedResponseVerified: true,
+      nativeCodexDiscoveryVerified: true,
+      genericModelsVerified: true,
       previousProcessesPreserved: true,
       directHttp2ClientsUnchanged: true,
     })
@@ -387,6 +449,7 @@ try {
         version: packageJson.version,
         releaseId,
         sourceCommit,
+        serverSha256: createHash('sha256').update(readFileSync(localServerPath)).digest('hex'),
         nodeVersion,
         codexVersion,
         builtAt: new Date().toISOString(),
@@ -428,6 +491,7 @@ done
       }
     );
   }
+  await authorizePipelineModelProxy();
   ssh(`mkdir -p ${JSON.stringify(serviceDir)}/uploads ${JSON.stringify(serviceDir)}/releases`);
   scp(bundlePath, `${remote}:${serviceDir}/uploads/${basename(bundlePath)}`);
   if (glmTokenFile) {
@@ -798,10 +862,26 @@ exit 1
     String(glmTokenFile ? glmPort : 0),
     shellQuote(glmAccount),
   ].join(' ');
-  const output = ssh(remoteCommand, {
-    input: remoteScript,
-    capture: true,
-  }).trim();
+  let output;
+  if (process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION) {
+    if (!newInstanceOnly || !sharedNodeRuntime) throw new Error('Pipeline requires an isolated candidate with the existing native runtime.');
+    const boundary = remoteScript.indexOf('plist="$HOME/Library/LaunchAgents/$LAUNCHD_LABEL.plist"');
+    const headerEnd = remoteScript.indexOf('truncate_if_large()');
+    if (boundary < 0 || headerEnd < 0 || headerEnd >= boundary) throw new Error('Native candidate activation boundary unavailable.');
+    await authorizePipelineModelProxy();
+    output = ssh(remoteCommand, { input: remoteScript.slice(0, boundary), capture: true });
+    // Dependency preparation can outlast a policy/lease change. Reauthorize in
+    // this native child before the separate activation command writes launchd.
+    await authorizePipelineModelProxy();
+    const activation = remoteScript.slice(0, headerEnd) +
+      'node_dir=' + shellQuote(sharedNodeRuntime) + '\n' +
+      'node_bin="$node_dir/bin/node"\nrelease_dir="$SERVICE_DIR/releases/$RELEASE_ID"\ncodex_bin="$release_dir/node_modules/.bin/codex"\n' +
+      remoteScript.slice(boundary);
+    output += ssh(remoteCommand, { input: activation, capture: true });
+    output = output.trim();
+  } else {
+    output = ssh(remoteCommand, { input: remoteScript, capture: true }).trim();
+  }
   console.log(output);
 
   if (expectedFingerprint && !output.includes(expectedFingerprint)) {

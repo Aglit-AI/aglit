@@ -12,7 +12,7 @@ function assertMike(config){
  const d=rows.filter(d=>d.deviceId===DEVICE);
  if(d.length!==1||(d[0].rolloutHostDns||d[0].dns)!==HOST||d[0].platform!=='mac'||!d[0].deviceIdentity?.publicKeyFingerprint)throw Error('Original registered Mike required');
 }
-const probe=String.raw`import base64,glob,json,os,plistlib,re,stat,subprocess
+const probe=String.raw`import base64,datetime,glob,hashlib,json,os,plistlib,re,shlex,stat,subprocess
 rows=[];tunnel=None
 files=glob.glob(os.path.expanduser('~/Library/LaunchAgents/ai.aglit.model-proxy*.plist'))
 if len(files)>32:raise RuntimeError('bounded service inventory exceeded')
@@ -44,8 +44,20 @@ for file in files:
  m=json.load(open(file));selected={k:m.get(k) for k in ['name','version','releaseId','sourceCommit','nodeVersion','codexVersion']}
  if selected['name']!='@aglit-ai/model-proxy-service':raise RuntimeError('original service manifest unavailable')
  native=subprocess.run(['/bin/launchctl','print','gui/'+str(os.getuid())+'/'+label],capture_output=True,text=True,timeout=4)
- pid=re.search(r'^\s*pid = (\d+)\s*$',native.stdout,re.M)
- rows.append({'label':label,'directory':work[:-len('/current')],'port':int(port),'http2Port':int(env.get('MODEL_PROXY_HTTP2_PORT','0')),'running':native.returncode==0 and bool(pid),'node':args[0] if args else None,'release':selected,'environment':{k:env[k] for k in keep if k in env}})
+ pid_match=re.search(r'^\s*pid = (\d+)\s*$',native.stdout,re.M);pid=int(pid_match[1]) if pid_match else None
+ serving=False;server_hash=None
+ if native.returncode==0 and pid:
+  try:
+   listeners=subprocess.run(['/usr/sbin/lsof','-nP','-iTCP:'+str(port),'-sTCP:LISTEN','-t'],capture_output=True,text=True,timeout=5)
+   command=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','command='],text=True,timeout=5).strip()
+   born=subprocess.check_output(['/bin/ps','-p',str(pid),'-o','lstart='],text=True,timeout=5,env={**os.environ,'LC_ALL':'C'}).strip()
+   birth=datetime.datetime.strptime(born,'%a %b %d %H:%M:%S %Y').timestamp()
+   actual=shlex.split(command);server=os.path.realpath(work+'/src/server.js');release=os.path.realpath(work);ss=os.stat(server)
+   server_hash=hashlib.sha256(open(server,'rb').read()).hexdigest()
+   serving=set(listeners.stdout.split())=={str(pid)} and len(actual)==2 and len(args)==2 and os.path.realpath(actual[0])==os.path.realpath(args[0]) and os.path.realpath(actual[1])==server and os.path.realpath(args[1])==server and server==release+'/src/server.js' and os.path.basename(release)==selected['releaseId'] and ss.st_uid==os.getuid() and not ss.st_mode&0o022 and max(ss.st_ctime,st.st_ctime,os.lstat(work).st_ctime)<=birth+1
+  except Exception:pass
+ if selected['sourceCommit'] and (not serving or m.get('serverSha256')!=server_hash):selected['sourceCommit']=None
+ rows.append({'label':label,'directory':work[:-len('/current')],'port':int(port),'http2Port':int(env.get('MODEL_PROXY_HTTP2_PORT','0')),'running':native.returncode==0 and bool(pid),'serving':serving,'pid':pid,'serverSha256':server_hash,'node':args[0] if args else None,'release':selected,'environment':{k:env[k] for k in keep if k in env}})
 print(json.dumps({'version':1,'tunnelId':tunnel,'instances':rows}))`;
 function discover(config){
  assertMike(config);
@@ -67,9 +79,14 @@ async function origin(inventory){
  const routes=x?.result?.config?.ingress?.filter(route=>route.hostname==='models.aglit.ai');
  if(!r.ok||x.success!==true||!Array.isArray(routes)||routes.length!==1)throw Error('Original model route unavailable');
  const match=/^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)$/.exec(routes[0].service??'');
- const services=inventory.instances.filter(s=>s.port===Number(match?.[1])&&s.running);
+ const services=inventory.instances.filter(s=>s.port===Number(match?.[1])&&s.running&&s.serving);
  if(!match||services.length!==1)throw Error('Original running Mike origin unavailable');
  return{instance:services[0],token,account,tunnelId:inventory.tunnelId};
+}
+function assertServingCandidate({config,source,jobId,port,directory,label,serverSha256}){
+ const inventory=discover(config),rows=inventory.instances.filter(s=>s.label===label&&s.port===port);
+ if(rows.length!==1||!rows[0].serving||rows[0].directory!==directory||rows[0].release.sourceCommit!==source||rows[0].release.releaseId!=='pipeline-'+source.slice(0,12)+'-'+jobId||rows[0].serverSha256!==serverSha256)throw Error('Exact original Mike candidate listener/process/source proof required');
+ return rows[0];
 }
 async function observe(config){
  const status={checkedAt:Date.now(),physicalHost:HOST,state:'unknown',publicHealthy:false,serviceHealthy:null,releaseId:null,version:null,sourceCommit:null,originPort:null,trustedWorkerFingerprint:null,reason:'routing-unverified'};
@@ -86,7 +103,11 @@ function compile(config,root,{noEmit=false}={}){
  assertMike(config);
  const dep=config.modelProxyCompilerRoot||config.runnerDependencyRoot||config.repo;
  if(!path.isAbsolute(dep)||fs.realpathSync(dep)!==dep)throw Error('Canonical provisioned compiler root required');
- const receipt=JSON.parse(fs.readFileSync(path.join(path.dirname(dep),'dependencies.json')));
+ const receiptFile=path.join(path.dirname(dep),'dependencies.json'),receiptStat=fs.lstatSync(receiptFile);
+ if(!receiptStat.isFile()||receiptStat.isSymbolicLink()||receiptStat.nlink!==1||receiptStat.size>65536||receiptStat.mode&0o077||process.getuid&&receiptStat.uid!==process.getuid())throw Error('Protected completed compiler receipt required');
+ const receipt=JSON.parse(fs.readFileSync(receiptFile));
+ const owner=JSON.parse(fs.readFileSync(path.join(path.dirname(dep),'source-owner.json')));
+ if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,dep,owner)||execFileSync('git',['--no-optional-locks','-C',dep,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']}).trim()!==receipt.source)throw Error('Original completed compiler source identity required');
  if(receipt.version!==1||!/^[a-f0-9]{40}$/.test(receipt.source??'')||!Number.isSafeInteger(receipt.completedAt))throw Error('Completed native compiler dependencies required');
  const own=createRequire(path.join(dep,'package.json')),manifest=fs.realpathSync(own.resolve('typescript/package.json'));
  const declared=JSON.parse(fs.readFileSync(path.join(root,'package.json'))).devDependencies?.typescript;
@@ -139,13 +160,15 @@ async function release({config,root,output,jobId,source}){
  await authorize();child(root,['--new-instance-only'],env);
  const candidate=await health('http://'+HOST+':'+port);
  if(!candidate||candidate.trustedWorkerPublicKeyFingerprint!==fingerprint||candidate.codexHomePoolSize!==before.codexHomePoolSize)throw Error('Isolated Mike candidate did not retain the existing signer and account pool');
+ const serverSha256=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,'packages/model-proxy-service/dist/src/server.js'))).digest('hex');
+ assertServingCandidate({config,source,jobId,port,directory,label,serverSha256});
  await authorize();const promoted=child(root,['--promote-existing'],env);
- if(!promoted.includes('"promoted": true')||!promoted.includes('"signedResponseVerified": true')||!promoted.includes('"previousProcessesPreserved": true'))throw Error('Native signed promotion receipt unavailable');
+ if(!promoted.includes('"promoted": true')||!promoted.includes('"signedResponseVerified": true')||!promoted.includes('"nativeCodexDiscoveryVerified": true')||!promoted.includes('"genericModelsVerified": true')||!promoted.includes('"previousProcessesPreserved": true'))throw Error('Native signed promotion receipt unavailable');
  const observed=await observe(config);
  if(observed.state!=='healthy'||observed.sourceCommit!==source||observed.releaseId!==id||observed.originPort!==port)throw Error('Promoted Mike source and public route did not converge');
- const receipt={kind:'aglit-pipeline-model-proxy-release-v1',jobId,source,physicalHost:HOST,releaseId:id,port,checkedAt:Date.now(),trustedWorkerFingerprint:fingerprint,signedResponseVerified:true,previousProcessesPreserved:true};
+ const receipt={kind:'aglit-pipeline-model-proxy-release-v1',jobId,source,physicalHost:HOST,releaseId:id,port,checkedAt:Date.now(),trustedWorkerFingerprint:fingerprint,signedResponseVerified:true,nativeCodexDiscoveryVerified:true,genericModelsVerified:true,previousProcessesPreserved:true};
  fs.writeFileSync(path.join(output,'model-proxy-release.json'),JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
  return'Mike model proxy '+source.slice(0,12)+' promoted after signed inference verification; original accounts and previous service processes preserved';
 }
-module.exports={observe,compile,release};
+module.exports={observe,compile,release,assertServingCandidate};
 if(require.main===module){(async()=>{if(process.argv[2]!=='compile'||process.argv.length!==3)throw Error('Unknown model proxy operation');const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG));compile(config,path.resolve(__dirname,'../..'));})().catch(error=>{console.error(error.message);process.exitCode=1});}
