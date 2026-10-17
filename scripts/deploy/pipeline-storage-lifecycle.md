@@ -54,3 +54,26 @@ size or age. Their existing owner-aware migration/purge remains separate. A fail
 inventory or missing provenance defers retirement; it is never a deletion fallback.
 Do not claim live enforcement from a PR or copied files: verify the installed listener
 revision, a dependency-hit log and fresh retention evidence after safe adoption.
+
+The existing failed-build collector has an explicit dependency-only mode for
+original registered `pipeline-sources/<job>` checkouts. Invoke its owning idle
+retention entry point with `--plan-legacy-dependencies` first, then
+`--recover-legacy-dependencies` after reviewing the exact plan. Both modes require
+the same one or two explicit `--job-id <original-job-UUID>` selections and
+the canonical nonwaiting machine-heavy lease, idle lanes and shared store custody.
+They use the existing authenticated failed-job authority, including its 48-hour
+and active-source/release protections; there is no new authority or age-only adoption.
+At most two positively identified failed jobs are inspected per invocation.
+
+Original single-link pnpm metadata must name only the exact source workspace and
+its package projects, predate the canonical failed completion, and match frozen
+package identities and inputs. Registration, merged recovery, metadata/inodes and
+complete native process/cwd/open-file inventory are rechecked before mutation.
+Only those generated `node_modules` directories retire. Dirty tracked source,
+other generated outputs, Git registration/history, account data and runtime state
+are preserved; source status and diff hashes are verified afterward. A durable
+intent prevents automatic adoption of interrupted cleanup. Receipts report actual
+filesystem free bytes separately from allocated dependency sizes.
+The private per-job plan binds apply to the same source, dirty-source hashes,
+package inputs, metadata and dependency inodes observed during the reviewed dry
+run; any changed or missing plan defers mutation.
