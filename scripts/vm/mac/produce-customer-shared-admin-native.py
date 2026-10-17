@@ -82,7 +82,7 @@ def run(argv):
         for name in SOURCES:
             new_file(source / Path(name).name, ctx["read"](custody.hold(REPO / name), 1048576), 0o600)
             custody.hold(source / Path(name).name, maximum=1048576)
-        STAGE = "compiler"
+        STAGE = "compiler-discovery"
         compiler = ctx["command"](["/usr/bin/xcrun", "--find", "swiftc"]).strip().decode("ascii")
         compiler_real = str(Path(compiler).resolve(strict=True))
         compiler_link = os.lstat(compiler)
@@ -93,18 +93,23 @@ def run(argv):
         validate(compiler, contract["$defs"]["compilation"]["properties"]["compilerPath"])
         validate(sdk, contract["$defs"]["compilation"]["properties"]["sdkPath"])
         validate(compiler_real, contract["$defs"]["compilation"]["properties"]["compilerRealPath"])
-        compiler_fd = custody.hold(Path(compiler_real), maximum=128 * 1024 * 1024)
+        # Xcode 26.2 resolves swiftc to a 352,562,416-byte Apple frontend.
+        # Keep a finite admission bound without rejecting the installed compiler.
+        STAGE = "compiler-custody"
+        compiler_fd = custody.hold(Path(compiler_real), maximum=512 * 1024 * 1024)
         def compiler_stable():
             require(ctx["full_stamp"](os.lstat(compiler)) == compiler_stamp and
                     str(Path(compiler).resolve(strict=True)) == compiler_real, "custody")
             custody.stable()
         compiler_stable()
-        ctx["command"](["/usr/bin/codesign", "--verify", "--strict", "-R", "=anchor apple", compiler_real])
+        STAGE = "compiler-signature"
+        ctx["command"](["/usr/bin/codesign", "--verify", "--strict", "-R", "=anchor apple", compiler_real], seconds=120)
         sdk_fd = custody.hold(Path(sdk), directory=True)
         require(os.fstat(sdk_fd).st_uid == 0, "compiler")
         version = ctx["command"]([compiler, "--version"])
         compiler_stable()
         outputs = {}
+        STAGE = "native-compilation"
         for name, files in HELPER_SOURCES.items():
             args = [compiler, "-parse-as-library", "-O", "-target", TARGET, "-sdk", sdk,
                     "-module-cache-path", str(cache), "-o", str(unsigned / name),
