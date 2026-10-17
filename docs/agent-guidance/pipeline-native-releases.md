@@ -161,3 +161,48 @@ immutable native install time; later feature observations do not make that sanit
 obsolete by advancing the deployment's update timestamp. Original canaries and
 sanity remain eligible outside the recent-job page, and subsequent permission
 resets still require new canary proof. Legacy promotion gates remain unchanged.
+
+
+### Original guest product evidence producers
+
+Guest feature verification preserves each original execution ID across observer
+restarts. New plans append `recent-chats`, `aide-hello`, `aide-work`, and
+`proxy-response` after the owned terminal has closed. Upgrading an older plan adds
+only never-dispatched intents; existing attempts, outcomes, approvals and holds
+are preserved. A missing original response stays uncertain and is never resent.
+
+The protected `featureAcceptanceContexts[deviceId]` must bind the intended existing
+QA task and its canonical agent/chat, plus the bounded search fixture. Verification
+sends the ordinary message `hello` and one release-specific artifact goal in that
+QA task. It does not send work to the migration conversation. Hello requires a
+real finalized reply. Work reads only the exact controller run returned by the
+original admitted message; `get_run.aideEvidence` must bind the raw message digest,
+original task/run/session/device, immutable criterion and actual inspected
+artifact bytes, a separate subsequent reviewer, and the authoritative acceptance
+event owned by the current deployed generation and PID. A succeeded run summary
+or a model-authored JSON assertion cannot satisfy this gate.
+
+Configure `proxyPort` and `proxyModel` in the same protected context using the
+actually installed signer and configured model. Missing configuration is a
+pre-dispatch prerequisite blocker. The probe preserves one exclusive private
+intent and actual response receipt, checks the original native Node process and
+loaded installed signer hash, performs authenticated public gateway preflight,
+and requires a completed response containing the deployment marker. It never
+reads a signing key, changes provider configuration, restarts the signer or
+retries an unconfirmed inference. Private receipts stay in the original SDK IPC
+directory; Pipeline receives only bounded hashes, identities and status.
+
+`terminal-lifecycle` uses the original owned open/view/close audit, including idle
+process, exact marker, exit status and actual `sessionClosed` receipt. Native
+control reuses only fresh, fully reviewed host control/reconnect evidence bound
+to this exact guest deployment, generation, original device and QA task. Its
+indexed projection is maintained by triggers for every host job writer. An older
+guest's host review never carries forward. A new guest needs its own original
+control proof. Delegation, browser thumbnails and chat visual proof remain open
+until their own real producers and observations pass; no toggle or enrollment
+marks these checks verified.
+
+Worker publication and native command-listener adoption are separate. The new
+collectors run only after a guarded listener update loads the reviewed source;
+the Aide SDK proof also requires the new guest build. Source checks do not prove
+any installed device has passed acceptance.

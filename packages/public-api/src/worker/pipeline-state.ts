@@ -5,6 +5,7 @@ import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {parseHostProducerAdmission,verifyHostProducerAdmission} from './pipeline-host-producer-admission';
 import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostDeploymentBlocker} from './pipeline-host-acceptance';
 import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps, extendAcceptancePlan } from './pipeline-feature-acceptance';
+import {PipelineFeatureHostProof} from './pipeline-feature-host-proof';
 import {featureWorkGoal} from './pipeline-feature-product-evidence';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { pipelineWakeChannels } from './pipeline-runner-wake';
@@ -68,6 +69,7 @@ export class PipelineState {
   private policies:PipelinePolicies;
   private hostCd:PipelineHostCd;
   private desktopCd:PipelineDesktopCd;
+  private featureHostProof:PipelineFeatureHostProof;
   private runnerSockets:PipelineRunnerSockets;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
@@ -98,6 +100,7 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS feature_holds (device_id TEXT PRIMARY KEY, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS feature_leases (job_id TEXT NOT NULL, device_id TEXT NOT NULL, lease TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
+    this.featureHostProof=new PipelineFeatureHostProof(ctx,id=>this.read(id));
     this.hostCd=new PipelineHostCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),
       enqueue:(command,actor)=>{try{return this.command(command,actor,true).job;}catch(error){if(error instanceof Conflict)throw new HostCdConflict(error.message);throw error;}},
@@ -245,7 +248,8 @@ export class PipelineState {
     const inventory=this.inventory(deviceId),now=Date.now();
     if(!inventory||inventory.observedAt>now||now-inventory.observedAt>120000||inventory.activeGenerationId!==result.activeGenerationId||inventory.health?.state!=='healthy')return 'Fresh original guest inventory and matching native health required: '+deviceId;
     this.requestGuestAcceptance(deployment,release,deviceId);
-    const check=deployment.featureAcceptance![deviceId];
+    const check=this.featureHostProof.apply(deployment.featureAcceptance![deviceId],deployment,inventory,now);
+    if(check!==deployment.featureAcceptance![deviceId]){deployment.featureAcceptance={...deployment.featureAcceptance,[deviceId]:check};this.save(deployment);}
     if(check.deploymentId!==deployment.id||check.releaseId!==release.id||check.releaseReceiptDigest!==release.build.receiptDigest||check.deviceId!==deviceId||check.physicalHost!==target.host||check.sourceCommit!==release.sha||check.generationId!==result.activeGenerationId||!check.packageSha256)return 'Native feature evidence must match the original sealed desktop installation: '+deviceId;
     if(check.ownershipHeld||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',deviceId,deviceId,now)].length)return 'Original desktop feature worker remains active: '+deviceId;
     for(const [name,gate]of Object.entries(check.gates))if(gate.state!=='verified')return 'Guest '+name+' acceptance '+gate.state+': '+deviceId;
@@ -849,7 +853,7 @@ export class PipelineState {
             this.ctx.storage.sql.exec('INSERT INTO feature_holds VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET job_id=excluded.job_id',current.deviceId,job.id);
             this.ctx.storage.sql.exec('UPDATE feature_leases SET expires_at=? WHERE job_id=? AND device_id=?',Date.now()+300000,job.id,current.deviceId);
           }else{
-            next=acceptanceProjection(applyFeatureObservation({...current,lease:owner.lease,leaseExpiresAt:owner.expires_at},input.observation,Date.now(),workGoalSha256));
+            next=this.featureHostProof.apply(acceptanceProjection(applyFeatureObservation({...current,lease:owner.lease,leaseExpiresAt:owner.expires_at},input.observation,Date.now(),workGoalSha256)),job,this.inventory(current.deviceId));
             if(next.ownershipHeld)this.ctx.storage.sql.exec('UPDATE feature_leases SET expires_at=? WHERE job_id=? AND device_id=?',Date.now()+300000,job.id,current.deviceId);
             else{this.ctx.storage.sql.exec('DELETE FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId);this.ctx.storage.sql.exec('DELETE FROM feature_holds WHERE device_id=? AND job_id=?',current.deviceId,job.id);}
             if(featureSteps.some(step=>next.steps[step].phase==='attempted'&&Date.now()-next.steps[step].attemptedAt>300000)&&next.gates['audited-terminal'].reason==='record-missing'||featureSteps.every(step=>next.steps[step].phase==='observed')||next.gates['audited-terminal'].reason==='scope-paused'&&!next.ownershipHeld||next.gates['audited-terminal'].reason==='scope-unavailable'&&!next.ownershipHeld)this.ctx.storage.sql.exec('DELETE FROM feature_waiters WHERE job_id=? AND device_id=?',job.id,current.deviceId);

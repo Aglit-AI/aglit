@@ -8,6 +8,7 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
  const authority=await openAuthority({expectedGuestIdentity:check,deviceId:input.deviceId,physicalHost:input.physicalHost,fingerprint:input.fingerprint,context:scope,reason,packageSha256:input.packageSha256,requireValidationRejection:true});
  if(!authority.ready)return authority.observation;
  const {observation,finalizeObservation,readPrivate,root,ipcDir,fs,path,crypto,sdk,configBytes,configFile,endpointStamp,generation,assertEndpointFresh,assertSocketOwner,inventory,call,unpack,payload,ipc}=authority;
+ observation.blockedSteps=[];
  // Validate the bounded fixture before opening any diagnostic resource.
  if(typeof scope.searchRoot!=='string'||!path.isAbsolute(scope.searchRoot)||typeof scope.searchFile!=='string'||path.basename(scope.searchFile)!==scope.searchFile||typeof scope.searchPattern!=='string'||!scope.searchPattern||scope.searchPattern.length>200){observation.scopeState='missing';return finalizeObservation();}
  const fixture=path.join(scope.searchRoot,scope.searchFile);
@@ -106,6 +107,7 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
  }
  observation.records=await Promise.all(steps.map(record));
  if(input.step){
+  if(observation.blockedSteps.includes(input.step))throw Error('Original feature prerequisite unavailable');
   if(!steps.includes(input.step)||check.steps[input.step].phase!=='attempted'||(await record(input.step)).state!=='absent')throw Error('Inspect original feature execution; do not replay');
   const index=steps.indexOf(input.step);if(observation.records.slice(0,index).some(r=>!['completed','failed','rejected'].includes(r.state)||r.approvalPending))throw Error('Earlier original feature execution is unresolved');
   if(input.step==='terminal-close'&&(await record('terminal-open')).state!=='completed')throw Error('Owned diagnostic terminal was not opened');

@@ -296,8 +296,10 @@ async function observeFeatureAcceptance(){
    const unresolved=inspect.records?.some(r=>r.approvalPending||r.state==='pending');
    const missingAttempt=steps.some(step=>check.steps[step].phase!=='prepared'&&inspect.records?.find(r=>r.executionId===check.steps[step].executionId)?.state==='absent');
    const step=!unresolved&&!missingAttempt&&inspect.scopeState==='ready'?steps.find(step=>check.steps[step].phase==='prepared'):undefined;
+   const admittedStep=step&&!inspect.blockedSteps?.includes(step)?step:undefined;
    let observation=inspect;
-   if(step){
+   if(admittedStep){
+    const step=admittedStep;
     const admitted=await api({action:'feature-attempt',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,step});check=admitted.check;
     observation=await deviceInventory(check.deviceId,{action:'feature-check',check,step,packageSha256:receipt.sha256});
    }

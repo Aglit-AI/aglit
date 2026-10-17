@@ -11,7 +11,7 @@ export function featureWorkGoal(deploymentId:string,deviceId:string,sourceCommit
 }
 export function featureProductGate(name:Name,r:FeatureRecord|undefined,current:Acceptance,o:FeatureObservation,workGoalSha256:string|null):Gate {
  const base:Gate={state:'blocked',reason:'record-missing',checkedAt:o.checkedAt,executionIds:[current.steps[name==='proxy'?'proxy-response':name].executionId],output:'',exitCode:null};
- if(!r||r.state==='absent')return base;
+ if(!r||r.state==='absent')return {...base,reason:name==='proxy'&&o.blockedSteps?.includes('proxy-response')?'configured-proxy-required':base.reason};
  if(r.approvalPending)return {...base,state:'pending',reason:'approval-required'};
  if(r.state==='pending')return {...base,state:'pending',reason:'execution-pending'};
  if(r.state!=='completed'||!r.resultSuccess)return {...base,state:'failed',reason:'evidence-mismatch'};
@@ -25,8 +25,8 @@ export function featureProductGate(name:Name,r:FeatureRecord|undefined,current:A
    const v=closed(p,['kind','agentId','sessionId','provider','finalMessageSource','replySha256','replyLength','finalized']);
    valid=v.kind==='aglit-hello-proof-v1'&&v.agentId===o.agentId&&v.sessionId===o.sessionId&&typeof v.provider==='string'&&v.provider.length>0&&v.provider.length<=100&&['respond_to_user','assistant_message'].includes(String(v.finalMessageSource))&&sha(v.replySha256)&&Number.isSafeInteger(v.replyLength)&&Number(v.replyLength)>0&&v.finalized===true;
   }else if(name==='proxy'){
-   const v=closed(p,['kind','generationPid','model','signerSourceSha256','targetBaseUrl','deviceId','requestSha256','responseSha256','responseId','replySha256','marker','preflightStatus','preflightReady','responseStatus','completedAt']);
-   valid=v.kind==='aglit-feature-proxy-proof-v1'&&Number.isSafeInteger(v.generationPid)&&Number(v.generationPid)>0&&typeof v.model==='string'&&/^[-A-Za-z0-9._:/]{1,128}$/.test(v.model)&&sha(v.signerSourceSha256)&&v.targetBaseUrl==='https://console.aglit.ai'&&v.deviceId===current.deviceId&&sha(v.requestSha256)&&sha(v.responseSha256)&&typeof v.responseId==='string'&&v.responseId.length>0&&v.responseId.length<=256&&sha(v.replySha256)&&v.marker==='AGLIT_PIPELINE_PROXY_'+current.deploymentId+'_'+current.deviceId&&v.preflightStatus===204&&v.preflightReady===true&&v.responseStatus===200&&Number.isSafeInteger(v.completedAt)&&Number(v.completedAt)>=current.steps['proxy-response'].attemptedAt&&Number(v.completedAt)<=o.checkedAt+5000;
+   const v=closed(p,['kind','generationPid','model','signerPid','signerSourceSha256','targetBaseUrl','deviceId','requestSha256','responseSha256','responseId','replySha256','marker','preflightStatus','preflightReady','responseStatus','completedAt']);
+   valid=v.kind==='aglit-feature-proxy-proof-v1'&&Number.isSafeInteger(v.generationPid)&&Number(v.generationPid)>0&&typeof v.model==='string'&&/^[-A-Za-z0-9._:/]{1,128}$/.test(v.model)&&Number.isSafeInteger(v.signerPid)&&Number(v.signerPid)>0&&sha(v.signerSourceSha256)&&v.targetBaseUrl==='https://console.aglit.ai'&&v.deviceId===current.deviceId&&sha(v.requestSha256)&&sha(v.responseSha256)&&typeof v.responseId==='string'&&v.responseId.length>0&&v.responseId.length<=256&&sha(v.replySha256)&&v.marker==='AGLIT_PIPELINE_PROXY_'+current.deploymentId+'_'+current.deviceId&&v.preflightStatus===204&&v.preflightReady===true&&v.responseStatus===200&&Number.isSafeInteger(v.completedAt)&&Number(v.completedAt)>=current.steps['proxy-response'].attemptedAt&&Number(v.completedAt)<=o.checkedAt+5000;
   }else{
    const p0=closed(p,['kind','generationPid','requestedGoalSha256','evidence']),e=closed(p0.evidence,['kind','state','reason','observedAt','root','goalSha256','definitionSha256','requests','acceptance','review']);
    const root=closed(e.root,['taskId','runId','sessionId','agentId','deviceId']),a=closed(e.acceptance,['eventSequence','idempotencyKey','createdAt','ownerId']),review=closed(e.review,['recordId','producer','reviewer','criteria','proofs']);
