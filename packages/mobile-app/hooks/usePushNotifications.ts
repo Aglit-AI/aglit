@@ -248,7 +248,7 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
       try {
         const stages = await native?.drainNotificationServiceStages();
         const safe = stages?.filter(stage =>
-          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|delivered_empty|delivered_content|expired)$/.test(stage)
+          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|mutable_copy_failed|delivered_unavailable|delivered_content|expired|trust_disabled|proof_or_key_missing|proof_time_invalid|recipient_key_mismatch|trust_anchor_missing|signature_invalid|replay_store_failed|replay_store_invalid|replay_duplicate|payload_structure_invalid|decrypt_failed|decrypted_json_invalid)$/.test(stage)
         ).slice(-64);
         if (safe?.length) {
           void logPushDiagnostic({ apiBaseUrl, appVersion }, 'notification_service_outcomes',
