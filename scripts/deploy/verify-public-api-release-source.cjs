@@ -41,6 +41,13 @@ async function verifyReleaseSource(repoRoot, env = process.env) {
     );
   }
   let frozenPipeline = false;
+  if(env.AGLIT_PIPELINE_NATIVE_RECOVERY_AUTHORIZATION){
+    if(env.AGLIT_PIPELINE_RESOURCE_JOB_ID||!manifest)throw new Error('Native Pipeline repair requires its own committed source provenance.');
+    const authorization=await require('./pipeline-release-authorize.cjs').authorizeNativeRecovery();
+    if(authorization.sourceSha!==manifest.sourceCommit||manifest.sourceCommit!==env.AGLIT_DEPLOY_SOURCE_REVISION||
+        fs.realpathSync(authorization.sourceRoot)!==fs.realpathSync(gitRoot))throw new Error('Native Pipeline repair source differs from its actual job.');
+    frozenPipeline=true;
+  }
   if (env.AGLIT_PIPELINE_RESOURCE_JOB_ID) {
     if(!manifest||!env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION)throw new Error('Public API release blocked: frozen Pipeline provenance is missing.');
     const authorization = await require('./pipeline-release-authorize.cjs').authorizePipelineRelease();

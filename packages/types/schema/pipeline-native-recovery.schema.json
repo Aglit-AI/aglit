@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original-profile native Pipeline recovery",
+  "description": "A separate persisted native repair job, never a cloud build/reconcile receipt or settlement of its quarantined predecessor.",
+  "oneOf": [
+    {"type":"object","additionalProperties":false,"required":["action","requestId","source","targetJobId","expectedUpdatedAt"],"properties":{"action":{"const":"request"},"requestId":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"targetJobId":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"expectedUpdatedAt":{"type":"integer","minimum":1}}},
+    {"type":"object","additionalProperties":false,"required":["action","jobId","expectedRevision"],"properties":{"action":{"enum":["publish-worker","update-listeners"]},"jobId":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"expectedRevision":{"type":"integer","minimum":0}}}
+  ]
+}
