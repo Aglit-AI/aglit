@@ -3,13 +3,14 @@ import type {PipelineJob} from './pipeline-contract';
  * Package ownership for the existing release adapters. An unmapped package
  * blocks the Full CD claim instead of silently disappearing from delivery.
  */
-export const cdResourceIds = ['public-worker', 'testflight', 'google-play', 'website', 'web-app'] as const;
+export const cdResourceIds = ['public-worker', 'testflight', 'google-play', 'website', 'web-app', 'model-proxy'] as const;
 export type CdResourceId = typeof cdResourceIds[number];
 
 const packageResources: Record<string, readonly CdResourceId[]> = {
   // Host delivery has its own native recipe and acceptance state machine.
   'host-app': [],
   'host-setup-shared': [],
+  'model-proxy-service': ['model-proxy'],
   'public-api': ['public-worker'],
   'public-api-client': ['public-worker', 'testflight', 'google-play', 'website', 'web-app'],
   'mobile-app': ['testflight', 'google-play'],

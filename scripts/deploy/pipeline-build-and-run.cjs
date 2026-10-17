@@ -30,6 +30,14 @@ function run(executable, args, options = {}) {
       await run(command[0],command.slice(1));return;
     }
   }
+  if(resourceId==='model-proxy'){
+    const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG));
+    await require('./pipeline-package-store.cjs').assertCapacity(lane.store);
+    require('./pipeline-model-proxy.cjs').compile(config,lane.source);
+    await require('./pipeline-package-store.cjs').assertCapacity(lane.store);
+    process.env.AGLIT_PIPELINE_DEPENDENCIES_READY='1';
+    await run(command[0],command.slice(1));return;
+  }
   // Worker publication compiles web code; desktop native lifecycle hooks are
   // unrelated and can strand dependency installation before compilation.
   let restore=()=>{};

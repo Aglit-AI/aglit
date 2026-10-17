@@ -4,9 +4,14 @@ import { name as publicApiPackage } from '../../package.json';
 import { name as webPackage } from '../../../web-app/package.json';
 import { name as desktopPackage } from '../../../desktop-app/package.json';
 import { name as hostPackage } from '../../../host-app/package.json';
+import { name as modelProxyPackage } from '../../../model-proxy-service/package.json';
 const packageName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
+  {id:'model-proxy',name:packageName(modelProxyPackage),packages:[{packageName:modelProxyPackage}],resources:[
+    {id:'model-proxy-candidate',name:'Native service candidate',stage:'canary',provider:'Mike · original physical host',integration:'local',note:'The production release builds a separate service instance, verifies signed inference, and preserves existing service processes.'},
+    {id:'model-proxy',name:'Model proxy · Mike',stage:'production',provider:'Mike · models.aglit.ai',integration:'resource-runner',url:'https://models.aglit.ai/health',note:'Build the selected revision on the native release runner, start an isolated Mike candidate, verify signed inference, then promote the existing tunnel origin. Existing accounts and processes are preserved.'},
+  ]},
   { id:'mobile', name:packageName(mobilePackage), packages:[{packageName:mobilePackage}], resources:[
     {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'Automatic releases submit for review and publish after Apple approval. This manual action keeps publication manual; staging gates apply.'},
     {id:'android-internal',name:'Android internal build',stage:'canary',provider:'Google Play',integration:'shared-release',note:'Internal testing uses the same signed bundle and release job as Google Play production.'},

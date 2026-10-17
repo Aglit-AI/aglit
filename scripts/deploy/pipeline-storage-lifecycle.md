@@ -67,7 +67,7 @@ At most two positively identified failed jobs are inspected per invocation.
 
 Original single-link pnpm metadata must name only the exact source workspace and
 its package projects, predate the canonical failed completion, and match frozen
-package identities and inputs. Registration, merged recovery, metadata/inodes and
+package identities and inputs. Registration, exact recovery branch, metadata/inodes and
 complete native process/cwd/open-file inventory are rechecked before mutation.
 Only those generated `node_modules` directories retire. Dirty tracked source,
 other generated outputs, Git registration/history, account data and runtime state
@@ -77,3 +77,8 @@ filesystem free bytes separately from allocated dependency sizes.
 The private per-job plan binds apply to the same source, dirty-source hashes,
 package inputs, metadata and dependency inodes observed during the reviewed dry
 run; any changed or missing plan defers mutation.
+The original failed revision may be unmerged: this mode preserves the complete
+checkout, its exact recovery branch and every authored/output file. It does not
+fetch or require merged ancestry for dependency disposal. Whole-worktree removal
+retains its separate fetched-master ancestry requirement. Configured compiler
+dependency roots are protected alongside runner and operator roots.

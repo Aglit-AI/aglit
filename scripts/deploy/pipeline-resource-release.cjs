@@ -7,7 +7,7 @@ const sha=process.env.AGLIT_DEPLOY_SOURCE_REVISION,jobId=process.env.AGLIT_PIPEL
 // LaunchAgents do not inherit the interactive shell's UTF-8 locale. CocoaPods
 // normalizes paths before installation and rejects the default ASCII encoding.
 if(resource==='testflight'){process.env.LANG='en_US.UTF-8';process.env.LC_ALL='en_US.UTF-8';process.env.AGLIT_IOS_PROJECT_ARCHIVE='1';}
-if(!['public-worker','testflight','google-play','website','web-app'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
+if(!['public-worker','testflight','google-play','website','web-app','model-proxy'].includes(resource)||!path.isAbsolute(output)||!/^[a-f0-9]{40}$/.test(sha||'')||!/^[A-Za-z0-9._-]{1,128}$/.test(jobId||'')||execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim()!==sha)throw Error('Resource source provenance mismatch');
 function run(exe,args,cwd=root){
  const stage=args.includes('pages')&&args.includes('deploy')?'publication':args.includes('build')||args.includes('build:app')?'compilation':args.includes('--upload-only')||args.includes('--submit-only')?'upload':args.includes('scripts/deploy/pipeline-cloud-ios.cjs')?'cloud-compile-export':args.includes('install')?'dependencies':null;
  const finish=stage?require('./build-stage.cjs').startStage(resource==='google-play'?'mobile-android':resource==='testflight'?'mobile-ios':['website','web-app'].includes(resource)?'web':'public-api',stage):()=>{};
@@ -121,6 +121,10 @@ function iosArtifactMetadata(file){
   run(process.execPath,['packages/pipeline/scripts/deploy.cjs']);
   publicationProof=require('./pipeline-public-worker-publication.cjs').readPublication(proofFile,{root,jobId,source:sha});
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
+ }else if(resource==='model-proxy'){
+  if(process.env.AGLIT_PIPELINE_DEPENDENCIES_READY!=='1')throw Error('Native model proxy compilation is required');
+  const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG));
+  evidence=await require('./pipeline-model-proxy.cjs').release({config,root,output,jobId,source:sha});
  }else if(['website','web-app'].includes(resource)){
   const webRoot=path.join(root,'packages/web-app');
   const bundle=resource==='website'?'dist':'dist-app';

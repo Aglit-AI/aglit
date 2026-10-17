@@ -68,7 +68,8 @@ def legacy_inspect(repo, state, observation, refs):
     job, sha = observation["jobId"], observation["sha"]
     source = state.parent / "pipeline-sources" / job
     config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
-    for selected in (config.get("repo"), config.get("runnerDependencyRoot"), config.get("operatorConfigRoot")):
+    for selected in (config.get("repo"), config.get("runnerDependencyRoot"),
+                     config.get("modelProxyCompilerRoot"), config.get("operatorConfigRoot")):
         if selected:
             require(not (Path(selected) == source or source in Path(selected).parents),
                     "configured-runtime-or-source-root-is-protected")
@@ -84,9 +85,12 @@ def legacy_inspect(repo, state, observation, refs):
     require(guards.git(source, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
             == guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip(),
             "legacy-original-git-administration-changed")
+    # This mode retains the entire source checkout and its recovery branch.
+    # Its original failed revision may be unmerged; only generated dependencies
+    # retire. Whole-worktree disposal below still requires merged ancestry.
     require(guards.git(source, "rev-parse", "HEAD").stdout.strip() == sha
-            and guards.git(repo, "rev-parse", "--verify", branch).stdout.strip() == sha
-            and guards.merged(repo, sha) == "origin/master", "legacy-source-recovery-changed")
+            and guards.git(repo, "rev-parse", "--verify", branch).stdout.strip() == sha,
+            "legacy-source-recovery-changed")
     require(not guards.is_referenced(refs, source) and not any(label + job in refs for label in (
         "pipeline-build-", "pipeline-dependencies-", "pipeline-deploy-", "pipeline-cleanup-")),
         "legacy-native-process-cwd-open-file-or-job-pin")
@@ -286,7 +290,8 @@ def main():
                   "ownerObservationSha256": observation_digest}
         before = free_bytes(args.state_directory)
         try:
-            guards.git(args.repo, "fetch", "origin", "master", timeout=15)
+            if not args.legacy_dependencies_only:
+                guards.git(args.repo, "fetch", "origin", "master", timeout=15)
             record.update(inspect_source(args.repo, args.state_directory, observation,
                                   guards.runtime_references()))
             if args.legacy_dependencies_only:
