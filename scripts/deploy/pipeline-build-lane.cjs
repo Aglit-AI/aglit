@@ -48,7 +48,7 @@ function legacySourceIdentity(config, source, sha) {
   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
   return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
 }
-async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource } = {}) {
+async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
@@ -79,7 +79,11 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
     if (!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
     // Preserve manually edited tracked files; never reset or stash another owner's work.
-    if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
+    if (git(source, ['status', '--porcelain', '--untracked-files=no'])) {
+      if(!mobilePreparation)throw Error('Pipeline build source has tracked edits; preserved for inspection');
+      await require('./pipeline-generated-route-proof.cjs').restoreGeneratedRoute({root:source,sha,...mobilePreparation});
+      if(git(source,['status','--porcelain','--untracked-files=no']))throw Error('Authored source edits preserved after route preparation');
+    }
   }
   let sourceEnvironment = process.env;
   const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
@@ -171,7 +175,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // Resolve the frozen repository pin without changing Corepack global defaults.
