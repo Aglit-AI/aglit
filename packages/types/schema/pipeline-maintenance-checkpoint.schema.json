@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private native Pipeline maintenance checkpoint",
+  "description": "Original-profile native operator only. No HTTP, agent SDK or remote permission grant. Inspect first; checkpoint pauses the exact original task/run; quiesce signals only its verified provider. Never approves, resumes or restarts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "action", "sourceRevision", "deviceId", "fingerprint", "jobId", "checkpointId", "taskId", "runId", "sessionId", "generationId", "ownerPid", "providerPid", "providerBirth", "providerStartTime"],
+  "properties": {
+    "version": { "const": 1 },
+    "action": { "enum": ["inspect", "checkpoint", "quiesce"] },
+    "sourceRevision": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "deviceId": { "type": "string", "pattern": "^[a-f0-9]{16}$" },
+    "fingerprint": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "jobId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "checkpointId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "taskId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "runId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "sessionId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "generationId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" },
+    "ownerPid": { "type": "integer", "minimum": 1 },
+    "providerPid": { "type": "integer", "minimum": 1 },
+    "providerBirth": { "type": "string", "minLength": 20, "maxLength": 64 },
+    "providerStartTime": { "type": "integer", "minimum": 1 },
+    "expectedSnapshotSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  },
+  "allOf": [{ "if": { "properties": { "action": { "enum": ["checkpoint", "quiesce"] } } }, "then": { "required": ["expectedSnapshotSha256"] } }]
+}
