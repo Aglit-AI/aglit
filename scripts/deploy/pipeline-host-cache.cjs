@@ -28,9 +28,12 @@ function frozen(source, commit, file) {
  return execFileSync('git',['-C',source,'show',commit+':'+file],{stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:32*1024**2});
 }
 function dependencyIdentity(lock, yaml) {
- const value=yaml.parse(lock,{uniqueKeys:true,maxAliasCount:0});
+ const documents=yaml.parseAllDocuments(lock,{uniqueKeys:true});
+ if(!documents.length||documents.length>2||documents.some(document=>document.errors.length))throw Error('Known frozen host lock documents required');
+ const value=documents.at(-1).toJS({maxAliasCount:0}),environment=documents.length===2?documents[0].toJS({maxAliasCount:0}):null;
+ if(environment&&(environment.lockfileVersion!=='9.0'||!environment.importers||!environment.packages||!environment.snapshots))throw Error('Known frozen package-manager environment required');
  if(value?.lockfileVersion!=='9.0'||!value.importers||!value.packages||!value.snapshots)throw Error('Known frozen host dependency lock required');
- const selected={lockfileVersion:value.lockfileVersion,settings:value.settings??{},overrides:value.overrides??{},patchedDependencies:{},importers:{},packages:{},snapshots:{}};
+ const selected={...(environment?{environment}:{}),lockfileVersion:value.lockfileVersion,settings:value.settings??{},overrides:value.overrides??{},patchedDependencies:{},importers:{},packages:{},snapshots:{}};
  const pending=['packages/host-app','packages/host-setup-shared'],queue=[];
  const add=(name,version)=>{
   if(typeof version!=='string'||version.startsWith('link:')||version.startsWith('file:')||version.startsWith('workspace:'))throw Error('Unresolved host dependency denied');
