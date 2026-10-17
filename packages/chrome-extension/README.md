@@ -24,6 +24,18 @@ the development installation, exact ID and version before reload. A missing
 initial installation remains explicit; file preparation alone does not prove
 seamless first-time setup.
 
+Enable **Allow access to file URLs** in Chrome extension details for both the
+installed Codex/ChatGPT extension and Aglit. Aglit declares `file:///*` as an
+optional host permission so Chrome exposes its file-access control. Website
+scripts continue to require their existing HTTP/HTTPS site grants.
+
+Managed setup grants file URL navigation to both extensions, including Codex's
+stable and development IDs. Chrome's navigation policy does not set its separate
+profile file-access switch. The native installer opens Codex details when an
+installed copy lacks that switch; Aglit's private update page stays open with a
+setup link until its live `isAllowedFileSchemeAccess()` check succeeds. These
+paths preserve Chrome's protected preferences and existing managed identity.
+
 
 # FIDO2 over desktop streams
 
