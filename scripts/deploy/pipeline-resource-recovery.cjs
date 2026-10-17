@@ -8,6 +8,19 @@ const {execFileSync,spawnSync}=require('node:child_process');
 const {parseEnv,isDeepStrictEqual}=require('node:util');
 const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
 const {pipelineRoot}=require('./pipeline-build-lane.cjs');
+// Local compilation reserves native/ before it starts. An empty reservation is
+// source preparation only; any file, extra entry or uncertain custody retains quarantine.
+function emptyMobilePreparation(output){
+ try{
+  const privateDirectory=directory=>{const s=fs.lstatSync(directory);return s.isDirectory()&&!s.isSymbolicLink()&&fs.realpathSync(directory)===directory&&s.uid===process.getuid()&&!(s.mode&0o077);};
+  if(!privateDirectory(output))return false;
+  const entries=fs.readdirSync(output);
+  if(!entries.length)return true;
+  if(entries.length!==1||entries[0]!=='native')return false;
+  const native=path.join(output,'native');
+  return privateDirectory(native)&&fs.readdirSync(native).length===0;
+ }catch{return false;}
+}
 function recordInspectionFailure(config,job,stage,error){
  try{
   const root=path.join(config.stateDirectory,'resource-inspection-receipts');
@@ -157,6 +170,7 @@ function inspect(config,job){
  try{
   const nativeOutput=path.join(workspace.outputs,'native');
   let hasNativeArchive=false;
+  const beforeNativeRecipe=fs.existsSync(nativeOutput)&&emptyMobilePreparation(workspace.outputs);
   if(fs.existsSync(nativeOutput)){
    const nativeStat=fs.lstatSync(nativeOutput);
    if(!nativeStat.isDirectory()||nativeStat.isSymbolicLink()||fs.realpathSync(nativeOutput)!==nativeOutput)throw Error('Unsafe native output');
@@ -184,20 +198,23 @@ function inspect(config,job){
    if(!adapter.includes("path.join(output,'ios')")||!adapter.includes("'upload-started.json'"))return false;
    if(['build','release'].some(p=>fs.existsSync(path.join(root,'packages/mobile-app',p))))return false;
    const generated=path.join(root,'packages/mobile-app/ios/build');
-   if(fs.existsSync(generated)){const s=fs.lstatSync(generated);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(generated)!==generated||fs.readdirSync(generated).some(name=>name!=='generated'))return false;}
+   if(fs.existsSync(generated)){const s=fs.lstatSync(generated);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(generated)!==generated||fs.readdirSync(generated).some(name=>name!=='generated'&&!(beforeNativeRecipe&&name==='local-compiler')))return false;}
    return true;
   };
   const persistentPreparation=root=>{
    if(root!==workspace.root)return false;
    const privateEntry=(file,directory=false)=>{const st=fs.lstatSync(file);return !st.isSymbolicLink()&&fs.realpathSync(file)===file&&st.uid===process.getuid()&&!(st.mode&0o077)&&(directory?st.isDirectory():st.isFile()&&st.size<=32768);};
-   if(!privateEntry(root,true)||fs.readdirSync(root).sort().join(',')!=='outputs,source-provenance.json'||!privateEntry(workspace.outputs,true)||fs.readdirSync(workspace.outputs).length)return false;
+   if(!privateEntry(root,true)||fs.readdirSync(root).sort().join(',')!=='outputs,source-provenance.json'||!emptyMobilePreparation(workspace.outputs))return false;
    const marker=path.join(root,'source-provenance.json');if(!privateEntry(marker))return false;
    const provenance=JSON.parse(fs.readFileSync(marker,'utf8')),source=provenance.sourceRoot;
    if(Object.keys(provenance).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||provenance.version!==1||provenance.jobId!==job.targetJobId||provenance.sourceCommit!==job.sha||typeof source!=='string'||!path.isAbsolute(source))return false;
    const lane=require('./pipeline-lane-layout.cjs').sourceLaneWithin(path.join(pipelineRoot(config),'mobile/ios'),source,job.sha,new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$'));
    if(!lane||!sourceOnly(source)||!fs.lstatSync(path.join(source,'.git')).isDirectory())return false;
-   // Stronger source-only proof excludes changed tracked metadata and native output.
-   execFileSync('git',['diff','--quiet','HEAD'],{cwd:source,timeout:5000});
+   // An empty native reservation precedes source admission and recipe creation.
+   // The route generator may already have refreshed this tracked generated file;
+   // preserve that preparation and old compiler caches, never reuse them here.
+   // Every authored input and native metadata file must still match frozen Git.
+   execFileSync('git',['diff','--quiet','HEAD',...(beforeNativeRecipe?['--','.',':(exclude)packages/public-api-client/src/generated-routes.ts']:[])],{cwd:source,timeout:5000});
    if(execFileSync('git',['rev-parse','HEAD^{tree}'],{cwd:source,encoding:'utf8',timeout:5000}).trim()!==provenance.sourceTree)return false;
    const ownerPath=path.join(path.dirname(source),'source-owner.json');if(!privateEntry(ownerPath))return false;
    const owner=JSON.parse(fs.readFileSync(ownerPath,'utf8'));
@@ -316,7 +333,7 @@ function inspect(config,job){
  try{if(runnerState==='idle'&&processes()){runnerState='active';externalCompletion=undefined;}}catch{runnerState='unknown';externalCompletion=undefined;}
  return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'testflight',sha:job.sha,version,build,preparationState,storeState,...(preparationState==='unsigned'?unsignedReceipt:{}),...(externalCompletion?{externalCompletion}:{})}};
 }
-module.exports={inspect};
+module.exports={inspect,emptyMobilePreparation};
 if(require.main===module){
  try{
   const raw=fs.readFileSync(0,'utf8');if(Buffer.byteLength(raw)>16000)throw Error('Inspection input exceeds limit');

@@ -46,3 +46,14 @@ task after its provider turn paused with no wait reason, condition or pending
 input/approval. It uses the normal task continuation API and exact run/chat.
 Automatic deployment workflows and explicitly paused task records retain their
 pause; conditional, blocked and unknown durable states are not resumed.
+
+A failed iOS preparation may reserve an empty private `outputs/native` directory
+before compilation starts. Recovery treats only that exact empty layout like an
+empty output directory, after the existing frozen source, source-owner, idle lane
+and Apple absence checks. This reservation precedes recipe creation and source
+admission; the exact generated API route file and pre-existing local compiler
+cache may remain in the retained source. Authored inputs and native metadata
+must still match frozen Git. Recovery never reuses or removes these caches.
+Files, archives, upload markers, additional entries,
+symlinks or non-private directories keep the original job quarantined. The old
+preparation stays in place; a new release builds from its selected frozen source.
