@@ -55,6 +55,13 @@ without writing machine or user policy; managed Group Policy remains effective.
 Native installer signatures, original enrollment and VM preservation remain
 mandatory before a successful host receipt.
 
+A closed failed host CD build can be retried explicitly in Pipeline after its
+blocker is resolved. The existing audited policy transaction advances its
+revision once; fresh source and original-target admission are still required.
+The new rollout preserves the failed attempt in history. Repeated observations
+do not retry it, verified releases are not rebuilt by this action, and active or
+uncertain rollouts and failed deployments keep their original recovery gates.
+
 The source schema is `packages/types/schema/public-api.openapi.yaml`. Existing
 schema generation materializes ignored API types during builds; no new endpoint,
 manual generated client contract or independent permission surface is introduced.

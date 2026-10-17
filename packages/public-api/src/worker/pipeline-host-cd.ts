@@ -20,6 +20,13 @@ type Hooks={
  acceptanceBlocker:(deployment:PipelineJob,release:PipelineJob,deviceId:string)=>string|null;
 };
 export class HostCdConflict extends Error {}
+function preserveAttempt(r:Rollout|undefined,p:Policy,source:string,admissionSha256:string):boolean{
+ if(!r)return false;
+ // Only a later, explicit operator policy revision can retry a closed failed
+ // build. Observations cannot replay an attempt or replace an active rollout.
+ return r.source===source&&r.channel===p.channel&&r.recipeId===p.recipeId&&r.admissionSha256===admissionSha256&&
+  (r.state!=='failed'||p.revision<=r.policyRevision);
+}
 export function parseHostCdControl(value:unknown):Control{
  strictObject(value,['action','requestId','platform','channel','expectedRevision','enabled','recipeId']);
  if(value.action!=='configure-host-cd'||typeof value.requestId!=='string'||!idPattern.test(value.requestId)||
@@ -133,10 +140,10 @@ export class PipelineHostCd{
    const matches=source.hostProducers?.filter(s=>s.platform===platform&&s.observedAt===source.checkedAt).flatMap(s=>s.producers).filter(v=>v.sourceCommit===desired&&v.admission?.recipeId===p.recipeId&&bindings.every(b=>v.deviceIds.includes(b.deviceId)))??[];
    if(matches.length!==1){this.ctx.storage.sql.exec('INSERT INTO host_cd_waiting VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET reason=excluded.reason',platform,'One fresh original-target recipe admission is required');continue;}
    const admission=await verifyHostProducerAdmission(matches[0].admission);
-   if(old?.source===desired&&old.channel===p.channel&&old.recipeId===p.recipeId&&old.admissionSha256===admission.admissionSha256)continue;
+   if(preserveAttempt(old,p,desired,admission.admissionSha256))continue;
    try{this.ctx.storage.transactionSync(()=>{
     const current=this.rollout(platform),policy=this.policy(platform);
-    if(this.desired()!==desired||policy.revision!==p.revision||!policy.enabled||current&&!['verified','failed'].includes(current.state)||current?.source===desired&&current.channel===p.channel&&current.recipeId===p.recipeId&&current.admissionSha256===admission.admissionSha256)return;
+    if(this.desired()!==desired||policy.revision!==p.revision||!policy.enabled||current&&!['verified','failed'].includes(current.state)||preserveAttempt(current,p,desired,admission.admissionSha256))return;
     const generation=[...this.ctx.storage.sql.exec<{value:number}>('INSERT INTO host_cd_sequence VALUES (?,1) ON CONFLICT(platform) DO UPDATE SET value=value+1 RETURNING value',platform)][0].value;
     const actor=this.policyRow(platform)!.actor,id='hcd-'+platform+'-'+generation+'-'+admission.admissionSha256;
     const r:Rollout={id,platform,channel:p.channel,source:desired,policyRevision:p.revision,recipeId:p.recipeId,admissionSha256:admission.admissionSha256,admission,actor,bindings,canaryDeviceIds:canary.map(b=>b.deviceId),productionDeviceIds:production.map(b=>b.deviceId),state:'building',buildJobId:'',canaryJobIds:[],productionJobIds:[],createdAt:Date.now(),updatedAt:Date.now()};

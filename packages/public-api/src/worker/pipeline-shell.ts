@@ -212,6 +212,8 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
           scope.disabled=policy.enabled||!!rollout&&!['verified','failed'].includes(rollout.state);recipes.disabled=scope.disabled;
           const toggle=button((policy.enabled?'Pause ':'Enable ')+label+' host CD',async()=>control({action:'configure-host-cd',platform,channel:scope.value as 'canary'|'production',expectedRevision:policy.revision,enabled:!policy.enabled,recipeId:recipes.value}));
           const update=()=>{toggle.disabled=!recipes.value||!policy.enabled&&(!canary.length||scope.value==='production'&&(!production.length||!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='production')?.deployEnabled));};recipes.addEventListener('change',update);scope.addEventListener('change',update);update();append(section,scope,recipes,toggle);
+          if(policy.enabled&&rollout?.state==='failed'&&rollout.source===cd.desiredSource&&rollout.channel===policy.channel&&rollout.recipeId===policy.recipeId)
+            append(section,button('Retry '+label+' host build',async()=>control({action:'configure-host-cd',platform,channel:policy.channel,expectedRevision:policy.revision,enabled:true,recipeId:policy.recipeId})));
           if(cd.desiredSource)append(section,element('p','Desired source · '+cd.desiredSource,'mono'));
           if(rollout){append(section,element('p','Admitted rollout · '+rollout.channel+' · '+rollout.recipeId+' · '+rollout.source+' · '+rollout.state.replace(/-/g,' '),'mono'));if(rollout.reason)append(section,element('p',rollout.reason,'device-issue'));
             for(const originalId of [...rollout.canaryJobIds,...rollout.productionJobIds]){
