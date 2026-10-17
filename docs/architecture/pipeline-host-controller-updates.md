@@ -135,3 +135,10 @@ an Administrators-owned record fails admission. Source/tree, recipe revision,
 target bindings and revocations retain the existing closed contract. Recipe
 observation does not establish native installer admission or original-host
 acceptance; those gates remain separate.
+
+## Native acceptance audit compatibility
+
+The host guest evidence collector reads native registry metadata from the actual
+audit response `_meta` and success from `structuredContent`. It also accepts the
+historical nested result envelope. The original task/session binding, execution
+ID, code digest, approval state, native target and image checks still apply.
