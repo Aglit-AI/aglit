@@ -1,14 +1,11 @@
 import {
-  createPublicApiClient,
-  type PublicApiDeviceListResponse,
-} from '@aglit-ai/public-api-client';
-import {
   P1ChatConversation,
   P1ChatConversationSummary,
   RuntimeApiEndpoint,
   buildRuntimeApiPath,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
+import { loadRemoteDeviceInventory } from './remoteDeviceInventory';
 
 import {
   getNativeRemoteDeviceId,
@@ -387,12 +384,7 @@ const isGlobalRecentChats = () => {
 // Query the full account inventory; the header intentionally narrows its selector to the
 // current employee. Every history request still crosses scoped authorization independently.
 const recentChatTargets = async () => {
-  const client = createPublicApiClient({
-    baseUrl: window.location.origin,
-    credentials: 'include',
-    resolveHeaders: getRemotePublicApiAuthHeaders,
-  });
-  const inventory = (await client.invoke('/users/me/devices', {})) as PublicApiDeviceListResponse;
+  const inventory = await loadRemoteDeviceInventory();
   if (!inventory?.success || !Array.isArray(inventory.devices)) {
     throw new Error('Accessible devices could not be loaded');
   }

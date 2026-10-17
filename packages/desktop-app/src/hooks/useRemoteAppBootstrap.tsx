@@ -19,6 +19,11 @@ import {
 import { Smartphone } from 'lucide-react';
 
 import analyticsService from '../analytics';
+import {
+  invalidateRemoteDeviceInventory,
+  loadRemoteDeviceInventory,
+  peekRemoteDeviceInventory,
+} from '../stores/remoteDeviceInventory';
 import { runtimeAPI } from '../api/runtime-api';
 import type { CompanyEmailLoginSuccessPayload } from '../components/CompanyEmailLoginDialog';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
@@ -1126,13 +1131,6 @@ const loadLocalRemoteDevDevice = async (): Promise<RemoteHeaderDeviceOption | nu
   }
 };
 
-const REMOTE_USER_DEVICE_LIST_CACHE_MS = 30 * 1000;
-let remoteUserDeviceListCache: {
-  response: PublicApiDeviceListResponse | null;
-  expiresAt: number;
-} | null = null;
-let remoteUserDeviceListPromise: Promise<PublicApiDeviceListResponse | null> | null = null;
-
 const fetchRemoteUserDeviceList = async (
   publicApiClient: ReturnType<typeof createPublicApiClient>,
   options: {
@@ -1198,42 +1196,13 @@ const loadRemoteUserDeviceList = async (
     force?: boolean;
   } = {}
 ): Promise<PublicApiDeviceListResponse | null> => {
-  const now = Date.now();
-  const cachedDeviceList = remoteUserDeviceListCache;
-  // Keep the in-memory list until a full page reload or explicit invalidation.
-  // expiresAt only throttles background revalidation.
-  if (!options.force && cachedDeviceList) {
-    if (cachedDeviceList.expiresAt <= now) {
-      void loadRemoteUserDeviceList(publicApiClient, { ...options, force: true }).catch(
-        () => undefined
-      );
-    }
-    return cachedDeviceList.response;
-  }
-  if (remoteUserDeviceListPromise) {
-    return remoteUserDeviceListPromise;
-  }
-
-  const request = fetchRemoteUserDeviceList(publicApiClient, options).then(response => {
-    remoteUserDeviceListCache = {
-      response,
-      expiresAt: Date.now() + REMOTE_USER_DEVICE_LIST_CACHE_MS,
-    };
-    return response;
-  });
-  remoteUserDeviceListPromise = request;
-  try {
-    return await request;
-  } finally {
-    if (remoteUserDeviceListPromise === request) {
-      remoteUserDeviceListPromise = null;
-    }
-  }
+  return loadRemoteDeviceInventory(
+    () => fetchRemoteUserDeviceList(publicApiClient, options),
+    { force: options.force }
+  );
 };
 
-const invalidateRemoteUserDeviceListCache = (): void => {
-  remoteUserDeviceListCache = null;
-};
+const invalidateRemoteUserDeviceListCache = invalidateRemoteDeviceInventory;
 
 const areRemoteHeaderDeviceListsEquivalent = (
   current: readonly RemoteHeaderDeviceOption[],
@@ -3173,7 +3142,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     };
 
     try {
-      const cachedResponse = remoteUserDeviceListCache?.response ?? null;
+      const cachedResponse = peekRemoteDeviceInventory();
       if (cachedResponse) {
         await applyDeviceList(cachedResponse, { refreshNames: false });
         try {

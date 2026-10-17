@@ -6,6 +6,7 @@ import {
   clearPublicRuntimeApiKey,
   getRemotePublicApiAuthHeaders,
 } from '../config/api';
+import { invalidateRemoteDeviceInventory } from '../stores/remoteDeviceInventory';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { deleteApiKey } from './symmetricCrypto';
 
@@ -13,6 +14,7 @@ export async function logoutRemoteAuthSession(params: {
   sessionId?: string | null;
   includeUserOauth?: boolean;
 }): Promise<void> {
+  invalidateRemoteDeviceInventory();
   if (params.includeUserOauth && typeof window !== 'undefined') {
     // Authenticate the logout before clearing the browser's current user headers.
     const client = createPublicApiClient({
@@ -47,6 +49,7 @@ export async function logoutRemoteAuthSession(params: {
 
   delete (window as any).__AGLIT_REMOTE_USER_TOKEN__;
   delete (window as any).__AGLIT_REMOTE_USER_TOKEN_TYPE__;
+  invalidateRemoteDeviceInventory();
 
   try {
     const mobileBridge = (
