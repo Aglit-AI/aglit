@@ -598,9 +598,12 @@ export class PipelineState {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       return this.runnerSockets.connect(request);
+    return this.dispatchPayload(await request.json().catch(() => null));
+  }
+  private async dispatchPayload(value: unknown): Promise<Response> {
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
-    const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
-    const result = await this.handleRequest(request);
+    const payload = value as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
+    const result = await this.handleRequest(value);
     if(result.ok&&payload&&(payload.operation==='control'||['complete','observe','maintenance-observe','host-feature-observe','feature-observe'].includes(payload.body?.action??'')))await this.scheduleCd();
     if(result.ok && ['claim','claim-build','heartbeat','authorize'].includes(payload?.body?.action ?? '')) await this.scheduleRunnerWake();
     if (result.ok && payload && (['command','control'].includes(payload.operation ?? '') ||
@@ -615,9 +618,8 @@ export class PipelineState {
     return result;
   }
   async webSocketMessage(socket: import('@cloudflare/workers-types').WebSocket, message: string | ArrayBuffer): Promise<void> {
-    await this.runnerSockets.message(socket, message, (operation, body) => this.fetch(new Request('https://pipeline.internal/', {
-      method:'POST', body:JSON.stringify({operation,body}),
-    })));
+    // The socket boundary has already parsed and authorized this exact frame.
+    await this.runnerSockets.message(socket, message, (operation, body) => this.dispatchPayload({operation,body}));
   }
   webSocketClose(socket: import('@cloudflare/workers-types').WebSocket, code:number): void { socket.close(code===1000?1000:1001); }
   webSocketError(socket: import('@cloudflare/workers-types').WebSocket): void { socket.close(1011, 'Reconnect runner'); }
@@ -696,9 +698,9 @@ export class PipelineState {
     return {full:reasons.length===0,headSha:cursor?.head_sha??null,reasons,targets:projected};
   }
   async alarm(): Promise<void> { this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
-  private async handleRequest(request: Request): Promise<Response> {
+  private async handleRequest(payload: unknown): Promise<Response> {
     try {
-      const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
+      const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };
       if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if(operation==='recovery-capabilities')return Response.json({version:1,listenerCapability:'guarded-listeners-v2'});
       if (operation === 'snapshot') {
