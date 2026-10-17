@@ -142,7 +142,7 @@ function inspectPublicWorker(config,job){
    if(root===workspace.root||root===source||!fs.existsSync(root))continue;
    if(![legacy,workspace.source,workspace.legacySource].includes(root)||!isSourceOnly(root))throw Error('Another candidate remains protected');
   }
-  retainedPreparation=require('./pipeline-web-retained-preparation.cjs').readRetainedWebPreparation({root:source,output:workspace.outputs,jobId:job.targetJobId,sha:job.sha,gitRoot:source});
+  retainedPreparation=require('./pipeline-web-retained-preparation.cjs').readRetainedWebPreparation({root:source,output:workspace.outputs,jobId:job.targetJobId,sha:job.sha,gitRoot:source,config,job});
   roots.push(source);
  }catch{}
  try{
