@@ -131,3 +131,20 @@ qualifies a Windows guest builder. Its future capability must come from a separa
 closed, authenticated native observation before that route can be enabled. The
 Pipeline CD summary retains this blocker and public-download/store publication
 limitations rather than claiming Full CD from a policy toggle.
+
+
+The native build listener claims only one build/resource worker at a time. Later
+requests remain queued without a runner lease, rather than consuming a running
+job's ten-minute package-store wait while another job installs dependencies.
+An existing shared package-store lock also defers claims; a bounded five-second
+wake rechecks it without deleting or settling any live or unknown owner. Native
+worker completion wakes the next claim immediately. The original store-lock
+custody and bounded timeout remain enforced for external contention.
+
+This behavior is loaded listener code. Merging it does not update an installed
+listener: use the normal exact-source guarded listener update after active native
+work settles, then verify its installed source/PID and queued-to-running behavior.
+Frozen older job tooling retains its original dependency paths and behavior. New
+normal native lanes use the persistent release-pipeline source/dependency/store
+roots; temporary diagnostic or task checkouts are not admitted as substitute
+release/dependency caches by this change.

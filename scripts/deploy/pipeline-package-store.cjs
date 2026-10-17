@@ -17,6 +17,19 @@ function storeRoot(store) {
   if (!path.isAbsolute(store) || path.basename(store) !== 'package-store' || path.basename(path.dirname(store)) !== 'shared') throw Error('Invalid Pipeline package store');
   return path.dirname(path.dirname(store));
 }
+// Read-only pre-claim admission. Existing or unknown lock owners keep later
+// builds queued; their PID, age or missing owner record never authorizes repair.
+function storeOccupied(store) {
+  storeRoot(store);
+  for (let p = store; ; p = path.dirname(p)) {
+    let stat;try { stat = fs.lstatSync(p); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw Error('Unsafe Pipeline store path; queued builds preserved');
+    if (stat && [store, path.dirname(store)].includes(p) && ((stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid())) throw Error('Pipeline store must be owner-private; queued builds preserved');
+    if (p === path.dirname(p)) break;
+  }
+  try { fs.lstatSync(path.join(path.dirname(store), '.package-store-lock')); return true; }
+  catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+}
 async function acquireStore({ store, jobId, authorize = async () => {}, stopped = () => false, wait = true }) {
   storeRoot(store); privateDirectory(path.dirname(store)); privateDirectory(store);
   const lock = path.join(path.dirname(store), '.package-store-lock'), owner = path.join(lock, 'owner.json');
@@ -114,4 +127,4 @@ async function retireStore({ store, run, pm, capacityRecovery = false }) {
     return report;
   } finally { close(); }
 }
-module.exports = { acquireStore, capacity, assertCapacity, retireStore, assertIdleLanes, assertFreeSpace };
+module.exports = { storeOccupied, acquireStore, capacity, assertCapacity, retireStore, assertIdleLanes, assertFreeSpace };
