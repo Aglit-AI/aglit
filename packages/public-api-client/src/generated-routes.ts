@@ -882,7 +882,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","pairedMobileRelease","compileOnly","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
+    requestBodyKeys: ["action","listenerUpdateOnly","pairedMobileRelease","compileOnly","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
@@ -898,7 +898,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","flowId","channel","expectedRevision","deployEnabled","rollbackEnabled","autoRollbackEnabled","steps","releaseId","stepId","deploymentId","workflowId","reason"],
+    requestBodyKeys: ["action","requestId","deploymentId","deviceId","expectedRevision","originatingExecutionId","kind","operationDescription","authorization","step","codeSha256","executionIds","decision","reason","flowId","channel","deployEnabled","rollbackEnabled","autoRollbackEnabled","steps","releaseId","stepId","workflowId"],
   },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',
@@ -906,7 +906,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","platform","jobId","expectedUpdatedAt","completions","source","observations","results","lease","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance"],
+    requestBodyKeys: ["action","jobId","lease","planDigest","oldPid","listenerKind","ticket","source","pid","birthDigest","deploymentId","deviceId","expectedRevision","reason","observation","step","platform","expectedUpdatedAt","completions","observations","results","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance","listenerSource","listenerCapability"],
   },
   '/pipeline/runner/connection': {
     pathTemplate: '/pipeline/runner/connection',
