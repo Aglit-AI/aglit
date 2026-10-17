@@ -131,6 +131,12 @@ function collectArtifacts(config) {
     for (const job of jobs) {
       const { workspace, manifest } = job;
       if (job.active || job === latest || pins.has(manifest.jobId)) continue;
+      // Host packaging can finish signing/notarization before cache or sealed
+      // admission fails. Keep those original bytes for diagnosis; this generic
+      // desktop collector has no proof that a failed host artifact is obsolete.
+      if(manifest.buildMode==='host-controller'&&manifest.state!=='admitted'){
+        rows.push({jobId:manifest.jobId,action:'preserved',reason:'host-artifact-admission-unconfirmed'});continue;
+      }
       const targets = [workspace.outputs, path.join(root, 'candidates', manifest.jobId), path.join(root, 'admitted-releases', manifest.jobId)];
       // These are private payload directories from a validated runner manifest, never source.
       for (const target of targets) {

@@ -29,7 +29,7 @@ executable="$app/Contents/MacOS/Aglit AI"
 framework="$app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
 [ -f "$executable" ] && [ ! -L "$executable" ] && [ -f "$framework" ] && [ ! -L "$framework" ] || fail
 [ "$(CDPATH= cd -P "$(/usr/bin/dirname "$framework")" && /bin/pwd -P)" = "$(/usr/bin/dirname "$framework")" ] || fail
-requirement='anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
+requirement='=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
 /usr/bin/codesign --verify --strict --deep --all-architectures -R "$requirement" "$app" >/dev/null 2>&1 || fail
 assessment=$(/usr/sbin/spctl --assess --type execute --verbose=2 "$app" 2>&1) || fail
 printf '%s\n' "$assessment" | /usr/bin/grep -Fxq 'source=Notarized Developer ID' || fail
