@@ -12,8 +12,8 @@ function need(value, reason) { if (!value) throw Error(reason); }
 function command(program, args, options = {}) {
   return execFileSync(program, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4 * 1024**2, ...options });
 }
-function gh(args) { return command('gh', args); }
-function api(route) { return JSON.parse(gh(['api', route])); }
+function gh(args, options = {}) { return command('gh', args, options); }
+function api(route, source = false) { return JSON.parse(gh(['api', route], source && process.env.GITHUB_TOKEN ? {env:{...process.env,GH_TOKEN:process.env.GITHUB_TOKEN}} : {})); }
 function repository(packageName, platform) {
   need(['desktop-app', 'host-app'].includes(packageName) && ['mac', 'win'].includes(platform), 'package-platform');
   return `Aglit-AI/desktop-app-release-${platform}`;
@@ -35,9 +35,9 @@ function updater(receipt) {
 }
 function sourceAdmission(packageName, version, source) {
   need(/^\d+\.\d+\.\d+$/.test(version) && /^[a-f0-9]{40}$/.test(source), 'source-version');
-  const comparison = api(`repos/${SOURCE_REPO}/compare/${source}...master`);
+  const comparison = api(`repos/${SOURCE_REPO}/compare/${source}...master`,true);
   need(['ahead', 'identical'].includes(comparison.status), 'reviewed-master-source-required');
-  const file = api(`repos/${SOURCE_REPO}/contents/packages/${packageName}/package.json?ref=${source}`);
+  const file = api(`repos/${SOURCE_REPO}/contents/packages/${packageName}/package.json?ref=${source}`,true);
   const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString());
   need(manifest.name === '@aglit-ai/' + packageName && manifest.version === version, 'source-package-version');
 }
@@ -111,7 +111,7 @@ async function stage(packageName, platform, options) {
   gh(['release','create',candidate,'--repo',repo,'--draft','--title',`${packageName} verified candidate`,'--notes','Installer candidate awaiting the independent release workflow.']);
   for (const name of [...names,updateName,'github-release.json']) {
     await assertAssets(stageRoot,receipt);
-    timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',repo]));
+    timing.measureSync('upload',()=>gh(['release','upload',candidate,path.join(stageRoot,name),'--repo',repo],{timeout:1800000}));
   }
   gh(['workflow','run','package-github-release.yml','--repo',SOURCE_REPO,'--ref','master','-f',`package=${packageName}`,'-f',`platform=${platform}`,'-f',`candidate=${candidate}`,'-f',`source=${source}`,'-f',`version=${version}`]);
   const timings=timing.summarize(timingFile);fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,timings},null,2)+'\n',{flag:'wx',mode:0o600});
@@ -128,7 +128,7 @@ async function promote(packageName, platform, options) {
   need(release.isDraft === true && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(),'aglit-github-release-'));
   try {
-    for (const name of names) gh(['release','download',candidate,'--repo',repo,'--pattern',name,'--dir',temporary]);
+    for (const name of names) gh(['release','download',candidate,'--repo',repo,'--pattern',name,'--dir',temporary],{timeout:1800000});
     need(immutableFile(path.join(temporary,'github-release.json')).size <= 65536 && immutableFile(path.join(temporary,updateName)).size <= 16384, 'bounded-release-metadata');
     const receipt = inspect(temporary,packageName,platform,version,source);
     need(fs.readFileSync(path.join(temporary,'github-release.json'),'utf8') === JSON.stringify(receipt)+'\n', 'candidate-receipt');

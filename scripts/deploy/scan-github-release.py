@@ -56,6 +56,32 @@ def run(args, timeout=120, input_bytes=None):
     need(result.returncode == 0, 'native-verification')
     return result.stdout
 
+def matches_private_data(view):
+    # An email regex over every position in megabytes of minified JavaScript is
+    # needlessly expensive. Its bounded match must contain a literal @, so inspect
+    # only those candidate windows while preserving the exact same rule.
+    email_pattern = RULES[0][1]
+    at = view.find(b'@')
+    while at >= 0:
+        if email_pattern.search(view[max(0, at - 128):at + 320]):
+            return 'email-address'
+        at = view.find(b'@', at + 1)
+    lower = view.lower()
+    markers = {
+        'private-key': b'private key',
+        'access-token': (b'gh', b'github_pat_', b'sk-', b'akia'),
+        'credential-url': b'://',
+        'private-network': b'.ts.net',
+        'developer-profile': (b'/users/', b':\\users\\'),
+    }
+    for reason, pattern in RULES[1:]:
+        candidates = markers[reason]
+        if isinstance(candidates, bytes):
+            candidates = (candidates,)
+        if any(marker in lower for marker in candidates) and pattern.search(view):
+            return reason
+    return None
+
 def scan_stream(stream, length):
     global count, total
     count += 1
@@ -77,8 +103,8 @@ def scan_stream(stream, length):
         window = carry + chunk
         unescaped = re.sub(rb'\\(?:u00|x)([a-f0-9]{2})', lambda match: bytes([int(match[1], 16)]), window, flags=re.I).replace(b'\\\\', b'\\')
         for view in (window, window.replace(b'\x00', b''), unescaped):
-            for reason, pattern in RULES:
-                need(not pattern.search(view), reason)
+            reason = matches_private_data(view)
+            need(reason is None, reason)
         carry = window[-4096:]
     need(seen == length, 'entry-size')
     return digest.hexdigest()
