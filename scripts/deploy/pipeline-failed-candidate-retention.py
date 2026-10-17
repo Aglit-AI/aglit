@@ -219,7 +219,10 @@ def scoped_manual_references(source):
 def manual_inspect(repo, state, source, sha):
     require(source.is_absolute(), "absolute-manual-worktree-required")
     directory(source)
-    allowed = repo.parent / "aglit-task-worktrees"
+    common = Path(guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
+    directory(common)
+    require(common.name == ".git", "manual-original-main-git-administration-required")
+    allowed = common.parent.parent / "aglit-task-worktrees"
     require(source.parent == allowed and source != repo, "manual-worktree-outside-exact-owning-parent")
     entry = next((row for row in guards.worktrees(repo) if row["worktree"] == str(source)), None)
     require(entry and "locked" not in entry and "prunable" not in entry and entry.get("HEAD") == sha
