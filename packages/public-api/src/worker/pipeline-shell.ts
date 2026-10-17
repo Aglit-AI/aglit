@@ -188,82 +188,6 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     sourceRoot.removeAttribute('hidden');const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href='#';append(root,back);
     for(const flow of selectedFlow?[selectedFlow]:[]){
       const row=element('section',undefined,'flow');const heading=element('div',undefined,'flow-title');append(heading,element('h2',flow.name),element('span',flow.id==='desktop'?'Device canary → managed teams + customer installers':'Independent release flow'));append(row,heading);
-      let migrationPanel:HTMLElement|undefined;
-      if(hostPage){
-        const devices=migrationDevices;
-        const panel=element('section',undefined,'workflows host-migration');panel.setAttribute('aria-label',flow.name+' deployment and migration');
-        const panelHeading=element('div',undefined,'workflow-heading');const progress=element('span',undefined,'status');
-        append(panelHeading,element('h2',flow.name+' migration'),progress);append(panel,panelHeading);
-        append(panel,element('p','Original physical hosts and VMs. Installation and verified VM control are tracked separately; enrollment and merged source do not mark a device migrated.','muted'));
-        const cdPanel=element('section',undefined,'resource');cdPanel.setAttribute('aria-label','Host continuous deployment');
-        append(cdPanel,element('h3','Host continuous deployment'),element('p','Build the latest changed source, stage on the original canary devices, then verify host and guest acceptance. Production delivery is a separate scope using the same signed installer. Native approvals remain required.','muted'));
-        if(!data.hostCd)append(cdPanel,element('p','Host CD is unavailable in the loaded Pipeline.','device-issue'));
-        else for(const platform of ['mac','win'] as const){
-          const cd=data.hostCd,policy=cd.policies.find(p=>p.platform===platform)!,rollout=cd.rollouts.find(r=>r.platform===platform),label=platform==='mac'?'macOS':'Windows';
-          const section=element('div',undefined,'resource'),heading=element('div',undefined,'resource-top');
-          const current=rollout?.source===cd.desiredSource&&rollout?.state==='verified'&&rollout.channel===policy.channel&&rollout.recipeId===policy.recipeId;
-          append(heading,element('h3',label),element('span',!policy.enabled?'Disabled':current?'Verified '+policy.channel:rollout?.state==='verified'?'Waiting for '+policy.channel+' admission':rollout?.state.replace(/-/g,' ')||'Waiting for admission','status '+(policy.enabled&&current?'good':'')));append(section,heading);
-          const recipes=element('select');recipes.setAttribute('aria-label',label+' host CD recipe');const ids=new Set<string>();
-          if(policy.recipeId)ids.add(policy.recipeId);
-          for(const summary of source?.hostProducers??[])if(summary.platform===platform&&fresh(summary.observedAt))for(const producer of summary.producers)if(producer.sourceCommit===source?.headSha&&producer.admission)ids.add(producer.admission.recipeId);
-          for(const id of ids){const option=element('option',id);option.value=id;append(recipes,option);}if(policy.recipeId)recipes.value=policy.recipeId;
-          if(!ids.size){const option=element('option','No native recipe reported');option.value='';append(recipes,option);}
-          const canary=devicesInChannel('canary').filter(d=>d.platform===platform),production=devicesInChannel('production').filter(d=>d.platform===platform);
-          append(section,element('p','Original canary: '+(canary.map(d=>d.name).join(', ')||'Not configured')+' · Production: '+(production.map(d=>d.name).join(', ')||'Not configured'),'muted'));
-          const scope=element('select');scope.setAttribute('aria-label',label+' host CD scope');
-          for(const [value,text]of [['canary','Original canary devices'],['production','Canary then production']]){const option=element('option',text);option.value=value;append(scope,option);}scope.value=policy.channel;
-          scope.disabled=policy.enabled||!!rollout&&!['verified','failed'].includes(rollout.state);recipes.disabled=scope.disabled;
-          const toggle=button((policy.enabled?'Pause ':'Enable ')+label+' host CD',async()=>control({action:'configure-host-cd',platform,channel:scope.value as 'canary'|'production',expectedRevision:policy.revision,enabled:!policy.enabled,recipeId:recipes.value}));
-          const update=()=>{toggle.disabled=!recipes.value||!policy.enabled&&(!canary.length||scope.value==='production'&&(!production.length||!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='production')?.deployEnabled));};recipes.addEventListener('change',update);scope.addEventListener('change',update);update();append(section,scope,recipes,toggle);
-          if(policy.enabled&&rollout?.state==='failed'&&rollout.source===cd.desiredSource&&rollout.channel===policy.channel&&rollout.recipeId===policy.recipeId)
-            append(section,button('Retry '+label+' host build',async()=>control({action:'configure-host-cd',platform,channel:policy.channel,expectedRevision:policy.revision,enabled:true,recipeId:policy.recipeId})));
-          if(cd.desiredSource)append(section,element('p','Desired source · '+cd.desiredSource,'mono'));
-          if(rollout){append(section,element('p','Admitted rollout · '+rollout.channel+' · '+rollout.recipeId+' · '+rollout.source+' · '+rollout.state.replace(/-/g,' '),'mono'));if(rollout.reason)append(section,element('p',rollout.reason,'device-issue'));
-            for(const originalId of [...rollout.canaryJobIds,...rollout.productionJobIds]){
-              const original=[...observedJobs,...hostJobs].find(j=>j.id===originalId);if(!original||!['failed','cancelled'].includes(original.state))continue;
-              const replacements=hostJobs.filter(j=>j.action===original.action&&j.state==='succeeded'&&j.deploymentTarget==='host-controller'&&j.releaseId===rollout.buildJobId&&j.sha===rollout.source&&j.deviceIds.length===1&&j.deviceIds[0]===original.deviceIds[0]&&j.createdAt>=original.updatedAt&&!j.hostCdRolloutId);
-              if(!replacements.length){append(section,element('p','Recovery keeps failed deployment '+originalId+'. A later successful deployment of this same installer on the same original device needs full host, guest and post-install acceptance before it can replace the CD binding.','muted'));continue;}
-              const replacement=element('select');replacement.setAttribute('aria-label',label+' verified recovery deployment for '+originalId);for(const j of replacements){const option=element('option',j.id);option.value=j.id;append(replacement,option);}
-              append(section,replacement,button('Adopt verified recovery',async()=>control({action:'adopt-host-cd-deployment',platform,rolloutId:rollout.id,originalJobId:originalId,replacementJobId:replacement.value})));
-            }
-          }
-          const blocker=cd.blockers.find(b=>b.platform===platform);if(policy.enabled&&blocker)append(section,element('p',blocker.reason,'device-issue'));append(cdPanel,section);
-        }
-        append(panel,cdPanel);
-        const producerStatus=element('p',undefined,'muted');append(panel,producerStatus);
-        const summaries=source?.hostProducers??[];
-        producerStatus.textContent=['mac','win'].filter(platform=>devices.some(d=>d.platform===platform)).map(platform=>{
-          const observed=summaries.find(s=>s.platform===platform),label=platform==='mac'?'macOS':'Windows';
-          return !observed?label+' · Producer configuration not reported':!fresh(observed.observedAt)?label+' · Producer observation stale':label+' · '+(observed.count===0?'Unconfigured · 0 producers':observed.count+' configured producer'+(observed.count===1?'':'s'))+' · '+new Date(observed.observedAt).toLocaleString();
-        }).join(' | ')+'. Configuration does not prove native signing or artifact qualification.';
-        const rows=element('div');append(panel,rows);migrationPanel=panel;
-        const renderMigration=()=>{
-          rows.replaceChildren();let migrated=0;
-          for(const device of devices){
-            const {latest,latestNonCancelled,installed,receipt,check,changed,gates,verified}=hostMigrationFor(device);
-            if(verified)migrated++;
-            const card=element('article',undefined,'resource');const heading=element('div',undefined,'resource-top');
-            append(heading,element('h3',device.name),element('span',verified?'Verified migration':latestNonCancelled?.state==='uncertain'?'Outcome uncertain':receipt?'Control acceptance pending':'Not migrated','status '+(verified?'good':latestNonCancelled?.state==='uncertain'?'warning':'')));append(card,heading,element('small',(device.platform==='mac'?'macOS':'Windows')+' · Original host '+device.host));
-            append(card,element('p',receipt?'Last verified install · '+receipt.installedVersion+' · '+receipt.sourceCommit+' · '+new Date(receipt.checkedAt).toLocaleString():'Last verified install · Not recorded. A legacy app or enrollment is not a host deployment receipt.','mono'));
-            if(receipt)append(card,element('small','Historical installer receipt · '+receipt.nativeSignatureAdmitted+'. This does not establish the host app currently running.'));
-            append(card,element('p',latest?'Current rollout · '+latest.state+' · '+latest.id+(latest.sha?' · '+latest.sha.slice(0,12):''):'Current rollout · No host-app deployment recorded.','mono'));
-            if(latest?.blockingReason||latest?.error)append(card,element('p',latest.blockingReason||latest.error,'device-issue'));
-            if(latestNonCancelled&&latestNonCancelled.id!==latest?.id)append(card,element('p','Last non-cancelled rollout · '+latestNonCancelled.state+' · '+latestNonCancelled.id+(latestNonCancelled.blockingReason||latestNonCancelled.error?' · '+(latestNonCancelled.blockingReason||latestNonCancelled.error):''),'device-issue'));
-            const deviceBuild=hostJobs.find(j=>j.action==='build'&&j.deploymentTarget==='host-controller'&&j.deviceIds.includes(device.deviceId));
-            append(card,element('small',deviceBuild?'Latest host build · '+deviceBuild.state+' · '+deviceBuild.id+(deviceBuild.blockingReason||deviceBuild.error?' · '+(deviceBuild.blockingReason||deviceBuild.error):''):'Latest host build · Not recorded.'));
-            if(changed)append(card,element('p','A newer host rollout has not produced a verified replacement receipt and control outcome. Reinspect the original job; the historical receipt is not current acceptance.','device-issue'));
-            if(!check)append(card,element('p','VM control · Not inspected for a successful original host installation.','muted'));
-            else{
-              const detail=element('details');append(detail,element('summary','VM control · '+(verified?'Verified at '+new Date(check.updatedAt).toLocaleString():changed?'Requires recheck':gates.some(([,g])=>g.state==='failed'||g.state==='blocked')?'Blocked':'Pending')));
-              for(const [name,gate]of gates)append(detail,element('p',name.replace(/-/g,' ')+' · '+gate.state+' · '+gate.reason.replace(/-/g,' '),'mono'));
-              if(check.ownershipHeld)append(detail,element('p','Original native action or terminal remains unresolved. Inspect its audit ID without replaying it.','device-issue'));append(card,detail);
-            }
-            const inspect=button('Inspect VM control',async()=>{if(!installed)return;await control({action:'verify-host-features',deploymentId:installed.id,deviceId:device.deviceId,expectedRevision:check?.revision??0});});inspect.disabled=!receipt||changed||check?.workerActive===true;append(card,inspect);append(rows,card);
-          }
-          progress.textContent=migrated+' of '+devices.length+' migrations verified';
-        };
-        renderMigration();
-      }
       const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
       for(const channel of ['canary','production'] as const){
         const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
@@ -565,7 +489,6 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         }
         append(panel,element('p','Enable “Automatically release changed packages” in each guest desktop transition. Manual QA, release windows, native approvals and unqualified builders remain visible blockers. No enrolled device or legacy installation is counted as a completed rollout.','muted'));append(row,panel);
       }
-      if(migrationPanel)append(row,migrationPanel);
     }
     const history=document.querySelector<HTMLDetailsElement>('#history')!;const historyWasOpen=history.open;const openJobs=new Set(Array.from(history.querySelectorAll<HTMLDetailsElement>('details[open]')).map(d=>d.dataset.jobId));history.replaceChildren(element('summary','Recent '+selectedFlow.name+' executions'));history.open=historyWasOpen;
     const packageJobs=selectedFlow.id==='desktop'?desktopJobs:observedJobs.filter(j=>j.flowId===selectedFlow.id);
