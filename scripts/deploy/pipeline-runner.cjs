@@ -524,7 +524,7 @@ async function execute(job){
    return;
   }
   if(job.action==='resource-release'){
-   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId))throw Error('Invalid native resource release');
+   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app','model-proxy'].includes(job.resourceId))throw Error('Invalid native resource release');
    await authorize();
    const workspace=beginResourceLifecycle(config,job);
    activeResource={workspace,childClosures:new Set(),trackingFailed:false};

@@ -46,6 +46,13 @@ if (
 }
 const args = process.argv.slice(2);
 const newInstanceOnly = args.includes('--new-instance-only');
+const referenceLabel = process.env.MODEL_PROXY_MIKE_REFERENCE_LAUNCHD_LABEL || '';
+if (referenceLabel && (!/^ai\.aglit\.model-proxy[A-Za-z0-9._-]*$/.test(referenceLabel) || (!newInstanceOnly && !args.includes('--promote-existing')))) {
+  throw new Error('An existing Mike reference selector is allowed only for isolated candidate deployment.');
+}
+const sourceCommit = process.env.MODEL_PROXY_SOURCE_COMMIT || null;
+if (sourceCommit !== null && !/^[a-f0-9]{40}$/.test(sourceCommit)) throw new Error('Invalid model proxy source commit.');
+
 const flagValue = name => {
   const index = args.indexOf(name);
   return index >= 0 ? args[index + 1] : null;
@@ -342,7 +349,7 @@ try {
   run('mkdir', ['-p', join(bundleRoot, 'src')]);
   copyModelProxyRuntime(dirname(localServerPath), join(bundleRoot, 'src'));
   copyManagedDeviceRegistry(
-    new URL('../../public-api/src/worker/managed-device-registry.json', import.meta.url).pathname,
+    new URL('../../pipeline/data/managed-device-registry.json', import.meta.url).pathname,
     join(bundleRoot, 'managed-device-registry.json')
   );
   if (glmTokenFile) {
@@ -379,6 +386,7 @@ try {
         name: packageJson.name,
         version: packageJson.version,
         releaseId,
+        sourceCommit,
         nodeVersion,
         codexVersion,
         builtAt: new Date().toISOString(),
@@ -524,21 +532,30 @@ if [ -f "$plist" ]; then
   cp "$plist" "$plist_backup"
 fi
 ln -sfn "$release_dir" "$SERVICE_DIR/current"
+configuration_plist="$plist"
+reference_label=${JSON.stringify(referenceLabel)}
+if [ -n "$reference_label" ]; then
+  configuration_plist="$HOME/Library/LaunchAgents/$reference_label.plist"
+  if [ ! -f "$configuration_plist" ] || [ -L "$configuration_plist" ] || [ "$(stat -f %u "$configuration_plist")" != "$(id -u)" ]; then
+    echo "Original Mike service configuration unavailable" >&2
+    exit 1
+  fi
+fi
 configured_codex_homes=${JSON.stringify(codexHomes || '')}
-if [ -z "$configured_codex_homes" ] && [ -f "$plist" ]; then
-  configured_codex_homes="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_HOMES' "$plist" 2>/dev/null || true)"
+if [ -z "$configured_codex_homes" ] && [ -f "$configuration_plist" ]; then
+  configured_codex_homes="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_HOMES' "$configuration_plist" 2>/dev/null || true)"
 fi
 configured_codex_account_homes_json=${JSON.stringify(codexAccountHomesJson || '')}
-if [ -z "$configured_codex_account_homes_json" ] && [ -f "$plist" ]; then
-  configured_codex_account_homes_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON' "$plist" 2>/dev/null || true)"
+if [ -z "$configured_codex_account_homes_json" ] && [ -f "$configuration_plist" ]; then
+  configured_codex_account_homes_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON' "$configuration_plist" 2>/dev/null || true)"
 fi
 configured_codex_account_pools_json=${JSON.stringify(codexAccountPoolsJson || '')}
-if [ -z "$configured_codex_account_pools_json" ] && [ -f "$plist" ]; then
-  configured_codex_account_pools_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON' "$plist" 2>/dev/null || true)"
+if [ -z "$configured_codex_account_pools_json" ] && [ -f "$configuration_plist" ]; then
+  configured_codex_account_pools_json="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON' "$configuration_plist" 2>/dev/null || true)"
 fi
 configured_retry_after_quota_rotation=${JSON.stringify(retryAfterQuotaRotation || '')}
-if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$plist" ]; then
-  configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$plist" 2>/dev/null || true)"
+if [ -z "$configured_retry_after_quota_rotation" ] && [ -f "$configuration_plist" ]; then
+  configured_retry_after_quota_rotation="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_CODEX_RETRY_AFTER_QUOTA_ROTATION' "$configuration_plist" 2>/dev/null || true)"
 fi
 # Normal deployments allow fast speed and preserve explicit task reasoning.
 configured_disable_fast_priority_service_tier=${JSON.stringify(
@@ -554,18 +571,18 @@ configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'none
 configured_trusted_worker_public_key=""
 if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
   configured_trusted_worker_public_key="$(cat "$release_dir/trusted-worker-public-key.b64")"
-elif [ -f "$plist" ]; then
-  configured_trusted_worker_public_key="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY' "$plist" 2>/dev/null || true)"
+elif [ -f "$configuration_plist" ]; then
+  configured_trusted_worker_public_key="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY' "$configuration_plist" 2>/dev/null || true)"
 fi
 configured_glm_fallback_base_url=""
 configured_glm_fallback_api_key_file=""
 configured_glm_fallback_spend_path=""
 configured_glm_fallback_spend_limit_usd=""
-if [ "$GLM_PORT" = "0" ] && [ -f "$plist" ]; then
-  configured_glm_fallback_base_url="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_BASE_URL' "$plist" 2>/dev/null || true)"
-  configured_glm_fallback_api_key_file="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE' "$plist" 2>/dev/null || true)"
-  configured_glm_fallback_spend_path="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_SPEND_PATH' "$plist" 2>/dev/null || true)"
-  configured_glm_fallback_spend_limit_usd="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD' "$plist" 2>/dev/null || true)"
+if [ "$GLM_PORT" = "0" ] && [ -f "$configuration_plist" ]; then
+  configured_glm_fallback_base_url="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_BASE_URL' "$configuration_plist" 2>/dev/null || true)"
+  configured_glm_fallback_api_key_file="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_API_KEY_FILE' "$configuration_plist" 2>/dev/null || true)"
+  configured_glm_fallback_spend_path="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_SPEND_PATH' "$configuration_plist" 2>/dev/null || true)"
+  configured_glm_fallback_spend_limit_usd="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:MODEL_PROXY_GLM_FALLBACK_SPEND_LIMIT_USD' "$configuration_plist" 2>/dev/null || true)"
 fi
 cat > "$plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
