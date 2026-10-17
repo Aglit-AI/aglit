@@ -132,6 +132,39 @@ function Get-ProtectedDeploymentPaths {
       }
     }
   }
+  # Disabled/paused managed launchers still select a future immutable bundle.
+  $tasks = @(Get-ScheduledTask -ErrorAction Stop)
+  if (-not $tasks.Count) { throw 'Scheduled launcher inventory unavailable; preserving bundles.' }
+  foreach ($task in $tasks) {
+    foreach ($action in @($task.Actions)) {
+      $paths += @([string]$action.Execute, [string]$action.Arguments, [string]$action.WorkingDirectory)
+    }
+  }
+  $roaming = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $SdkConfigPath))
+  $launcher = Join-Path $roaming 'Microsoft\Windows\Start Menu\Programs\Startup\Start Aglit AI Prod.ps1'
+  if (Test-Path -LiteralPath $launcher -PathType Leaf) {
+    $launcherFile = Get-Item -LiteralPath $launcher -Force
+    if ($launcherFile.Attributes -band [IO.FileAttributes]::ReparsePoint -or $launcherFile.Length -gt 131072) { throw 'Unknown persisted launcher; preserving bundles.' }
+    $tokens = $null; $errors = $null
+    $ast = [Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($launcher),[ref]$tokens,[ref]$errors)
+    if ($errors.Count) { throw 'Invalid persisted launcher; preserving bundles.' }
+    $literals = @($ast.FindAll({param($node)
+      $node -is [Management.Automation.Language.StringConstantExpressionAst] -or
+      ($node -is [Management.Automation.Language.ExpandableStringExpressionAst] -and $node.NestedExpressions.Count -eq 0)
+    },$true) | ForEach-Object { [string]$_.Value } | Where-Object { [IO.Path]::IsPathRooted($_) })
+    $appPaths = @($literals | ForEach-Object { [Aglit.DeploymentTreeRemovalV8]::LongPath($_) } | Where-Object { [IO.Path]::GetFileName($_) -ieq 'Aglit AI.exe' })
+    if (-not $appPaths.Count) { throw 'Persisted app selection is unknown; preserving bundles.' }
+    $paths += $literals
+    $paths += $appPaths
+  } elseif (@($tasks | Where-Object { $_.TaskName -eq 'Aglit AI Prod Startup' }).Count) {
+    throw 'Managed startup selection is missing; preserving bundles.'
+  }
+  foreach ($reference in @($paths)) {
+    foreach ($argument in [regex]::Matches($reference, '"([^"\r\n]+)"|([^\s"]+)')) {
+      $value = $argument.Value.Trim('"')
+      if ($value -match '^(?:[A-Za-z]:\\|\\\\)') { $paths += [Aglit.DeploymentTreeRemovalV8]::LongPath($value) }
+    }
+  }
   # Supervisor and rollback paths can use a mixture of long and 8.3 ancestors
   # too (for example TEMP under a shortened user profile). Keep literal and
   # expanded references; comparing only a fully short candidate misses mixtures.
