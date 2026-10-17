@@ -37,7 +37,9 @@ routes = [
 binding = "ASSETS"
 directory = "./remote-access-dev-dist"
 not_found_handling = "single-page-application"
-run_worker_first = true
+# Only public build assets bypass execution. APIs, scoped HTML, unknown paths,
+# and notification capabilities still cross the default-deny Worker boundary.
+run_worker_first = ["/*", "!/assets/*", "!/favicon.png"]
 
 
 # Environment variables for main API worker
