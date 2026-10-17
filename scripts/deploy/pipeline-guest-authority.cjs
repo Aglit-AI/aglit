@@ -80,7 +80,7 @@ async function openGuestAuthority(input){
   assertEndpointFresh();assertSocketOwner();observation.checkedAt=Date.now();return observation;
  }
  const validId=value=>typeof value==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value);
- if(scope&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['agentId','taskId','sessionId','searchRoot','searchFile','searchPattern','taskName'].includes(k))))throw Error('Closed protected canonical feature context required');
+ if(scope&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['agentId','taskId','sessionId','searchRoot','searchFile','searchPattern','taskName','proxyPort','proxyModel'].includes(k))))throw Error('Closed protected canonical feature context required');
  // Capability comes only from this authenticated loaded server, never source
  // provenance. Preserve any already-admitted canonical scope and attempted IDs;
  // missing support cannot authorize a probe, reset an attempt or release custody.
@@ -102,6 +102,6 @@ async function openGuestAuthority(input){
  observation.agentId=scope.agentId;observation.taskId=scope.taskId;observation.sessionId=scope.sessionId;
  if(['paused','cancelled','canceled'].includes(task.status)||task.pauseUntil||task.pausedUntil){observation.scopeState='paused';return {ready:false,generation,observation:await finalizeObservation()};}
  observation.scopeState='ready';
- return {ready:true,observation,finalizeObservation,readPrivate,root,ipcDir,fs,path,crypto,sdk,configBytes,configFile,endpointStamp,generation,assertEndpointFresh,assertSocketOwner,inventory,call,unpack,payload,ipc,scope};
+ return {ready:true,task,observation,finalizeObservation,readPrivate,root,ipcDir,fs,path,crypto,sdk,configBytes,configFile,endpointStamp,generation,assertEndpointFresh,assertSocketOwner,inventory,call,unpack,payload,ipc,scope};
 }
 module.exports={openGuestAuthority};

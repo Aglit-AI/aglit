@@ -93,7 +93,11 @@
         "terminal-close",
         "search-paths",
         "search-content",
-        "search-unknown"
+        "search-unknown",
+        "recent-chats",
+        "aide-hello",
+        "aide-work",
+        "proxy-response"
       ],
       "properties": {
         "terminal-open": {
@@ -232,6 +236,114 @@
           }
         },
         "search-unknown": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "recent-chats": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "aide-hello": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "aide-work": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "proxy-response": {
           "type": "object",
           "additionalProperties": false,
           "required": [

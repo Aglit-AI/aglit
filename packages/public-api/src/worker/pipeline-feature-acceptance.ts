@@ -1,11 +1,12 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { strictObject, idPattern, type PipelineJob } from './pipeline-contract';
 import { pipelineTargets } from './pipeline-targets';
+import { featureProductGate } from './pipeline-feature-product-evidence';
 import registry from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 export const featureNames = ['identity','sdk','audited-terminal','file-search','native-control','delegation','aide-hello','aide-work','proxy','browser-thumbnails','terminal-lifecycle','recent-chats','chat-ui'] as const;
-export const featureSteps = ['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close'] as const;
+export const featureSteps = ['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','recent-chats','aide-hello','aide-work','proxy-response'] as const;
 type PublicAcceptance = components['schemas']['PipelineFeatureAcceptance'];
 export type Acceptance = PublicAcceptance & { lease: string|null; leaseExpiresAt: number };
 type Gate = Acceptance['gates'][typeof featureNames[number]];
@@ -69,7 +70,7 @@ function validatePreflightProof(proof:NonNullable<FeatureRecord['rejectionProof'
   const lookup=d.schemaLookup;strictObject(lookup,['tool','arguments']);const args=lookup.arguments;strictObject(args,['action','tool_name','tool_action','x_aglit_ai_tool_reason','x_aglit_ai_risk_score']);
   if(Object.keys(lookup).length!==2||Object.keys(args).length!==5||lookup.tool!=='p1_system'||args.action!=='view_action_input_schema'||args.tool_name!=='p1_file'||args.tool_action!=='search_paths'||args.x_aglit_ai_tool_reason!=='Checking tool inputs'||args.x_aglit_ai_risk_score!==0)throw Error('Validation schema identity differs');
 }
-export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.now()):Acceptance {
+export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.now(),workGoalSha256:string|null=null):Acceptance {
   const o=parseFeatureObservation(raw),next=structuredClone(current);
   if(o.deviceFingerprint!==current.deviceFingerprint||current.packageSha256!==null&&o.packageSha256!==current.packageSha256||o.deviceId!==current.deviceId||o.physicalHost!==current.physicalHost||o.sourceCommit!==current.sourceCommit||o.generationId!==current.generationId||o.checkedAt<current.createdAt)throw Error('Feature evidence is from another deployed identity/source');
   if(!o.packageSha256)throw Error('Exact admitted original release package binding required');
@@ -79,12 +80,12 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
   next.gates.identity=gate('verified','none',o.checkedAt);
   next.gates.sdk=gate(o.sdkState==='ready'?'verified':'blocked',o.sdkState==='ready'?'none':'sdk-unavailable',o.checkedAt);
   const scopeReason=o.scopeState==='paused'?'scope-paused':'scope-unavailable';
-  for(const name of ['audited-terminal','file-search'] as const)next.gates[name]=gate('blocked',scopeReason,o.checkedAt);
+  for(const name of ['audited-terminal','file-search','terminal-lifecycle'] as const)next.gates[name]=gate('blocked',scopeReason,o.checkedAt);
   if(o.scopeState==='ready'){
     const records=new Map(o.records.map(r=>[r.executionId,r]));
     for(const r of o.records){
       const step=featureSteps.find(s=>current.steps[s].executionId===r.executionId);
-      if(!step||r.agentId!==o.agentId||r.sessionId!==o.sessionId||r.toolName!==(step.startsWith('terminal')?'p1_terminal':'p1_file')||r.action!==({'terminal-open':'open','terminal-view':'view','terminal-close':'close','search-paths':'search_paths','search-content':'search_content','search-unknown':'search_paths'}[step])||r.toolReason!=='Verify the existing Pipeline feature workflow')throw Error('Audited execution differs from persisted plan');
+      if(!step||r.agentId!==o.agentId||r.sessionId!==o.sessionId||r.toolName!==(step.startsWith('terminal')?'p1_terminal':step.startsWith('search')?'p1_file':step==='proxy-response'?'aglit_signed_model_proxy':'p1_chat')||r.action!==({'terminal-open':'open','terminal-view':'view','terminal-close':'close','search-paths':'search_paths','search-content':'search_content','search-unknown':'search_paths','recent-chats':'list','aide-hello':'send_message','aide-work':'send_message','proxy-response':'responses'}[step])||r.toolReason!=='Verify the existing Pipeline feature workflow')throw Error('Audited execution differs from persisted plan');
       if(current.steps[step].phase==='prepared'&&r.state!=='absent')throw Error('Execution was not admitted by the persisted feature owner');
       if(r.state==='rejected'){
         if(step!=='search-unknown'||!r.rejectionProof||r.approvalPending||r.exitCode!==null||r.resultSuccess||r.matchCount!==0||r.output!=='')throw Error('Preflight rejection cannot claim execution');
@@ -106,9 +107,22 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
         next.gates[kind]=gate(ok?'verified':'failed',ok?'none':'evidence-mismatch',o.checkedAt,ids,ok?'Unknown input rejected before tool execution (JSON-RPC -32602)':'');
       }
     }
-    outcome(['terminal-open','terminal-view','terminal-close'],'audited-terminal');outcome(['search-paths','search-content','search-unknown'],'file-search');
+    outcome(['terminal-open','terminal-view','terminal-close'],'audited-terminal');
+    // The same original open/view/close receipts prove lifecycle: the collector
+    // requires the owned window, idle process, exit marker, and sessionClosed.
+    // Never infer closure from an absent terminal or from a later SDK owner.
+    next.gates['terminal-lifecycle']=structuredClone(next.gates['audited-terminal']);
+    outcome(['search-paths','search-content','search-unknown'],'file-search');
+    for(const name of ['recent-chats','aide-hello','aide-work','proxy'] as const){const step=name==='proxy'?'proxy-response':name;next.gates[name]=featureProductGate(name,records.get(current.steps[step].executionId),current,o,workGoalSha256);}
   }
   const close=o.records.find(r=>r.executionId===current.steps['terminal-close'].executionId);
   if(current.ownershipHeld)next.ownershipHeld=!(featureSteps.every(step=>next.steps[step].phase!=='attempted')&&close?.state==='completed'&&close.resultSuccess);
   next.revision++;next.updatedAt=now;return next;
+}
+
+// Add only new never-dispatched intents. Preserve every prior execution and hold.
+export function extendAcceptancePlan<T extends PublicAcceptance>(current:T):T {
+  const missing=featureSteps.filter(step=>!current.steps[step]);if(!missing.length)return current;
+  const next=structuredClone(current);for(const step of missing)next.steps[step]={executionId:crypto.randomUUID(),phase:'prepared',attemptedAt:0};
+  next.revision++;next.updatedAt=Date.now();return next;
 }
