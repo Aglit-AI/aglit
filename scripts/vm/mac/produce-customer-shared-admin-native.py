@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import signal
 import stat
 import sys
@@ -24,6 +25,64 @@ STAGE = "schema"
 TARGET = "arm64-apple-macos14.0"
 READY_FALSE = {"helpersExecuted": False, "installed": False,
                "factoryQualified": False, "distributionEligible": False}
+
+
+class AppleToolchainCustody:
+    """Root-owned immutable compiler/SDK, under the standard admin Apps parent.
+
+    Private release inputs continue to use the unchanged legacy Custody policy.
+    This exception applies only to /Applications itself, not its Xcode contents.
+    Full directory timestamps inside Xcode detect replacement or rename while a
+    compiler is in use, including through the admin-writable platform parent.
+    """
+    def __init__(self):
+        self.held, self.bundle = {}, None
+
+    def stamp(self, path, info):
+        value = (info.st_dev, info.st_ino, info.st_uid, info.st_gid, info.st_mode)
+        if path not in (Path('/'), Path('/Applications')):
+            value += (info.st_nlink, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        return value
+
+    def hold(self, path, directory=False, maximum=512 * 1024 * 1024):
+        path = Path(path)
+        require(path.is_absolute() and os.path.normpath(str(path)) == str(path) and
+                len(path.parts) > 4 and path.parts[1] == 'Applications' and
+                re.fullmatch(r'Xcode[^/\r\n\x00]*\.app', path.parts[2]) and
+                path.parts[3:5] == ('Contents', 'Developer'), 'compiler-custody')
+        bundle = Path(*path.parts[:3])
+        require(self.bundle in (None, bundle), 'compiler-custody')
+        self.bundle = bundle
+        for current in [Path('/'), *reversed(path.parents), path]:
+            if current in self.held:
+                continue
+            info = os.lstat(current)
+            is_dir = current != path or directory
+            platform_parent = current == Path('/Applications')
+            require(not stat.S_ISLNK(info.st_mode) and os.path.realpath(current) == str(current) and
+                    info.st_uid == 0 and
+                    (not info.st_mode & 0o022 or platform_parent and info.st_gid == 80 and
+                     stat.S_IMODE(info.st_mode) == 0o775) and
+                    (stat.S_ISDIR(info.st_mode) if is_dir else stat.S_ISREG(info.st_mode) and
+                     info.st_nlink == 1 and 0 < info.st_size <= maximum), 'compiler-custody')
+            fd = os.open(current, os.O_RDONLY | os.O_NOFOLLOW |
+                         (os.O_DIRECTORY if is_dir else os.O_NONBLOCK))
+            before = self.stamp(current, info)
+            self.held[current] = (fd, before)
+            require(self.stamp(current, os.fstat(fd)) == before, 'compiler-custody')
+        self.stable()
+        return self.held[path][0]
+
+    def stable(self):
+        for path, (fd, before) in self.held.items():
+            require(self.stamp(path, os.lstat(path)) == before and
+                    self.stamp(path, os.fstat(fd)) == before and
+                    os.path.realpath(path) == str(path), 'compiler-custody')
+
+    def close(self):
+        for fd, _ in self.held.values():
+            os.close(fd)
+        self.held.clear()
 
 
 def run(argv):
@@ -53,6 +112,7 @@ def run(argv):
         signal.signal(sig, ctx["abort"])
     ctx["ENV"].update(HOME="/Users/admin", USER="admin", LOGNAME="admin")
     custody = ctx["Custody"](501)
+    compiler_custody = AppleToolchainCustody()
     try:
         require(ctx["command"](["/usr/sbin/sysctl", "-n", "hw.model"]).strip() == b"VirtualMac2,1", "platform")
         STAGE = "queue"
@@ -96,15 +156,16 @@ def run(argv):
         # Xcode 26.2 resolves swiftc to a 352,562,416-byte Apple frontend.
         # Keep a finite admission bound without rejecting the installed compiler.
         STAGE = "compiler-custody"
-        compiler_fd = custody.hold(Path(compiler_real), maximum=512 * 1024 * 1024)
+        compiler_fd = compiler_custody.hold(Path(compiler_real))
         def compiler_stable():
             require(ctx["full_stamp"](os.lstat(compiler)) == compiler_stamp and
                     str(Path(compiler).resolve(strict=True)) == compiler_real, "custody")
             custody.stable()
+            compiler_custody.stable()
         compiler_stable()
         STAGE = "compiler-signature"
         ctx["command"](["/usr/bin/codesign", "--verify", "--strict", "-R", "=anchor apple", compiler_real], seconds=120)
-        sdk_fd = custody.hold(Path(sdk), directory=True)
+        sdk_fd = compiler_custody.hold(Path(sdk), directory=True)
         require(os.fstat(sdk_fd).st_uid == 0, "compiler")
         version = ctx["command"]([compiler, "--version"])
         compiler_stable()
@@ -167,6 +228,7 @@ def run(argv):
         new_file(job / "receipt.json", (json.dumps(result, sort_keys=True) + "\n").encode(), 0o600)
         return result
     finally:
+        compiler_custody.close()
         custody.close()
 
 
