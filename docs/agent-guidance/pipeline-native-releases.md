@@ -57,3 +57,10 @@ must still match frozen Git. Recovery never reuses or removes these caches.
 Files, archives, upload markers, additional entries,
 symlinks or non-private directories keep the original job quarantined. The old
 preparation stays in place; a new release builds from its selected frozen source.
+
+A resource attempt rejected before source-lane admission can retain only an empty
+output directory and its acknowledged lifecycle record. The inspector uses a
+point read of that exact record, its source/job/completion revision, absent native
+owner, and zero admitted children or lane to report no preparation. Unknown or
+changed records, extra files, active owners and any admitted native child retain
+quarantine. This ends only the stopped attempt and never certifies publication.

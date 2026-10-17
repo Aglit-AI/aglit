@@ -288,7 +288,7 @@ function inspect(config,job){
    const entries=fs.readdirSync(root);
    if(entries.length){
     const jobRoot=[workspace.root,legacy,config.artifactDirectory&&path.join(config.artifactDirectory,'jobs',job.targetJobId)].includes(root);
-    if(persistentPreparation(root))continue;
+    if(persistentPreparation(root)||root===workspace.root&&require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreflight(config,job))continue;
     if(!jobRoot||entries.some(name=>name==='outputs'?!unstartedOutputs(path.join(root,name)):name==='source'&&sourceRoots.has(path.join(root,name))?!sourceOnly(path.join(root,name)):true)){preparationState='present';break;}
    }
   }
