@@ -116,3 +116,25 @@ dependency roots are protected alongside runner and operator roots.
 Workspace package manifests may retain pnpm-created hard links: these read-only
 inputs must still match the frozen Git bytes and original package identity. Their
 source paths remain outside all deletion targets and their hashes are preserved.
+
+
+For an original-profile listener repair, reusing an already prepared immutable
+successor does not require build headroom. Creating a fresh successor does:
+listener-only admission must not grow another source pool below the configured
+machine floor. The source allocator rechecks capacity before checkout.
+
+Agle's historical release-tooling sources can share exact generated input bytes
+without retiring their custody. The share-tooling-inputs.py helper accepts a JSON
+roots list through --roots-file, an outside-Git private --ledger, and a bounded
+--max-files (default one); it previews unless --apply is supplied. Use only
+the recorded exact canonical release-tooling/<snapshot>/source paths. It
+checks the seven explicit generated Google schema/type inputs against both
+HEAD and the index, preserves dirty/ACL-bearing/linked inputs and native
+process/open-file references, and uses native APFS copy-on-write cloning.
+Content, paths, modes, owners, extended attributes and modification times stay
+intact; source indexes, lifecycle receipts, release pins and Git objects remain
+untouched. It verifies the clone before atomic replacement and records intent
+and actual free-byte deltas. It neither adopts unknown lifecycle ownership nor
+authorizes source deletion. Native inventory or cloning failures preserve the
+file; there is no full-copy or hard-link fallback. Review the ledger and actual
+filesystem free-space change before counting recovery.

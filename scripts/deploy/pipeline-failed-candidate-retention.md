@@ -151,3 +151,12 @@ flowchart LR
   E --> F[Generated dependencies only]
   F --> G[Source, refs and actual free bytes verified]
 ```
+
+Historical committed manifests may predate `packageManager`. In that case the original
+pnpm metadata must still identify a versioned pnpm producer; a declared committed pin,
+when present, must match. The current collector's newer package-manager version is not
+substituted as historical install evidence. Original workspace links are admitted only
+when the entry is a symlink resolving to an exact project in the validated original
+pnpm workspace metadata and its scoped package name matches that project's frozen
+manifest identity. Their source targets remain outside all removal roots. Arbitrary
+links, unknown files and empty unknown scope directories remain protected.
