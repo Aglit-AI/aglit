@@ -145,7 +145,10 @@
       "properties": {
         "manifestPath": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?:/|[A-Za-z]:\\\\)",
+          "description": "Canonical producer path. A foreign Windows path is retained in the immutable receipt and requires a separately admitted local import before use."
         },
         "manifestSha256": {
           "type": "string",
@@ -173,7 +176,10 @@
         },
         "installerPath": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?:/|[A-Za-z]:\\\\)",
+          "description": "Canonical producer path; UNC paths and relative paths are not admitted."
         },
         "artifactSourceCommit": {
           "type": "string",

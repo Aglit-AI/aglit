@@ -73,9 +73,15 @@ export class PipelineState {
   private desktopCd:PipelineDesktopCd;
   private featureHostProof:PipelineFeatureHostProof;
   private runnerSockets:PipelineRunnerSockets;
+  private nativeMacDesktopQualified=false;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
-    this.runnerSockets=new PipelineRunnerSockets(ctx, env);
+    this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
+      const job=this.read(proof.jobId),u=job?.listenerUpdate,build=channel==='builds';
+      const stage=[...ctx.storage.sql.exec<{plan_digest:string;ticket:string}>('SELECT plan_digest,ticket FROM listener_stage_handoffs WHERE job_id=? AND kind=?',proof.jobId,build?'build':'commands')][0];
+      return Boolean(job?.listenerUpdateOnly&&u?.version===2&&u.state==='verified'&&u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&job.sha===proof.source&&u.source===proof.source&&stage?.plan_digest===proof.planDigest&&(ticket===undefined||stage.ticket===ticket)&&
+        proof.pid===(build?u.buildNewPid:u.newPid)&&proof.birthDigest===(build?u.buildBirthDigest:u.newBirthDigest));
+    });
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_master (id INTEGER PRIMARY KEY CHECK(id=1), head_sha TEXT NOT NULL, checked_at INTEGER NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_observations (platform TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, head_sha TEXT NOT NULL, data TEXT NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS cd_cursor (id INTEGER PRIMARY KEY CHECK (id=1), head_sha TEXT NOT NULL, unsupported TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cd_targets (resource_id TEXT PRIMARY KEY, desired_sha TEXT NOT NULL, reported_at INTEGER NOT NULL);');
@@ -111,9 +117,7 @@ export class PipelineState {
     });
     this.desktopCd=new PipelineDesktopCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),policy:channel=>this.policies.read('desktop',channel),
-      // The reviewed GitHub workflow is Mac-only. A Windows host recipe or
-      // legacy installation cannot qualify a native Windows desktop builder.
-      builder:platform=>platform==='mac'&&Boolean(env.PIPELINE_GITHUB_TOKEN&&env.PIPELINE_BUILD_TOKEN&&env.PIPELINE_RUNNER_TOKEN),
+      builder:platform=>platform==='mac'&&this.nativeMacDesktopQualified,
       enqueue:command=>{try{return this.command(command,'pipeline-cd',true).job;}catch(error){if(error instanceof Conflict)throw new DesktopCdConflict(error.message);throw error;}},
       acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
     });
@@ -407,6 +411,7 @@ export class PipelineState {
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const policy=this.policies.read(command.flowId,command.channel);
         if(!policy.deployEnabled)throw new Conflict('Deploys disabled for this transition');
+        if(command.automaticPublication){const production=this.policies.read('mobile','production');if(!production.deployEnabled||!production.autoDeployEnabled||production.steps.length)throw new Conflict('Automatic App Store production publication is disabled or gated');}
         if(command.pairedMobileRelease&&!this.policies.read('mobile',command.channel==='canary'?'production':'canary').deployEnabled)throw new Conflict('Deploys disabled for a mobile release target');
         if(this.active().some(j=>{
           if(j.action!=='resource-release'||j.resourceId!==command.resourceId||j.id===listenerContinuation?.parentJobId)return false;
@@ -570,7 +575,7 @@ export class PipelineState {
           baselineBuildMode:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineBuildMode:runtimeBaseline.buildMode==='managed-shell'?'managed-shell' as const:'native' as const,
           baselineSource:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineSource:runtimeBaseline.sha,
           baselineReceiptDigest:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReceiptDigest:runtimeBaseline.build!.receiptDigest}:{}),
-        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
+        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && !(actor==='pipeline-cd'&&command.deploymentTarget==='guest-desktop'&&command.buildMode==='managed-shell') && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       this.prepareWorkflows(job);
       return { job, created:true };
@@ -592,6 +597,7 @@ export class PipelineState {
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       return this.runnerSockets.connect(request);
+    this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
     const result = await this.handleRequest(request);
     if(result.ok&&payload&&(payload.operation==='control'||['complete','observe','maintenance-observe','host-feature-observe','feature-observe'].includes(payload.body?.action??'')))await this.scheduleCd();
@@ -640,6 +646,7 @@ export class PipelineState {
     const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
   }
   private async scheduleCd():Promise<void>{
+    this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
     if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN){await this.hostCd.schedule(source);for(const job of this.desktopCd.schedule(source))if(job.state==='dispatching')this.ctx.waitUntil(this.dispatchBuild(job));}
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
@@ -656,7 +663,9 @@ export class PipelineState {
       const requestId=previous?rootRequestId+'-retry-'+previous.id:rootRequestId;
       // Use canonical atomic admission for ownership and fresh quarantine proof.
       // Preserve uncertain jobs; CD never reconciles them or bypasses workflow gates.
-      const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{})};
+      const production=this.policies.read('mobile','production'),commit=source.commits.find(c=>c.sha===sha);
+      const automaticPublication=resourceId==='testflight'&&commit?.iosReviewSubmission===true&&commit.iosAutomaticPublication===true&&production.deployEnabled&&production.autoDeployEnabled&&production.steps.length===0;
+      const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{}),...(automaticPublication?{submitForReview:true,automaticPublication:true}:{})};
       try{this.command(command,'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
     }
   }
@@ -950,6 +959,10 @@ export class PipelineState {
           const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string;iosCompileOnly?:boolean}[]}>('github-source');
           if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha&&c.iosCompileOnly===true))throw new Conflict('Selected source has no verified compilation-only adapter');
         }
+        if(command.action==='resource-release'&&command.automaticPublication){
+          const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
+          if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha&&c.iosAutomaticPublication===true))throw new Conflict('Selected source has no verified automatic App Store publication adapter');
+        }
         if(command.action==='resource-release'&&command.submitForReview){
           const source=await this.ctx.storage.get<{checkedAt:number;commits:{sha:string;iosReviewSubmission?:boolean;iosCompileOnly?:boolean}[]}>('github-source');
           if(!source||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===command.sha&&c.iosReviewSubmission===true))throw new Conflict('Selected source has no verified manual iOS review adapter');
@@ -992,7 +1005,7 @@ export class PipelineState {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
         strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers','modelProxy']);const source=value as components['schemas']['PipelineSource'];
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
-        for(const c of source.commits){strictObject(c,['sha','message','committedAt','url','pairedMobileRelease','iosReviewSubmission','iosCompileOnly']);if(!/^[a-f0-9]{40}$/.test(c.sha)||c.pairedMobileRelease!==undefined&&typeof c.pairedMobileRelease!=='boolean'||c.iosReviewSubmission!==undefined&&typeof c.iosReviewSubmission!=='boolean'||c.iosCompileOnly!==undefined&&typeof c.iosCompileOnly!=='boolean'||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
+        for(const c of source.commits){strictObject(c,['sha','message','committedAt','url','pairedMobileRelease','iosReviewSubmission','iosAutomaticPublication','iosCompileOnly']);if(!/^[a-f0-9]{40}$/.test(c.sha)||c.pairedMobileRelease!==undefined&&typeof c.pairedMobileRelease!=='boolean'||c.iosReviewSubmission!==undefined&&typeof c.iosReviewSubmission!=='boolean'||c.iosAutomaticPublication!==undefined&&typeof c.iosAutomaticPublication!=='boolean'||c.iosCompileOnly!==undefined&&typeof c.iosCompileOnly!=='boolean'||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
         if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>6||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app','model-proxy'].includes(id))))throw Error('Invalid resource adapter observation');
         if(source.modelProxy!==undefined)parseModelProxyStatus(source.modelProxy);
         if(source.hostProducers!==undefined){
@@ -1028,7 +1041,7 @@ export class PipelineState {
           for(const summary of source.hostProducers??[])this.ctx.storage.sql.exec('INSERT INTO host_producer_observations(platform,observed_at,head_sha,data) VALUES(?,?,?,?) ON CONFLICT(platform) DO UPDATE SET observed_at=excluded.observed_at,head_sha=excluded.head_sha,data=excluded.data WHERE host_producer_observations.observed_at<=excluded.observed_at',summary.platform,summary.observedAt,source.headSha,JSON.stringify(summary));
         });
         await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();
-        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true,modelProxyServiceSupported:true});
+        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosAutomaticPublicationSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true,modelProxyServiceSupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
         strictObject(body,['action','results','observations']);const values=(body as {results:unknown[]}).results;
@@ -1161,7 +1174,7 @@ export class PipelineState {
             // a GitHub credential only changes dispatch for desktop candidates.
             job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
-              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
+              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&j.buildMode==='managed-shell'||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }
@@ -1184,7 +1197,7 @@ export class PipelineState {
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
       this.assertContinuationParent(job);
-      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{authorized:!job.listenerUpdateOnly,listenerUpdateOnly:job.listenerUpdateOnly===true,...(job.listenerUpdateOnly?{listenerPreparationAuthorized:!this.policies.blocking(job),listenerUpdate:job.listenerUpdate,...(job.listenerContinuation?{listenerContinuation:job.listenerContinuation,continuationParentVerified:true}:{})}:{}),pairedMobileRelease:job.pairedMobileRelease===true,submitForReview:job.submitForReview===true,compileOnly:job.compileOnly===true,sourceSha:job.sha,flowId:job.flowId,resourceId:job.resourceId}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
+      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{authorized:!job.listenerUpdateOnly,listenerUpdateOnly:job.listenerUpdateOnly===true,...(job.listenerUpdateOnly?{listenerPreparationAuthorized:!this.policies.blocking(job),listenerUpdate:job.listenerUpdate,...(job.listenerContinuation?{listenerContinuation:job.listenerContinuation,continuationParentVerified:true}:{})}:{}),pairedMobileRelease:job.pairedMobileRelease===true,submitForReview:job.submitForReview===true,automaticPublication:job.automaticPublication===true,compileOnly:job.compileOnly===true,sourceSha:job.sha,flowId:job.flowId,resourceId:job.resourceId}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
       if(job.action==='reconcile' && body.success===false){
         if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
         job.state='failed';job.error=body.error;this.save(job);return Response.json({job,ownershipRetained:true});

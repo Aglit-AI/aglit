@@ -62,12 +62,12 @@ export function retainPinnedMobileSources<T extends {sha:string}>(commits:T[],pr
   return [...commits.slice(0,20-missing.length),...missing];
 }
 
-type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosCompileOnly?:boolean};
+type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosAutomaticPublication?:boolean;iosCompileOnly?:boolean};
 export function retainMobileCapabilities<T extends MobileCapability>(commits:T[], prior:readonly MobileCapability[]):T[] {
   return commits.map(commit => {
     const previous=prior.find(value=>value.sha===commit.sha),next={...commit};
     // An omitted optional field is no new observation. Explicit false revokes it.
-    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosCompileOnly'] as const)
+    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosAutomaticPublication','iosCompileOnly'] as const)
       if(next[key]===undefined && previous?.[key]!==undefined)next[key]=previous[key];
     return next;
   });
