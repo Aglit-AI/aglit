@@ -34,7 +34,7 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
   const generationId = nativeGeneration && /^[A-Za-z0-9._-]{1,128}$/.test(nativeGeneration) ? nativeGeneration : null;
   const body: Omit<Capability, 'observedAt' | 'capabilitySha256'> = {
     kind: 'aglit-employee-delegation-capability-v1', state: 'blocked', reason: 'context-unavailable',
-    teamId: null, agentId: id(context?.agentId) ? context.agentId : null,
+    workspaceId: null, agentId: id(context?.agentId) ? context.agentId : null,
     sessionId: id(context?.sessionId) ? context.sessionId : null,
     source: null, generationId, generationPid: process.pid, rosterCount: 0,
     rosterSha256: null, eligiblePeers: [],
@@ -50,7 +50,7 @@ export async function readEmployeeDelegationCapability(context?: ToolExecutionCo
     const storage = container.resolve(FileStorageManager);
     const workspace = await resolveWorkspaceScope(storage, {}, context);
     if (!id(workspace.workspaceId)) return finish('roster-unavailable');
-    body.teamId = workspace.workspaceId;
+    body.workspaceId = workspace.workspaceId;
     const sourceDeviceId = await container.resolve(RemoteAccessService).getRegisteredDeviceId();
     if (!device(sourceDeviceId)) return finish('context-unavailable');
     const assignments = await getManagedWorkspaceDeviceAssignments(storage, workspace.workspaceId, sourceDeviceId);

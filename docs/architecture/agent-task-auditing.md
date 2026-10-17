@@ -56,7 +56,10 @@ sequenceDiagram
 `p1_employee list` also returns the response-only `delegationCapability` from the
 current authenticated code-owned source-device squad. It includes the native
 process generation/PID, original calling agent/chat, registered source identity,
-public-key fingerprints and a digest of the sorted canonical roster. Reporting
+public-key fingerprints and a digest of the sorted canonical roster. Its response-only
+`workspaceId` identifies the authenticated package context, not a subteam. The actual
+squad is selected by the original registered source device and bound by
+`rosterSha256` and the enrolled key set. No workspace input selector is added. Reporting
 lines are presentation metadata; the existing same-team task policy permits
 peer creation and control subject to enrolled keys, exact task scope and runtime
 approvals. This receipt does not grant access or broaden that policy.
