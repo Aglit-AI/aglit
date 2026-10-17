@@ -645,8 +645,8 @@ export class BaseRouter {
       }
 
       const forwardPort = settings.vmExecutionConfig?.localForwardPort;
-      if (!forwardPort) {
-        return { handled: false };
+      if (typeof forwardPort !== 'number' || !Number.isInteger(forwardPort) || forwardPort < 1 || forwardPort > 65535) {
+        throw new Error('HTTP 503: The selected VM transport is unavailable. Restore its original connection before retrying.');
       }
 
       let targetPath = request.path || resolvedPath;
@@ -798,8 +798,9 @@ export class BaseRouter {
       }
 
       const forwardPort = settings.vmExecutionConfig?.localForwardPort;
-      if (!forwardPort) {
-        return false;
+      if (typeof forwardPort !== 'number' || !Number.isInteger(forwardPort) || forwardPort < 1 || forwardPort > 65535) {
+        res.status(503).json({ error: 'The selected VM transport is unavailable. Restore its original connection before retrying.' });
+        return true;
       }
 
       const pathCandidate =
