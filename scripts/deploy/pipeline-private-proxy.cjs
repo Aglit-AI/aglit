@@ -22,6 +22,17 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Cache-Control','private, no-store');
   if(req.headers.host!==origin.host||!req.url?.startsWith('/')||req.url.startsWith('//')){res.writeHead(404);res.end();return;}
   const url=new URL(req.url,origin);
+  if(url.pathname==='/pipeline/login'&&req.method==='GET'){
+   const nonce=require('node:crypto').randomUUID();res.setHeader('Content-Type','text/html');
+   res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+   res.writeHead(200);res.end(require('./pipeline-private-login.cjs').shell(nonce));return;
+  }
+  if(['/auth/email/request-code','/auth/email/verify-code'].includes(url.pathname)){
+   if(req.method!=='POST'||req.headers.origin!==origin.origin){res.writeHead(403);res.end();return;}
+   let body=Buffer.alloc(0);for await(const chunk of req){body=Buffer.concat([body,chunk]);if(body.length>4096){res.writeHead(413);res.end();return;}}
+   try{const result=await require('./pipeline-private-login.cjs').login(url.pathname,JSON.parse(body.toString()));if(result.cookies.length)res.setHeader('Set-Cookie',result.cookies);res.setHeader('Content-Type','application/json');res.writeHead(result.status);res.end(JSON.stringify(result.body));}
+   catch{res.setHeader('Content-Type','application/json');res.writeHead(400);res.end('{"error":"Canonical email login unavailable or invalid input"}');}return;
+  }
   if(['/pipeline/recovery','/api/pipeline/native-recovery','/api/pipeline/native-recovery/authorize'].includes(url.pathname)){
    if(!['GET','POST'].includes(req.method)||url.pathname==='/pipeline/recovery'&&req.method!=='GET'||url.pathname==='/api/pipeline/native-recovery/authorize'&&req.method!=='POST'||req.method==='POST'&&url.pathname!=='/api/pipeline/native-recovery/authorize'&&req.headers.origin!==origin.origin){res.writeHead(403);res.end();return;}
    let body=Buffer.alloc(0);for await(const chunk of req){body=Buffer.concat([body,chunk]);if(body.length>8192){res.writeHead(413);res.end();return;}}
@@ -42,7 +53,7 @@ const server=http.createServer(async(req,res)=>{
      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
      res.setHeader('Content-Type','text/html');res.writeHead(200);res.end(require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-native-recovery-shell.cjs')).shell(nonce));
     }else{res.setHeader('Content-Type','application/json');res.writeHead(200);res.end(JSON.stringify(value));}
-   }catch{res.setHeader('Content-Type','application/json');res.writeHead(409);res.end('{"error":"Native repair admission or outcome requires inspection; original ownership preserved"}');}return;
+   }catch(error){const status=[401,403,503].includes(error?.nativeRecoveryStatus)?error.nativeRecoveryStatus:409;const reason=['login-required','operator-denied','authority-unavailable','authority-invalid'].includes(error?.nativeRecoveryReason)?error.nativeRecoveryReason:'admission-or-outcome-unconfirmed';res.setHeader('Content-Type','application/json');res.writeHead(status);res.end(JSON.stringify({error:'Native repair admission or outcome requires inspection; original ownership preserved',reason,...(status===401?{loginUrl:'/pipeline/login'}:{})}));}return;
   }
   if(!allowed.has(url.pathname)||!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
   const mutating=req.method==='POST';
