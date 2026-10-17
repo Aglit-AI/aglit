@@ -1,3 +1,4 @@
+import { isSharedAdmin, customerMacGuestUser, assertCustomerMacCredential, type CustomerMacCredentialPolicy } from './customer-mac-credential-policy';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { inspect } from 'node:util';
@@ -11,12 +12,13 @@ const nonce = () => randomBytes(32).toString('hex');
 const emptyHash = '0'.repeat(64);
 const exact = (a: unknown, b: unknown) => canonicalDesktopJson(a) === canonicalDesktopJson(b);
 export interface CustomerMacDesktopQuery {
-  kind: 'aglit-customer-mac-desktop-query-v1'; requestNonce: string; bindingSha256: string; vmId: string;
+  credentialPolicy?: CustomerMacCredentialPolicy; workerSourceCommit?: string;
+  kind: 'aglit-customer-mac-desktop-query-v1' | 'aglit-customer-mac-desktop-query-v3'; requestNonce: string; bindingSha256: string; vmId: string;
   enrollmentNonce: string; guestGeneratedUid: string; actualMac: string; actualSerial: string; sshHostFingerprint: string;
 }
 export interface CustomerMacDesktopObservation extends Omit<CustomerMacDesktopQuery, 'kind'> {
-  kind: 'aglit-customer-mac-desktop-observation-v1'; bootSessionUuid: string; guestUid: 501;
-  consoleUser: 'aglit' | 'loginwindow' | 'none'; consoleUid: number; aquaSession: boolean; dockRunning: boolean; finderRunning: boolean;
+  kind: 'aglit-customer-mac-desktop-observation-v1' | 'aglit-customer-mac-desktop-observation-v3'; bootSessionUuid: string; guestUid: 501;
+  consoleUser: 'aglit' | 'admin' | 'loginwindow' | 'none'; consoleUid: number; aquaSession: boolean; dockRunning: boolean; finderRunning: boolean;
   secureToken: 'enabled' | 'disabled' | 'unavailable'; volumeOwner: 'yes' | 'no' | 'unavailable';
   sipEnabled: boolean; authenticatedRootEnabled: boolean; gatekeeperEnabled: boolean; observedAtUTC: string;
 }
@@ -92,7 +94,7 @@ export function createPrivateTartVncCapture(child: ChildProcess, assertOwned: ()
   };
 }
 interface VncResult {
-  kind: 'aglit-customer-mac-private-vnc-result-v1'; requestNonce: string;
+  kind: 'aglit-customer-mac-private-vnc-result-v1' | 'aglit-customer-mac-private-vnc-result-v3'; requestNonce: string;
   state: 'connected' | 'login-layout-recognized' | 'desktop-layout-observed' | 'layout-unrecognized' | 'password-submitted' | 'closed'; frameSha256: string;
 }
 class PrivateVncSession {
@@ -107,7 +109,9 @@ class PrivateVncSession {
   private closing?: Promise<void>;
   private readonly abort = () => { void this.close().catch(() => undefined); };
   constructor(private readonly helper: string, private readonly signal: AbortSignal,
-    private readonly assertOwned: () => Promise<void>, private readonly deadline: number) {}
+    private readonly assertOwned: () => Promise<void>, private readonly deadline: number,
+    private readonly policy: { credentialPolicy?: CustomerMacCredentialPolicy }) {}
+  private get kind() { return isSharedAdmin(this.policy) ? 'aglit-customer-mac-private-vnc-v3' : 'aglit-customer-mac-private-vnc-v1'; }
   private budget() { const remaining = Math.floor(this.deadline - performance.now()); if (remaining < 1 || this.stopped || this.signal.aborted) throw unavailable(); return remaining; }
   async connect(endpoint: PrivateTartVncEndpoint) {
     await this.assertOwned(); const remaining = this.budget();
@@ -127,7 +131,7 @@ class PrivateVncSession {
         if (end !== this.output.length - 1) { this.abort(); return; }
         const parsed = parseFactoryJson(this.output.subarray(0, end).toString('utf8'));
         checkCustomerMacDesktopContract(parsed, 'vncResult'); const value = parsed as VncResult;
-        if (value.requestNonce !== this.active.nonce) { this.abort(); return; }
+        if (value.kind !== (isSharedAdmin(this.policy) ? 'aglit-customer-mac-private-vnc-result-v3' : 'aglit-customer-mac-private-vnc-result-v1') || value.requestNonce !== this.active.nonce) { this.abort(); return; }
         const receiver = this.active; this.active = undefined; this.output.fill(0); this.output = Buffer.alloc(0); receiver.resolve(value);
       } catch { this.abort(); } finally { chunk.fill(0); }
     });
@@ -137,7 +141,7 @@ class PrivateVncSession {
       void this.assertOwned().catch(this.abort).finally(() => { this.checking = false; });
     }, 500);
     await new Promise<void>((resolve, reject) => { this.child!.once('spawn', resolve); this.child!.once('error', () => reject(unavailable())); });
-    const result = await endpoint.consume((pid, port, password, guardianPid) => this.ask({ kind: 'aglit-customer-mac-private-vnc-v1', action: 'connect',
+    const result = await endpoint.consume((pid, port, password, guardianPid) => this.ask({ kind: this.kind, action: 'connect',
       requestNonce: nonce(), tartPid: pid, tartGuardianPid: guardianPid, port, vncPasswordBytes: password.length, budgetMs: Math.min(180000, this.budget()) }, 'vncConnect', password));
     if (result.state !== 'connected' || result.frameSha256 !== emptyHash) throw unavailable();
   }
@@ -154,12 +158,12 @@ class PrivateVncSession {
     } finally { packet.fill(0); }
   }
   async observe(action: 'observe-login' | 'observe-desktop') {
-    return this.ask({ kind: 'aglit-customer-mac-private-vnc-v1', action, requestNonce: nonce() }, 'vncObserve');
+    return this.ask({ kind: this.kind, action, requestNonce: nonce() }, 'vncObserve');
   }
   async typePassword(frameSha256: string, credential: Readonly<Buffer>) {
-    if (credential.length !== 64) throw unavailable();
-    const result = await this.ask({ kind: 'aglit-customer-mac-private-vnc-v1', action: 'type-password', requestNonce: nonce(),
-      expectedFrameSha256: frameSha256, guestPasswordBytes: 64 }, 'vncInput', credential);
+    assertCustomerMacCredential(this.policy, credential);
+    const result = await this.ask({ kind: this.kind, action: 'type-password', requestNonce: nonce(),
+      expectedFrameSha256: frameSha256, guestPasswordBytes: credential.length }, 'vncInput', credential);
     if (result.state !== 'password-submitted' || result.frameSha256 !== emptyHash) throw unavailable();
   }
   close(): Promise<void> {
@@ -235,7 +239,9 @@ export class CustomerMacFirstDesktop {
   private async observe(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment, deadline: number) {
     await this.status(context, enrolled, deadline); await this.deps.verifyDesktopPayload();
     const b = context.binding;
-    const query: CustomerMacDesktopQuery = { kind: 'aglit-customer-mac-desktop-query-v1', requestNonce: nonce(), bindingSha256: desktopPublicDigest(b),
+    const shared = isSharedAdmin(b);
+    const query: CustomerMacDesktopQuery = { kind: shared ? 'aglit-customer-mac-desktop-query-v3' : 'aglit-customer-mac-desktop-query-v1',
+      ...(shared ? { credentialPolicy: b.credentialPolicy, workerSourceCommit: b.workerSourceCommit } : {}), requestNonce: nonce(), bindingSha256: desktopPublicDigest(b),
       vmId: b.vmId, enrollmentNonce: b.enrollmentNonce, guestGeneratedUid: enrolled.guestGeneratedUid, actualMac: b.actualMac,
       actualSerial: b.actualSerial, sshHostFingerprint: enrolled.sshHostFingerprint };
     checkCustomerMacDesktopContract(query, 'query');
@@ -245,18 +251,18 @@ export class CustomerMacFirstDesktop {
     const result = value as CustomerMacDesktopObservation;
     for (const key of Object.keys(query).filter(k => k !== 'kind') as Array<keyof Omit<CustomerMacDesktopQuery, 'kind'>>) if (result[key] !== query[key]) throw unavailable();
     if (!result.sipEnabled || !result.authenticatedRootEnabled || !result.gatekeeperEnabled ||
-        (result.consoleUser === 'aglit' && result.consoleUid !== 501) ||
+        (result.consoleUser === customerMacGuestUser(context.binding) && result.consoleUid !== 501) ||
         (result.consoleUser === 'loginwindow' && result.consoleUid !== 0)) throw unavailable();
     await this.deps.assertOriginal(context, enrolled); return Object.freeze(result);
   }
-  private desktop(observed: CustomerMacDesktopObservation) {
-    return observed.consoleUser === 'aglit' && observed.consoleUid === 501 && observed.aquaSession && observed.dockRunning && observed.finderRunning;
+  private desktop(observed: CustomerMacDesktopObservation, context: CustomerMacDesktopContext) {
+    return observed.consoleUser === customerMacGuestUser(context.binding) && observed.consoleUid === 501 && observed.aquaSession && observed.dockRunning && observed.finderRunning;
   }
   private async reach(context: CustomerMacDesktopContext, enrolled: CustomerMacDesktopEnrollment,
     endpoint: PrivateTartVncEndpoint, deadline: number, previousBoot?: string): Promise<{ observation: CustomerMacDesktopObservation; frame: string }> {
     await this.deps.verifyDesktopPayload(); const helper = await this.deps.nativeVncHelper();
     this.deadlineCheck(deadline);
-    const vnc = new PrivateVncSession(helper, this.deps.signal, () => this.deps.assertOriginal(context, enrolled), deadline);
+    const vnc = new PrivateVncSession(helper, this.deps.signal, () => this.deps.assertOriginal(context, enrolled), deadline, context.binding);
     this.displays.add(vnc);
     let attemptedInput = false; let boot: string | undefined;
     try {
@@ -265,7 +271,7 @@ export class CustomerMacFirstDesktop {
         this.deadlineCheck(deadline); const observed = await this.observe(context, enrolled, deadline);
         if (previousBoot && observed.bootSessionUuid === previousBoot) throw unavailable();
         if (boot && observed.bootSessionUuid !== boot) throw unavailable(); boot = observed.bootSessionUuid;
-        if (this.desktop(observed)) {
+        if (this.desktop(observed, context)) {
           const frame = await vnc.observe('observe-desktop');
           if (frame.state === 'desktop-layout-observed' && observed.secureToken === 'enabled' && observed.volumeOwner === 'yes')
             return { observation: observed, frame: frame.frameSha256 };

@@ -1,3 +1,4 @@
+import { isSharedAdmin, customerMacGuestUser } from './customer-mac-credential-policy';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -384,6 +385,7 @@ export class CustomerMacFactoryConsumer {
       const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
       this.operationOwner = owner;
       const admitted = await this.catalog(); // Missing factory rejects before any VM or credential creation.
+      if (!isSharedAdmin(admitted.catalog)) throw unavailable(); // v2 remains recovery-only; never create another legacy account.
       const lifetimeHelper = await this.verifyLifetimePayload(admitted.catalog);
       if (this.signal.aborted) throw new Error('Mini computer setup cancelled');
       await this.directory(this.root, true);
@@ -494,7 +496,7 @@ export class CustomerMacFactoryConsumer {
       const base: FactoryRequestBinding = { factoryId: catalog.manifest.factoryId, ownerVmId: vmId.slice(6), requestNonce: randomBytes(32).toString('hex'),
         workerSourceCommit: catalog.manifest.workerSourceCommit, expectedMac: clone.mac, cloneVZIdentifierSha256: clone.vz, cloneConfigurationSha256: clone.sha256 };
       const rpc = async (action: 'identify' | 'enroll' | 'status', request: FactoryRequestBinding, extras: object = {}, deadline?: number) => {
-        const input = Buffer.from(JSON.stringify({ kind: 'aglit-customer-mac-pristine-enrollment-v2', setupMode: 'pristine-first-boot', action, ...request, ...extras }) + '\n');
+        const input = Buffer.from(JSON.stringify({ kind: 'aglit-customer-mac-pristine-enrollment-v3', credentialPolicy: 'shared-admin-v1', setupMode: 'pristine-first-boot', action, ...request, ...extras }) + '\n');
         const actualDeadline = deadline ?? performance.now() + 180000;
         try {
           await channel(actualDeadline);
@@ -520,9 +522,9 @@ export class CustomerMacFactoryConsumer {
         }
       }
       const enrollment = { ...base, requestNonce: randomBytes(32).toString('hex'), expectedSerial: identity.actualSerial as string };
-      this.credential = Buffer.from(randomBytes(48).toString('base64url'));
+      this.credential = Buffer.from('admin', 'ascii');
       const desktopContext: CustomerMacDesktopContext = { owner, catalog, binding: {
-        kind: 'aglit-customer-mac-desktop-binding-v1', owner: desktopStableOwner(owner), vmId, restoreId,
+        kind: 'aglit-customer-mac-desktop-binding-v1', credentialPolicy: 'shared-admin-v1', owner: desktopStableOwner(owner), vmId, restoreId,
         catalogSha256: admitted.sha256, factoryId: catalog.manifest.factoryId, workerSourceCommit: catalog.manifest.workerSourceCommit,
         cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, actualMac: clone.mac,
         actualSerial: enrollment.expectedSerial, sshClientPublicKey: clientKey, enrollmentNonce: enrollment.requestNonce,
@@ -584,7 +586,7 @@ export class CustomerMacFactoryConsumer {
       } };
       this.pending = pending;
       await this.pending.assertLive();
-      const ssh = new CustomerMacFactoryDesktopSsh({ vmId, restoreId, tart, tartHome, identity: clientIdentity, knownHosts,
+      const ssh = new CustomerMacFactoryDesktopSsh({ credentialPolicy: catalog.credentialPolicy, vmId, restoreId, tart, tartHome, identity: clientIdentity, knownHosts,
         observerSha256: catalog.desktopPayload.observerSha256, observerBytes: catalog.desktopPayload.observerBytes,
         assertOriginal: () => pending.assertLive(),
         observerBytesVerified: async () => {
@@ -689,7 +691,7 @@ export class CustomerMacFactoryConsumer {
         cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, knownHostsSha256: knownHostsSha,
         guestGeneratedUid: enrolled.guestGeneratedUid });
       const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId, restoreId, owner,
-        options: Object.freeze({ vmId, sshUser: 'aglit', sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
+        options: Object.freeze({ vmId, sshUser: customerMacGuestUser(desktopContext.binding), sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
         provenance, signal: this.signal,
         assertLive: async () => {
           if (this.verifiedRuntime !== runtime || !this.desktop || this.desktop.context !== desktopContext || pending.record.state !== 'desktop-verified') throw new Error('Original factory runtime capability revoked');
@@ -708,14 +710,14 @@ export class CustomerMacFactoryConsumer {
         if (status.enrollmentNonce !== enrollment.requestNonce || status.guestGeneratedUid !== enrolled.guestGeneratedUid ||
             status.sshHostPublicKey !== enrolled.sshHostPublicKey || status.sshHostFingerprint !== enrolled.sshHostFingerprint || status.sshClientPublicKey !== clientKey)
           throw new Error('Original factory enrollment status changed');
-        const query: CustomerMacDesktopQuery = { kind: 'aglit-customer-mac-desktop-query-v1', requestNonce: randomBytes(32).toString('hex'),
+        const query: CustomerMacDesktopQuery = { kind: 'aglit-customer-mac-desktop-query-v3', credentialPolicy: 'shared-admin-v1', workerSourceCommit: catalog.factorySourceCommit, requestNonce: randomBytes(32).toString('hex'),
           bindingSha256: desktopPublicDigest(desktopContext.binding), vmId, enrollmentNonce: enrollment.requestNonce,
           guestGeneratedUid: enrolled.guestGeneratedUid, actualMac: clone.mac, actualSerial: enrollment.expectedSerial,
           sshHostFingerprint: enrolled.sshHostFingerprint };
         const raw = await this.desktopCredentials.withCredential(desktopContext, enrolled, () => runtime.assertLive(), password => ssh.observe(query, password, deadline));
         const value = parseFactoryJson(raw); checkCustomerMacDesktopContract(value, 'observation'); const observed = value as CustomerMacDesktopObservation;
         if (Object.keys(query).some(key => key !== 'kind' && observed[key as keyof CustomerMacDesktopObservation] !== query[key as keyof CustomerMacDesktopQuery]) ||
-            observed.bootSessionUuid !== coldBootUuid || observed.consoleUser !== 'aglit' || observed.consoleUid !== 501 ||
+            observed.bootSessionUuid !== coldBootUuid || observed.consoleUser !== customerMacGuestUser(desktopContext.binding) || observed.consoleUid !== 501 ||
             !observed.aquaSession || !observed.dockRunning || !observed.finderRunning || observed.secureToken !== 'enabled' || observed.volumeOwner !== 'yes' ||
             !observed.sipEnabled || !observed.authenticatedRootEnabled || !observed.gatekeeperEnabled) throw new Error('Original factory desktop or ownership changed');
         await runtime.assertLive();

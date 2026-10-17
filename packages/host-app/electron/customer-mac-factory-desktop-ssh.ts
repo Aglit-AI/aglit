@@ -1,3 +1,4 @@
+import { isSharedAdmin, assertCustomerMacCredential, customerMacGuestUser, type CustomerMacCredentialPolicy } from './customer-mac-credential-policy';
 import { isIP } from 'node:net';
 import type { CustomerMacDesktopQuery } from './customer-mac-first-desktop';
 import { canonicalDesktopJson, checkCustomerMacDesktopContract } from './customer-mac-desktop-credential-store';
@@ -7,14 +8,11 @@ const quote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const requirement = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"';
 const streamMarker = 'aglit-customer-desktop-private-stream-v1';
 const privateHeader = () => `IFS= read -r marker; test "$marker" = ${quote(streamMarker)}`;
-const checkCredential = (credential: Readonly<Buffer>) => {
-  if (credential.length !== 64 || !credential.every(c => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
-      (c >= 48 && c <= 57) || c === 45 || c === 95)) throw failed();
-};
 const target = '/usr/local/libexec/aglit-customer/customer-guest-desktop-observer';
 
 export interface CustomerMacFactoryDesktopSshDependencies {
   /** Original controller-derived capabilities; never renderer fields or ambient SSH configuration. */
+  credentialPolicy?: CustomerMacCredentialPolicy;
   vmId: string; restoreId: string; tart: string; tartHome: string; identity: string; knownHosts: string;
   observerSha256: string; observerBytes: number;
   assertOriginal(): Promise<void>;
@@ -45,7 +43,7 @@ export class CustomerMacFactoryDesktopSsh {
       '-o', 'ForwardAgent=no', '-o', 'ClearAllForwardings=yes',
       '-o', 'GlobalKnownHostsFile=/dev/null',
       '-o', `UserKnownHostsFile=${this.deps.knownHosts}`, '-i', this.deps.identity,
-      '-o', `HostKeyAlias=aglit-guest-${this.deps.vmId}`, `aglit@${ip}`];
+      '-o', `HostKeyAlias=aglit-guest-${this.deps.vmId}`, `${customerMacGuestUser(this.deps)}@${ip}`];
   }
   private async run(script: string, input: Buffer | undefined, deadline: number): Promise<string> {
     const args = await this.args(deadline);
@@ -66,7 +64,7 @@ export class CustomerMacFactoryDesktopSsh {
   }
   async installObserver(credential: Readonly<Buffer>, deadline: number): Promise<void> {
     if (this.installed) return;
-    checkCredential(credential);
+    assertCustomerMacCredential(this.deps, credential);
     await this.deps.assertOriginal();
     const bytes = await this.deps.observerBytesVerified();
     const install = [
@@ -95,7 +93,8 @@ export class CustomerMacFactoryDesktopSsh {
     } finally { packet.fill(0); }
   }
   async observe(query: CustomerMacDesktopQuery, credential: Readonly<Buffer>, deadline: number): Promise<string> {
-    checkCredential(credential); checkCustomerMacDesktopContract(query, 'query');
+    assertCustomerMacCredential(this.deps, credential); checkCustomerMacDesktopContract(query, 'query');
+    if (isSharedAdmin(query) !== isSharedAdmin(this.deps)) throw failed();
     if (!this.installed) throw failed();
     const input = Buffer.concat([credential, Buffer.from('\n' + streamMarker + '\n'), Buffer.from(canonicalDesktopJson(query) + '\n')]);
     const command = `set -eu; umask 077\n${privateHeader()}\n${this.verifyTarget()}\ncd /\nexec ${quote(target)} --observe`;
@@ -103,7 +102,7 @@ export class CustomerMacFactoryDesktopSsh {
     finally { input.fill(0); }
   }
   async shutdown(credential: Readonly<Buffer>, deadline: number): Promise<void> {
-    checkCredential(credential);
+    assertCustomerMacCredential(this.deps, credential);
     if (!this.installed || deadline - performance.now() < 75000) throw failed();
     const input = Buffer.concat([credential, Buffer.from('\n' + streamMarker + '\n')]);
     try {

@@ -1,4 +1,6 @@
 import schema from './customer-mac-factory-consumer.schema.json';
+import sharedAdminSchema from './customer-mac-factory-consumer-v3.schema.json';
+import { isSharedAdmin, type CustomerMacCredentialPolicy } from './customer-mac-credential-policy';
 
 type PublicObject = Record<string, unknown>;
 type Rule = { type?: string; const?: unknown; enum?: unknown[]; pattern?: string; format?: string;
@@ -44,11 +46,11 @@ export function parseFactoryJson(raw: string): unknown {
   const result = value(); space(); if (at !== raw.length) throw closed(); return result;
 }
 
-function check(value: unknown, rule: Rule): void {
+function check(value: unknown, rule: Rule, source: { $defs: unknown } = schema): void {
   if (rule.$ref) {
     const key = /^#\/\$defs\/([A-Za-z]+)$/.exec(rule.$ref)?.[1];
-    const def = key && (schema.$defs as unknown as Record<string, Rule>)[key];
-    if (!def) throw closed(); return check(value, def);
+    const def = key && (source.$defs as Record<string, Rule>)[key];
+    if (!def) throw closed(); return check(value, def, source);
   }
   if (Object.hasOwn(rule, 'const') && value !== rule.const) throw closed();
   if (rule.enum && !rule.enum.includes(value)) throw closed();
@@ -56,7 +58,7 @@ function check(value: unknown, rule: Rule): void {
     if (!object(value)) throw closed();
     if (rule.required?.some(k => !Object.hasOwn(value, k)) ||
         (rule.additionalProperties === false && Object.keys(value).some(k => !Object.hasOwn(rule.properties ?? {}, k)))) throw closed();
-    for (const [key, child] of Object.entries(rule.properties ?? {})) if (Object.hasOwn(value, key)) check(value[key], child);
+    for (const [key, child] of Object.entries(rule.properties ?? {})) if (Object.hasOwn(value, key)) check(value[key], child, source);
   }
   if (rule.type === 'string') {
     if (typeof value !== 'string' || value.includes('\0') || (rule.maxLength && value.length > rule.maxLength) ||
@@ -67,9 +69,9 @@ function check(value: unknown, rule: Rule): void {
       (rule.minimum !== undefined && (value as number) < rule.minimum) ||
       (rule.maximum !== undefined && (value as number) > rule.maximum))) throw closed();
   if (rule.type === 'boolean' && typeof value !== 'boolean') throw closed();
-  const matches = (r: Rule) => { try { check(value, r); return true; } catch { return false; } };
-  for (const r of rule.allOf ?? []) check(value, r);
-  if (rule.if && matches(rule.if) && rule.then) check(value, rule.then);
+  const matches = (r: Rule) => { try { check(value, r, source); return true; } catch { return false; } };
+  for (const r of rule.allOf ?? []) check(value, r, source);
+  if (rule.if && matches(rule.if) && rule.then) check(value, rule.then, source);
   if (rule.not && matches(rule.not)) throw closed();
   if (rule.anyOf && !rule.anyOf.some(matches)) throw closed();
 }
@@ -82,6 +84,7 @@ export function validateCustomerMacFactorySourceValue(value: unknown, rule: Rule
 /** Pinned real image/worker/payload material, without any qualification assertion.
  * Only the normal qualified catalog can admit the ordinary customer create path. */
 export interface CustomerMacFactoryMaterial {
+  credentialPolicy?: CustomerMacCredentialPolicy;
   tartVersion: '2.32.1'; factorySourceCommit: string;
   workerProtocolSchemaSha256: string; archive: { sha256: string; bytes: number };
   transportHelperSha256: string;
@@ -92,21 +95,26 @@ export interface CustomerMacFactoryMaterial {
   manifest: Record<string, string>;
 }
 export interface CustomerMacFactoryCatalog extends CustomerMacFactoryMaterial {
-  kind: 'aglit-customer-mac-factory-catalog-v1'; archive: CustomerMacFactoryMaterial['archive'] & { url: string };
+  kind: 'aglit-customer-mac-factory-catalog-v1' | 'aglit-customer-mac-factory-catalog-v3'; archive: CustomerMacFactoryMaterial['archive'] & { url: string };
   qualification: Record<string, string>;
 }
 export function validateCustomerMacFactoryRequest(raw: string): void {
-  check(parseFactoryJson(raw), (schema.$defs as unknown as Record<string, Rule>).enrollmentRequest);
+  const value = parseFactoryJson(raw);
+  const source = object(value) && value.kind === 'aglit-customer-mac-pristine-enrollment-v3' ? sharedAdminSchema : schema;
+  check(value, (source.$defs as unknown as Record<string, Rule>).enrollmentRequest, source);
 }
 export function parseCustomerMacFactoryCatalog(raw: string): CustomerMacFactoryCatalog {
-  const v = parseFactoryJson(raw); check(v, schema as unknown as Rule);
+  const v = parseFactoryJson(raw);
+  const source = object(v) && v.kind === 'aglit-customer-mac-factory-catalog-v3' ? sharedAdminSchema : schema;
+  check(v, source as unknown as Rule, source);
   const catalog = v as unknown as CustomerMacFactoryCatalog;
   const url = new URL(catalog.archive.url);
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || url.search ||
       !url.pathname.endsWith('.tvm') || !/^[A-Za-z0-9.-]+$/.test(url.hostname) ||
       !url.hostname.includes('.') || /^[0-9.]+$/.test(url.hostname) || /\.(?:local|internal|localhost)$/.test(url.hostname) ||
       catalog.manifest.workerSourceCommit !== catalog.factorySourceCommit ||
-      catalog.manifest.workerSchemaSha256 !== catalog.workerProtocolSchemaSha256) throw closed();
+      catalog.manifest.workerSchemaSha256 !== catalog.workerProtocolSchemaSha256 ||
+      (isSharedAdmin(catalog) && catalog.manifest.credentialPolicy !== catalog.credentialPolicy)) throw closed();
   return catalog;
 }
 
@@ -118,7 +126,8 @@ export interface FactoryRequestBinding {
 export function parseCustomerMacFactoryProof(raw: string, action: 'identify' | 'enroll' | 'status',
   catalog: CustomerMacFactoryMaterial, request: FactoryRequestBinding, clientKey?: string): PublicObject {
   const value = parseFactoryJson(raw);
-  check(value, (schema.$defs as unknown as Record<string, Rule>)[action === 'identify' ? 'identity' : 'receipt']);
+  const source = isSharedAdmin(catalog) ? sharedAdminSchema : schema;
+  check(value, (source.$defs as unknown as Record<string, Rule>)[action === 'identify' ? 'identity' : 'receipt'], source);
   const v = value as PublicObject;
   for (const key of ['factoryId', 'ownerVmId', 'requestNonce', 'workerSourceCommit', 'cloneVZIdentifierSha256', 'cloneConfigurationSha256'] as const)
     if (v[key] !== request[key]) throw closed();
