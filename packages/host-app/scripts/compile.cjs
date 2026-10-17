@@ -13,6 +13,8 @@ function own(name){const file=require.resolve(name+'/package.json',{paths:[contr
  if(!version||p.version!==version)throw Error('Exact controller importer dependency required');return require(path.dirname(real));}
 function sourceAllowed(relative){
  if(relative.includes('node_modules/'))return !/(@openai|@anthropic|gemini|qwen|copilot|onnx|transformers|mediapipe|better-sqlite|robotjs|sharp|cloudflared)/i.test(relative);
+ // The existing native credential-policy module imports this authoritative contract.
+ if(relative==='packages/host-app/schema/customer-windows-guest-credential-policy.schema.json')return true;
  if(relative.startsWith('packages/host-app/src/'))return true;
  if(relative.startsWith('packages/types/'))return true;
  if(relative.startsWith('packages/host-setup-shared/src/'))return /^(contracts|native|ui)\//.test(relative.slice('packages/host-setup-shared/src/'.length));
@@ -35,8 +37,24 @@ let compileStage='arguments';
 function compilationDiagnostic(error){
  const frames=typeof error?.stack==='string'?error.stack.split('\n').slice(1,12):[];
  let queueGuardLine=null;
- for(const frame of frames){const found=/build-supervision\.cjs:(\d+):\d+\)/.exec(frame);if(found){const line=Number(found[1]);if(Number.isSafeInteger(line)&&line>0&&line<10000)queueGuardLine=line;break;}}
- return {kind:'aglit-host-compile-failure-v1',stage:compileStage,errorClass:['ENOENT','EACCES','EPERM','ENOTDIR'].includes(error?.code)?error.code:Array.isArray(error?.errors)?'bundle':'guard',queueGuardLine};
+ for(const frame of frames){const found=/\bat (?:Object\.)?admitCanonicalQueues \([^\r\n]*build-supervision\.cjs:(\d+):\d+\)/.exec(frame);if(found){const line=Number(found[1]);if(Number.isSafeInteger(line)&&line>0&&line<10000)queueGuardLine=line;break;}}
+ const sourceName=value=>{
+  if(typeof value!=='string'||value.length>2048)return null;
+  const relative=(path.isAbsolute(value)?path.relative(repo,value):value).split(path.sep).join('/');
+  return relative.length<=512&&/^(?:packages\/(?:host-app|host-setup-shared|types)\/|node_modules\/)/.test(relative)&&/^[A-Za-z0-9@./_+()=-]+$/.test(relative)&&!relative.split('/').some(part=>part==='..'||part==='.env')?relative:null;
+ };
+ const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=1000000?value:null;
+ const bundle=Array.isArray(error?.errors)?error.errors.slice(0,8).map(item=>{
+  const text=typeof item?.text==='string'?item.text:'';
+  const reasons=[['Thin controller source denied','source-admission'],['Canonical compiler input required','input-custody'],['Compiler input differs from frozen Git','frozen-input'],['Compiler input budget exceeded','input-budget'],['Could not resolve','module-resolution'],['No matching export','missing-export'],['Could not read','input-read'],['Expected','syntax'],['Unexpected','syntax'],['Unterminated','syntax']];
+  const reason=reasons.find(([prefix])=>text.startsWith(prefix))?.[1]??'bundle';
+  const match=/^Could not resolve "([^"\r\n]{1,200})"/.exec(text),specifier=match?.[1];
+  const dependency=specifier&&/^(?:@[A-Za-z0-9_-]+\/)?[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_.-]+)*$/.test(specifier)&&!specifier.split('/').includes('..')?specifier:null;
+  const detail=typeof item?.detail?.stack==='string'?item.detail.stack.split('\n').slice(1,8):[];
+  const guard=detail.map(frame=>/compile\.cjs:(\d+):\d+\)/.exec(frame)).find(Boolean);
+  return {reason,source:sourceName(item?.location?.file),line:number(item?.location?.line),column:number(item?.location?.column),dependency,compilerGuardLine:guard?number(Number(guard[1])):null};
+ }):[];
+ return {kind:'aglit-host-compile-failure-v1',stage:compileStage,errorClass:['ENOENT','EACCES','EPERM','ENOTDIR'].includes(error?.code)?error.code:Array.isArray(error?.errors)?'bundle':'guard',queueGuardLine,bundle};
 }
 async function build(output){
  compileStage='arguments';
