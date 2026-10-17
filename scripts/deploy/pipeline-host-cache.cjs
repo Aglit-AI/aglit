@@ -1,0 +1,121 @@
+'use strict';
+// Signed artifacts are reused only under equivalent frozen host inputs. No
+// source manifest, signed entry, installer or notary ticket is rewritten.
+const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+const {execFileSync, spawnSync} = require('node:child_process');
+const {createRequire} = require('node:module');
+const schema = require('./pipeline-host-cache.schema.json');
+const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+function closed(value, keys) {
+ if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== [...keys].sort().join(',')) throw Error('Closed signed host cache record required');
+}
+function directory(root) {
+ for(let p=root;;p=path.dirname(p)) {
+  if(fs.existsSync(p)) {const s=fs.lstatSync(p);if(!s.isDirectory()||s.isSymbolicLink())throw Error('Canonical signed host cache path required');}
+  if(p===path.dirname(p))break;
+ }
+ fs.mkdirSync(root,{recursive:true,mode:0o700});const s=fs.lstatSync(root);
+ if(process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private signed host cache required');
+}
+function bytes(file, maximum=1048576) {
+ const before=fs.lstatSync(file),stamp=s=>[s.dev,s.ino,s.size,s.mode,s.uid,s.nlink,s.mtimeMs,s.ctimeMs].join(':');
+ if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.size<1||before.size>maximum||fs.realpathSync(file)!==file||(process.getuid&&(before.uid!==process.getuid()||(before.mode&0o077))))throw Error('Protected host cache metadata required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{const value=fs.readFileSync(fd);if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(file)))throw Error('Host cache record changed');return value;}finally{fs.closeSync(fd);}
+}
+function frozen(source, commit, file) {
+ return execFileSync('git',['-C',source,'show',commit+':'+file],{stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:32*1024**2});
+}
+function dependencyIdentity(lock, yaml) {
+ const value=yaml.parse(lock,{uniqueKeys:true,maxAliasCount:0});
+ if(value?.lockfileVersion!=='9.0'||!value.importers||!value.packages||!value.snapshots)throw Error('Known frozen host dependency lock required');
+ const selected={lockfileVersion:value.lockfileVersion,settings:value.settings??{},overrides:value.overrides??{},patchedDependencies:{},importers:{},packages:{},snapshots:{}};
+ const pending=['packages/host-app','packages/host-setup-shared'],queue=[];
+ const add=(name,version)=>{
+  if(typeof version!=='string'||version.startsWith('link:')||version.startsWith('file:')||version.startsWith('workspace:'))throw Error('Unresolved host dependency denied');
+  if(version.startsWith('npm:')){const split=version.lastIndexOf('@');name=version.slice(4,split);version=version.slice(split+1);}
+  queue.push(name+'@'+version);
+ };
+ for(const name of pending){const importer=value.importers[name];if(!importer)throw Error('Host importer missing');selected.importers[name]=importer;
+  for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [key,row]of Object.entries(importer[section]??{}))add(key,row.version);
+ }
+ while(queue.length){const key=queue.shift();if(Object.hasOwn(selected.snapshots,key))continue;if(Object.keys(selected.snapshots).length>=3000)throw Error('Host dependency closure exceeds bound');
+  const snapshot=value.snapshots[key],base=key.split('(')[0],pkg=value.packages[base];if(!snapshot||!pkg)throw Error('Complete host dependency closure required');selected.snapshots[key]=snapshot;selected.packages[base]=pkg;for(const [name,pin]of Object.entries(value.patchedDependencies??{}))if(base===name||base.startsWith(name+'('))selected.patchedDependencies[name]=pin;
+  for(const section of ['dependencies','optionalDependencies'])for(const [name,version]of Object.entries(snapshot[section]??{}))add(name,version);
+ }
+ const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+ return digest(JSON.stringify(stable(selected)));
+}
+function identity({source,producer}) {
+ const own=createRequire(path.join(source,'packages/host-app/package.json'));
+ // tailwind's resolved YAML peer is part of the same frozen host dependency closure.
+ const yaml=createRequire(own.resolve('tailwindcss/package.json'))('yaml');
+ const commit=producer.sourceCommit;
+ const roots=['packages/host-app','packages/host-setup-shared','packages/types/schema','packages/types/src','scripts/deploy','scripts/vm/mac/customer-factory-qualification','scripts/sync/sync-runtime-api.js','scripts/sync/boolean-schema-type.js','scripts/sync/write-file-if-changed.js','scripts/dev/low-resource-run.js','scripts/dev/cpu-work-capacity.js','scripts/dev/task-worktree-profile.json','assets/icons/icon.icns','assets/icons/icon.ico','package.json','pnpm-workspace.yaml','.npmrc','patches'];
+ const names=execFileSync('git',['-C',source,'ls-tree','-r','--name-only',commit,'--',...roots],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:2*1024**2}).trim().split('\n').filter(Boolean).filter(name=>!name.startsWith('scripts/deploy/')||/^(?:customer-|managed-controller|managed-host|package-customer|write-customer|pipeline-host-(?:producer|cache)|with-heavy-deploy-lease|heavy-deploy-lease)/.test(path.basename(name))).filter(name=>!name.startsWith('patches/')||/app-builder-lib/.test(name)).sort();
+ if(!names.length||names.length>4096)throw Error('Bounded frozen host source closure required');
+ const files=names.map(name=>[name,digest(frozen(source,commit,name))]);
+ const lock=frozen(source,commit,'pnpm-lock.yaml').toString('utf8');
+ const toolchain={node:process.version,nodeSha256:digest(fs.readFileSync(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
+ if(process.platform==='darwin')toolchain.osBuild=execFileSync('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','ignore']}).trim();
+ if(process.platform==='darwin')toolchain.xcode=execFileSync('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore']}).trim();
+ const value={sourceSha256:digest(JSON.stringify(files)),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
+ return {value,sha256:digest(JSON.stringify(value))};
+}
+function parse(value) {
+ closed(value,schema.required);closed(value.identity,schema.properties.identity.required);
+ if(value.kind!==schema.properties.kind.const||!/^[a-f0-9]{64}$/.test(value.hostInputSha256)||!/^[a-f0-9]{40}$/.test(value.artifactSourceCommit)||!ID.test(value.producerJobId)||!Number.isSafeInteger(value.createdAt)||value.createdAt<1||!['mac','win'].includes(value.platform)||!['customer-full','managed-existing-vm'].includes(value.buildFlavor)||value.identity.platform!==value.platform||value.identity.buildFlavor!==value.buildFlavor||digest(JSON.stringify(value.identity))!==value.hostInputSha256)throw Error('Signed host cache provenance mismatch');
+ for(const key of ['sourceSha256','dependencySha256','toolchainSha256'])if(!/^[a-f0-9]{64}$/.test(value.identity[key]))throw Error('Pinned host identity required');
+ if(!['arm64','x64'].includes(value.identity.arch)||typeof value.identity.publisher!=='string'||value.identity.publisher.length<1||value.identity.publisher.length>2048||!Array.isArray(value.identity.inputs)||value.identity.inputs.length>6||value.identity.inputs.some(row=>!Array.isArray(row)||row.length!==2||typeof row[0]!=='string'||!/^[a-f0-9]{64}$/.test(row[1])))throw Error('Closed host input identity required');
+ if(!Array.isArray(value.compilerDependencies)||!value.compilerDependencies.length||value.compilerDependencies.length>2000)throw Error('Actual compiled dependency closure required');
+ const seen=new Set();for(const row of value.compilerDependencies){closed(row,['path','sha256']);if(typeof row.path!=='string'||row.path.length>512||row.path.startsWith('/')||row.path.split('/').some(p=>!p||p==='.'||p==='..')||!row.path.includes('node_modules/')||seen.has(row.path)||! /^[a-f0-9]{64}$/.test(row.sha256))throw Error('Exact compiler dependency bytes required');seen.add(row.path);}
+ const binding={kind:'aglit-pipeline-host-controller-update-v1',releaseId:value.producerJobId,sourceCommit:value.artifactSourceCommit,deviceIds:['0000000000000000'],...(value.buildFlavor==='managed-existing-vm'?{buildFlavor:value.buildFlavor}:{}),installers:{[value.platform]:value.installer}};
+ require('./pipeline-host-controller-update.cjs').parseHostControllerUpdate(binding);
+ if(value.installer.artifactSourceCommit!==value.artifactSourceCommit||value.installer.hostInputSha256!==value.hostInputSha256)throw Error('Cache installer identity mismatch');
+ return value;
+}
+function nativeAdmission(artifact,producer) {
+ if(artifact.manifest.signed!==true)throw Error('Only signed host artifacts may be cached');
+ if(producer.platform==='win')return require('./customer-windows-signature.cjs').admitWindowsSignature(artifact.installer,producer.windowsPublisher,false);
+ const team=/\(([A-Z0-9]{10})\)$/.exec(producer.publisherIdentity)?.[1];if(!team||artifact.manifest.notarized!==true)throw Error('Notarized host publisher required');
+ const command=(file,args)=>{const r=spawnSync(file,args,{encoding:'utf8',timeout:120000,maxBuffer:262144});if(r.error||r.status!==0)throw Error('Cached host native signature/notary admission failed');return r;};
+ command('/usr/bin/codesign',['--verify','--strict','-R','anchor apple generic and certificate leaf[subject.OU] = "'+team+'"',artifact.installer]);
+ const signature=command('/usr/bin/codesign',['--display','--verbose=4',artifact.installer]);
+ if(!signature.stderr.split('\n').includes('Authority='+producer.publisherIdentity))throw Error('Cached host publisher differs');
+ command('/usr/bin/xcrun',['stapler','validate',artifact.installer]);
+ const assessed=command('/usr/sbin/spctl',['--assess','--type','open','--context','context:primary-signature','--verbose=2',artifact.installer]);
+ if(!assessed.stderr.includes('source=Notarized Developer ID'))throw Error('Cached host Gatekeeper notary ticket required');
+ artifact.assertUnchanged();
+}
+function root(workspace){const value=path.join(workspace.cache,'host-signed-v1');directory(value);return value;}
+async function load({workspace,identity:expected,producer,job,source}) {
+ const cache=root(workspace),entry=path.join(cache,expected.sha256),file=path.join(entry,'receipt.json');
+ if(!fs.existsSync(file)){if(fs.existsSync(entry))throw Error('Incomplete signed host cache entry retained; inspect original production');return null;}directory(entry);const receipt=parse(JSON.parse(bytes(file)));
+ if(receipt.hostInputSha256!==expected.sha256||JSON.stringify(receipt.identity)!==JSON.stringify(expected.value))throw Error('Cached host inputs differ from current frozen source');
+ for(const row of receipt.compilerDependencies){const file=path.join(source,row.path);if(!fs.realpathSync(file).startsWith(source+path.sep)||digest(require('./customer-controller-package.cjs').read(file))!==row.sha256)throw Error('Current compiled dependency bytes differ from cached artifact');}
+ const canonical=path.join(entry,receipt.platform),item=receipt.installer;
+ if(path.dirname(item.installerPath)!==canonical||path.dirname(item.manifestPath)!==canonical)throw Error('Cached artifact escaped immutable entry');
+ const binding={kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,...(producer.buildFlavor?{buildFlavor:producer.buildFlavor}:{}),installers:{[producer.platform]:item}};
+ const admitted=await require('./pipeline-host-controller-update.cjs').admitHostControllerInstaller(binding,producer.platform,false);nativeAdmission(admitted,producer);
+ return {binding,receipt,admitted};
+}
+async function store({workspace,identity:expected,producer,job,binding,source,controller}) {
+ const host=require('./pipeline-host-controller-update.cjs');const admitted=await host.admitHostControllerInstaller(binding,producer.platform,false);nativeAdmission(admitted,producer);
+ const cache=root(workspace),entry=path.join(cache,expected.sha256);if(fs.existsSync(entry))return load({workspace,identity:expected,producer,job,source});
+ const inventory=fs.readdirSync(cache,{withFileTypes:true});if(inventory.length>=8)throw Error('Signed host cache is full; retain provenance and run supported inactive collection');
+ let total=0;for(const dir of inventory){if(!dir.isDirectory()||!/^[a-f0-9]{64}$/.test(dir.name))throw Error('Unknown host cache entry; preserve');const value=parse(JSON.parse(bytes(path.join(cache,dir.name,'receipt.json'))));total+=JSON.parse(bytes(value.installer.manifestPath,16384)).size;}
+ if(total+admitted.manifest.size>64*1024**3)throw Error('Signed host cache byte budget reached; preserve active releases');
+ const available=fs.statfsSync(cache);if(available.bavail*available.bsize<admitted.manifest.size+2*1024**3)throw Error('Disk headroom required before immutable host cache copy');
+ directory(entry);const target=path.join(entry,producer.platform);directory(target);
+ const installerPath=path.join(target,admitted.manifest.fileName),manifestPath=path.join(target,path.basename(admitted.manifestPath));
+ admitted.assertUnchanged();await fs.promises.copyFile(admitted.installer,installerPath,fs.constants.COPYFILE_EXCL);fs.chmodSync(installerPath,0o600);admitted.assertUnchanged();fs.writeFileSync(manifestPath,admitted.manifestBytes,{flag:'wx',mode:0o600});
+ const compilerManifest=require('./customer-controller-package.cjs').parse(JSON.parse(require('./customer-controller-package.cjs').read(path.join(controller,'customer-controller-build.json'),1048576)));
+ if(compilerManifest.sourceCommit!==job.sha)throw Error('Exact compiler source required for cache provenance');
+ const compilerDependencies=compilerManifest.sourceInputs.filter(row=>row.path.includes('node_modules/'));
+ const installer={...binding.installers[producer.platform],installerPath,manifestPath,artifactSourceCommit:admitted.manifest.sourceCommit,hostInputSha256:expected.sha256};
+ const receipt=parse({kind:'aglit-signed-host-cache-v1',hostInputSha256:expected.sha256,artifactSourceCommit:admitted.manifest.sourceCommit,producerJobId:job.id,createdAt:Date.now(),platform:producer.platform,buildFlavor:producer.buildFlavor??'customer-full',installer,identity:expected.value,compilerDependencies});
+ const verification={...binding,installers:{[producer.platform]:installer}};nativeAdmission(await host.admitHostControllerInstaller(verification,producer.platform,false),producer);
+ fs.writeFileSync(path.join(entry,'receipt.json'),JSON.stringify(receipt),{flag:'wx',mode:0o600});return {binding:verification,receipt};
+}
+module.exports={identity,dependencyIdentity,load,store,parse,nativeAdmission};

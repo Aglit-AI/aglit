@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Immutable verified signed host cache receipt",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "hostInputSha256",
+    "artifactSourceCommit",
+    "producerJobId",
+    "createdAt",
+    "platform",
+    "buildFlavor",
+    "installer",
+    "identity",
+    "compilerDependencies"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-signed-host-cache-v1"
+    },
+    "hostInputSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "artifactSourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "producerJobId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "createdAt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "platform": {
+      "enum": [
+        "mac",
+        "win"
+      ]
+    },
+    "buildFlavor": {
+      "enum": [
+        "customer-full",
+        "managed-existing-vm"
+      ]
+    },
+    "installer": {
+      "$ref": "./pipeline-host-controller-update.schema.json#/$defs/installer"
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceSha256",
+        "dependencySha256",
+        "toolchainSha256",
+        "platform",
+        "arch",
+        "buildFlavor",
+        "inputs",
+        "publisher"
+      ],
+      "properties": {
+        "sourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "dependencySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "toolchainSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "platform": {
+          "enum": [
+            "mac",
+            "win"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "arm64",
+            "x64"
+          ]
+        },
+        "buildFlavor": {
+          "enum": [
+            "customer-full",
+            "managed-existing-vm"
+          ]
+        },
+        "inputs": {
+          "type": "array",
+          "maxItems": 6,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            ]
+          }
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      }
+    },
+    "compilerDependencies": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      }
+    }
+  }
+}

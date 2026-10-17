@@ -311,9 +311,9 @@ async function observeHostAcceptance(){
  for(const proposed of checks){let check;try{
   const device=devices[proposed.deviceId];if(!device?.connection||proposed.physicalHost!==(device.rolloutHostDns||device.dns)||proposed.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint)throw Error('Original host acceptance identity differs');
   check=(await api({action:'host-feature-claim',deploymentId:proposed.deploymentId,deviceId:proposed.deviceId,expectedRevision:proposed.revision})).check;
-  const host=require('./pipeline-host-controller-update.cjs'),binding=host.selectHostControllerUpdate(config,{deploymentTarget:'host-controller',action:'canary',releaseId:check.releaseId,receiptDigest:check.releaseReceiptDigest,sha:check.hostSource,deviceIds:[check.deviceId]},devices,config.stateDirectory);
+  const host=require('./pipeline-host-controller-update.cjs'),binding=host.selectHostControllerAcceptance(config,check,devices,config.stateDirectory);
   const artifactKey=check.releaseId+':'+device.platform+':'+check.releaseReceiptDigest;let artifact=hostAcceptanceArtifacts.get(artifactKey);if(!artifact){artifact=await host.admitHostControllerInstaller(binding,device.platform,false);if(hostAcceptanceArtifacts.size>=16)hostAcceptanceArtifacts.delete(hostAcceptanceArtifacts.keys().next().value);hostAcceptanceArtifacts.set(artifactKey,artifact);}artifact.assertUnchanged();
-  if(artifact.manifest.sha256!==check.installerSha256)throw Error('Exact installed package binding differs');
+  if(artifact.manifest.sha256!==check.installerSha256||artifact.manifest.sourceCommit!==check.hostSource)throw Error('Exact installed package binding differs');
   const guest=await deviceInventory(check.deviceId,{action:'host-feature-check',check,packageSha256:null});
   const executable=config.hostAcceptanceNodeExecutables?.[check.deviceId];if(typeof executable!=='string'||(device.platform==='mac'?!/^\/[A-Za-z0-9/._ -]+$/.test(executable):! /^[A-Za-z]:\\[^\r\n]*\.exe$/.test(executable)))throw Error('Original physical host Node executable required');
   const physicalUser=require('./pipeline-host-controller-transport.cjs').hostSshUser(device.connection),input={deviceId:check.deviceId,physicalHost:check.physicalHost,deviceFingerprint:check.deviceFingerprint,hostSource:check.hostSource,installerSha256:check.installerSha256,windowsPublisher:artifact.windowsPublisher??null,executionIds:Object.values(check.steps).map(s=>s.executionId)};
@@ -595,8 +595,8 @@ async function execute(job){
    const admitted={};for(const platform of Object.keys(binding.installers))admitted[platform]=await host.admitHostControllerInstaller(binding,platform,config.allowUnsignedWindows===true);
    if(job.action==='build'){
     const sealed=await host.sealHostControllerRelease(config.stateDirectory,job,binding,admitted,config.allowUnsignedWindows===true);await authorize();
-    if(activeBuild){const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now(),receiptDigest:sealed.receiptDigest});}
-    const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version}]));
+    if(activeBuild){const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now(),receiptDigest:sealed.receiptDigest,hostOwnedOutputs:require('./pipeline-host-retention.cjs').recordOutputs(config,job,pipelineLane.source)});}
+    const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version,...(binding.installers[platform].hostInputSha256?{requestedSourceCommit:job.sha,hostInputSha256:binding.installers[platform].hostInputSha256}:{})}]));
     build={receiptDigest:sealed.receiptDigest,packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
     await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],build});return;
    }

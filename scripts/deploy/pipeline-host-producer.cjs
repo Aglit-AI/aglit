@@ -45,11 +45,28 @@ async function admitInputs(producer){
    if(digest.digest('hex')!==input.sha256||stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(input.path)))throw Error('Pinned public host producer input changed');
   }finally{fs.closeSync(fd);}
  }
+ // Full customer manifests pin sibling native resources. A cache hit must
+ // verify their actual bytes too, even though it does not run a new packager.
+ const read=require('./customer-controller-package.cjs').read;
+ const sibling=(manifest,leaf,expected,size)=>{if(!Number.isSafeInteger(size)||size<1||size>1048576||typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))throw Error('Pinned host resource required');const file=path.join(path.dirname(manifest),leaf),st=fs.lstatSync(file);if(process.getuid&&(st.uid!==process.getuid()||(st.mode&0o022)))throw Error('Protected native resource required');const bytes=read(file,1048576);if(bytes.length!==size||hash(bytes)!==expected)throw Error('Actual native host resource changed');};
+ const factory=producer.inputs.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST;
+ if(factory){const value=require('./package-customer-mac.cjs').validate(require('./customer-mac-factory-bundle.schema.json'),JSON.parse(read(factory.path,65536)));for(const [leaf,digest,size]of [['customer-mac-factory.json','catalogSha256','catalogBytes'],['customer-tart-channel','transportHelperSha256','transportHelperBytes'],['customer-mac-vnc-client','vncHelperSha256','vncHelperBytes'],['customer-guest-desktop-observer','observerSha256','observerBytes'],['customer-tart-lifetime','lifetimeHelperSha256','lifetimeHelperBytes']])sibling(factory.path,leaf,value[digest],value[size]);}
+ const restore=producer.inputs.AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST;
+ if(restore){const value=require('./package-customer-mac.cjs').validate(require('./customer-controller-restore.schema.json'),JSON.parse(read(restore.path,16384)));sibling(restore.path,'customer-restore-image',value.sha256,value.bytes);}
 }
 async function produce({producer,job,source,workspace,run,authorize,log}){
  parse(producer);await admitInputs(producer);await authorize();
+ const git=args=>require('node:child_process').execFileSync('git',['-C',source,...args],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000}).trim();
+ if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Clean exact host source required before cache admission');
+ if([...new Set([...inputs.mac,...inputs.win,'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'])].some(key=>process.env[key]&&!Object.hasOwn(producer.inputs,key)))throw Error('Unbound inherited host resource input denied');
+ if(['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(key=>(process.env[key]||'').trim()))throw Error('Host cache cannot bypass native signing policy');
  if(producer.sourceCommit!==job.sha||producer.platform!==(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null))throw Error('Native frozen host producer required');
- const startedAt=Date.now(),controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
+ const startedAt=Date.now();
+ const signed=producer.platform==='mac'||Boolean(producer.windowsPublisher);
+ const cache=signed?require('./pipeline-host-cache.cjs'):null;
+ const hostIdentity=cache?cache.identity({source,producer}):null;
+ if(cache){const reused=await cache.load({workspace,identity:hostIdentity,producer,job,source});if(reused){await admitInputs(producer);await authorize();if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host source changed during cache admission');log(JSON.stringify({hostProducerCache:{jobId:job.id,state:'verified-signed-hit',requestedSourceCommit:job.sha,artifactSourceCommit:reused.receipt.artifactSourceCommit,hostInputSha256:hostIdentity.sha256,finishedAt:Date.now()}}));return reused.binding;}}
+ const controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
  const managed=producer.buildFlavor==='managed-existing-vm';
  const entrySchema=require(managed?'./managed-controller-entry.schema.json':'./customer-controller-entry.schema.json'),version=JSON.parse(fs.readFileSync(path.join(source,'packages/host-app/package.json'))).version;
  const entry=Object.fromEntries(Object.entries(entrySchema.properties).map(([key,rule])=>[key,key==='sourceCommit'?job.sha:key==='version'?version:rule.const]));
@@ -68,7 +85,7 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const compiledAt=Date.now();await admitInputs(producer);
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');
- await queued([builder,'--projectDir',path.join(source,'packages/host-app'),'--config',path.join(source,'packages/desktop-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
+ await queued([builder,'--projectDir',path.join(source,'packages/host-app'),'--config',path.join(source,'packages/host-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
  const packagedAt=Date.now();
  if(producer.platform==='mac'){
   await queued(['scripts/deploy/package-customer-mac.cjs','--app',path.join(output,'mac-arm64/Aglit AI.app'),'--output',path.join(workspace.outputs,'customer-mac'),'--version',version,'--source',job.sha,'--identity',producer.publisherIdentity,'--notary-profile',producer.notaryProfile]);
@@ -78,6 +95,8 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const manifestPath=path.join(directory,producer.platform==='mac'?'customer-installer.json':'customer-installer-windows.json'),bytes=fs.readFileSync(manifestPath),manifest=JSON.parse(bytes);
  if(typeof manifest.fileName!=='string'||path.basename(manifest.fileName)!==manifest.fileName||manifest.sourceCommit!==job.sha)throw Error('Ordinary host producer output differs from job');
  log(JSON.stringify({hostProducerTiming:{jobId:job.id,startedAt,compiledAt,packagedAt,finishedAt:Date.now(),installerBytes:manifest.size}}));
- return {kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,...(managed?{buildFlavor:'managed-existing-vm'}:{}),installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName),...(producer.windowsPublisher?{windowsPublisher:producer.windowsPublisher}:{})}}};
+ const binding={kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,...(managed?{buildFlavor:'managed-existing-vm'}:{}),installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName),...(producer.windowsPublisher?{windowsPublisher:producer.windowsPublisher}:{})}}};
+ if(cache){await authorize();if(cache.identity({source,producer}).sha256!==hostIdentity.sha256)throw Error('Host inputs changed during production');return (await cache.store({workspace,identity:hostIdentity,producer,job,binding,source,controller})).binding;}
+ return binding;
 }
 module.exports={parse,select,admitInputs,produce};
