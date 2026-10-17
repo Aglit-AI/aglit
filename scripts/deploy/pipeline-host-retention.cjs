@@ -11,7 +11,9 @@ function metadata(file,maximum=65536){
  const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<1||s.size>maximum||(process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))||fs.realpathSync(file)!==file)throw Error('Protected host lifecycle metadata required');return fs.readFileSync(file);
 }
 function sourceOwner(config,source,revision){
- if(!require('./pipeline-lane-layout.cjs').laneSourceMatches(path.join(pipelineRoot(config),'host-app',`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`),source,revision)||fs.realpathSync(source)!==source)throw Error('Exact host build lane source required');
+ const abi=`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`;
+ const ownedLanes=[abi,abi+'-dependencies-v2'].map(name=>path.join(pipelineRoot(config),'host-app',name));
+ if(!ownedLanes.some(lane=>require('./pipeline-lane-layout.cjs').laneSourceMatches(lane,source,revision))||fs.realpathSync(source)!==source)throw Error('Exact host build lane source required');
  const value=JSON.parse(metadata(path.join(path.dirname(source),'source-owner.json')));
  if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,value))throw Error('Original host source owner changed');
 }
