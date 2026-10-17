@@ -16,6 +16,18 @@
       throw new Error('This update requires the installed managed unpacked extension');
     }
     if (chrome.runtime.getManifest().version === manifest.version) {
+      if (!await chrome.extension.isAllowedFileSchemeAccess()) {
+        status.textContent = 'Enable Allow access to file URLs for Aglit in Chrome extension details, then reload this page.';
+        const link = document.createElement('a');
+        link.textContent = 'Open Aglit extension details';
+        link.href = `chrome://extensions/?id=${chrome.runtime.id}`;
+        link.addEventListener('click', event => {
+          event.preventDefault();
+          void chrome.tabs.create({ url: link.href });
+        });
+        status.append(document.createElement('br'), link);
+        return;
+      }
       status.textContent = 'Browser bridge is current.';
       const tab = await chrome.tabs.getCurrent();
       if (typeof tab?.id === 'number') await chrome.tabs.remove(tab.id);

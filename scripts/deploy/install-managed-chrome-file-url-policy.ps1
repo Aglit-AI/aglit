@@ -75,6 +75,17 @@ if ($null -ne $existing) {
   }
 }
 
+# The prepared per-device identity can precede Chrome's profile record.
+try {
+  $metadataPath = Join-Path $env:APPDATA 'Aglit AI\deploy\chrome-extension-managed\metadata.json'
+  $metadata = Get-Item -LiteralPath $metadataPath -ErrorAction Stop
+  if ($metadata.Length -le 4096 -and -not ($metadata.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    $managedId = (Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).extensionId
+    if ($managedId -is [string] -and $managedId -cmatch '^[a-p]{32}$') { [void]$ids.Add($managedId) }
+  }
+} catch {}
+# Native Codex stable/dev and Aglit need file URL navigation.
+foreach ($nativeId in @('hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh')) { [void]$ids.Add($nativeId) }
 foreach ($id in $ids) {
   $record = @{}
   if ($settings.ContainsKey($id) -and $null -ne $settings[$id]) {
@@ -86,7 +97,7 @@ foreach ($id in $ids) {
   $settings[$id] = $record
 }
 
-# Native OpenAI browser transport; keep it separate from Aglit file URL grants.
+# Native OpenAI browser transport; preserve its file URL navigation grant.
 $codexId = 'hehggadaopoacecdllhhajmbjkdcmajg'
 $codexRecord = @{}
 if ($settings.ContainsKey($codexId) -and $null -ne $settings[$codexId]) {
@@ -96,6 +107,7 @@ if ($settings.ContainsKey($codexId) -and $null -ne $settings[$codexId]) {
     foreach ($property in $settings[$codexId].PSObject.Properties) { $codexRecord[$property.Name] = $property.Value }
   }
 }
+$codexRecord['file_url_navigation_allowed'] = $true
 $codexRecord['installation_mode'] = 'force_installed'
 $codexRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
 $settings[$codexId] = $codexRecord
