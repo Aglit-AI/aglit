@@ -390,6 +390,64 @@
           }
         }
       }
+    },
+    "publicationContinuation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "predecessorJobId",
+        "predecessorRevision",
+        "predecessorDigest",
+        "listenerJobId",
+        "listenerUpdatedAt",
+        "listenerDigest",
+        "listenerSource",
+        "listenerBuildPid",
+        "listenerBuildBirthDigest",
+        "listenerBuildPlanDigest"
+      ],
+      "properties": {
+        "predecessorJobId": {
+          "type": "string",
+          "pattern": "^[a-f0-9-]{36}$"
+        },
+        "predecessorRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "predecessorDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "listenerJobId": {
+          "type": "string",
+          "pattern": "^[a-f0-9-]{36}$"
+        },
+        "listenerUpdatedAt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "listenerDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "listenerSource": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "listenerBuildPid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "listenerBuildBirthDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "listenerBuildPlanDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

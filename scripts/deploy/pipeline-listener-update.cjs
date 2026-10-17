@@ -88,9 +88,32 @@ function verifyUpdaterProfile({root,config,configPath}){
  }
  return source;
 }
+function verifyContinuation({authorization,source},config){
+ const c=authorization.listenerContinuation;if(!c)return;
+ if(Object.keys(c).sort().join(',')!=='continuedAt,parentBuildBirthDigest,parentBuildPid,parentBuildPlanDigest,parentJobId,parentSource,parentUpdatedAt'||!/^[a-f0-9-]{36}$/.test(c.parentJobId)||!/^[a-f0-9]{40}$/.test(c.parentSource)||source===c.parentSource)throw Error('Closed original listener continuation required');
+ const directory=path.join(config.stateDirectory,'listener-handoffs'),file=path.join(directory,c.parentJobId+'-build.json');
+ privateDirectory(directory);
+ const h=readHandoff(file),p=h.plan;
+ if(h.phase!=='verified'||p.listenerKind!=='build'||p.jobId!==c.parentJobId||p.source!==c.parentSource||h.planDigest!==c.parentBuildPlanDigest||p.configurationPath!==authorization.configurationPath||p.configurationSha256!==hash(regular(p.configurationPath).bytes)||p.credentials.some(({file,stat})=>JSON.stringify(regular(file).stat)!==JSON.stringify(stat))||fs.existsSync(path.join(directory,c.parentJobId+'-commands.json'))||fs.existsSync(path.join(directory,c.parentJobId+'.json')))throw Error('Preserved partial listener custody changed');
+ const build=selectorState(p.selector,'build');
+ if(build.pid!==c.parentBuildPid||build.birthDigest!==c.parentBuildBirthDigest||build.plist.ProgramArguments[1]!==p.newScript||build.plist.EnvironmentVariables?.AGLIT_PIPELINE_LISTENER_HANDOFF!==file||build.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==p.configurationPath||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256)throw Error('Original partial build successor changed');
+ native('git',['-C',__dirname,'merge-base','--is-ancestor',c.parentSource,source]);
+}
+async function waitForIdleListeners(config){
+ const deadline=Date.now()+15000;let stable=0;
+ do{
+  try{for(const kind of ['build','commands']){const selector=path.join(os.homedir(),'Library/LaunchAgents',definition(kind).label+'.plist'),old=selectorState(selector,kind);childless(old.pid,old.plist.ProgramArguments[1],kind);}if(++stable===3)return;}
+  catch(error){stable=0;if(!String(error.message).includes('still owns native work'))throw error;}
+  await new Promise(resolve=>setTimeout(resolve,500));
+ }while(Date.now()<deadline);
+ throw Error('Both original listeners must be stably idle before a new handoff');
+}
 async function updateListener(input){
  if(input.authorization.listenerUpdate?.version!==2)throw Error('Versioned original listener workflow required');
+ const config=JSON.parse(regular(input.authorization.configurationPath).bytes);
+ await waitForIdleListeners(config);verifyContinuation(input,config);
  const buildReceipt=await updateOneListener({...input,kind:'build'});
+ await waitForIdleListeners(config);
  const authorization=await authorizePipelineListenerPreparation();
  const commandReceipt=await updateOneListener({...input,authorization,kind:'commands'});
  return {...commandReceipt,buildOldPid:buildReceipt.oldPid,buildNewPid:buildReceipt.newPid};
@@ -112,6 +135,10 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
  let stopping=false,ownedChild;
  const stop=()=>{stopping=true;ownedChild?.kill('SIGTERM');};process.on('SIGINT',stop);process.on('SIGTERM',stop);
  try{
+  if(kind==='build'&&authorization.listenerContinuation){
+   verifyContinuation({authorization,source},config);
+   const c=authorization.listenerContinuation;if(old.pid!==c.parentBuildPid||old.birthDigest!==c.parentBuildBirthDigest)throw Error('Original continuation owner changed before native lock');
+  }
   const file=path.join(directory,jobId+'-'+kind+'.json');if(fs.existsSync(file))throw Error('Original native handoff already exists; inspect it without replay');
   const sourceRoot=path.join(pipelineRoot(config),'release-tooling','runner-'+source,'source');
   if(!fs.existsSync(sourceRoot)){
@@ -173,4 +200,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={updateListener,acknowledgeListenerStartup,classifyListenerFailure,verifyUpdaterProfile};
+module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,classifyListenerFailure,verifyUpdaterProfile};

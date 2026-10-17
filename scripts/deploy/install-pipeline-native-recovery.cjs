@@ -15,8 +15,16 @@ if(previousRoot!==undefined){
  if(typeof previousRoot!=='string'||!path.isAbsolute(previousRoot)||fs.realpathSync(previousRoot)!==previousRoot||plist.ProgramArguments[1]!==path.join(previousRoot,'scripts/deploy/pipeline-private-proxy.cjs'))throw Error('Original installed consumer source changed');
  previousSource=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:previousRoot,config,configPath});
 }
+const args=process.argv.slice(2);let checkpoint;
+if(args[0]==='--checkpoint'){
+ const file=args[1],digest=args[2];if(typeof file!=='string'||!path.isAbsolute(file)||typeof digest!=='string'||!/^[a-f0-9]{64}$/.test(digest))throw Error('Exact private continuation checkpoint required');
+ const bytes=read(file);if(hash(bytes)!==digest)throw Error('Reviewed continuation checkpoint changed');checkpoint=JSON.parse(bytes);args.splice(0,3);
+}
 const existingStore=fs.existsSync(path.join(config.stateDirectory,'native-recovery'))?openStore(config):null;
-function nativeIdle(store=existingStore){if(store?.list().some(job=>!['verified','failed'].includes(job.state)))throw Error('Original native repair owns work; preserve its exact record');}
+function nativeIdle(store=existingStore){
+ if(checkpoint){if(!store)throw Error('Original native checkpoint unavailable');require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint,config,configPath,root,store,source});}
+ if(store?.list().some(job=>!['verified','failed'].includes(job.state)&&job.id!==checkpoint?.predecessorJobId&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,job))||checkpoint&&store.list().some(job=>job.publicationContinuation?.predecessorJobId===checkpoint.predecessorJobId))throw Error('Original native repair owns work; preserve its exact record');
+}
 nativeIdle();
 const credentials=['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].map(k=>hash(read(config[k],32768))),configDigest=hash(read(configPath));
 function owner(){const text=native('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label]),pid=Number(text.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
@@ -24,11 +32,11 @@ function owner(){const text=native('/bin/launchctl',['print','gui/'+process.getu
  return{pid,birthDigest:hash(native('/bin/ps',['-p',String(pid),'-o','lstart=']))};
 }
 function custody(){if(hash(read(selector,65536,false))!==hash(before)||hash(read(configPath))!==configDigest||credentials.some((d,i)=>d!==hash(read(config[['commandCredentialPath','buildCredentialPath','ingressCredentialPath'][i]],32768))))throw Error('Original installation custody changed');}
-const old=owner(),plan={version:1,kind:'original-pipeline-native-consumer-install',source,previousSource,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net',label,oldPid:old.pid,oldBirthDigest:old.birthDigest,selectorSha256:hash(before),publication:false,listenerUpdate:false,credentialsChanged:false};
+const old=owner(),plan={version:1,kind:'original-pipeline-native-consumer-install',source,previousSource,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net',label,oldPid:old.pid,oldBirthDigest:old.birthDigest,selectorSha256:hash(before),publication:false,listenerUpdate:false,credentialsChanged:false,...(checkpoint?{continuationCheckpointDigest:hash(JSON.stringify(checkpoint))}:{})};
 let heldFence,installationAttempted=false,installationConfirmed=false;
 (async()=>{
- if(process.argv.length===2){console.log(JSON.stringify({...plan,applied:false}));return;}
- if(process.argv.length!==6||process.argv[2]!=='--apply'||process.argv[3]!==String(old.pid)||process.argv[4]!==old.birthDigest||process.argv[5]!==hash(before))throw Error('Reviewed exact original installation plan required');
+ if(args.length===0){console.log(JSON.stringify({...plan,applied:false}));return;}
+ if(args.length!==4||args[0]!=='--apply'||args[1]!==String(old.pid)||args[2]!==old.birthDigest||args[3]!==hash(before))throw Error('Reviewed exact original installation plan required');
  custody();if(JSON.stringify(owner())!==JSON.stringify(old))throw Error('Original native proxy owner changed');
  const store=existingStore||openStore(config),fence=path.join(store.root,'claim.lock');
  const fd=fs.openSync(fence,'wx',0o600);heldFence={fd,file:fence};nativeIdle(store);

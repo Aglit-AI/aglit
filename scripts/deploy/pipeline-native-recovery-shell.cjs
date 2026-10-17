@@ -15,6 +15,10 @@ function browser(){
   for(const job of choices){const o=el('option',job.id+' · '+String(job.sha).slice(0,12));o.value=job.id;select.append(o);}
   const create=button('Request exact-source repair',()=>{const target=choices.find(j=>j.id===select.value);if(!target)throw Error('Select the original quarantined publication');return api({action:'request',requestId:crypto.randomUUID(),source:state.source,targetJobId:target.id,expectedUpdatedAt:target.updatedAt});});
   create.disabled=!choices.length||!snapshot.policies.some(p=>p.flowId==='public-api'&&p.channel==='production'&&p.deployEnabled===true)||state.jobs.some(j=>!['verified','failed'].includes(j.state));request.append(select,create);
+  for(const offer of state.publicationContinuations||[]){
+   const row=el('article');row.append(el('p','Continue recovery with a new publication attempt. Both original uncertain jobs remain preserved.'),el('small','Closed native attempt '+offer.checkpoint.predecessorJobId+' · partial listener '+offer.checkpoint.listenerJobId));
+   row.append(button('Request publication continuation',()=>api({action:'request-publication-continuation',requestId:crypto.randomUUID(),source:state.source,targetJobId:offer.targetJobId,expectedUpdatedAt:offer.targetUpdatedAt,publicationContinuation:offer.checkpoint})));request.append(row);
+  }
   for(const job of state.jobs){const row=el('article');row.append(el('h2',job.state.replaceAll('-',' ')),el('small','Native repair '+job.id+' · source '+job.source),el('p',job.reason));
    if(job.workerExecution)row.append(el('small','Worker child '+job.workerExecution.pid+' · exit '+String(job.workerExecution.exitCode)));
    if(job.listenerJobId)row.append(el('small','Original cloud listener job '+job.listenerJobId));
