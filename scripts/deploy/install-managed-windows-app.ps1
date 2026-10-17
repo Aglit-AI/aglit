@@ -960,6 +960,7 @@ $guestInstallPayloadJson = [ordered]@{
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
   codexSignedProxyJsBase64 = $CodexSignedProxyJsBase64
   deploymentCleanupScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'remove-managed-windows-deployments.ps1'))
+  stagingCleanupScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'remove-managed-windows-staging.ps1'))
   nativeControlBootstrapScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'managed-windows-native-controls.ps1'))
   hostUtcIso = $hostUtcIsoForLaunch
   launchWaitSeconds = $LaunchWaitSeconds
@@ -1139,6 +1140,17 @@ try {
     New-ItemProperty -Path $nonPackagedRoot -Name 'Value' -PropertyType String -Value 'Deny' -Force | Out-Null
   }
   Add-GuestTiming -Name 'configure-privacy-policy' -StartedAt $guestStepStartedAt
+
+  function Invoke-ManagedStagingRetention {
+    # Generation promotion returns before legacy resource retirement. Retire only
+    # completed, unreferenced archive inputs on both successful install paths.
+    try {
+      $retention = & ([scriptblock]::Create([string]$payload.stagingCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -ObservedBefore $cleanupObservedBefore -ResourcesInstallLock $resourcesInstallLock
+      Write-Output ("Managed Windows staging retention: " + $retention)
+    } catch {
+      Write-Warning 'Managed Windows staging retention deferred; install inputs preserved.'
+    }
+  }
 
   function Get-ManagedWindowsSupervisorStatus {
     param([hashtable]$Headers)
@@ -3928,6 +3940,7 @@ console.log('AGLIT_PACKED_WS_READY');
       } catch {
         Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
       }
+      Invoke-ManagedStagingRetention
       Set-Content -LiteralPath $resultPath -Value $installResultJson -Encoding UTF8
       'managed-install-result-written'
       return
@@ -4600,6 +4613,8 @@ namespace AglitManaged {
       Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
     }
   }
+
+  if ($health) { Invoke-ManagedStagingRetention }
 
   $appAsarSize = $null
   try {

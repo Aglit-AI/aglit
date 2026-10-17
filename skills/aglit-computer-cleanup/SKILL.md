@@ -78,6 +78,15 @@ versions; do not create alternate copies or infer tool authority from this skill
 A missing shipped collector is a concrete packaging blocker, never permission to bypass
 native ownership, mapping, release-pin or approval checks.
 
+Windows installer archives use `scripts/deploy/remove-managed-windows-staging.ps1`.
+Generation promotion must invoke it before returning, as well as after legacy readiness;
+the old early return left multi-GB tar inputs behind. It takes the existing installer
+mutex, requires healthy authenticated runtime state, accepts only exact producer-named
+archives with terminal install results, and rechecks native process references while
+holding the archive's exclusive delete handle. Keep unknown/unfinished archives and
+their diagnostic payloads/results/logs. Use its read-only `-DryRun` before a bounded
+manual recovery pass and retain actual free-byte changes outside Git.
+
 ## Build accumulation prevention
 
 Storage fixes must cover the existing pool and the installed writers together.
