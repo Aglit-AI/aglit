@@ -3729,6 +3729,8 @@ components:
               actor: { type: string }
     PipelineControlRequest:
       oneOf:
+        - { $ref: '#/components/schemas/PipelineHostCdControl' }
+        - { $ref: '#/components/schemas/PipelineHostCdRecovery' }
         - {"type":"object","additionalProperties":false,"required":["action","requestId","deploymentId","deviceId","expectedRevision"],"properties":{"action":{"const":"verify-features"},"requestId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"deploymentId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"expectedRevision":{"type":"integer","minimum":0}}}
         - {"type":"object","additionalProperties":false,"required":["action","requestId","deploymentId","deviceId","expectedRevision","originatingExecutionId","kind","operationDescription","authorization"],"properties":{"action":{"const":"authorize-host-prompt"},"requestId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"deploymentId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"expectedRevision":{"type":"integer","minimum":0},"originatingExecutionId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"kind":{"enum":["windows-uac","macos-keychain","macos-permission"]},"operationDescription":{"type":"string","minLength":1,"maxLength":1000},"authorization":{"type":"string","minLength":1,"maxLength":1000}}}
         - {"type":"object","additionalProperties":false,"required":["action","requestId","deploymentId","deviceId","expectedRevision"],"properties":{"action":{"const":"verify-host-features"},"requestId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"deploymentId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"deviceId":{"type":"string","pattern":"^[a-f0-9]{16}$"},"expectedRevision":{"type":"integer","minimum":0}}}
@@ -4089,6 +4091,78 @@ components:
           uniqueItems: true
           items: { type: string, minLength: 1, maxLength: 300 }
         truncated: { type: boolean }
+    PipelineHostCdControl:
+      type: object
+      additionalProperties: false
+      required: [action, requestId, platform, channel, expectedRevision, enabled, recipeId]
+      properties:
+        action: { type: string, const: configure-host-cd }
+        requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        platform: { type: string, enum: [mac, win] }
+        channel: { type: string, enum: [canary, production], default: canary }
+        expectedRevision: { type: integer, minimum: 0 }
+        enabled: { type: boolean }
+        recipeId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+    PipelineHostCdRecovery:
+      type: object
+      additionalProperties: false
+      required: [action, requestId, platform, rolloutId, originalJobId, replacementJobId]
+      properties:
+        action: { type: string, const: adopt-host-cd-deployment }
+        requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        platform: { type: string, enum: [mac, win] }
+        rolloutId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        originalJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+        replacementJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+    PipelineHostCdPolicy:
+      type: object
+      additionalProperties: false
+      required: [platform, channel, revision, enabled, recipeId]
+      properties:
+        platform: { type: string, enum: [mac, win] }
+        channel: { type: string, enum: [canary, production], default: canary }
+        revision: { type: integer, minimum: 0 }
+        enabled: { type: boolean }
+        recipeId: { type: string }
+    PipelineHostCdRollout:
+      type: object
+      additionalProperties: false
+      required: [id, platform, channel, source, policyRevision, recipeId, admissionSha256, state, canaryDeviceIds, productionDeviceIds, buildJobId, canaryJobIds, productionJobIds, createdAt, updatedAt]
+      properties:
+        id: { type: string }
+        platform: { type: string, enum: [mac, win] }
+        channel: { type: string, enum: [canary, production], default: canary }
+        source: { type: string, pattern: '^[a-f0-9]{40}$' }
+        policyRevision: { type: integer, minimum: 1 }
+        recipeId: { type: string }
+        admissionSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        state: { type: string, enum: [building, canary, acceptance, promoting, production-acceptance, verified, blocked, failed] }
+        reason: { type: string }
+        canaryDeviceIds: { type: array, items: { type: string } }
+        productionDeviceIds: { type: array, items: { type: string } }
+        buildJobId: { type: string }
+        canaryJobIds: { type: array, items: { type: string } }
+        productionJobIds: { type: array, items: { type: string } }
+        createdAt: { type: integer, minimum: 0 }
+        updatedAt: { type: integer, minimum: 0 }
+    PipelineHostCdStatus:
+      type: object
+      additionalProperties: false
+      required: [policies, desiredSource, rollouts, blockers]
+      properties:
+        policies: { type: array, items: { $ref: '#/components/schemas/PipelineHostCdPolicy' } }
+        desiredSource: { type: [string, 'null'], pattern: '^[a-f0-9]{40}$' }
+        rollouts: { type: array, maxItems: 2, items: { $ref: '#/components/schemas/PipelineHostCdRollout' } }
+        blockers:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [platform, reason]
+            properties:
+              platform: { type: string, enum: [mac, win] }
+              reason: { type: string }
     PipelineCdStatus:
       type: object
       additionalProperties: false
@@ -4630,6 +4704,7 @@ components:
         resourceResume: { $ref: '#/components/schemas/PipelineResourceResume' }
         platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
+        hostCdRolloutId: { type: string, readOnly: true }
         postDeployForJobId:
           type: string
           readOnly: true
@@ -4820,6 +4895,7 @@ components:
           items:
             $ref: '#/components/schemas/PipelineFlow'
         cd: { $ref: '#/components/schemas/PipelineCdStatus' }
+        hostCd: { $ref: '#/components/schemas/PipelineHostCdStatus' }
         localCanaryUrl:
           type: string
     PipelineFlow:

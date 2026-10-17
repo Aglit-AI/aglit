@@ -1,6 +1,7 @@
+import {PipelineHostCd,HostCdConflict,changesHostDelivery,parseHostCdControl} from './pipeline-host-cd';
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {parseHostProducerAdmission,verifyHostProducerAdmission} from './pipeline-host-producer-admission';
-import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostPromotionBlocker} from './pipeline-host-acceptance';
+import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostDeploymentBlocker} from './pipeline-host-acceptance';
 import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { pipelineWakeChannels } from './pipeline-runner-wake';
@@ -62,6 +63,7 @@ function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, che
 }
 export class PipelineState {
   private policies:PipelinePolicies;
+  private hostCd:PipelineHostCd;
   private runnerSockets:PipelineRunnerSockets;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
@@ -91,6 +93,12 @@ export class PipelineState {
       CREATE TABLE IF NOT EXISTS feature_holds (device_id TEXT PRIMARY KEY, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS feature_leases (job_id TEXT NOT NULL, device_id TEXT NOT NULL, lease TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
+    this.hostCd=new PipelineHostCd(ctx,{
+      read:id=>this.read(id),save:job=>this.save(job),
+      enqueue:(command,actor)=>{try{return this.command(command,actor,true).job;}catch(error){if(error instanceof Conflict)throw new HostCdConflict(error.message);throw error;}},
+      promotionBlocker:(release,devices)=>this.policies.read('desktop','production').deployEnabled?this.hostPromotionBlocking(release,devices):'Production deployments are disabled',
+      acceptanceBlocker:(deployment,release,device)=>this.hostDeploymentBlocking(deployment,release,device),
+    });
     // Maintain the pending-cleanup projection with every writer, including
     // overlapping older Worker generations. No catalogue hydration per poll.
     ctx.storage.transactionSync(() => {
@@ -177,32 +185,39 @@ export class PipelineState {
     const platforms=new Set(deviceIds.map(id=>devices.find(device=>device.deviceId===id)?.platform));
     if(!platforms.size||platforms.has(undefined)||[...platforms].some(platform=>!staging.some(device=>device.platform===platform)))
       return 'A verified host canary is required for every promotion platform';
-    const now=Date.now();
     for(const device of staging.filter(device=>platforms.has(device.platform))){
       const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.action')='canary' AND json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) ORDER BY created_at DESC LIMIT 1",device.deviceId)][0];
       const canary=row?JSON.parse(row.data) as PipelineJob:undefined;
-      if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',device.deviceId,device.deviceId,now)].length)
+      if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',device.deviceId,device.deviceId,Date.now())].length)
         return 'Original host canary feature worker remains active: '+device.deviceId;
-      const check=canary?.hostAcceptance?.[device.deviceId];
-      const blocked=hostPromotionBlocker(canary,release,check?this.read(check.guestDeploymentId):undefined,this.inventory(device.deviceId),device.deviceId,now);
-      if(blocked)return blocked;
-      const sanityRow=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.postDeployForJobId')=? AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) ORDER BY created_at DESC LIMIT 1",canary!.id,device.deviceId)][0];
-      const sanity=sanityRow?JSON.parse(sanityRow.data) as PipelineJob:undefined;
-      const result=sanity?.results?.[device.deviceId],installed=canary!.hostControllerReceipts?.[device.deviceId];
-      const healthAt=result?.health?.healthCheckedAt;
-      if(!sanity||sanity.action!=='sanity'||sanity.channel!=='canary'||sanity.state!=='succeeded'||
-         !sanity.deviceIds.includes(device.deviceId)||!installed||sanity.createdAt<installed.checkedAt||
-         !check||result?.activeGenerationId!==check.guestGenerationId||
-         !result.generations.some(g=>g.id===check.guestGenerationId&&g.live&&g.gitCommit===check.guestSource)||
-         result.health?.state!=='healthy'||result.health.activeGenerationId!==check.guestGenerationId||
-         !Number.isSafeInteger(healthAt)||healthAt!<installed.checkedAt||healthAt!>now)
-        return 'Post-install sanity bound to the original host deployment required: '+device.deviceId;
+      if(!canary)return 'Original host canary is unavailable: '+device.deviceId;
+      const blocked=this.hostDeploymentBlocking(canary,release,device.deviceId);if(blocked)return blocked;
     }
     return null;
   }
+  private hostDeploymentBlocking(deployment:PipelineJob,release:PipelineJob,deviceId:string):string|null {
+    if(!['canary','promote'].includes(deployment.action))return 'Original host deployment is unavailable';
+    const now=Date.now(),check=deployment.hostAcceptance?.[deviceId];
+    const blocked=hostDeploymentBlocker(deployment.action as 'canary'|'promote',deployment,release,check?this.read(check.guestDeploymentId):undefined,this.inventory(deviceId),deviceId,now);
+    if(blocked)return blocked;
+    if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',deviceId,deviceId,now)].length)return 'Original host feature worker remains active: '+deviceId;
+    const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.postDeployForJobId')=? AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) ORDER BY created_at DESC LIMIT 1",deployment.id,deviceId)][0];
+    const sanity=row?JSON.parse(row.data) as PipelineJob:undefined,result=sanity?.results?.[deviceId],installed=deployment.hostControllerReceipts?.[deviceId];
+    const healthAt=result?.health?.healthCheckedAt;
+    if(!sanity||sanity.action!=='sanity'||sanity.channel!==(deployment.action==='canary'?'canary':'production')||sanity.state!=='succeeded'||
+       !sanity.deviceIds.includes(deviceId)||!installed||sanity.createdAt<installed.checkedAt||
+       !check||result?.activeGenerationId!==check.guestGenerationId||
+       !result.generations.some(g=>g.id===check.guestGenerationId&&g.live&&g.gitCommit===check.guestSource)||
+       result.health?.state!=='healthy'||result.health.activeGenerationId!==check.guestGenerationId||
+       !Number.isSafeInteger(healthAt)||healthAt!<installed.checkedAt||healthAt!>now)
+      return 'Post-install sanity bound to the original host deployment required: '+deviceId;
+    return null;
+  }
   private workflowBlocking(job:PipelineJob):string|null {
+    const hostCdBlocked=this.hostCd.blocking(job);if(hostCdBlocked)return hostCdBlocked;
     if(job.postDeployForJobId){
       const parent=this.read(job.postDeployForJobId);
+      if(parent){const blocked=this.hostCd.blocking(parent);if(blocked)return blocked;}
       if(job.action!=='sanity'||!parent||!['canary','promote'].includes(parent.action)||
          parent.state!=='succeeded'||parent.deploymentTarget!=='host-controller'||
          job.channel!==(parent.action==='canary'?'canary':'production')||
@@ -210,7 +225,7 @@ export class PipelineState {
            !parent.hostControllerReceipts?.[id]||job.createdAt<parent.hostControllerReceipts[id].checkedAt))
         return 'Original completed host deployment is unavailable for post-install sanity';
     }
-    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
+    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(parent){const blocked=this.hostCd.blocking(parent);if(blocked)return blocked;}if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
     // Check before workflow bypasses, and only before the original runner lease
     // admits dispatch. Time alone must not interrupt a serial native installation.
     if(job.action==='promote'&&job.deploymentTarget==='host-controller'&&job.state==='queued'){
@@ -517,6 +532,7 @@ export class PipelineState {
       return this.runnerSockets.connect(request);
     const payload = await request.clone().json().catch(() => null) as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
     const result = await this.handleRequest(request);
+    if(result.ok&&payload&&(payload.operation==='control'||['complete','observe','maintenance-observe','host-feature-observe','feature-observe'].includes(payload.body?.action??'')))await this.scheduleCd();
     if(result.ok && ['claim','claim-build','heartbeat','authorize'].includes(payload?.body?.action ?? '')) await this.scheduleRunnerWake();
     if (result.ok && payload && (['command','control'].includes(payload.operation ?? '') ||
         ['complete','maintenance-observe'].includes(payload.body?.action ?? '') ||
@@ -562,6 +578,7 @@ export class PipelineState {
     const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
   }
   private async scheduleCd():Promise<void>{
+    if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN)await this.hostCd.schedule(await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source'));
     const source=await this.ctx.storage.get<{headSha:string;checkedAt:number;resourceAdapters?:string[];commits?:{sha:string}[]}>('github-source');
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
     for(const target of this.cdTargets()){
@@ -579,12 +596,12 @@ export class PipelineState {
     }
   }
   private cdStatus(source?:{headSha?:string;checkedAt:number;resourceAdapters?:string[]}){
-    const cursor=this.cdCursor(),targets=this.cdTargets(),unsupported=cursor?JSON.parse(cursor.unsupported) as string[]:[];
+    const cursor=this.cdCursor(),targets=this.cdTargets(),unsupported=cursor?(JSON.parse(cursor.unsupported) as string[]).filter(name=>!['host-app','host-setup-shared'].includes(name)):[];
     const reasons:string[]=[];
     if(!cursor)reasons.push('No verified GitHub change baseline');
     if(!source||Date.now()-source.checkedAt>180000||source.headSha!==cursor?.head_sha)reasons.push('The verified package change report is behind the current master head');
     if(unsupported.length)reasons.push('Packages or source areas without release adapters: '+unsupported.join(', '));
-    reasons.push('Desktop managed devices and download publication are not connected to automatic deployment');
+    reasons.push('Guest desktop releases and public downloads are not connected to automatic deployment');
     reasons.push('App Store and Google Play production publication still require external review or manual release');
     const projected=cdResourceIds.map(resourceId=>{
       const desired=targets.find(t=>t.resource_id===resourceId),{policy}=this.cdPolicy(resourceId);
@@ -633,13 +650,19 @@ export class PipelineState {
         const resourceSource=await this.ctx.storage.get<{headSha:string;checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
-        return Response.json({ flows, policies:this.policies.all(), cd:this.cdStatus(resourceSource), teams: pipelineTargets(), jobs, hostRolloutJobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
+        return Response.json({ flows, policies:this.policies.all(), cd:this.cdStatus(resourceSource), hostCd:this.hostCd.status(), teams: pipelineTargets(), jobs, hostRolloutJobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
       if(operation==='source') {
         const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
         const hostProducers=(await Promise.all(['mac','win'].map(platform=>this.ctx.storage.get<components['schemas']['PipelineHostProducerSummary']>('host-producers-'+platform)))).filter(Boolean);
         return Response.json({...source,hostProducers});
+      }
+      if(operation==='control'&&(body as {action?:string})?.action==='adopt-host-cd-deployment'){
+        const rollout=this.hostCd.recover(body,actor!);await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();return Response.json({rollout});
+      }
+      if(operation==='control'&&(body as {action?:string})?.action==='configure-host-cd'){
+        const input=parseHostCdControl(body);if(input.enabled&&input.channel==='production'&&!this.policies.read('desktop','production').deployEnabled)throw new Conflict('Enable the normal production transition before production host CD');const policy=this.hostCd.configure(input,actor!);const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');if(policy.enabled&&source&&source.checkedAt<=Date.now()&&Date.now()-source.checkedAt<=180000)this.hostCd.report(source.headSha,true);await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();return Response.json({policy});
       }
       if(operation==='control'&&['verify-host-features','attempt-host-feature','review-host-features','authorize-host-prompt'].includes(String((body as {action?:string})?.action))){
         const control=parseHostControl(body);
@@ -780,6 +803,7 @@ export class PipelineState {
         const control=parseControl(body);
         if(control.action==='verify-host-features'||control.action==='attempt-host-feature'||control.action==='review-host-features'||control.action==='authorize-host-prompt')throw Error('Host acceptance uses its dedicated transaction');
         if(control.action==='verify-features')throw Error('Feature controls use their dedicated acceptance transaction');
+        if(control.action==='configure-host-cd'||control.action==='adopt-host-cd-deployment')throw Error('Host CD uses its dedicated policy transaction');
         if(control.action==='bypass-workflow'||control.action==='retry-workflow'||control.action==='bypass-capacity')return this.ctx.storage.transactionSync(()=>{
           const prior=[...this.ctx.storage.sql.exec<{inputs:string;actor:string;result:string}>('SELECT inputs,actor,result FROM workflow_decisions WHERE request_id = ?',control.requestId)][0];
           if(prior){if(prior.actor!==actor||prior.inputs!==JSON.stringify(control))throw new Conflict('Workflow decision key belongs to different inputs or operator');return Response.json(JSON.parse(prior.result));}
@@ -859,6 +883,7 @@ export class PipelineState {
           if((cursor?.head_sha??null)!==report.baseSha)throw new Conflict('GitHub change cursor moved; compare again');
           if(report.baseSha===report.headSha)return {observed:true,resources:[]};
           const changes=changedCdResources(report.paths);
+          if(report.baseSha!==null)this.hostCd.report(report.headSha,changesHostDelivery(report.paths));
           const unsupported=[...new Set([...(cursor?JSON.parse(cursor.unsupported) as string[]:[]),...changes.unsupportedPackages])].sort();
           this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
           if(report.baseSha!==null){
@@ -1025,18 +1050,19 @@ export class PipelineState {
             job = this.read(body.jobId);
             if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
+            const hostCdBlocked=this.hostCd.blocking(job);if(hostCdBlocked)throw new Conflict(hostCdBlocked);
             if(Boolean(job.listenerUpdateOnly)!==listenerClaim||listenerClaim&&(job.listenerUpdate?.version!==2||job.sha!==body.listenerSource))throw new Conflict('Original one-shot listener updater required');
           }else{
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
             job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
-              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
+              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.hostCd.blocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }
           }
-        } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
+        } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)&&!this.hostCd.blocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         this.assertContinuationParent(job);
         if(job.listenerUpdateOnly&&this.listenerBusy())return Response.json({job:null});
@@ -1181,6 +1207,6 @@ export class PipelineState {
       }
       return Response.json({ job });
       });
-    } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict ? 409 : 400 }); }
+    } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict || error instanceof HostCdConflict ? 409 : 400 }); }
   }
 }
