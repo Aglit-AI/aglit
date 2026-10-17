@@ -79,10 +79,19 @@ export class PipelineRunnerSockets {
         if (proof.version !== 1 || proof.platform !== 'mac' || proof.producer !== 'managed-shell-v1' ||
             typeof proof.jobId !== 'string' || !/^[a-f0-9-]{36}$/.test(proof.jobId) ||
             typeof proof.source !== 'string' || !/^[a-f0-9]{40}$/.test(proof.source) ||
-            ['configurationDigest','planDigest','birthDigest'].some(key => typeof proof[key] !== 'string' || !/^[a-f0-9]{64}$/.test(proof[key])) ||
-            !Number.isSafeInteger(proof.pid) || proof.pid < 1 || !Number.isSafeInteger(proof.checkedAt) || proof.checkedAt > Date.now() || Date.now() - proof.checkedAt >= 150000 ||
-            !['builds','commands'].includes(attachment.channel) || typeof frame.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.ticket) || !this.qualifies(proof, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
-        socket.serializeAttachment({...attachment, qualification: proof});
+            typeof proof.configurationDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.configurationDigest) ||
+            typeof proof.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.planDigest) ||
+            typeof proof.birthDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.birthDigest) ||
+            typeof proof.pid !== 'number' || !Number.isSafeInteger(proof.pid) || proof.pid < 1 ||
+            typeof proof.checkedAt !== 'number' || !Number.isSafeInteger(proof.checkedAt) || proof.checkedAt > Date.now() || Date.now() - proof.checkedAt >= 150000 ||
+            !['builds','commands'].includes(attachment.channel) || typeof frame.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.ticket)) throw Error('Unverified native desktop qualification');
+        const qualification: Qualification = {
+          version: proof.version, platform: proof.platform, producer: proof.producer,
+          jobId: proof.jobId, source: proof.source, configurationDigest: proof.configurationDigest,
+          planDigest: proof.planDigest, pid: proof.pid, birthDigest: proof.birthDigest, checkedAt: proof.checkedAt,
+        };
+        if (!this.qualifies(qualification, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
+        socket.serializeAttachment({...attachment, qualification});
         return;
       }
       strictObject(frame, ['type','id','body']);
