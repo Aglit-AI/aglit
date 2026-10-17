@@ -6,6 +6,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 // The closure belongs to the exact channel that completed the protected read.
 type Receipt = { workspace: string | null; current: () => boolean };
 const receipts = new Map<string, Receipt>();
+const responseReceipts = new WeakMap<SessionConversation, { id: string; receipt: Receipt }>();
 const listeners = new Set<() => void>();
 let revision = 0;
 let invalidation = 0;
@@ -47,10 +48,25 @@ export function rememberWarmChatRead(
   blocked.delete(scopeKey(account, device, conversation.id));
   const id = key(account, device, conversation.agentId, conversation.id);
   receipts.delete(id);
-  receipts.set(id, { workspace: conversation.sessionContext?.workspaceId ?? null, current });
+  const receipt = { workspace: conversation.sessionContext?.workspaceId ?? null, current };
+  receipts.set(id, receipt);
+  responseReceipts.set(conversation, { id, receipt });
   // Bound in-memory presentation hints independently of transcript persistence.
   while (receipts.size > 64) receipts.delete(receipts.keys().next().value!);
   publish();
+}
+// Fence an in-flight result with the exact protected response that issued it.
+// A different concurrent read of this chat must never authorize an older payload.
+export function captureWarmChatRead(
+  account: string | null, device: string | null | undefined, conversation: SessionConversation
+): (() => boolean) | null {
+  const email = account?.startsWith('email:') ? account.slice(6).trim().toLowerCase() : null;
+  const owned = responseReceipts.get(conversation);
+  if (!email || !device || !owned || owned.id !== key(email, device, conversation.agentId, conversation.id)) return null;
+  return () => getRemoteUserEmail()?.trim().toLowerCase() === email &&
+    receipts.get(owned.id) === owned.receipt && owned.receipt.current() &&
+    owned.receipt.workspace === (conversation.sessionContext?.workspaceId ?? null) &&
+    (!conversation.sessionContext?.deviceId || conversation.sessionContext.deviceId === device);
 }
 export function hasWarmChatRead(
   account: string | null, device: string | null | undefined, conversation: SessionConversation | null | undefined

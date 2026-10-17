@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { getRuntimeAPI } from '../../../api/runtime-api';
@@ -6,6 +6,8 @@ import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
 import { getMessageIdentityKeys } from '../../../stores/dedupeSessionMessages';
+import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
+import { captureWarmChatRead, subscribeWarmChatReads, warmChatReadInvalidation } from '../../../utils/warmChatRead';
 import { useWebChatDockStore } from '../../../stores/webChatDockStore';
 import {
   mergeSessionContext,
@@ -75,9 +77,18 @@ export const useSessionHistory = ({
   const historyAgentId = currentSession?.agentId ?? agentId ?? resolvedAgentId ?? null;
   const historySessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
   const accountScopeKey = useWebChatDockStore(state => state.accountScopeKey);
-  const historyScopeKey = JSON.stringify([accountScopeKey, deviceId ?? null, historyAgentId]);
+  const cacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const readInvalidation = useSyncExternalStore(subscribeWarmChatReads,
+    () => warmChatReadInvalidation(accountScopeKey, deviceId, historySessionId),
+    () => warmChatReadInvalidation(accountScopeKey, deviceId, historySessionId));
+  const mounted = useRef({ active: false, generation: 0 });
+  useLayoutEffect(() => {
+    mounted.current = { active: true, generation: mounted.current.generation + 1 };
+    return () => { mounted.current = { active: false, generation: mounted.current.generation + 1 }; };
+  }, []);
+  const historyScopeKey = JSON.stringify([accountScopeKey, deviceId ?? null, historyAgentId, cacheEpoch, readInvalidation]);
   const historyIdentity = JSON.stringify([
-    accountScopeKey, deviceId ?? null, historyAgentId, historySessionId,
+    accountScopeKey, deviceId ?? null, historyAgentId, historySessionId, cacheEpoch, readInvalidation,
   ]);
   const latestHistoryIdentity = useRef({ key: historyIdentity, generation: 0 });
   if (latestHistoryIdentity.current.key !== historyIdentity) {
@@ -87,6 +98,7 @@ export const useSessionHistory = ({
     };
   }
   const paginationScopeRef = useRef(historyScopeKey);
+  const inFlightOlder = useRef<{ identity: string; token: symbol } | null>(null);
 
   const deriveHistoryPaginationState = useCallback(
     (
@@ -153,6 +165,7 @@ export const useSessionHistory = ({
     const scopeChanged = paginationScopeRef.current !== historyScopeKey;
     paginationScopeRef.current = historyScopeKey;
     setHistoryPaginationBySession(previous => {
+      if (!mounted.current.active || latestHistoryIdentity.current.key !== historyIdentity) return previous;
       if (scopeChanged) {
         // Session IDs can repeat across accounts/devices. Seed only the new
         // owner's cache; the previous owner's offsets must never carry over.
@@ -175,8 +188,9 @@ export const useSessionHistory = ({
     deriveHistoryPaginationState, setHistoryPaginationBySession]);
 
   const markOlderHistoryRequestFinished = useCallback(
-    (targetSessionId: string, exhausted: { messages?: boolean; toolExecutions?: boolean } = {}) => {
+    (targetSessionId: string, isCurrentRequest: () => boolean, exhausted: { messages?: boolean; toolExecutions?: boolean } = {}) => {
       setHistoryPaginationBySession(prev => {
+        if (!isCurrentRequest()) return prev;
         const current = prev[targetSessionId] ?? defaultHistoryPaginationState();
         return {
           ...prev,
@@ -202,15 +216,28 @@ export const useSessionHistory = ({
     }
 
     const accountScopeKey = useWebChatDockStore.getState().accountScopeKey;
+    const requestEpoch = useRemoteScopeStore.getState().cacheEpoch;
+    const requestInvalidation = warmChatReadInvalidation(accountScopeKey, deviceId, targetSessionId);
+    const publicAuthSessionId = getPublicChatAuthSessionId();
+    const runtimeScope = JSON.stringify(getRemoteRuntime());
+    const mountedGeneration = mounted.current.generation;
+    let responseCurrent: (() => boolean) | null = null;
     const requestIdentity = JSON.stringify([
-      accountScopeKey, deviceId ?? null, targetAgentId, targetSessionId,
+      accountScopeKey, deviceId ?? null, targetAgentId, targetSessionId, requestEpoch, requestInvalidation,
     ]);
     const requestGeneration = latestHistoryIdentity.current.generation;
-    const isCurrentRequest = () =>
+    const isCurrentOwner = () =>
+      mounted.current.active && mounted.current.generation === mountedGeneration &&
+      useRemoteScopeStore.getState().cacheEpoch === requestEpoch &&
+      warmChatReadInvalidation(accountScopeKey, deviceId, targetSessionId) === requestInvalidation &&
       useWebChatDockStore.getState().accountScopeKey === accountScopeKey &&
       latestHistoryIdentity.current.key === requestIdentity &&
       latestHistoryIdentity.current.generation === requestGeneration;
-    if (!isCurrentRequest()) return;
+    const isCurrentRequest = () => isCurrentOwner() &&
+      getPublicChatAuthSessionId() === publicAuthSessionId &&
+      JSON.stringify(getRemoteRuntime()) === runtimeScope &&
+      (!responseCurrent || responseCurrent());
+    if (!isCurrentRequest() || inFlightOlder.current?.identity === requestIdentity) return;
 
     const currentPaging =
       historyPaginationBySession[targetSessionId] ?? defaultHistoryPaginationState();
@@ -221,6 +248,8 @@ export const useSessionHistory = ({
       return;
     }
 
+    const requestToken = Symbol('older-history');
+    inFlightOlder.current = { identity: requestIdentity, token: requestToken };
     logRecentChatDebug('Loading older history', {
       sessionId: targetSessionId,
       targetAgentId,
@@ -228,18 +257,20 @@ export const useSessionHistory = ({
       shouldLoadTools,
       executionAgentId: 'root-agent',
     });
-    setHistoryPaginationBySession(prev => ({
+    setHistoryPaginationBySession(prev => isCurrentRequest() ? {
       ...prev,
       [targetSessionId]: {
         ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
         loadingOlder: true,
       },
-    }));
+    } : prev);
 
     try {
       let olderChunk: SessionConversation | undefined;
       if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled) {
-        const runtimeResult = await getRuntimeAPI().getChat(
+        const runtime = getRuntimeAPI();
+        const requiresReadReceipt = runtime.getContext() === 'remote' && !publicAuthSessionId && Boolean(deviceId);
+        const runtimeResult = await runtime.getChat(
           targetSessionId,
           targetAgentId,
           {
@@ -259,12 +290,17 @@ export const useSessionHistory = ({
                 }
               : {}),
           },
-          deviceId ?? undefined
+          deviceId ?? undefined,
+          requiresReadReceipt ? { revalidateAuthorization: true } : undefined
         );
         olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
           ? ((runtimeResult as { conversation?: SessionConversation | null })
               .conversation as SessionConversation)
           : undefined;
+        if (requiresReadReceipt && olderChunk) {
+          responseCurrent = captureWarmChatRead(accountScopeKey, deviceId, olderChunk);
+          if (!responseCurrent || !responseCurrent()) return;
+        }
       } else {
         const result = await p1_chatTools.chat(
           {
@@ -294,14 +330,14 @@ export const useSessionHistory = ({
           }
         );
         if (!result.success) {
-          if (isCurrentRequest()) markOlderHistoryRequestFinished(targetSessionId);
+          if (isCurrentRequest()) markOlderHistoryRequestFinished(targetSessionId, isCurrentRequest);
           return;
         }
         olderChunk = (result.data as any)?.conversation as SessionConversation | undefined;
       }
       if (!isCurrentRequest()) return;
       if (!olderChunk) {
-        markOlderHistoryRequestFinished(targetSessionId);
+        markOlderHistoryRequestFinished(targetSessionId, isCurrentRequest);
         return;
       }
       if (
@@ -464,6 +500,7 @@ export const useSessionHistory = ({
           mergedEvents = insertSessionEventByTimestamp(mergedEvents, event);
         }
       });
+      if (!isCurrentRequest()) return;
       sessionEventsRef.current[targetSessionId] = mergedEvents;
 
       const context = sessionContextRef.current[targetSessionId];
@@ -479,11 +516,13 @@ export const useSessionHistory = ({
       storeState.updateConversation(targetSessionId, mergedConversation);
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(prev =>
-          prev && prev.id === targetSessionId ? mergedConversation : prev
+          isCurrentRequest() && prev?.id === targetSessionId && prev.agentId === targetAgentId &&
+          (!deviceId || prev.sessionContext?.deviceId === deviceId) ? mergedConversation : prev
         );
       }
 
       setHistoryPaginationBySession(prev => {
+        if (!isCurrentRequest()) return prev;
         const derived = deriveHistoryPaginationState(
           mergedConversation,
           prev[targetSessionId] ?? defaultHistoryPaginationState()
@@ -503,13 +542,15 @@ export const useSessionHistory = ({
     } catch (error) {
       console.warn('⚠️ Failed to load older session history:', error);
     } finally {
-      if (isCurrentRequest()) setHistoryPaginationBySession(prev => ({
+      if (inFlightOlder.current?.token === requestToken) inFlightOlder.current = null;
+      if (isCurrentOwner()) setHistoryPaginationBySession(prev =>
+        isCurrentOwner() && (!inFlightOlder.current || inFlightOlder.current.token === requestToken) ? {
         ...prev,
         [targetSessionId]: {
           ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
           loadingOlder: false,
         },
-      }));
+      } : prev);
     }
   }, [
     sessionIdRef,
