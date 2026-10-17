@@ -4,6 +4,7 @@
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
+  "packageManager": "pnpm@12.6.0",
   "scripts": {
     "sync:windows": "bash scripts/sync/sync-windows.sh",
     "dev": "node scripts/dev/dev.js --preset=default",

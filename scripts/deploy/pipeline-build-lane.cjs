@@ -143,6 +143,8 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
     await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller' });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
+      // Resolve the frozen repository pin without changing Corepack global defaults.
+      COREPACK_DEFAULT_TO_LATEST: '0', COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
       pnpm_config_store_dir: paths.store, npm_config_store_dir: paths.store,
       pnpm_config_cache_dir: path.join(paths.root, 'shared', 'package-metadata'),
       NX_CACHE_DIRECTORY: path.join(paths.cache, 'nx'), NX_WORKSPACE_DATA_DIRECTORY: path.join(paths.cache, 'nx-workspace'),
@@ -161,7 +163,12 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
   const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...'] : deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
   const pm = nativePackageManager('pnpm');
-  const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000, maxBuffer: 4096 }).trim();
+  const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { cwd: lane.source, env: { ...process.env, ...lane.env, CI: 'true' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4096 }).trim();
+  const declaredManager = JSON.parse(fs.readFileSync(path.join(lane.source, 'package.json'), 'utf8')).packageManager;
+  if (declaredManager !== undefined) {
+    const pin = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.exec(declaredManager);
+    if (!pin || managerVersion !== pin[1]) throw Error('Pipeline package manager differs from the frozen repository pin');
+  }
   const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion }));
   const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'];
   for (const entry of fs.readdirSync(path.join(lane.source, 'packages'), { withFileTypes: true })) if (entry.isDirectory()) files.push('packages/' + entry.name + '/package.json');
