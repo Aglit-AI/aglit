@@ -142,7 +142,7 @@ function inspectPublicWorker(config,job){
    if(root===workspace.root||root===source||!fs.existsSync(root))continue;
    if(![legacy,workspace.source,workspace.legacySource].includes(root)||!isSourceOnly(root))throw Error('Another candidate remains protected');
   }
-  retainedPreparation=require('./pipeline-web-retained-preparation.cjs').readRetainedWebPreparation({root:source,output:workspace.outputs,jobId:job.targetJobId,sha:job.sha,gitRoot:source});
+  retainedPreparation=require('./pipeline-web-retained-preparation.cjs').readRetainedWebPreparation({root:source,output:workspace.outputs,jobId:job.targetJobId,sha:job.sha,gitRoot:source,config,job});
   roots.push(source);
  }catch{}
  try{
@@ -156,18 +156,11 @@ function inspectPublicWorker(config,job){
 // Android recovery is deliberately limited to a stopped pre-upload attempt.
 // No signed bundle, Play edit or publication outcome is adopted or retried.
 // Qualification is exact reviewed adapter content, never an inferred upload result.
-function closedAndroidLeaseQualified(source){
- try{
-  const hash=value=>require('node:crypto').createHash('sha256').update(value).digest('hex');
-  const adapter=fs.readFileSync(path.join(source,'scripts/deploy/pipeline-resource-release.cjs'),'utf8');
-  const start=adapter.indexOf("   run(process.execPath,[script,'--build-only','--no-bump','--skip-git','--skip-clean']);");
-  const end=adapter.indexOf('\n  }\n  if(artifacts.length!==1)',start);
-  if(start<0||end<start||hash(adapter.slice(start,end))!=='6ef7939b3c09f3a2070142f68326cf1f992c861849ffd490610fcd6a5c63edbb'||hash(fs.readFileSync(path.join(source,'packages/mobile-app/scripts/deploy-android.js')))!=='d14797a22b9ccc64de233210691bc9c2707602215edbd39f70cb679ec1669e2a')return false;
-  for(const relative of ['packages/mobile-app/android/app/build/outputs/bundle/release/app-release.aab','packages/mobile-app/android/app/build/outputs/apk/release/app-release.apk']){try{fs.lstatSync(path.join(source,relative));return false;}catch(error){if(error.code!=='ENOENT')throw error;}}
-  return true;
- }catch{return false;}
-}
+const {closedAndroidLeaseQualified}=require('./pipeline-android-preparation-proof.cjs');
 function inspectAndroidPreparation(config,job){
+ // No lane, child or artifact ever existed: use the same canonical closed
+ // preflight proof as iOS and Worker recovery, without adopting an upload.
+ if(require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreflight(config,job))return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:'idle',devices:[],resource:{resourceId:'google-play',sha:job.sha,preparationState:'source-only',publicationState:'unknown'}};
  let preparationState='unknown',runnerState='unknown';
  try{
   const workspace=buildWorkspace(config,job.targetJobId);

@@ -202,7 +202,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
-    require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id);
+    await require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id, {job,authorize});
     await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,

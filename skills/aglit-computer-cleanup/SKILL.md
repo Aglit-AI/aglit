@@ -55,7 +55,11 @@ immediately. Legacy `--min-age-hours` arguments do not restore a waiting period.
 Preserve primary/launching/locked checkouts, protected ignored content and desktop
 compiler generations. Keep branch recovery refs and every skipped ledger row; use
 non-force removal with bounded batches. Failed fetch/native inventory defers deletion.
-Lock paused reusable checkouts explicitly. See
+Lock paused reusable checkouts explicitly. Large native removals need their full
+bounded removal window: the former 30-second timeout left partial checkouts that
+then failed clean-state checks forever. Keep the outside-Git removal intent and
+completion receipt; never force-remove a partial checkout or infer its original
+state from age. Recover only proven changes made by the interrupted removal. See
 [deploy startup cleanup](../../scripts/deploy/deploy-startup-cleanup.md).
 
 Managed cleanup workflows must ship the canonical code-owned runbook and required
@@ -73,6 +77,15 @@ system prompts and tool definitions remain the installed code-owned workspace
 versions; do not create alternate copies or infer tool authority from this skill.
 A missing shipped collector is a concrete packaging blocker, never permission to bypass
 native ownership, mapping, release-pin or approval checks.
+
+Windows installer archives use `scripts/deploy/remove-managed-windows-staging.ps1`.
+Generation promotion must invoke it before returning, as well as after legacy readiness;
+the old early return left multi-GB tar inputs behind. It takes the existing installer
+mutex, requires healthy authenticated runtime state, accepts only exact producer-named
+archives with terminal install results, and rechecks native process references while
+holding the archive's exclusive delete handle. Keep unknown/unfinished archives and
+their diagnostic payloads/results/logs. Use its read-only `-DryRun` before a bounded
+manual recovery pass and retain actual free-byte changes outside Git.
 
 ## Build accumulation prevention
 
@@ -271,6 +284,11 @@ locations must be accounted for before collection. Include the configured
 `--state-root <absolute-owning-user-data>` for additional verified supervisor roots.
 The collector preserves both the platform temporary launcher lease and the existing
 legacy `TMPDIR || /tmp` lease; never move a live lock as cleanup.
+Windows keeps its persistent PowerShell policy unchanged. Invoke the shipped native
+adapter with process-local `-ExecutionPolicy Bypass`, as the managed installer does.
+On Eglit, the collector failed before inventory under `Restricted`; the exact adapter
+completed read-only inventory with that process-local option. Diagnose the original
+adapter failure before treating a generic deferred summary as a locked generation.
 The authoritative supervisor selection is the `deploy/runtime-generations` key in
 `storage-v2.sqlite` (`storage_entries`), with `deploy.json` and
 `deploy/runtime-generations.json` retained as conservative legacy inputs. The collector

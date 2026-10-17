@@ -35,12 +35,16 @@ export async function loadCurrentDeviceTelemetries(env: DeviceTelemetryStoreEnv,
     for (let offset = 0; offset < ids.length; offset += 50) {
       const batch = ids.slice(offset, offset + 50);
       const response = await dispatch(env, batch[0], '/telemetry/read', { deviceIds: batch });
-      const samples = response ? (await response.json() as { samples: DeviceTelemetry[] }).samples : [];
+      const snapshot = response ? await response.json() as { samples: DeviceTelemetry[]; legacyFallbackHandled?: boolean } : null;
+      const samples = snapshot?.samples ?? [];
       for (const sample of samples) {
         if (!batch.includes(sample.deviceId)) throw new Error('Device telemetry scope mismatch');
         result.set(sample.deviceId, sample);
       }
-      await Promise.all(batch.filter(id => !result.has(id)).map(async id => {
+      // Older state instances and unbound environments retain the legacy path.
+      // A current instance already resolved missing telemetry inside its owner
+      // partition, where repeated callers share the bounded lookup cache.
+      if (snapshot?.legacyFallbackHandled !== true) await Promise.all(batch.filter(id => !result.has(id)).map(async id => {
         const legacy = await loadDeviceTelemetry(env.SCOPED_REMOTE_DEVICES, id);
         if (legacy) result.set(id, legacy);
       }));

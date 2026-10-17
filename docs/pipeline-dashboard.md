@@ -48,3 +48,12 @@ capacity. Cleanup completion polling rotates through persisted waiters in batche
 at most 20, using creation time and job ID as a stable cursor. Unreachable old cleanup
 runs therefore do not prevent newer receipts from being checked. Polling a receipt
 does not complete it; the existing device-bound completion validation still applies.
+
+## Retained web preparation
+
+Stopped Worker releases may retain their private resource lifecycle alongside
+source provenance and failed bundles. Reconciliation validates the original
+closed native occurrence before and after checking every retained artifact.
+It ends only the failed attempt; it preserves the bundles and never claims
+publication or installer success. Unknown files, live children, changed source,
+unacknowledged completion or a changed lifecycle keep the release protected.

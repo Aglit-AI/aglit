@@ -1,0 +1,54 @@
+#!/usr/bin/env node
+'use strict';
+// Native packaging only. Never uploads source, artifacts, logs or credentials.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawnSync,execFileSync}=require('node:child_process');
+const {createRequire}=require('node:module');
+const root=path.resolve(__dirname,'../..');
+function need(value){if(!value)throw Error('Native GitHub package prerequisites are incomplete');}
+function buildInside(packageName,platform){
+ need(['desktop-app','host-app'].includes(packageName)&&platform===(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null));
+ const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+ need(!git(['status','--porcelain','--untracked-files=no']));
+ for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
+ const source=git(['rev-parse','HEAD']),pkg=JSON.parse(fs.readFileSync(path.join(root,'packages',packageName,'package.json')));
+ const workspace=path.join(root,'release','github-build-'+crypto.randomUUID());fs.mkdirSync(workspace,{recursive:true,mode:0o700});
+ const timingFile=path.join(workspace,'timings.jsonl');
+ const timing=require('./release-timings.cjs');
+ const log=fs.openSync(path.join(workspace,'build.log'),'wx',0o600);
+ const run=(args,env,stage='package')=>timing.measureSync(stage,()=>{const r=spawnSync(process.execPath,args,{cwd:root,env,stdio:['ignore',log,log]});need(!r.error&&r.status===0);});
+ const env={...process.env,NODE_ENV:'production',AGLIT_GITHUB_RELEASE:'1',AGLIT_GITHUB_RELEASE_PACKAGE:packageName,AGLIT_GITHUB_RELEASE_TIMINGS:timingFile,AGLIT_RELEASE_DIR:path.join(workspace,'artifacts'),AGLIT_FORCE_WIN_SIGN:platform==='win'?'1':process.env.AGLIT_FORCE_WIN_SIGN};
+ process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
+ try{
+  if(packageName==='desktop-app'){
+   if(platform==='mac'){timing.skip('app-notarize');timing.skip('dmg-notarize');}
+   run(['packages/desktop-app/scripts/deploy.js','--build-only','--no-bump','--no-pull','--skip-startup-cleanup','--skip-checks','--sign'],env);
+   return env.AGLIT_RELEASE_DIR;
+  }
+  need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED);
+  const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
+  for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0);
+  const controller=path.join(root,'packages/host-app/.build/customer-controller-'+crypto.randomUUID());
+  const schema=require('./customer-controller-entry.schema.json');
+  const entry=Object.fromEntries(Object.entries(schema.properties).map(([key,rule])=>[key,key==='sourceCommit'?source:key==='version'?pkg.version:rule.const]));
+  const entryPath=path.join(workspace,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
+  Object.assign(env,{AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:path.join(root,'release','customer-'+crypto.randomUUID())});
+  if(platform==='win')Object.assign(env,{AGLIT_CUSTOMER_WINDOWS_SIGNED:'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
+  else env.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
+  run(['packages/host-app/scripts/build.cjs',controller],env);
+  const own=createRequire(path.join(root,'packages/host-app/package.json'));
+  run([own.resolve('electron-builder/cli.js'),'--projectDir',path.join(root,'packages/host-app'),'--config',path.join(root,'packages/host-app',platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])],env);
+  if(platform==='win')return env.AGLIT_CUSTOMER_OUTPUT_DIR;
+  const output=path.join(workspace,'artifacts');
+  run(['scripts/deploy/package-customer-mac.cjs','--app',path.join(env.AGLIT_CUSTOMER_OUTPUT_DIR,'mac-arm64/Aglit AI.app'),'--output',output,'--version',pkg.version,'--source',source,'--identity','Developer ID Application: Aglit AI, Inc. (8DVJD3J343)','--notary-profile',env.APPLE_NOTARY_PROFILE],env);
+  return output;
+ }finally{fs.closeSync(log);if(fs.existsSync(timingFile))fs.writeFileSync(path.join(workspace,'timing-summary.json'),JSON.stringify({package:packageName,platform,sourceCommit:source,stages:timing.summarize(timingFile)},null,2)+'\n',{flag:'wx',mode:0o600});}
+}
+function build(packageName,platform){
+ const result=spawnSync(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','github-package-build','--wait-ms','60000','--',process.execPath,path.join(root,'scripts/dev/low-resource-run.js'),'--',process.execPath,__filename,'--inside',packageName,platform],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe'],maxBuffer:65536});
+ need(!result.error&&result.status===0);
+ const records=result.stdout.split(/\r?\n/).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
+ need(records.length===1&&path.isAbsolute(records[0].releaseDirectory));return records[0].releaseDirectory;
+}
+if(require.main===module){try{const args=process.argv.slice(2);if(args[0]==='--inside'){need(args.length===3);console.log(JSON.stringify({releaseDirectory:buildInside(args[1],args[2])}));}else{need(args.length===2);console.log(JSON.stringify({releaseDirectory:build(args[0],args[1])}));}}catch{console.error('Native package build stopped; private build logs are retained locally. Nothing was uploaded.');process.exitCode=1;}}
+module.exports={build};

@@ -1,4 +1,5 @@
 'use strict';
+const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 // Thin Windows controller; independently admitted guest archives stay outside the host.
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
 const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/host-app/package.json'));
@@ -55,12 +56,12 @@ if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..
 admitWindowsDirectory(path.dirname(output),false);
 const publicResources=[['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
-const verifyCopied=root=>{for(const [name,,bytes]of publicResources)if(!read(path.join(root,name),3*1024**2).equals(bytes))throw Error('Copied Windows controller resource differs: '+name);
+const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),3*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
  const actual=fs.readdirSync(root).sort(),allowed=['app.asar',...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
  directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
- win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
+ win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},

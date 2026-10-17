@@ -2,6 +2,24 @@ import type { DurableObjectState, KVNamespace } from '@cloudflare/workers-types'
 import { deviceTelemetryKey, isDeviceHeartbeat, loadDeviceTelemetry, type DeviceTelemetry } from './device-telemetry';
 
 const RETENTION_MS = 7 * 86400_000;
+const LEGACY_READ_TTL_MS = 60_000;
+const LEGACY_READ_LIMIT = 500;
+const legacyReads = new WeakMap<DurableObjectState, Map<string, { sample: DeviceTelemetry | null; expiresAt: number }>>();
+
+async function readLegacyTelemetry(ctx: DurableObjectState, kv: KVNamespace | undefined, deviceId: string): Promise<DeviceTelemetry | null> {
+  let reads = legacyReads.get(ctx);
+  if (!reads) legacyReads.set(ctx, reads = new Map());
+  const existing = reads.get(deviceId);
+  if (existing && existing.expiresAt > Date.now()) return existing.sample;
+  reads.delete(deviceId);
+  const sample = await loadDeviceTelemetry(kv, deviceId);
+  // Hardware/health metadata only. Remember absent legacy samples as well as
+  // present ones; signed live samples always come from the SQL ledger first.
+  reads.set(deviceId, { sample, expiresAt: Date.now() + LEGACY_READ_TTL_MS });
+  while (reads.size > LEGACY_READ_LIMIT) reads.delete(reads.keys().next().value!);
+  return sample;
+}
+
 const stableFields = ['modelName', 'model', 'hardwareModel', 'productName', 'marketingName', 'architecture', 'osVersion', 'cpuModel', 'cpuCores', 'memoryGb', 'storageGb'] as const;
 const stableSignature = (sample: DeviceTelemetry): string => JSON.stringify([
   sample.platform, ...stableFields.map(key => sample.specs[key] ?? null),
@@ -46,9 +64,18 @@ export async function handleDeviceTelemetryState(
   if (!sample) {
     const deviceIds = ids as string[];
     const rows = deviceIds.length ? sql.exec(`SELECT sample FROM device_telemetry WHERE device_id IN (${deviceIds.map(() => '?').join(',')})`, ...deviceIds).toArray() : [];
-    return Response.json({ samples: rows.map(row => JSON.parse(String(row.sample))) });
+    const samples = new Map<string, DeviceTelemetry>(rows.map(row => {
+      const sample = JSON.parse(String(row.sample)) as DeviceTelemetry;
+      return [sample.deviceId, sample];
+    }));
+    await Promise.all(deviceIds.filter(id => !samples.has(id)).map(async id => {
+      const legacy = await readLegacyTelemetry(ctx, env.SCOPED_REMOTE_DEVICES, id);
+      if (legacy) samples.set(id, legacy);
+    }));
+    return Response.json({ samples: [...samples.values()], legacyFallbackHandled: true });
   }
 
+  legacyReads.get(ctx)?.delete(sample.deviceId);
   const previous = sql.exec('SELECT sample, last_seen, stable_signature FROM device_telemetry WHERE device_id=?', sample.deviceId).toArray()[0];
   // Read legacy data only for the first sample on this private ledger. Existing
   // signed timestamps survive migration, restart and overlapping requests.

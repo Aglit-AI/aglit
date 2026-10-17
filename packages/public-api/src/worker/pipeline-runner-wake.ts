@@ -16,7 +16,7 @@ export function pipelineWakeChannels(
       // GitHub-owned builds are claimed by their exact workflow job ID.
       if (!githubBuilds || job.actor === 'pipeline-cd' && job.deploymentTarget === 'guest-desktop' && job.buildMode === 'managed-shell' || job.deploymentTarget === 'host-controller' && job.hostProducerRecipeId && job.hostProducerAdmission) channels.add('builds');
     } else if (job.action === 'resource-release' ||
-      job.action === 'reconcile' && job.reconciliationTargetAction === 'resource-release') {
+      job.action === 'reconcile' && (job.reconciliationTargetAction === 'resource-release' || job.reconciliationTargetAction === 'build' && job.deploymentTarget === 'host-controller')) {
       channels.add('builds');
     } else {
       channels.add('commands');

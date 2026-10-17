@@ -8,6 +8,7 @@ type Qualification = components['schemas']['PipelineNativeDesktopQualification']
 type Attachment = { scope: PipelineRunnerScope; credential: string; ingress: string; channel: string; qualification?: Qualification };
 /** Metadata-free wakeups and existing strict runner operations over hibernating sockets. */
 export class PipelineRunnerSockets {
+  private qualifiedMacBuild: Qualification | null = null;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv, private qualifies: (proof: Qualification, channel: string, ticket?: string) => boolean) {}
   async connect(request: Request): Promise<Response> {
     const scope = await pipelineRunnerScope(request, this.env);
@@ -45,8 +46,12 @@ export class PipelineRunnerSockets {
       const attachment = await this.current(socket), proof = attachment?.qualification;
       if (attachment && proof && Date.now() >= proof.checkedAt && Date.now() - proof.checkedAt < 150000 && this.qualifies(proof, attachment.channel)) proofs.push({channel: attachment.channel, proof});
     }
+    this.qualifiedMacBuild=null;
     return proofs.some(a => a.channel === 'builds' && proofs.some(b => b.channel === 'commands' &&
-      a.proof.jobId === b.proof.jobId && a.proof.source === b.proof.source && a.proof.configurationDigest === b.proof.configurationDigest));
+      a.proof.jobId === b.proof.jobId && a.proof.source === b.proof.source && a.proof.configurationDigest === b.proof.configurationDigest && Boolean(this.qualifiedMacBuild=a.proof)));
+  }
+  matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>): boolean {
+    const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof]));
   }
   async hasBuildRunner(): Promise<boolean> {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;
@@ -74,10 +79,19 @@ export class PipelineRunnerSockets {
         if (proof.version !== 1 || proof.platform !== 'mac' || proof.producer !== 'managed-shell-v1' ||
             typeof proof.jobId !== 'string' || !/^[a-f0-9-]{36}$/.test(proof.jobId) ||
             typeof proof.source !== 'string' || !/^[a-f0-9]{40}$/.test(proof.source) ||
-            ['configurationDigest','planDigest','birthDigest'].some(key => typeof proof[key] !== 'string' || !/^[a-f0-9]{64}$/.test(proof[key])) ||
-            !Number.isSafeInteger(proof.pid) || proof.pid < 1 || !Number.isSafeInteger(proof.checkedAt) || proof.checkedAt > Date.now() || Date.now() - proof.checkedAt >= 150000 ||
-            !['builds','commands'].includes(attachment.channel) || typeof frame.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.ticket) || !this.qualifies(proof, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
-        socket.serializeAttachment({...attachment, qualification: proof});
+            typeof proof.configurationDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.configurationDigest) ||
+            typeof proof.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.planDigest) ||
+            typeof proof.birthDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.birthDigest) ||
+            typeof proof.pid !== 'number' || !Number.isSafeInteger(proof.pid) || proof.pid < 1 ||
+            typeof proof.checkedAt !== 'number' || !Number.isSafeInteger(proof.checkedAt) || proof.checkedAt > Date.now() || Date.now() - proof.checkedAt >= 150000 ||
+            !['builds','commands'].includes(attachment.channel) || typeof frame.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.ticket)) throw Error('Unverified native desktop qualification');
+        const qualification: Qualification = {
+          version: proof.version, platform: proof.platform, producer: proof.producer,
+          jobId: proof.jobId, source: proof.source, configurationDigest: proof.configurationDigest,
+          planDigest: proof.planDigest, pid: proof.pid, birthDigest: proof.birthDigest, checkedAt: proof.checkedAt,
+        };
+        if (!this.qualifies(qualification, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
+        socket.serializeAttachment({...attachment, qualification});
         return;
       }
       strictObject(frame, ['type','id','body']);

@@ -9,7 +9,7 @@ async function control(input) {
   let cleanupFiles;
   if(input.action==='maintenance'){
     const bundle=input.maintenanceBundle;
-    const names=['SKILL.md','prune-dev-generations.js','inspect-dev-generation-windows.ps1'];
+    const names=['SKILL.md','prune-dev-generations.js','inspect-dev-generation-windows.ps1','remove-managed-windows-staging.ps1'];
     if(!bundle||typeof bundle!=='object'||Array.isArray(bundle)||Object.keys(bundle).some(k=>!['revision','files'].includes(k))||!/^[a-f0-9]{40}$/.test(bundle.revision)||!Array.isArray(bundle.files)||bundle.files.length!==names.length)throw Error('Invalid cleanup tools bundle');
     cleanupFiles=bundle.files.map(file=>{
       if(!file||typeof file!=='object'||Object.keys(file).some(k=>!['name','sha256','base64'].includes(k))||!names.includes(file.name)||!/^[a-f0-9]{64}$/.test(file.sha256)||typeof file.base64!=='string'||file.base64.length>1000000||!/^[A-Za-z0-9+/]*={0,2}$/.test(file.base64))throw Error('Invalid cleanup tools file');

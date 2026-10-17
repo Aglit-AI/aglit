@@ -8,6 +8,7 @@ This operates on source worktrees only, never managed app generations or user da
 import argparse
 import bisect
 import fcntl
+import hashlib
 import stat
 import json
 import math
@@ -49,7 +50,7 @@ def worktrees(repo):
         yield entry
 
 
-def disposable_ignored(path):
+def disposable_ignored(path, root=None):
     """Recognize rebuildable outputs; protect secrets, homes and unknown files."""
     parts = Path(path.rstrip("/")).parts
     if not parts:
@@ -60,6 +61,25 @@ def disposable_ignored(path):
         return False
     if parts[1:4] == ("desktop-app", "api", "node_modules"):
         return True
+    # Contract generation is reproducible source output, not a serving compiler
+    # generation or signed bundle. The blanket desktop guard below hid these.
+    if parts[1] == "desktop-app" and (parts[2:4] == ("src", "generated") or
+                                     parts[2:5] == ("api", "src", "generated")):
+        return True
+    if parts == ("packages", "public-api", "remote-access-dist", ".metadata_never_index"):
+        if root is None:
+            return False
+        try:
+            marker = (root / path).lstat()
+            legacy = b"Aglit deploy/generated artifacts are intentionally excluded from Spotlight indexing.\n"
+            if (not stat.S_ISREG(marker.st_mode) or marker.st_uid != os.getuid()
+                    or marker.st_nlink != 1 or marker.st_mode & 0o022
+                    or getattr(marker, "st_flags", 0) or marker.st_size not in (0, len(legacy))):
+                return False
+            with (root / path).open('rb') as contents:
+                return contents.read(len(legacy) + 1) in (b'', legacy)
+        except OSError:
+            return False
     # Desktop caches/compiler generations can hold runtime pins or signed output.
     if parts[1] == "desktop-app" and parts[2] != "node_modules":
         return False
@@ -180,7 +200,7 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
             return record
         ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", timeout=5).stdout.split("\0")
         ignored = [name for name in ignored if name]
-        protected = [name for name in ignored if not disposable_ignored(name)]
+        protected = [name for name in ignored if not disposable_ignored(name, path)]
         if protected:
             record["reason"] = "protected-ignored-content"
             record["sample"] = protected[:5]
@@ -198,6 +218,55 @@ def rotate_entries(entries, after):
     ordered = sorted(entries, key=lambda item: item["worktree"])
     offset = bisect.bisect_right([item["worktree"] for item in ordered], after)
     return ordered[offset:] + ordered[:offset]
+
+
+def removal_intent(repo, path, entry, record):
+    # A timeout can interrupt Git after it has removed only some tracked files.
+    # Persist the accepted original state before mutation, separately from stdout.
+    root = Path('/private/var/tmp') / ('aglit-worktree-maintenance-' + str(os.getuid()))
+    root.mkdir(mode=0o700, exist_ok=True)
+    metadata = root.lstat()
+    if (not stat.S_ISDIR(metadata.st_mode) or root.resolve() != root
+            or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077
+            or any((parent / '.git').exists() for parent in root.parents)):
+        raise RuntimeError('Private outside-Git removal evidence required')
+    target = root / (str(time.time_ns()) + '-' + hashlib.sha256(os.fsencode(path)).hexdigest()[:20] + '.json')
+    volume = os.statvfs(path)
+    value = {**record, 'action': 'removing', 'repo': str(repo), 'registration': entry,
+             'gitLink': (path / '.git').read_text(), 'ownerPid': os.getpid(),
+             'freeBytesBefore': volume.f_bavail * volume.f_frsize, 'observedAt': time.time()}
+    with open(target, 'x', opener=lambda file, flags: os.open(file, flags | os.O_NOFOLLOW, 0o600)) as out:
+        json.dump(value, out, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    directory = os.open(root, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return str(target)
+
+
+def removal_receipt(repo, path, intent):
+    original = json.loads(Path(intent).read_text())
+    if path.exists() or any(item['worktree'] == str(path) for item in worktrees(repo)):
+        raise RuntimeError('Native worktree removal remains incomplete')
+    volume = os.statvfs(repo)
+    value = {'state': 'completed', 'path': str(path), 'head': original['head'],
+             'intent': intent, 'freeBytesBefore': original['freeBytesBefore'],
+             'freeBytesAfter': volume.f_bavail * volume.f_frsize, 'observedAt': time.time()}
+    value['netFreeBytes'] = value['freeBytesAfter'] - value['freeBytesBefore']
+    receipt = intent + '.receipt.json'
+    with open(receipt, 'x', opener=lambda file, flags: os.open(file, flags | os.O_NOFOLLOW, 0o600)) as out:
+        json.dump(value, out, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    directory = os.open(Path(receipt).parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return receipt
 
 
 def acquire_state(path, repo):
@@ -328,10 +397,14 @@ def main():
                                          min_age_seconds=0,
                                          refs=runtime_references())
                     if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
-                        removed = git(repo, "worktree", "remove", "--", str(path), timeout=30, check=False)
+                        record['removalIntent'] = removal_intent(repo, path, current, latest)
+                        # Large generated dependency trees exceeded 30 seconds,
+                        # leaving a dirty half-removed checkout forever protected.
+                        removed = git(repo, "worktree", "remove", "--", str(path), timeout=600, check=False)
                         if removed.returncode:
                             record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
                         else:
+                            record['removalReceipt'] = removal_receipt(repo, path, record['removalIntent'])
                             record["action"] = "removed"
                             removed_count += 1
                             # Keep branch refs as recovery pointers; never delete remote refs.

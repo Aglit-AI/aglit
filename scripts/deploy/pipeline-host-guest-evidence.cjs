@@ -33,7 +33,9 @@ async function collectHostGuestEvidence(input,openAuthority=require('./pipeline-
   let output=(typeof value?.output==='string'?value.output:typeof value?.stdout==='string'?value.stdout:'').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g,'').replace(/\r/g,'');
   let exitCode=Number.isSafeInteger(value?.exitCode)?value.exitCode:null,imageAssetUri=null,imageSha256=null;
   const windowId='aglit-host-check-'+check.deploymentId+'-'+check.deviceId;
-  let success=false,nativeTarget=null;const nativeMetadata=response?._meta?.metadata,nativeValue=response?._meta?.result?.structuredContent;
+  // Current native registry audits store the original result directly. Retain
+  // the historical envelope reader for already-recorded acceptance executions.
+  let success=false,nativeTarget=null;const nativeMetadata=response?._meta?.source==='codex_native_control'?response._meta:response?._meta?.metadata,nativeValue=response?.structuredContent??response?._meta?.result?.structuredContent;
   if(terminal){if(args.windowId!==windowId)throw Error('Owned acceptance terminal differs');const idle=action==='view'&&value?.processStatus==='idle'&&value?.isProcessRunning===false,match=output.match(/^COMMAND_EXIT_STATUS=([0-9]+)$/m);if(exitCode===null&&idle&&match)exitCode=Number(match[1]);success=state==='completed'&&(action==='open'?value?.commandSubmitted===true&&value?.windowId===windowId:action==='view'?idle&&value?.windowId===windowId:response?._meta?.sessionClosed===true&&response?._meta?.windowId===windowId);}
   else{
    const m=nativeMetadata;if(state==='completed'&&m?.source==='codex_native_control'&&m.provider==='codex'&&nativeValue?.success===true){

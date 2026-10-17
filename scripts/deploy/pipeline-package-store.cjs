@@ -63,7 +63,12 @@ async function allocation(directory) {
   if (process.platform === 'win32') throw Error('Pipeline allocated-byte accounting requires a native Windows adapter');
   // Native lanes can contain millions of files. A concurrent build can make
   // allocated-byte accounting exceed one minute without changing the budget.
-  const { stdout: output } = await execFile('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 180000, maxBuffer: 4096 });
+  // A low-priority native build still needs bounded, responsive metadata I/O.
+  // Scope the policy to this accounting child; retain its inherited CPU nice.
+  const darwin=process.platform==='darwin';
+  const executable=darwin?'/bin/sh':'/usr/bin/du';
+  const args=darwin?['-c','/usr/sbin/taskpolicy -B -p "$$" && exec /usr/bin/du -sk "$1"','pipeline-allocation',directory]:['-sk',directory];
+  const { stdout: output } = await execFile(executable, args, { encoding: 'utf8', timeout: darwin?300000:180000, maxBuffer: 4096 });
   const match = output.match(/^(\d+)\s/);
   if (!match || !Number.isSafeInteger(Number(match[1]) * 1024)) throw Error('Pipeline allocation unavailable');
   return Number(match[1]) * 1024;
@@ -97,12 +102,12 @@ function assertFreeSpace(store) {
   return freeBytes;
 }
 async function assertCapacity(store) {
-  // Windows continues to use its existing native artifact admission gate until
-  // allocated-byte accounting is available; never silently claim a measured cap.
-  if (process.platform === 'win32') return;
-  const value = await capacity(store);
-  console.log(JSON.stringify({ pipelineStorage: value }));
-  if (!value.admitted) throw Error('Pipeline storage budget exceeded; retire verified obsolete data before a new dependency install');
+  // Job admission is a fresh native free-space query. Recursive root/store
+  // allocation belongs to idle retention and must not delay a leased build.
+  const value = { version: 1, observedAt: Date.now(), freeBytes: assertFreeSpace(store),
+    minimumFreeBytes: MINIMUM_FREE_BYTES, admitted: true, allocationAccounting: 'idle-retention' };
+  console.log(JSON.stringify({ pipelineStorageAdmission: value }));
+  return value;
 }
 async function retireStore({ store, run, pm, capacityRecovery = false }) {
   if (typeof capacityRecovery !== 'boolean') throw Error('Invalid Pipeline capacity recovery mode');

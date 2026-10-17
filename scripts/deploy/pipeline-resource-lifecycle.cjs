@@ -140,7 +140,7 @@ function finishResourceLifecycle(workspace){const v=load(workspace),current=iden
 // admitted. This point read establishes absence of preparation, never publication.
 function inspectStoppedResourcePreflight(config,job){
  try{
-  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','public-worker'].includes(job.resourceId)||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
+  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play','public-worker'].includes(job.resourceId)||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
   const workspace=buildWorkspace(config,job.targetJobId);
   canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
   if(fs.readdirSync(workspace.root).sort().join(',')!=='outputs,resource-lifecycle.json'||fs.readdirSync(workspace.outputs).length)return false;
@@ -150,12 +150,13 @@ function inspectStoppedResourcePreflight(config,job){
   return read(file).equals(before)&&fs.readdirSync(workspace.outputs).length===0;
  }catch{return false;}
 }
-// A modern source-only attempt retains its closed lifecycle beside provenance.
+// A modern stopped attempt retains its closed lifecycle beside provenance.
 // This validates native occurrence custody; the caller must still verify frozen
-// source, owner, empty outputs and the absence of every candidate/upload marker.
+// source, owner and outputs. Web callers separately verify every retained bundle;
+// this custody check never establishes absence or publication of those outputs.
 function inspectStoppedResourcePreparation(config,job,source,closedAndroidLease=false){
  try{
-  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play'].includes(job.resourceId)||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
+  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play','public-worker'].includes(job.resourceId)||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
   const workspace=buildWorkspace(config,job.targetJobId);
   canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
   if(fs.readdirSync(workspace.root).sort().join(',')!=='outputs,resource-lifecycle.json,source-provenance.json')return false;
@@ -209,4 +210,4 @@ function collectResourcePayloads(config){
  }
  return rows;
 }
-module.exports={beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectStoppedResourcePreflight,inspectStoppedResourcePreparation,inspectResourcePayloads,collectResourcePayloads};
+module.exports={readResourceLifecycle:load,beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectStoppedResourcePreflight,inspectStoppedResourcePreparation,inspectResourcePayloads,collectResourcePayloads};
