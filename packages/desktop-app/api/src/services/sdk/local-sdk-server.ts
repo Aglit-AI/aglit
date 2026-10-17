@@ -1,4 +1,4 @@
-import type { components } from '@aglit-ai/types/generated/runtime-api-types';
+import type { LocalSdkIpcHandshakeSuccess, LocalSdkIpcValidationRejection } from '@aglit-ai/types/generated/runtime-api-types';
 import crypto from 'crypto';
 import fs from 'fs';
 import net from 'net';
@@ -668,7 +668,9 @@ const startLocalSdkServerWithConflictRecovery = (
         authenticated = true;
         clearTimeout(handshakeTimer);
         handshakeComplete = true;
-        sendPayload(socket, { type: HANDSHAKE_TYPE, ok: true, version: IPC_VERSION });
+        sendPayload(socket, { type: HANDSHAKE_TYPE, ok: true, version: IPC_VERSION,
+          capabilities: { validationRejection: true } } satisfies
+          LocalSdkIpcHandshakeSuccess);
         for (const pendingLine of pendingBeforeHandshake) {
           pendingRequestLines.push(pendingLine);
         }
@@ -717,7 +719,7 @@ const startLocalSdkServerWithConflictRecovery = (
               Array.isArray(body.error.data?.unknownFields) &&
               Buffer.byteLength(JSON.stringify(body)) <= 65536;
             const validationRejection = validation ? { statusCode, body } as
-              components['schemas']['LocalSdkIpcValidationRejection'] : undefined;
+              LocalSdkIpcValidationRejection : undefined;
             sendPayload(socket, { id: requestId, ok: false,
               error: `HTTP ${statusCode}: ${detail}`,
               ...(validationRejection ? { validationRejection } : {}) });

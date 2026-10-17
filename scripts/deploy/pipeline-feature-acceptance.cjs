@@ -44,7 +44,7 @@ async function collectFeatureAcceptance(input){
    socket.setEncoding('utf8');socket.once('connect',()=>{if(done)return;try{assertEndpointFresh();assertSocketOwner();if(Date.now()>=deadline)return finish('Feature SDK request outcome unconfirmed');socket.write(JSON.stringify({type:'handshake',token:sdk.token})+'\n');}catch{return finish('Original active SDK owner differs');}});
    socket.on('error',()=>finish('Original SDK endpoint unavailable'));socket.on('close',()=>finish('Feature SDK request outcome unconfirmed'));
    socket.on('data',chunk=>{if(done)return;buffer+=chunk;if(Buffer.byteLength(buffer)>2*1024**2)return finish('Bounded SDK response required');let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at);buffer=buffer.slice(at+1);let frame;try{frame=JSON.parse(line);}catch{return finish('Invalid SDK response');}
-    if(frame.type==='handshake'){if(frame.ok!==true)return finish('Original SDK authentication denied');try{assertEndpointFresh();assertSocketOwner();}catch{return finish('Original active SDK owner differs');}if(!request)return finish(null,{ready:true});if(done||Date.now()>=deadline)return finish('Feature SDK request outcome unconfirmed');if(sent)return finish('Invalid duplicate SDK handshake');sent=true;socket.write(JSON.stringify({id,request})+'\n');}
+    if(frame.type==='handshake'){if(frame.ok!==true)return finish('Original SDK authentication denied');try{assertEndpointFresh();assertSocketOwner();}catch{return finish('Original active SDK owner differs');}const validationRejection=frame.version===1&&frame.capabilities?.validationRejection===true;if(!request)return finish(null,{ready:true,validationRejection});if(done||Date.now()>=deadline)return finish('Feature SDK request outcome unconfirmed');if(sent)return finish('Invalid duplicate SDK handshake');if(captureRejection&&!validationRejection)return finish(null,{capabilityBlocked:true});sent=true;socket.write(JSON.stringify({id,request})+'\n');}
     else if(frame.id===id){if(frame.ok!==true){if(captureRejection&&frame.validationRejection)return finish(null,{validationRejection:frame.validationRejection});return finish('Feature SDK request rejected');}finish(null,frame.result);}
    }});
   });
@@ -82,6 +82,14 @@ async function collectFeatureAcceptance(input){
  }
  const validId=value=>typeof value==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value);
  if(scope&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).some(k=>!['agentId','taskId','sessionId','searchRoot','searchFile','searchPattern','taskName'].includes(k))))throw Error('Closed protected canonical feature context required');
+ // Capability comes only from this authenticated loaded server, never source
+ // provenance. Preserve any already-admitted canonical scope and attempted IDs;
+ // missing support cannot authorize a probe, reset an attempt or release custody.
+ if(!handshake.validationRejection){
+  observation.sdkState='blocked';observation.sdkReason='validation-rejection-unavailable';
+  if(check.scope&&['agentId','taskId','sessionId'].every(k=>validId(check.scope[k])))for(const key of ['agentId','taskId','sessionId'])observation[key]=check.scope[key];
+  return finalizeObservation();
+ }
  if(!scope||!['agentId','taskId','sessionId'].every(k=>validId(scope[k])))return finalizeObservation();
  function payload(name,args,executionId){return {jsonrpc:'2.0',id:executionId,method:'tools/call',params:{name,arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:0}},context:{agentId:scope.agentId,sessionId:scope.sessionId},_meta:{source:'operator_diagnostic',sessionId:scope.sessionId,conversationSessionId:scope.sessionId,useDesktopApprovals:true,requestedToolExecutionId:executionId}};}
  const call=async(name,args,id,timeout=15000)=>ipc({method:'POST',path:'/agents/'+encodeURIComponent(scope.agentId)+'/tools/execute',body:payload(name,args,id)},timeout);
@@ -187,6 +195,7 @@ async function collectFeatureAcceptance(input){
    // O_EXCL prevents a second dispatch even if the original response/receipt is lost.
    writeExclusive(intentPath,binding);
    let response;try{response=await ipc(negativeRequest(),65000,true);}catch{/* No receipt means uncertain, never a fabricated rejection. */}
+   if(response?.capabilityBlocked){observation.sdkState='blocked';observation.sdkReason='validation-rejection-unavailable';observation.scopeState='missing';}
    if(response?.validationRejection&&validRejection(response.validationRejection)){
     assertEndpointFresh();assertSocketOwner();
     writeExclusive(receiptPath,{proof:{...binding,receivedAt:Date.now(),response:response.validationRejection},request:negativeRequest(),configDigest:digest(configBytes.toString()),endpointStamp:endpointStamp??null});

@@ -93,6 +93,20 @@ components:
         to widen the terminal profile.
 
   schemas:
+    LocalSdkIpcHandshakeSuccess:
+      type: object
+      additionalProperties: false
+      required: [type, ok, version, capabilities]
+      properties:
+        type: { const: handshake }
+        ok: { const: true }
+        version: { const: 1 }
+        capabilities:
+          type: object
+          additionalProperties: false
+          required: [validationRejection]
+          properties:
+            validationRejection: { const: true, description: "Authenticated loaded IPC implementation preserves actual pre-execution HTTP validation rejection status and JSON-RPC body." }
     LocalSdkIpcValidationRejection: {"type":"object","additionalProperties":false,"required":["statusCode","body"],"properties":{"statusCode":{"type":"integer","minimum":400,"maximum":499},"body":{"type":"object","additionalProperties":false,"required":["jsonrpc","id","error"],"properties":{"jsonrpc":{"const":"2.0"},"id":{"type":"string","maxLength":128},"error":{"type":"object","additionalProperties":false,"required":["code","message","data"],"properties":{"code":{"const":-32602},"message":{"type":"string","maxLength":4096},"data":{"type":"object","additionalProperties":false,"required":["action","issues","unknownFields","schemaLookup"],"properties":{"action":{"type":"string","maxLength":128},"issues":{"type":"array","maxItems":100,"items":{"type":"object","additionalProperties":false,"required":["path","code","message"],"properties":{"path":{"type":"string","maxLength":4096},"code":{"enum":["invalid_type","invalid_value","missing_required","unknown_field","schema_missing"]},"message":{"type":"string","maxLength":4096}}}},"unknownFields":{"type":"array","maxItems":100,"items":{"type":"string","maxLength":4096}},"requiredFields":{"type":"array","maxItems":200,"items":{"type":"string","maxLength":4096}},"allowedFields":{"type":"array","maxItems":200,"items":{"type":"string","maxLength":4096}},"schemaLookup":{"type":"object","additionalProperties":false,"required":["tool","arguments"],"properties":{"tool":{"const":"p1_system"},"arguments":{"type":"object","additionalProperties":false,"required":["action","tool_name","x_aglit_ai_tool_reason","x_aglit_ai_risk_score"],"properties":{"action":{"const":"view_action_input_schema"},"tool_name":{"type":"string","maxLength":4096},"tool_action":{"type":"string","maxLength":4096},"x_aglit_ai_tool_reason":{"type":"string","maxLength":4096},"x_aglit_ai_risk_score":{"const":0}}}}}}}}}}}}}
     CustomerGuestConfigurationRequest:
       oneOf:
