@@ -148,3 +148,16 @@ Frozen older job tooling retains its original dependency paths and behavior. New
 normal native lanes use the persistent release-pipeline source/dependency/store
 roots; temporary diagnostic or task checkouts are not admitted as substitute
 release/dependency caches by this change.
+
+
+Desktop CD treats a closed failed or cancelled native deployment as a terminal
+failed rollout. A later changed source or explicit same-source policy revision
+can admit a new guarded attempt; the original failure remains in history. An
+uncertain deployment stays blocked and cannot be replayed through this path.
+
+Desktop CD production promotion reads its frozen canary job IDs directly and
+reuses the exact deployment-bound sanity/feature checks. Sanity must follow the
+immutable native install time; later feature observations do not make that sanity
+obsolete by advancing the deployment's update timestamp. Original canaries and
+sanity remain eligible outside the recent-job page, and subsequent permission
+resets still require new canary proof. Legacy promotion gates remain unchanged.
