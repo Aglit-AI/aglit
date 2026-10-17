@@ -35,6 +35,13 @@ def unlock(keychain, password):
             except OSError:
                 break
             if b'password to unlock' in prompt.lower() and not sent:
+                # Inspect the actual native prompt terminal immediately before
+                # writing. Never assume security disabled echo after its prompt.
+                if not os.isatty(master):
+                    raise RuntimeError('Native keychain prompt is not a terminal')
+                flags = termios.tcgetattr(master)
+                if flags[3] & (termios.ECHO | termios.ECHONL):
+                    raise RuntimeError('Native keychain prompt echo is not disabled')
                 os.write(master, password.encode() + b'\n')
                 sent = True
                 prompt = b''
