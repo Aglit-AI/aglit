@@ -26,7 +26,7 @@ const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'in
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
-let activeBuild,activeResource,pipelineCache,pipelineLane;
+let activeBuild,activeResource,pipelineCache,pipelineLane,hostNativeCustody;
 const { acquireLane, installDependencies } = require('./pipeline-build-lane.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
@@ -70,7 +70,13 @@ function run(exe,args,options={}){
   const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);if(child.pid)recordChild(child.pid,true);
+  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false});ownedChildren.add(child);
+  const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
+  if(hostClosures){
+   const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
+   hostClosures.add(closed);
+  }
+  if(child.pid)recordChild(child.pid,true);
   // Keep the exact ChildProcess occurrence until its native close event. An
   // error event or recycled PID cannot settle resource custody.
   const resource=activeResource;
@@ -88,10 +94,10 @@ function run(exe,args,options={}){
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   if(options.inputFile){const stream=fs.createReadStream(options.inputFile);stream.on('error',()=>child.kill());child.stdin.on('error',()=>stream.destroy());stream.pipe(child.stdin);}
   let output='',diagnostic='',size=0,timedOut=false,killTimer;
-  child.stderr.on('data',data=>{if(!options.capture)runnerLog.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
+  child.stderr.on('data',data=>{if(!options.capture)runnerLog.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;if(hostCustody)hostCustody.uncertain=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
   if(!options.capture)child.stdout.on('data',data=>runnerLog.write(data));
   if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
-  child.on('error',error=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
+  child.on('error',error=>{if(hostCustody)hostCustody.uncertain=true;clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
   child.on('close',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));const commandFailure=classifyPipelineCommandFailure(diagnostic);const nativeReason=['windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable'].find(reason=>diagnostic.split(/[^a-z-]+/).includes(reason));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(commandFailure?' — '+commandFailure.message:nativeReason?' — '+nativeReason:/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
  });
 }
@@ -468,9 +474,12 @@ function runnerOperationState(targetJobId,targetAction){
 }
 async function execute(job){
  const jobStartedAt=Date.now();
- let closeJobTooling;
+ const hostBuild=job.action==='build'&&job.deploymentTarget==='host-controller';
+ if(hostBuild){if(hostNativeCustody?.closures.size)throw Error('Prior host native child custody unresolved');hostNativeCustody={closures:new Set(),uncertain:false};}
+ let closeJobTooling,failedHostAcknowledged=false,finishedHostManifest=false;
  const completeJob=async body=>{
   const result=await api(body);
+  if(hostBuild&&body.success===false&&result.job?.id===job.id&&result.job.sha===job.sha&&result.job.action==='build'&&result.job.deploymentTarget==='host-controller'&&result.job.state==='failed')failedHostAcknowledged=true;
   if(activeResource&&typeof body.success==='boolean'){
    try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:body.success===true?publicationSettlement({workspace:activeResource.workspace,sourceRoot:activeResource.sourceRoot,job,completion:result,resourceReceipt:body.resourceReceipt}):null});}
    catch{activeResource.trackingFailed=true;logger.error('Resource completion evidence unconfirmed; original artifacts preserved');}
@@ -751,6 +760,14 @@ async function execute(job){
  }finally{
   executionFinished=true;clearInterval(heartbeat);clearInterval(leaseDeadline);
   if(pipelineCache){const cache=pipelineCache;pipelineCache=undefined;await cache.close().catch(()=>logger.error('Job-local cache finalization deferred; durable artifacts preserved'));}
+  let hostSettled=true;
+  if(hostBuild&&hostNativeCustody?.closures.size){
+   let timer;
+   hostSettled=await Promise.race([Promise.allSettled([...hostNativeCustody.closures]).then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),5000);})]);
+   clearTimeout(timer);
+  }
+  if(hostBuild&&hostNativeCustody?.uncertain)hostSettled=false;
+  if(!hostSettled){stop();logger.error('Host native child close unconfirmed; lane, manifest and tooling custody retained');}
   let resourceSettled=true;
   if(activeResource?.childClosures.size){
    let timer;
@@ -761,7 +778,7 @@ async function execute(job){
     logger.error('Resource native child close unresolved; source lane and original custody retained, further claims fenced');
    }
   }
-  if(resourceSettled&&pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();}
+  if(resourceSettled&&hostSettled&&pipelineLane){const lane=pipelineLane;pipelineLane=undefined;lane.close();}
   if(resourceSettled&&activeResource){
    const resource=activeResource;activeResource=undefined;
    try{if(resource.trackingFailed)throw Error('Resource lifecycle custody incomplete');finishResourceLifecycle(resource.workspace);}
@@ -769,15 +786,25 @@ async function execute(job){
   }
   logger.log(JSON.stringify({pipelineJobTiming:{jobId:job.id,source:job.sha,action:job.action,phase:'execution-total',elapsedMs:Date.now()-jobStartedAt}}));
   try{
+  if(hostBuild&&!hostSettled)throw Error('Original host child custody remains active');
   if(useMarker)fs.unlinkSync(useMarker);
   if(activeBuild){
    const workspace=activeBuild;activeBuild=undefined;
    const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
    saveManifest(workspace,{...manifest,finished:true,...(manifest.state==='admitted'?{}:{state:'failed'})});
+   if(hostBuild){const finished=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));finishedHostManifest=finished.jobId===job.id&&finished.source===job.sha&&finished.ownerPid===process.pid&&finished.state==='failed'&&finished.finished===true&&Array.isArray(finished.children)&&finished.children.length===0;}
    // Keep retention out of the listener's event loop after the job lease ends.
    try{await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath],{allowStopping:true,timeout:120000});}catch{logger.error('Artifact retention deferred; next startup/admission retries it');}
   }
   }catch{logger.error('Artifact finalization deferred; preserve unknown owners');}
+  // Failed host compilation is terminal only after authenticated backend failure,
+  // native ChildProcess close and the original finished manifest all agree.
+  // Resource publication, uncertain work and lost leases never use this path.
+  if(hostBuild&&hostSettled&&!lostLease&&failedHostAcknowledged&&finishedHostManifest&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0&&closeJobTooling){
+   try{closeJobTooling();closeJobTooling=undefined;}catch{logger.error('Closed failed host tooling pin retained; finalization deferred');}
+  }
+  if(hostBuild&&hostNativeCustody?.uncertain)stop();
+  if(hostBuild&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0)hostNativeCustody=undefined;
  }
 }
 (async()=>{
