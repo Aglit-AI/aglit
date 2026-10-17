@@ -154,3 +154,8 @@ outputs, neither revision tracks them, and native file custody remains stable.
 Tracked edits, other untracked paths and symlinks remain protected. Qualification
 reads metadata asynchronously; it never moves or deletes cached files or changes
 private Git exclusions.
+
+On macOS the allocation child clears only its own Darwin background role before
+executing `du`, retaining the inherited CPU nice priority. Each query remains
+bounded to five minutes; incomplete accounting still refuses admission. The
+100 GiB root, 20 GiB store and 25 GB free-space limits remain unchanged.

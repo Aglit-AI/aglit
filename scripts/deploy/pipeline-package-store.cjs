@@ -63,7 +63,12 @@ async function allocation(directory) {
   if (process.platform === 'win32') throw Error('Pipeline allocated-byte accounting requires a native Windows adapter');
   // Native lanes can contain millions of files. A concurrent build can make
   // allocated-byte accounting exceed one minute without changing the budget.
-  const { stdout: output } = await execFile('/usr/bin/du', ['-sk', directory], { encoding: 'utf8', timeout: 180000, maxBuffer: 4096 });
+  // A low-priority native build still needs bounded, responsive metadata I/O.
+  // Scope the policy to this accounting child; retain its inherited CPU nice.
+  const darwin=process.platform==='darwin';
+  const executable=darwin?'/bin/sh':'/usr/bin/du';
+  const args=darwin?['-c','/usr/sbin/taskpolicy -B -p "$$" && exec /usr/bin/du -sk "$1"','pipeline-allocation',directory]:['-sk',directory];
+  const { stdout: output } = await execFile(executable, args, { encoding: 'utf8', timeout: darwin?300000:180000, maxBuffer: 4096 });
   const match = output.match(/^(\d+)\s/);
   if (!match || !Number.isSafeInteger(Number(match[1]) * 1024)) throw Error('Pipeline allocation unavailable');
   return Number(match[1]) * 1024;
