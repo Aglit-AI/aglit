@@ -1,3 +1,4 @@
+import type {CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
@@ -23,10 +24,10 @@ type NativeOwner=Readonly<{kind:'customer-windows-local-guest-owner-v1';installa
  * No credentials, arbitrary executable, renderer paths or destination inputs. */
 export async function openCustomerWindowsGuestUiLease(deps:{
   custody:CustomerWindowsGuestCustody;owner:NativeOwner;nodeSha256:string;
-  passwordFile:string;assertLive():Promise<void>;
+  passwordFile:string;user:CustomerWindowsGuestUser;assertLive():Promise<void>;
 }):Promise<CustomerWindowsGuestUiLease> {
   await deps.assertLive();
-  if(!/^[a-f0-9]{64}$/.test(deps.nodeSha256))throw new Error('Admitted guest Node checksum required');
+  if(!['aglit','admin'].includes(deps.user)||!/^[a-f0-9]{64}$/.test(deps.nodeSha256))throw new Error('Admitted guest Node checksum required');
   const owner=await deps.custody.ownerRecord(),paths=await deps.custody.ownedPaths();
   const facts=await readCustomerWindowsNativeFacts();
   if(owner.sid!==facts.sid||owner.hostBinding!==facts.hostBinding||owner.vmId!==deps.owner.guestHardwareId||
@@ -40,7 +41,7 @@ export async function openCustomerWindowsGuestUiLease(deps:{
   env.PATH=path.win32.dirname(executable)+';'+path.win32.join(process.env.SystemRoot!,'System32');
   env.VBOX_USER_HOME=path.win32.join(paths.root,'engine');
   const child=spawn(executable,['--nologo','guestcontrol',owner.vmId,'run','--exe','C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-    '--username','aglit','--passwordfile',deps.passwordFile,'--profile','--wait-stdout','--wait-stderr','--timeout','900000','--',
+    '--username',deps.user,'--passwordfile',deps.passwordFile,'--profile','--wait-stdout','--wait-stderr','--timeout','900000','--',
     '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(customerWindowsGuestUiProgram,'utf16le').toString('base64')],
     {env,windowsHide:true,stdio:['pipe','pipe','ignore']});
   child.stdin.on('error',()=>{});
