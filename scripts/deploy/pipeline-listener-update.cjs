@@ -7,7 +7,7 @@ const {createRequire}=require('node:module');
 const {checkout,pipelineRoot}=require('./pipeline-build-lane.cjs');
 const {authorizePipelineListenerPreparation,pipelineListenerOperation}=require('./pipeline-release-authorize.cjs');
 const schema=require('./pipeline-listener-update.schema.json');
-const deviceId='6274c588cc041450',host='allens-macbook-pro.tailnet.ts.net',label='ai.aglit.pipeline.commands';
+const deviceId='6274c588cc041450',host='allens-macbook-pro.tailnet.ts.net';
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const native=(exe,args,input)=>execFileSync(exe,args,{input,encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['pipe','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
 function validate(value,rule=schema){
@@ -36,18 +36,22 @@ function privateDirectory(dir){
 }
 function birth(pid){const value=native('/bin/ps',['-p',String(pid),'-o','lstart=']);if(!value)throw Error('Original native process birth unavailable');return hash(value);}
 function processExists(pid){try{process.kill(pid,0);return true;}catch(error){if(error.code==='ESRCH')return false;throw Error('Original listener liveness uncertain');}}
-function selectorState(selector){
+function definition(kind){if(!['build','commands'].includes(kind))throw Error('Fixed listener kind required');return {label:'ai.aglit.pipeline.'+kind,lock:kind==='build'?'build-runner.lock':'command-runner.lock',mode:kind==='build'?['listen-builds']:[]};}
+function selectorState(selector,kind){
+ const {label,mode}=definition(kind);
  const original=regular(selector,{privateFile:false}),plist=JSON.parse(native('/usr/bin/plutil',['-convert','json','-o','-','-'],original.bytes));
- if(plist.Label!==label||!Array.isArray(plist.ProgramArguments)||plist.ProgramArguments.length!==2||!plist.ProgramArguments.every(v=>typeof v==='string'&&path.isAbsolute(v))||Object.keys(plist.EnvironmentVariables??{}).some(k=>['PIPELINE_RUNNER_TOKEN','PIPELINE_BUILD_TOKEN','PIPELINE_INGRESS_TOKEN'].includes(k)))throw Error('Original command listener selector unavailable');
+ if(plist.Label!==label||!Array.isArray(plist.ProgramArguments)||plist.ProgramArguments.length!==2+mode.length||!plist.ProgramArguments.slice(0,2).every(v=>typeof v==='string'&&path.isAbsolute(v))||mode.some((v,i)=>plist.ProgramArguments[i+2]!==v)||Object.keys(plist.EnvironmentVariables??{}).some(k=>['PIPELINE_RUNNER_TOKEN','PIPELINE_BUILD_TOKEN','PIPELINE_INGRESS_TOKEN'].includes(k)))throw Error('Original command listener selector unavailable');
  const print=native('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label]),pid=Number(print.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
  if(!Number.isSafeInteger(pid)||pid<1||!processExists(pid))throw Error('Original command listener is not running');
  const command=native('/bin/ps',['-p',String(pid),'-o','command=']);
  if(!command.includes(plist.ProgramArguments[1])||!command.includes(plist.ProgramArguments[0]))throw Error('Original command listener PID binding changed');
  return{original,plist,pid,birthDigest:birth(pid)};
 }
-function childless(pid,oldScript){
+function childless(pid,oldScript,kind){
  const rows=native('/bin/ps',['-axo','pid=,ppid=,command=']).split('\n').map(line=>line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean);
- const commands=rows.filter(m=>m[3].includes('/scripts/deploy/pipeline-runner.cjs')&&!/pipeline-runner\.cjs\s+(?:execute-build|listen-builds|watch|inspect|build)(?:\s|$)/.test(m[3]));
+ const runners=rows.filter(m=>m[3].includes('/scripts/deploy/pipeline-runner.cjs'));
+ const commands=kind==='build'?runners.filter(m=>/pipeline-runner\.cjs\s+listen-builds(?:\s|$)/.test(m[3])):runners.filter(m=>!/pipeline-runner\.cjs\s+(?:execute-build|listen-builds|watch|inspect|build|update-listeners)(?:\s|$)/.test(m[3]));
+ if(kind==='build'&&runners.some(m=>/pipeline-runner\.cjs\s+execute-build(?:\s|$)/.test(m[3])))throw Error('Original build listener still owns native work');
  if(rows.some(m=>Number(m[2])===pid)||commands.length!==1||Number(commands[0][1])!==pid||!commands[0][3].includes(oldScript))throw Error('Original command listener still owns native work');
 }
 function credentialFiles(config){
@@ -71,15 +75,36 @@ function sourceIdentity(config,source,sha){
 }
 function readHandoff(file){const data=JSON.parse(regular(file).bytes);validate(data);if(hash(JSON.stringify(data.plan))!==data.planDigest)throw Error('Original listener plan digest changed');return data;}
 function writeHandoff(file,value,exclusive=false){validate(value);if(exclusive){fs.writeFileSync(file,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});return;}const old=readHandoff(file);if(old.planDigest!==value.planDigest||old.ticket!==value.ticket)throw Error('Original listener plan owner changed');const temp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
-async function updateListener({root,output,jobId,source,authorization}){
- if(authorization.authorized!==false||authorization.listenerUpdateOnly!==true||authorization.listenerPreparationAuthorized!==true||authorization.sourceSha!==source||authorization.listenerUpdate?.source!==source||authorization.listenerUpdate?.state!=='waiting-idle'||authorization.listenerUpdate.deviceId!==deviceId||authorization.listenerUpdate.physicalHost!==host)throw Error('Explicit original listener workflow required');
+function verifyUpdaterProfile({root,config,configPath}){
+ if(JSON.stringify(JSON.parse(regular(configPath).bytes))!==JSON.stringify(config)||process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath)throw Error('Original updater profile unavailable');
+ privateDirectory(config.stateDirectory);assertOriginalDevice(root,config);credentialFiles(config);
+ const source=native('git',['-C',root,'rev-parse','HEAD']);sourceIdentity(config,root,source);
+ const dependencyRequire=createRequire(path.join(config.runnerDependencyRoot||config.repo,'package.json'));
+ if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned listener dependencies unavailable');
+ for(const kind of ['build','commands']){
+  const d=definition(kind),selector=path.join(os.homedir(),'Library/LaunchAgents',d.label+'.plist'),old=selectorState(selector,kind);
+  if(old.pid===process.pid||old.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath||fs.realpathSync(old.plist.ProgramArguments[0])!==fs.realpathSync(process.execPath)||regular(path.join(config.stateDirectory,d.lock),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original listener owner changed');
+  childless(old.pid,old.plist.ProgramArguments[1],kind);
+ }
+ return source;
+}
+async function updateListener(input){
+ if(input.authorization.listenerUpdate?.version!==2)throw Error('Versioned original listener workflow required');
+ const buildReceipt=await updateOneListener({...input,kind:'build'});
+ const authorization=await authorizePipelineListenerPreparation();
+ const commandReceipt=await updateOneListener({...input,authorization,kind:'commands'});
+ return {...commandReceipt,buildOldPid:buildReceipt.oldPid,buildNewPid:buildReceipt.newPid};
+}
+async function updateOneListener({root,output,jobId,source,authorization,kind}){
+ const {label,lock:lockName,mode}=definition(kind),readyState=kind==='build'?'build-ready':'verified';
+ if(authorization.authorized!==false||authorization.listenerUpdateOnly!==true||authorization.listenerPreparationAuthorized!==true||authorization.sourceSha!==source||authorization.listenerUpdate?.source!==source||authorization.listenerUpdate?.state!==(kind==='build'?'waiting-idle':'build-ready')||authorization.listenerUpdate.deviceId!==deviceId||authorization.listenerUpdate.physicalHost!==host)throw Error('Explicit original listener workflow required');
  const configurationPath=authorization.configurationPath,configuration=regular(configurationPath),config=JSON.parse(configuration.bytes);
  if(process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configurationPath||output!==require('./pipeline-build-workspace.cjs').buildWorkspace(config,jobId).outputs||native('git',['-C',root,'rev-parse','HEAD'])!==source)throw Error('Original listener configuration/source changed');
  privateDirectory(config.stateDirectory);assertOriginalDevice(root,config);
- const credentials=credentialFiles(config),selector=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist'),old=selectorState(selector);
+ const credentials=credentialFiles(config),selector=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist'),old=selectorState(selector,kind);
  if(old.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configurationPath||old.pid===process.pid||fs.realpathSync(old.plist.ProgramArguments[0])!==fs.realpathSync(process.execPath))throw Error('Original listener configuration selector changed');
- if(regular(path.join(config.stateDirectory,'command-runner.lock'),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original command listener lock owner changed');
- childless(old.pid,old.plist.ProgramArguments[1]);
+ if(regular(path.join(config.stateDirectory,lockName),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original command listener lock owner changed');
+ childless(old.pid,old.plist.ProgramArguments[1],kind);
  const dependencyRequire=createRequire(path.join(config.runnerDependencyRoot||config.repo,'package.json'));
  if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned listener dependencies unavailable');
  const directory=path.join(config.stateDirectory,'listener-handoffs');fs.mkdirSync(directory,{recursive:true,mode:0o700});privateDirectory(directory);
@@ -87,56 +112,56 @@ async function updateListener({root,output,jobId,source,authorization}){
  let stopping=false,ownedChild;
  const stop=()=>{stopping=true;ownedChild?.kill('SIGTERM');};process.on('SIGINT',stop);process.on('SIGTERM',stop);
  try{
-  const file=path.join(directory,jobId+'.json');if(fs.existsSync(file))throw Error('Original native handoff already exists; inspect it without replay');
+  const file=path.join(directory,jobId+'-'+kind+'.json');if(fs.existsSync(file))throw Error('Original native handoff already exists; inspect it without replay');
   const sourceRoot=path.join(pipelineRoot(config),'release-tooling','runner-'+source,'source');
   if(!fs.existsSync(sourceRoot)){
    const run=(exe,args,options={})=>new Promise((resolve,reject)=>{if(stopping)return reject(Error('Original listener preparation stopped'));const child=ownedChild=spawn(exe,args,{cwd:options.cwd||config.repo,env:{...process.env,...options.env},stdio:['ignore','ignore','ignore']});let timedOut=false;const timer=setTimeout(()=>{timedOut=true;child.kill('SIGTERM');},120000);child.once('error',error=>{clearTimeout(timer);reject(error);});child.once('close',code=>{clearTimeout(timer);if(ownedChild===child)ownedChild=undefined;code===0&&!timedOut&&!stopping?resolve():reject(Error('Immutable listener source preparation failed'));});});
    await checkout(config,sourceRoot,source,run);
   }
   const sourceTree=sourceIdentity(config,sourceRoot,source),newScript=path.join(sourceRoot,'scripts/deploy/pipeline-runner.cjs');
-  const plan={version:1,kind:'aglit-private-listener-handoff-v1',jobId,source,deviceId,physicalHost:host,configurationPath,configurationSha256:hash(configuration.bytes),credentials:credentials.map(({file,stat})=>({file,stat})),selector,selectorSha256:hash(old.original.bytes),oldPid:old.pid,oldBirthDigest:old.birthDigest,nodeExecutable:old.plist.ProgramArguments[0],oldScript:old.plist.ProgramArguments[1],sourceRoot,sourceTree,newScript,newScriptSha256:hash(regular(newScript,{privateFile:false}).bytes),preparedAt:Date.now()};
+  const plan={version:1,kind:'aglit-private-listener-handoff-v1',listenerKind:kind,jobId,source,deviceId,physicalHost:host,configurationPath,configurationSha256:hash(configuration.bytes),credentials:credentials.map(({file,stat})=>({file,stat})),selector,selectorSha256:hash(old.original.bytes),oldPid:old.pid,oldBirthDigest:old.birthDigest,nodeExecutable:old.plist.ProgramArguments[0],oldScript:old.plist.ProgramArguments[1],sourceRoot,sourceTree,newScript,newScriptSha256:hash(regular(newScript,{privateFile:false}).bytes),preparedAt:Date.now()};
   const planDigest=hash(JSON.stringify(plan));
-  const prepared=await pipelineListenerOperation({action:'listener-prepare',planDigest,oldPid:old.pid});
+  const prepared=await pipelineListenerOperation({action:'listener-prepare',listenerKind:kind,planDigest,oldPid:old.pid});
   const handoff={plan,planDigest,ticket:prepared.ticket,phase:'prepared'};writeHandoff(file,handoff,true);
   const assertUnchanged=()=>{
    if(stopping)throw Error('Original listener handoff stopped');
    assertOriginalDevice(root,config);
    if(!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes))||!regular(selector,{privateFile:false}).bytes.equals(old.original.bytes))throw Error('Original listener custody changed before handoff');
-   const current=selectorState(selector);if(current.pid!==old.pid||current.birthDigest!==old.birthDigest)throw Error('Original native listener owner changed');childless(current.pid,plan.oldScript);
-   if(regular(path.join(config.stateDirectory,'command-runner.lock'),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original command listener lock owner changed');
+   const current=selectorState(selector,kind);if(current.pid!==old.pid||current.birthDigest!==old.birthDigest)throw Error('Original native listener owner changed');childless(current.pid,plan.oldScript,kind);
+   if(regular(path.join(config.stateDirectory,lockName),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original command listener lock owner changed');
    if(sourceIdentity(config,sourceRoot,source)!==sourceTree||hash(regular(newScript,{privateFile:false}).bytes)!==plan.newScriptSha256)throw Error('Prepared listener source changed');
   };
   await authorizePipelineListenerPreparation();assertUnchanged();
-  await pipelineListenerOperation({action:'listener-attempt',planDigest,ticket:handoff.ticket});
+  await pipelineListenerOperation({action:'listener-attempt',listenerKind:kind,planDigest,ticket:handoff.ticket});
   writeHandoff(file,{...handoff,phase:'attempted'});assertUnchanged();
-  const next={...old.plist,ProgramArguments:[plan.nodeExecutable,newScript],EnvironmentVariables:{...old.plist.EnvironmentVariables,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
+  const next={...old.plist,ProgramArguments:[plan.nodeExecutable,newScript,...mode],EnvironmentVariables:{...old.plist.EnvironmentVariables,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
   const bytes=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(next))+'\n');
-  fs.writeFileSync(path.join(directory,jobId+'-original.plist'),old.original.bytes,{flag:'wx',mode:0o600});
-  const temporary=path.join(directory,jobId+'-next.plist');fs.writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});
+  fs.writeFileSync(path.join(directory,jobId+'-'+kind+'-original.plist'),old.original.bytes,{flag:'wx',mode:0o600});
+  const temporary=path.join(directory,jobId+'-'+kind+'-next.plist');fs.writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});
   assertUnchanged();fs.renameSync(temporary,selector);
   native('/bin/launchctl',['bootout','gui/'+process.getuid()+'/'+label]);
   const stopDeadline=Date.now()+5000;while(processExists(old.pid)&&Date.now()<stopDeadline)await new Promise(resolve=>setTimeout(resolve,100));
-  if(stopping||processExists(old.pid)||fs.existsSync(path.join(config.stateDirectory,'command-runner.lock'))||!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener stop unconfirmed; handoff not replayed');
+  if(stopping||processExists(old.pid)||fs.existsSync(path.join(config.stateDirectory,lockName))||!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener stop unconfirmed; handoff not replayed');
   native('/bin/launchctl',['bootstrap','gui/'+process.getuid(),selector]);
   let result;const deadline=Date.now()+15000;
-  do{result=await pipelineListenerOperation({action:'listener-status',planDigest,ticket:handoff.ticket});if(result.listenerUpdate?.state==='verified')break;await new Promise(resolve=>setTimeout(resolve,1000));}while(Date.now()<deadline);
-  const current=selectorState(selector);
-  if(result?.listenerUpdate?.state!=='verified'||current.pid!==result.listenerUpdate.newPid||current.plist.ProgramArguments[1]!==newScript||!regular(selector,{privateFile:false}).bytes.equals(bytes)||!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original successor outcome unconfirmed; inspect existing handoff');
+  do{result=await pipelineListenerOperation({action:'listener-status',listenerKind:kind,planDigest,ticket:handoff.ticket});if(result.listenerUpdate?.state===readyState)break;await new Promise(resolve=>setTimeout(resolve,1000));}while(Date.now()<deadline);
+  const current=selectorState(selector,kind);
+  if(result?.listenerUpdate?.state!==readyState||current.pid!==(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)||current.birthDigest!==(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)||current.plist.ProgramArguments[1]!==newScript||!regular(selector,{privateFile:false}).bytes.equals(bytes)||!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original successor outcome unconfirmed; inspect existing handoff');
   writeHandoff(file,{...handoff,phase:'verified'});
   return{jobId,source,deviceId,physicalHost:host,oldPid:old.pid,newPid:current.pid,planDigest,verifiedAt:Date.now()};
  }finally{process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);fs.rmdirSync(lock);}
 }
-async function acknowledgeListenerStartup({config,configPath,api}){
+async function acknowledgeListenerStartup({config,configPath,api,kind}){
  const file=process.env.AGLIT_PIPELINE_LISTENER_HANDOFF;if(!file)return;
- if(file!==path.join(config.stateDirectory,'listener-handoffs',path.basename(file))||!/^[-a-f0-9]{36}\.json$/.test(path.basename(file)))throw Error('Original private handoff path required');
- const handoff=readHandoff(file),p=handoff.plan;
+ if(file!==path.join(config.stateDirectory,'listener-handoffs',path.basename(file))||!/^[-a-f0-9]{36}-(?:build|commands)\.json$/.test(path.basename(file)))throw Error('Original private handoff path required');
+ const handoff=readHandoff(file),p=handoff.plan;definition(kind);if(p.listenerKind!==kind)throw Error('Original listener family differs');
  if(p.configurationPath!==configPath||p.newScript!==__dirname+'/pipeline-runner.cjs'||process.argv[1]!==p.newScript||process.pid===p.oldPid||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256)throw Error('Loaded listener source differs from original plan');
  assertOriginalDevice(p.sourceRoot,config);
  if(handoff.phase==='verified')return;
  if(handoff.phase!=='attempted'||hash(regular(configPath).bytes)!==p.configurationSha256||p.credentials.some(c=>JSON.stringify(regular(c.file).stat)!==JSON.stringify(c.stat)))throw Error('Original listener profile changed before successor receipt');
- const selector=selectorState(p.selector);if(selector.pid!==process.pid||selector.plist.ProgramArguments[1]!==p.newScript||selector.plist.EnvironmentVariables?.AGLIT_PIPELINE_LISTENER_HANDOFF!==file)throw Error('Loaded listener is not the selected original native owner');
- const result=await api({action:'listener-ready',jobId:p.jobId,ticket:handoff.ticket,planDigest:handoff.planDigest,source:p.source,pid:process.pid,birthDigest:birth(process.pid)});
- if(result.listenerUpdate?.state!=='verified'||result.listenerUpdate.newPid!==process.pid)throw Error('Original successor receipt unconfirmed');
+ const selector=selectorState(p.selector,kind);if(selector.pid!==process.pid||selector.plist.ProgramArguments[1]!==p.newScript||selector.plist.EnvironmentVariables?.AGLIT_PIPELINE_LISTENER_HANDOFF!==file)throw Error('Loaded listener is not the selected original native owner');
+ const result=await api({action:'listener-ready',listenerKind:kind,jobId:p.jobId,ticket:handoff.ticket,planDigest:handoff.planDigest,source:p.source,pid:process.pid,birthDigest:birth(process.pid)});
+ if(result.listenerUpdate?.state!==(kind==='build'?'build-ready':'verified')||(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)!==process.pid||(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)!==birth(process.pid))throw Error('Original successor receipt unconfirmed');
 }
 function classifyListenerFailure(message){
  if(/still owns native work|not running|PID binding|owner changed/.test(message))return 'listener_owner_busy';
@@ -144,4 +169,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={updateListener,acknowledgeListenerStartup,classifyListenerFailure};
+module.exports={updateListener,acknowledgeListenerStartup,classifyListenerFailure,verifyUpdaterProfile};
