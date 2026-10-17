@@ -73,6 +73,7 @@ export class PipelineState {
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
       CREATE INDEX IF NOT EXISTS jobs_workflow ON jobs(json_extract(data, '$.workflowForDeploy'));
+      CREATE INDEX IF NOT EXISTS jobs_post_deploy ON jobs(json_extract(data, '$.postDeployForJobId'));
       CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
@@ -185,10 +186,30 @@ export class PipelineState {
       const check=canary?.hostAcceptance?.[device.deviceId];
       const blocked=hostPromotionBlocker(canary,release,check?this.read(check.guestDeploymentId):undefined,this.inventory(device.deviceId),device.deviceId,now);
       if(blocked)return blocked;
+      const sanityRow=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.postDeployForJobId')=? AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) ORDER BY created_at DESC LIMIT 1",canary!.id,device.deviceId)][0];
+      const sanity=sanityRow?JSON.parse(sanityRow.data) as PipelineJob:undefined;
+      const result=sanity?.results?.[device.deviceId],installed=canary!.hostControllerReceipts?.[device.deviceId];
+      const healthAt=result?.health?.healthCheckedAt;
+      if(!sanity||sanity.action!=='sanity'||sanity.channel!=='canary'||sanity.state!=='succeeded'||
+         !sanity.deviceIds.includes(device.deviceId)||!installed||sanity.createdAt<installed.checkedAt||
+         !check||result?.activeGenerationId!==check.guestGenerationId||
+         !result.generations.some(g=>g.id===check.guestGenerationId&&g.live&&g.gitCommit===check.guestSource)||
+         result.health?.state!=='healthy'||result.health.activeGenerationId!==check.guestGenerationId||
+         !Number.isSafeInteger(healthAt)||healthAt!<installed.checkedAt||healthAt!>now)
+        return 'Post-install sanity bound to the original host deployment required: '+device.deviceId;
     }
     return null;
   }
   private workflowBlocking(job:PipelineJob):string|null {
+    if(job.postDeployForJobId){
+      const parent=this.read(job.postDeployForJobId);
+      if(job.action!=='sanity'||!parent||!['canary','promote'].includes(parent.action)||
+         parent.state!=='succeeded'||parent.deploymentTarget!=='host-controller'||
+         job.channel!==(parent.action==='canary'?'canary':'production')||
+         !job.deviceIds.length||job.deviceIds.some(id=>!parent.deviceIds.includes(id)||
+           !parent.hostControllerReceipts?.[id]||job.createdAt<parent.hostControllerReceipts[id].checkedAt))
+        return 'Original completed host deployment is unavailable for post-install sanity';
+    }
     if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
     // Check before workflow bypasses, and only before the original runner lease
     // admits dispatch. Time alone must not interrupt a serial native installation.
@@ -424,7 +445,6 @@ export class PipelineState {
               const expected=release.build.hostControllerInstallers?.[device.platform as 'mac'|'win'];
               if(!canary||canary.releaseId!==release.id||canary.state!=='succeeded'||!receipt||receipt.sourceCommit!==expected?.sourceCommit||receipt.installerSha256!==expected?.installerSha256||receipt.installedVersion!==expected?.installedVersion||receipt.physicalHost!==device.host)throw new Conflict('Verified host installer Squad canary required before promotion');
               if(history.some(j=>j.action==='permission-reset'&&j.createdAt>=canary.createdAt&&j.deviceIds.includes(id)&&j.state!=='cancelled'))throw new Conflict('Rerun Squad canary after OS permissions are reapproved');
-              if(!history.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=canary.updatedAt&&j.results?.[id]?.health?.state==='healthy'))throw new Conflict('Post-install Squad guest sanity required before host promotion');
               continue;
             }
             const result=canary?.results?.[id];
@@ -1150,7 +1170,15 @@ export class PipelineState {
         const macs=pipelineTargets().flatMap(t=>t.devices).filter(d=>d.platform==='mac'&&job.deviceIds.includes(d.deviceId));
         for(const device of macs){const current=job.results?.[device.deviceId];if(current?.activeGenerationId)this.command({action:'permission-reset',requestId:job.id+'-reset-'+device.deviceId,deviceId:device.deviceId,expectedActiveGenerationId:current.activeGenerationId},job.actor,true);}
       }
-      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions)this.command({action:'sanity',requestId:job.id+'-sanity',channel:job.action==='canary'?'canary':'production',...(job.deviceIds.length===1?{deviceId:job.deviceIds[0]}:{})},job.actor,true);
+      if(body.success && ['canary','promote'].includes(job.action) && !job.resetPermissions){
+        const channel=job.action==='canary'?'canary':'production';
+        if(job.deploymentTarget==='host-controller'){
+          for(const deviceId of job.deviceIds){
+            const sanity=this.command({action:'sanity',requestId:job.id+'-sanity-'+deviceId,channel,deviceId},job.actor,true).job;
+            this.save({...sanity,postDeployForJobId:job.id});
+          }
+        }else this.command({action:'sanity',requestId:job.id+'-sanity',channel,...(job.deviceIds.length===1?{deviceId:job.deviceIds[0]}:{})},job.actor,true);
+      }
       return Response.json({ job });
       });
     } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict ? 409 : 400 }); }
