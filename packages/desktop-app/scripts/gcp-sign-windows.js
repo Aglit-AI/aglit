@@ -149,7 +149,7 @@ async function sign(configuration) {
   console.log(`[GCP Sign] Using SignTool: ${signtool}`);
   console.log(`[GCP Sign] Key: ${keyUri.split('/').slice(-3).join('/')}`);
 
-  return new Promise((resolve, reject) => {
+  return require('../../../scripts/deploy/release-timings.cjs').measure('windows-sign',()=>new Promise((resolve, reject) => {
     const proc = spawn(signtool, args, {
       stdio: 'pipe',
       shell: false,
@@ -188,7 +188,7 @@ async function sign(configuration) {
     proc.on('error', err => {
       reject(new Error(`Failed to spawn SignTool: ${err.message}`));
     });
-  });
+  }));
 }
 
 // Export for electron-builder

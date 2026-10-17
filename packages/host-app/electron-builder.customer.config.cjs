@@ -6,6 +6,8 @@ const repo=path.resolve(__dirname,'../..');
 const {createRequire}=require('node:module'),controllerRequire=createRequire(path.join(repo,'packages/host-app/package.json'));
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-package.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs');
+const {measure}=require('../../scripts/deploy/release-timings.cjs');
+const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy.cjs');
 const entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
 const restoreSchema=require('../../scripts/deploy/customer-controller-restore.schema.json');
 const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{target:'dmg',arch:['arm64']},{target:'zip',arch:['arm64']}],category:'public.app-category.productivity'},win:{icon:path.join(repo,'assets/icons/icon.ico')}};
@@ -60,7 +62,7 @@ if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..
 const verifyInputs=()=>{controller.verify();if(!managed)factory.assertSource();if(trustPath&&!read(trustPath,16384).equals(trustBytes))throw Error('Public guest trust input changed');if(!read(entryPath,16384).equals(entryBytes)||!managed&&(!read(baselinePath,16384).equals(baselineBytes)||!read(exclusionsPath,262144).equals(exclusionsBytes)||!read(restoreManifest,16384).equals(restoreBytes)))throw Error('Reviewed public package inputs changed');if(!managed)verifyRestore(restorePath);};
 const resources=context=>path.join(context.appOutDir,context.packager.appInfo.productFilename+'.app','Contents/Resources');
 const verifyCopied=root=>{if(managed){for(const leaf of ['customer-mac-factory.json','customer-tart-channel','customer-mac-vnc-client','customer-guest-desktop-observer','customer-tart-lifetime','customer-restore-image','customer-guest-baseline.json','customer-fleet-public-keys.json','customer-guest-release-trust.json'])if(fs.existsSync(path.join(root,leaf)))throw Error('Managed existing-VM package contains fresh setup resources');}if(!managed){factory.verifyCopied(root);verifyRestore(path.join(root,'customer-restore-image'));}
- for(const [name,bytes]of [['customer-host-entry.json',entryBytes],...(!managed?[['customer-guest-baseline.json',baselineBytes],['customer-fleet-public-keys.json',exclusionsBytes]]:[]),...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])])if(!read(path.join(root,name),262144).equals(bytes))throw Error('Packaged public controller resource differs');
+ for(const [name,bytes]of [['customer-host-entry.json',entryBytes],...(!managed?[['customer-guest-baseline.json',baselineBytes],['customer-fleet-public-keys.json',exclusionsBytes]]:[]),...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])]){const copied=read(path.join(root,name),262144);if(!copied.equals(bytes))throw Error('Packaged public controller resource differs');assertPublicHostBytes(copied);}
  verifyAsar(path.join(root,'app.asar'),controller,controllerRequire('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:true,asar:true,asarUnpack:[],
  directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
@@ -70,12 +72,12 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
   sign:async options=>{if(!options||options.platform!=='darwin'||typeof options.app!=='string'||!path.isAbsolute(options.app))throw Error('Complete controller signing options required');
    const root=path.join(fs.realpathSync(options.app),'Contents/Resources');verifyInputs();verifyCopied(root);const inherited=managed?options.ignore:factory.signingIgnore(root,options.ignore),fixed=path.join(root,'customer-restore-image');
    const builder=createRequire(controllerRequire.resolve('electron-builder/package.json'));
-   await builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{ignore:file=>path.resolve(file)===fixed||inherited(file)})});verifyCopied(root);}},
+   await measure('app-sign',()=>builder('app-builder-lib/out/codeSign/macCodeSign').sign({...options,...(managed?{}:{ignore:file=>path.resolve(file)===fixed||inherited(file)})}));verifyCopied(root);}},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{verifyInputs();verifyCopied(resources(context));},
  afterSign:async context=>{const root=resources(context);verifyCopied(root);const profile=process.env.APPLE_NOTARY_PROFILE;
   if(typeof profile!=='string'||! /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile))throw Error('Existing public Keychain notary profile required');
   const appPath=path.dirname(path.dirname(root)),notary=controllerRequire('@electron/notarize');if(typeof notary.notarize!=='function')throw Error('Pinned notarization helper unavailable');
-  await notary.notarize({appPath,tool:'notarytool',keychainProfile:profile});command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
+  await measure('app-notarize',()=>notary.notarize({appPath,tool:'notarytool',keychainProfile:profile}));command('/usr/bin/xcrun',['stapler','validate',appPath]);command('/usr/sbin/spctl',['--assess','--type','execute',appPath]);verifyCopied(root);},
  extraResources:[...(!managed?factory.resources:[]),...trustResources,{from:entryPath,to:'customer-host-entry.json'},...(!managed?[{from:baselinePath,to:'customer-guest-baseline.json'},
   {from:restorePath,to:'customer-restore-image'},{from:exclusionsPath,to:'customer-fleet-public-keys.json'}]:[]),
   {from:path.join(__dirname,'resources/PrivacyInfo.xcprivacy'),to:'PrivacyInfo.xcprivacy'}]};

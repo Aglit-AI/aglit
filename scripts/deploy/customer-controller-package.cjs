@@ -2,6 +2,7 @@
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const schema = require('./customer-controller-package.schema.json');
+const { assertPublicHostBytes } = require('./host-release-privacy.cjs');
 const files = schema.properties.files.items.properties.path.enum;
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const stamp = st => [st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.uid,st.mode,st.nlink].join(':');
@@ -37,13 +38,13 @@ function admit(manifestPath, source, repo) {
  const verify=()=>{assertSource();if(!read(manifestPath,1048576).equals(manifestBytes))throw Error('Controller manifest changed');
   const actual=[];const visit=(dir,prefix='')=>{for(const entry of fs.readdirSync(dir,{withFileTypes:true})){const name=prefix+entry.name,full=path.join(dir,entry.name);if(entry.isSymbolicLink())throw Error('Controller build contains a link');if(entry.isDirectory())visit(full,name+'/');else if(entry.isFile())actual.push(name);else throw Error('Controller build contains special files');}};visit(app);
   if(actual.sort().join(',')!==[...files].sort().join(','))throw Error('Controller build contains unadmitted runtime assets');
-  for(const row of manifest.files){const bytes=read(path.join(app,row.path));if(bytes.length!==row.bytes||hash(bytes)!==row.sha256)throw Error('Actual controller build bytes differ');}
+  for(const row of manifest.files){const bytes=read(path.join(app,row.path));if(bytes.length!==row.bytes||hash(bytes)!==row.sha256)throw Error('Actual controller build bytes differ');assertPublicHostBytes(bytes);}
  };
  verify();return Object.freeze({manifest,app,verify,assertSource});
 }
 function verifyAsar(archive, admitted, asar) {
  const entries=asar.listPackage(archive).map(x=>x.replace(/^\//,'')).filter(x=>!['controller','renderer'].includes(x)).sort();
  if(entries.join(',')!==[...files].sort().join(','))throw Error('Packaged controller ASAR contains unadmitted files');
- for(const row of admitted.manifest.files){const stat=asar.statFile(archive,row.path);if(stat.link||stat.unpacked)throw Error('Controller code must remain in the signed ASAR');const bytes=asar.extractFile(archive,row.path);if(bytes.length!==row.bytes||hash(bytes)!==row.sha256)throw Error('Packaged controller code differs');}
+ for(const row of admitted.manifest.files){const stat=asar.statFile(archive,row.path);if(stat.link||stat.unpacked)throw Error('Controller code must remain in the signed ASAR');const bytes=asar.extractFile(archive,row.path);if(bytes.length!==row.bytes||hash(bytes)!==row.sha256)throw Error('Packaged controller code differs');assertPublicHostBytes(bytes);}
 }
 module.exports={parse,admit,verifyAsar,read,hash};

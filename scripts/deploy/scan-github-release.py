@@ -1,0 +1,389 @@
+#!/usr/bin/env python3
+"""Read-only inspection of the actual installer and update ZIP. Never execute payloads."""
+import base64
+import hashlib
+import gzip
+import io
+import importlib.util
+import json
+import os
+import pathlib
+import posixpath
+import re
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+MAX_FILE = 2 * 1024**3
+MAX_TOTAL = 16 * 1024**3
+MAX_ENTRIES = 150000
+RULES = (
+    ('email-address', rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[A-Za-z0-9][A-Za-z0-9.-]{0,190}\.[A-Za-z]{2,63}\b"),
+    ('private-key', rb'-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----'),
+    ('access-token', rb'\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255}|sk-(?:proj-|ant-)?[A-Za-z0-9_-]{32,255}|AKIA[A-Z0-9]{16})\b'),
+    ('credential-url', rb'\b(?:https?|ssh)://[^\s/"\'<>:@]{1,128}:[^\s/"\'<>@]{1,512}@'),
+    ('private-network', rb'\b[a-z0-9.-]{1,128}\.tail[0-9a-z]+\.ts\.net\b'),
+    ('developer-profile', rb'(?:/Users/|[A-Z]:\\Users\\)[^\s/\\"\'<>]{1,128}[\\/]'),
+)
+RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
+FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
+count = 0
+total = 0
+
+class Rejected(Exception):
+    pass
+
+def need(condition, reason):
+    if not condition:
+        raise Rejected(reason)
+
+def public_path(name):
+    need(isinstance(name, str) and 0 < len(name) <= 2048 and '\\' not in name and not name.startswith('/') and not re.search(r'[\x00-\x1f\x7f:]', name), 'archive-path')
+    need(all(part not in ('', '.', '..') for part in name.rstrip('/').split('/')), 'archive-path')
+    need(not FORBIDDEN.search(name), 'private-resource-path')
+    for reason, pattern in RULES:
+        need(not pattern.search(name.encode()), reason)
+    return name
+
+def run(args, timeout=120, input_bytes=None):
+    options = {'stdin': subprocess.DEVNULL} if input_bytes is None else {'input': input_bytes}
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout, **options)
+    need(result.returncode == 0, 'native-verification')
+    return result.stdout
+
+def matches_private_data(view):
+    # An email regex over every position in megabytes of minified JavaScript is
+    # needlessly expensive. Its bounded match must contain a literal @, so inspect
+    # only those candidate windows while preserving the exact same rule.
+    email_pattern = RULES[0][1]
+    at = view.find(b'@')
+    while at >= 0:
+        if email_pattern.search(view[max(0, at - 128):at + 320]):
+            return 'email-address'
+        at = view.find(b'@', at + 1)
+    lower = view.lower()
+    markers = {
+        'private-key': b'private key',
+        'access-token': (b'gh', b'github_pat_', b'sk-', b'akia'),
+        'credential-url': b'://',
+        'private-network': b'.ts.net',
+        'developer-profile': (b'/users/', b':\\users\\'),
+    }
+    for reason, pattern in RULES[1:]:
+        candidates = markers[reason]
+        if isinstance(candidates, bytes):
+            candidates = (candidates,)
+        if any(marker in lower for marker in candidates) and pattern.search(view):
+            return reason
+    return None
+
+def scan_stream(stream, length):
+    global count, total
+    count += 1
+    need(count <= MAX_ENTRIES and 0 <= length <= MAX_FILE, 'inspection-budget')
+    total += length
+    need(total <= MAX_TOTAL, 'inspection-budget')
+    digest = hashlib.sha256()
+    carry = b''
+    seen = 0
+    while True:
+        chunk = stream.read(1024 * 1024)
+        if not chunk:
+            break
+        seen += len(chunk)
+        need(seen <= length, 'entry-size')
+        digest.update(chunk)
+        # Inspect ASCII/UTF-8 and UTF-16 representations. Preserve a bounded tail
+        # so a token crossing read boundaries is still inspected.
+        window = carry + chunk
+        unescaped = re.sub(rb'\\(?:u00|x)([a-f0-9]{2})', lambda match: bytes([int(match[1], 16)]), window, flags=re.I).replace(b'\\\\', b'\\')
+        for view in (window, window.replace(b'\x00', b''), unescaped):
+            reason = matches_private_data(view)
+            need(reason is None, reason)
+        carry = window[-4096:]
+    need(seen == length, 'entry-size')
+    return digest.hexdigest()
+
+def archive_kind(name):
+    lower = name.lower()
+    if lower.endswith('.asar'):
+        return 'asar'
+    if lower.endswith('.zip'):
+        return 'zip'
+    if lower.endswith(('.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz')):
+        return 'tar'
+    # Unknown embedded containers are not silently declared safe.
+    need(not lower.endswith(('.7z', '.rar', '.dmg', '.iso', '.vhdx', '.img', '.qcow2', '.asar.gz')), 'unsupported-embedded-archive')
+    return None
+
+def inspect_entry(name, stream, length, depth):
+    public_path(name)
+    kind = archive_kind(name)
+    if kind:
+        need(depth < 5, 'archive-depth')
+        with tempfile.TemporaryFile() as saved:
+            copied = 0
+            while True:
+                data = stream.read(1024 * 1024)
+                if not data:
+                    break
+                copied += len(data)
+                need(copied <= length <= MAX_FILE, 'archive-size')
+                saved.write(data)
+            need(copied == length, 'archive-size')
+            saved.seek(0)
+            digest = scan_stream(saved, length)
+            saved.seek(0)
+            if kind == 'asar':
+                inspect_asar(saved, length, depth + 1)
+            elif kind == 'zip':
+                inspect_zip(saved, depth + 1)
+            else:
+                inspect_tar(saved, depth + 1)
+            return digest
+    return scan_stream(stream, length)
+
+def inspect_asar(stream, length, depth):
+    prefix = stream.read(16)
+    need(len(prefix) == 16, 'asar-header')
+    size_length, header_size, payload_size, json_size = struct.unpack('<IIII', prefix)
+    need(size_length == 4 and 8 <= header_size <= 32 * 1024**2 and payload_size + 4 == header_size and 0 < json_size <= header_size - 8 and 8 + header_size <= length, 'asar-header')
+    raw = stream.read(json_size)
+    header = json.loads(raw)
+    need(isinstance(header, dict) and set(header) == {'files'}, 'asar-header')
+    base = 8 + header_size
+    def visit(files, parent=''):
+        need(isinstance(files, dict), 'asar-header')
+        for leaf, entry in files.items():
+            need(isinstance(leaf, str) and '/' not in leaf and isinstance(entry, dict), 'asar-header')
+            name = public_path(parent + leaf)
+            if 'files' in entry:
+                visit(entry['files'], name + '/')
+            elif 'link' in entry:
+                public_path(entry['link'])
+            elif entry.get('unpacked'):
+                # Its physical file is inspected separately in the outer ZIP.
+                need(type(entry.get('size')) is int and 0 <= entry['size'] <= MAX_FILE, 'asar-unpacked')
+            else:
+                size = entry.get('size')
+                offset = entry.get('offset')
+                need(type(size) is int and 0 <= size <= MAX_FILE and isinstance(offset, str) and re.fullmatch(r'[0-9]{1,20}', offset), 'asar-entry')
+                start = base + int(offset)
+                need(base <= start <= length and start + size <= length, 'asar-entry')
+                stream.seek(start)
+                # Bound this view to one entry; adjacent content cannot be read.
+                with tempfile.TemporaryFile() as part:
+                    remaining = size
+                    while remaining:
+                        data = stream.read(min(1024 * 1024, remaining))
+                        need(data, 'asar-entry')
+                        part.write(data)
+                        remaining -= len(data)
+                    part.seek(0)
+                    inspect_entry(name, part, size, depth)
+    visit(header['files'])
+
+def inspect_zip(stream, depth=0):
+    inventory = {}
+    with zipfile.ZipFile(stream) as archive:
+        entries = archive.infolist()
+        need(0 < len(entries) <= MAX_ENTRIES, 'zip-inventory')
+        for entry in entries:
+            name = public_path(entry.filename)
+            need(name not in inventory and not entry.flag_bits & 1, 'zip-inventory')
+            if entry.is_dir():
+                continue
+            mode = entry.external_attr >> 16
+            with archive.open(entry) as data:
+                if stat.S_ISLNK(mode):
+                    need(entry.file_size <= 2048, 'zip-link')
+                    target = data.read().decode('utf8')
+                    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(name), target))
+                    need(not target.startswith('/') and not resolved.startswith('../') and '\\' not in target, 'zip-link')
+                    public_path(resolved)
+                    scan_stream(io.BytesIO(target.encode()), len(target.encode()))
+                    inventory[name] = ['link', target]
+                else:
+                    inventory[name] = ['file', inspect_entry(name, data, entry.file_size, depth)]
+    return inventory
+
+def inspect_tar(stream, depth):
+    with tarfile.open(fileobj=stream, mode='r:*') as archive:
+        for entry in archive:
+            public_path(entry.name)
+            if entry.isdir():
+                continue
+            need(entry.isfile(), 'embedded-tar-link')
+            data = archive.extractfile(entry)
+            need(data is not None, 'tar-entry')
+            with data:
+                inspect_entry(entry.name, data, entry.size, depth)
+
+def directory_inventory(root, prefix=''):
+    inventory = {}
+    def unreadable(_error):
+        raise Rejected('unreadable-native-resource')
+    for current, directories, files in os.walk(root, followlinks=False, onerror=unreadable):
+        for leaf in sorted(directories + files):
+            file = pathlib.Path(current, leaf)
+            name = public_path(prefix + file.relative_to(root).as_posix())
+            if file.is_symlink():
+                target = os.readlink(file)
+                need(not os.path.isabs(target) and file.resolve().is_relative_to(root.resolve()), 'native-link')
+                scan_stream(io.BytesIO(target.encode()), len(target.encode()))
+                inventory[name] = ['link', target]
+            elif file.is_file():
+                with file.open('rb') as data:
+                    inventory[name] = ['file', inspect_entry(name, data, file.stat().st_size, 0)]
+            else:
+                need(file.is_dir(), 'native-special-file')
+    return inventory
+
+def inspect_mac(installer, zipped, package):
+    need(sys.platform == 'darwin', 'native-mac-inspection-required')
+    requirement = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"'
+    run(['/usr/bin/codesign', '--verify', '--strict', '-R', requirement, str(installer)])
+    if package == 'host-app':
+        run(['/usr/bin/xcrun', 'stapler', 'validate', str(installer)])
+    with tempfile.TemporaryDirectory(prefix='aglit-release-mount-') as temporary:
+        mount = pathlib.Path(temporary, 'volume')
+        mount.mkdir()
+        mounted = False
+        try:
+            run(['/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen', '-mountpoint', str(mount), str(installer)])
+            mounted = True
+            need(set(p.name for p in mount.iterdir()) <= {'Aglit AI.app', 'Applications', '.background', '.DS_Store', '.VolumeIcon.icns', '.fseventsd', '.Trashes'}, 'dmg-inventory')
+            application = mount / 'Aglit AI.app'
+            need(application.is_dir() and not application.is_symlink(), 'dmg-application')
+            run(['/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', requirement, str(application)])
+            if package == 'host-app':
+                run(['/usr/bin/xcrun', 'stapler', 'validate', str(application)])
+                run(['/usr/sbin/spctl', '--assess', '--type', 'execute', str(application)])
+            need(directory_inventory(application, 'Aglit AI.app/') == zipped, 'installer-zip-payload-mismatch')
+            for extra in mount.iterdir():
+                if extra.name == 'Applications':
+                    need(extra.is_symlink() and os.readlink(extra) == '/Applications', 'dmg-applications-link')
+                elif extra.name != 'Aglit AI.app':
+                    if extra.is_dir():
+                        directory_inventory(extra)
+                    else:
+                        need(extra.is_file() and not extra.is_symlink(), 'dmg-extra')
+                        with extra.open('rb') as data:
+                            inspect_entry(extra.name, data, extra.stat().st_size, 0)
+        finally:
+            if mounted:
+                run(['/usr/bin/hdiutil', 'detach', str(mount)])
+
+def extract_7z(program, archive, target):
+    listing = run([program, 'l', '-slt', str(archive)]).decode('utf8')
+    need('\n----------\n' in listing.replace('\r\n', '\n'), 'native-archive-listing')
+    listing = listing.replace('\r\n', '\n').split('\n----------\n', 1)[1]
+    for block in listing.split('\n\n'):
+        fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
+        if 'Path' in fields:
+            public_path(fields['Path'].replace('\\', '/'))
+            need(not any(key in fields for key in ('Symbolic Link', 'Hard Link')), 'native-archive-link')
+    run([program, 'x', '-y', '-o' + str(target), str(archive)], 600)
+
+def inspect_windows(installer, zipped):
+    need(sys.platform == 'win32', 'native-windows-inspection-required')
+    # No installer execution or installation. Native Authenticode is read-only.
+    script = "$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){exit 1}"
+    run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8'))
+    program = shutil.which('7z') or str(pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files'), '7-Zip/7z.exe'))
+    need(pathlib.Path(program).is_file(), 'native-7zip-required')
+    with tempfile.TemporaryDirectory(prefix='aglit-release-nsis-') as temporary:
+        root = pathlib.Path(temporary)
+        extract_7z(program, installer, root / 'installer')
+        archive = root / 'installer/$PLUGINSDIR/app-64.7z'
+        need(archive.is_file() and not archive.is_symlink(), 'nsis-payload-required')
+        for file in (root / 'installer').rglob('*'):
+            need(not file.is_symlink(), 'nsis-link')
+            if file.is_file() and file != archive:
+                with file.open('rb') as data:
+                    inspect_entry(file.relative_to(root / 'installer').as_posix(), data, file.stat().st_size, 0)
+        extract_7z(program, archive, root / 'app')
+        need(directory_inventory(root / 'app') == zipped, 'installer-zip-payload-mismatch')
+
+def asset_names(version, platform, package):
+    brand = 'Aglit.Customer' if package == 'host-app' else 'Aglit.AI'
+    suffix = 'mac-arm64' if platform == 'mac' else 'windows-x64' if package == 'host-app' else 'win-x64'
+    stem = f'{brand}-{version}-{suffix}'
+    return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
+
+def main():
+    need(len(sys.argv) == 6, 'arguments')
+    directory, package, platform, version, source = sys.argv[1:]
+    need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
+    root = pathlib.Path(directory)
+    need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
+    names = asset_names(version, platform, package)
+    zip_path = root / next(name for name in names if name.endswith('.zip'))
+    spec = importlib.util.spec_from_file_location('shared_zip', pathlib.Path(__file__).with_name('inspect-shared-release-zip.py'))
+    shared = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shared)
+    shared.inspect(str(zip_path), platform)
+    with zip_path.open('rb') as data:
+        inventory = inspect_zip(data)
+    # ditto preserves signed macOS metadata as scanned AppleDouble sidecars.
+    comparison_inventory = {name: value for name, value in inventory.items() if not name.startswith('__MACOSX/')}
+    if platform == 'mac':
+        need(all(name.startswith('Aglit AI.app/') for name in comparison_inventory), 'mac-zip-inventory')
+    if package == 'host-app':
+        marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'customer-host-entry.json'
+        with zipfile.ZipFile(zip_path) as archive:
+            entry = json.loads(archive.read(marker))
+        need(entry.get('sourceCommit') == source and entry.get('version') == version and entry.get('kind') == 'aglit-customer-controller-entry-v1' and 'buildFlavor' not in entry, 'fresh-host-source-binding')
+    else:
+        need(not any(name.endswith('/customer-host-entry.json') for name in inventory), 'desktop-package-binding')
+        marker = ('Aglit AI.app/Contents/Resources/' if platform == 'mac' else 'resources/') + 'app.asar.unpacked/dist-electron/desktop-app/build-info.json'
+        with zipfile.ZipFile(zip_path) as archive:
+            need(archive.getinfo(marker).file_size <= 1048576, 'bounded-build-info')
+            info = json.loads(archive.read(marker))
+        need(info.get('gitCommit') == source and info.get('dirty') is False and re.fullmatch('[a-f0-9]{64}', info.get('fingerprint', '')), 'desktop-source-binding')
+    installer = root / names[0]
+    if platform == 'mac':
+        inspect_mac(installer, comparison_inventory, package)
+    else:
+        inspect_windows(installer, inventory)
+    assets = []
+    for name in names:
+        file = root / name
+        before = file.lstat()
+        need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and not file.is_symlink() and 0 < before.st_size <= MAX_FILE, 'release-asset')
+        sha256, sha512 = hashlib.sha256(), hashlib.sha512()
+        with file.open('rb') as data:
+            while chunk := data.read(1024 * 1024):
+                sha256.update(chunk)
+                sha512.update(chunk)
+        after = file.stat()
+        need((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns), 'release-asset-changed')
+        if name.endswith('.blockmap'):
+            need(before.st_size <= 16 * 1024**2, 'blockmap-size')
+            with gzip.open(file, 'rb') as data:
+                raw = data.read(16 * 1024**2 + 1)
+            need(len(raw) <= 16 * 1024**2, 'blockmap-size')
+            scan_stream(io.BytesIO(raw), len(raw))
+            blockmap = json.loads(raw)
+            need(isinstance(blockmap, dict) and set(blockmap) == {'version', 'files'} and blockmap['version'] == '2' and isinstance(blockmap['files'], list) and len(blockmap['files']) == 1, 'blockmap-format')
+            row = blockmap['files'][0]
+            need(isinstance(row, dict) and set(row) == {'name', 'offset', 'checksums', 'sizes'} and row['name'] == 'file' and row['offset'] == 0 and isinstance(row['checksums'], list) and isinstance(row['sizes'], list) and len(row['checksums']) == len(row['sizes']) and 0 < len(row['sizes']) <= 1000000, 'blockmap-format')
+            need(all(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9+/]{24}', value) for value in row['checksums']) and all(type(value) is int and value > 0 for value in row['sizes']), 'blockmap-format')
+        assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
+    print(json.dumps({'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}, separators=(',', ':')))
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Rejected as error:
+        print('GitHub release rejected: ' + str(error), file=sys.stderr)
+        sys.exit(1)
+    except Exception:
+        # Archive paths, subprocess output and sensitive matches never reach logs.
+        print('GitHub release rejected: inspection-incomplete', file=sys.stderr)
+        sys.exit(1)

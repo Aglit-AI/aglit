@@ -8086,6 +8086,7 @@ function runManagedEmailGroupSanityCheck({
 }
 
 async function packageInstallers({ noSign = false, version = '', standardArchiveOnly = false, managedVmShell = false } = {}) {
+  const signingOnlyGithub = process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app';
   // Determine target based on platform
   const platform = process.platform;
   const targets =
@@ -8132,7 +8133,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
   fs.mkdirSync(releaseDir, { recursive: true, mode: 0o700 });
 
   const env = { ...process.env };
-  if(managedVmShell)env.APPLE_SKIP_NOTARIZE='1';
+  if(managedVmShell||signingOnlyGithub)env.APPLE_SKIP_NOTARIZE='1';
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
     env.SKIP_CODE_SIGNING = '1';
@@ -8147,7 +8148,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     env.AGLIT_BUNDLE_RUNTIME_PYTHON = '0';
   }
 
-  if (platform === 'darwin' && !noSign && !managedVmShell) {
+  if (platform === 'darwin' && !noSign && !managedVmShell && !signingOnlyGithub) {
     assertMacNotarizationCredentials();
   }
 
@@ -8168,7 +8169,7 @@ async function packageInstallers({ noSign = false, version = '', standardArchive
     if (!standardArchiveOnly) validateMacReleaseArtifacts(releaseDir, version);
     if (!noSign) {
       verifyMacCodeSigning(releaseDir);
-      if(!managedVmShell)verifyMacNotarization(releaseDir);
+      if(!managedVmShell&&!signingOnlyGithub)verifyMacNotarization(releaseDir);
     }
   }
 
@@ -9707,176 +9708,8 @@ function generateReleaseNotes(version, { required = false } = {}) {
   return { notesPath, previousTag, compareLink };
 }
 
-async function createGitHubRelease(version, notesFilePath, options = {}) {
-  log('Creating GitHub release...');
-  const publish = options.publish !== false;
-  ensureDesktopUpdateReposPrivate(version);
-
-  const tagName = `v${version}`;
-  const releaseName = `Desktop App v${version}`;
-  const releaseDir = getReleaseDir();
-
-  let resolvedNotesPath = notesFilePath;
-  if (!resolvedNotesPath || !fs.existsSync(resolvedNotesPath)) {
-    const fallbackBody = `
-## Desktop App Release ${version}
-
-Automated release created from manual deployment.
-
-### Installation
-- **macOS**: Download and install the .dmg file
-- **Windows**: Download and run the .exe installer
-- **Linux**: Download and run the .AppImage file
-`.trim();
-    const fallbackDir = getReleaseDir();
-    fs.mkdirSync(fallbackDir, { recursive: true });
-    resolvedNotesPath = path.join(fallbackDir, 'release-notes.md');
-    fs.writeFileSync(resolvedNotesPath, fallbackBody + '\n', 'utf8');
-  }
-
-  const releaseArguments = `--repo ${RELEASE_REPO} --title "${releaseName}" --draft --notes-file "${resolvedNotesPath}"`;
-  const releaseExists = tryRun(`gh release view ${tagName} --repo ${RELEASE_REPO}`, {
-    silent: true,
-  });
-
-  if (releaseExists) {
-    log(`Release ${tagName} already exists. Updating notes...`);
-    run(`gh release edit ${tagName} ${releaseArguments}`, { stdio: 'inherit' });
-  } else {
-    run(`gh release create ${tagName} ${releaseArguments}`, { stdio: 'inherit' });
-  }
-
-  // Upload installer files
-  const deferredPublishes = [];
-  if (fs.existsSync(releaseDir)) {
-    const files = fs.readdirSync(releaseDir);
-    const installerFiles = files.filter(file => {
-      const lower = file.toLowerCase();
-      if (process.platform === 'darwin') {
-        return (
-          lower.endsWith('.dmg') ||
-          lower.endsWith('.zip') ||
-          lower.endsWith('.zip.blockmap') ||
-          lower === 'latest-mac.yml' ||
-          lower.endsWith('latest-mac.yml')
-        );
-      }
-      return (
-        lower.endsWith('.dmg') ||
-        lower.endsWith('.zip') ||
-        lower.endsWith('.zip.blockmap') ||
-        lower.endsWith('.exe.blockmap') ||
-        lower.endsWith('.exe') ||
-        lower.endsWith('.appimage') ||
-        lower.endsWith('.yml')
-      );
-    });
-
-    const uploadConcurrency = parseUploadConcurrency();
-    const installerPaths = installerFiles.map(file => path.join(releaseDir, file));
-
-    await uploadAssetsInParallel(tagName, installerPaths, {
-      concurrency: uploadConcurrency,
-      label: 'installer',
-      repo: RELEASE_REPO,
-      clobber: true,
-    });
-
-    const runtimeMappings = collectRuntimeAssetMappings();
-    assertRequiredRuntimeAssets(runtimeMappings);
-    const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
-    const localRuntimeManifest = buildRuntimeAssetManifest(stagedRuntimeAssets);
-    const localRuntimeManifestPath = writeRuntimeAssetManifest(releaseDir, localRuntimeManifest);
-    const runtimeTarget = resolveRuntimeAssetReleaseTarget(version);
-    const runtimeUsesPrimaryRelease =
-      runtimeTarget.repo === RELEASE_REPO && runtimeTarget.tagName === tagName;
-    let runtimeAssetUploadPaths = stagedRuntimeAssets;
-    const runtimeAssetUploadTag = runtimeUsesPrimaryRelease ? tagName : runtimeTarget.tagName;
-    const runtimeAssetUploadRepo = runtimeUsesPrimaryRelease ? RELEASE_REPO : runtimeTarget.repo;
-    let runtimeAssetReleaseMetadata = null;
-
-    if (!runtimeUsesPrimaryRelease) {
-      const runtimeReleaseName = `Desktop Runtime Assets ${runtimeTarget.tagName}`;
-      runtimeAssetReleaseMetadata = ensureReleaseExists({
-        tagName: runtimeTarget.tagName,
-        repo: runtimeTarget.repo,
-        title: runtimeReleaseName,
-        notesPath: resolvedNotesPath,
-        draft: true,
-      });
-      if (runtimeAssetReleaseMetadata.isDraft) {
-        deferredPublishes.push({
-          tagName: runtimeTarget.tagName,
-          repo: runtimeTarget.repo,
-        });
-      }
-
-      if (runtimeAssetReleaseMetadata.exists) {
-        const remoteRuntimeManifest = readRuntimeAssetManifestFromRelease(
-          runtimeTarget.tagName,
-          runtimeTarget.repo
-        );
-        const runtimeDiff = diffRuntimeAssetManifests(localRuntimeManifest, remoteRuntimeManifest);
-        if (!runtimeDiff.hasChanges) {
-          log(
-            `Runtime assets unchanged in ${runtimeTarget.repo}/${runtimeTarget.tagName}; skipping upload.`
-          );
-          runtimeAssetUploadPaths = [];
-        } else {
-          runtimeAssetUploadPaths = stagedRuntimeAssets.filter(assetPath =>
-            runtimeDiff.changedNames.has(path.basename(assetPath))
-          );
-          runtimeAssetUploadPaths.push(localRuntimeManifestPath);
-          log(
-            `Runtime assets changed (${runtimeAssetUploadPaths.length - 1} file(s)); uploading updates.`
-          );
-        }
-      } else {
-        runtimeAssetUploadPaths = [...stagedRuntimeAssets, localRuntimeManifestPath];
-      }
-    }
-
-    if (runtimeAssetUploadPaths.length > 0) {
-      await uploadAssetsInParallel(runtimeAssetUploadTag, runtimeAssetUploadPaths, {
-        concurrency: uploadConcurrency,
-        label: 'runtime asset',
-        repo: runtimeAssetUploadRepo,
-        clobber: true,
-      });
-    }
-
-    log('Skipping runtime tool archive upload (runtime tools are bundled with the desktop app).');
-  }
-
-  if (publish) {
-    // GitHub draft releases use an "untagged-..." prefix in download URLs.
-    // Runtime assets are version-addressed, so publish after upload.
-    assertMacReleasePublishReady(RELEASE_REPO);
-    run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
-    for (const deferred of deferredPublishes) {
-      if (!deferred?.tagName || !deferred?.repo) {
-        continue;
-      }
-      run(
-        `gh release edit ${quote(deferred.tagName)} --draft=false --repo ${quote(deferred.repo)}`,
-        {
-          stdio: 'inherit',
-        }
-      );
-    }
-    success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
-  } else {
-    log(`Release assets uploaded to draft ${tagName}; publish deferred until smoke checks finish.`);
-  }
-
-  return {
-    tagName,
-    version,
-    url: `https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`,
-    published: publish,
-    repo: RELEASE_REPO,
-    deferredPublishes,
-  };
+async function createGitHubRelease() {
+  throw new Error('Direct installer uploads are disabled. Use pnpm --filter @aglit-ai/desktop-app release:github --platform mac|win, optionally with --release-dir <absolute-directory>. This target inspects the actual payload before upload and publishes through the release workflow.');
 }
 
 function commitAndPush(version) {
@@ -9906,6 +9739,8 @@ function commitAndPush(version) {
 }
 
 function publishGitHubRelease(tagName, repo = RELEASE_REPO) {
+  if (['Aglit-AI/desktop-app-release', 'Aglit-AI/desktop-app-release-mac', 'Aglit-AI/desktop-app-release-win', 'Aglit-AI/desktop-app-release-linux'].includes(repo))
+    throw new Error('Installer publication requires the package GitHub release workflow');
   if (!tagName) {
     throw new Error('Missing release tag name for publish step');
   }

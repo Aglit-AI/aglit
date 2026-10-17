@@ -40,6 +40,13 @@ const config = {
   },
 };
 
+// The dedicated desktop GitHub target signs both the app and installer. The
+// guest runtime does not require a notarization round-trip for distribution.
+if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
+  config.dmg = { ...(config.dmg || {}), sign: true };
+  config.extraMetadata = { ...(config.extraMetadata || {}), author: 'Aglit AI' };
+}
+
 // Factory qualification has a separate signed build entry. Keep its source and
 // compiled directory out of ordinary customer/managed application file graphs.
 if (!Array.isArray(config.files)) config.files = [];
