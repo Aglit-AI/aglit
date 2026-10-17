@@ -9,7 +9,7 @@ import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery'
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
 import { pipelineFlows } from './pipeline-catalog';
-import { changedCdResources, cdResourceIds, type CdResourceId } from './pipeline-cd';
+import { changedCdResources, cdResourceIds, carryPendingCdTargetsSql, isMobileCdResource, retainMobileCapabilities, mobileCdRetryAllowed, type CdResourceId } from './pipeline-cd';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
@@ -579,16 +579,19 @@ export class PipelineState {
   }
   private async scheduleCd():Promise<void>{
     if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN)await this.hostCd.schedule(await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source'));
-    const source=await this.ctx.storage.get<{headSha:string;checkedAt:number;resourceAdapters?:string[];commits?:{sha:string}[]}>('github-source');
+    const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
     for(const target of this.cdTargets()){
       const resourceId=target.resource_id,sha=target.desired_sha;
       const {flowId,channel,policy}=this.cdPolicy(resourceId);
       // A policy switch grants no authority to bypass release windows or QA.
-      if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!source.resourceAdapters?.includes(resourceId)||source.headSha!==sha||!source.commits?.some(c=>c.sha===sha))continue;
+      if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!source.resourceAdapters?.includes(resourceId)||(!isMobileCdResource(resourceId)&&source.headSha!==sha)||!source.commits?.some(c=>c.sha===sha))continue;
       if(resourceId==='google-play'&&(!this.policies.read('mobile','canary').deployEnabled||!source.commits.some(c=>c.sha===sha&&(c as {pairedMobileRelease?:boolean}).pairedMobileRelease===true)))continue;
-      const requestId='cd-'+resourceId+'-'+sha;
-      if([...this.ctx.storage.sql.exec('SELECT 1 FROM jobs WHERE request_id=? LIMIT 1',requestId)].length)continue;
+      const rootRequestId='cd-'+resourceId+'-'+sha;
+      const previousRow=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE request_id=? OR substr(request_id,1,?)=? ORDER BY created_at DESC LIMIT 1",rootRequestId,rootRequestId.length+7,rootRequestId+'-retry-')][0];
+      const previous=previousRow?JSON.parse(previousRow.data) as PipelineJob:undefined;
+      if(previous&&!mobileCdRetryAllowed(previous))continue;
+      const requestId=previous?rootRequestId+'-retry-'+previous.id:rootRequestId;
       // Use canonical atomic admission for ownership and fresh quarantine proof.
       // Preserve uncertain jobs; CD never reconciles them or bypasses workflow gates.
       const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{})};
@@ -605,7 +608,8 @@ export class PipelineState {
     reasons.push('App Store and Google Play production publication still require external review or manual release');
     const projected=cdResourceIds.map(resourceId=>{
       const desired=targets.find(t=>t.resource_id===resourceId),{policy}=this.cdPolicy(resourceId);
-      const job=desired&&[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE request_id=? LIMIT 1','cd-'+resourceId+'-'+desired.desired_sha)][0];
+      const requestId=desired?'cd-'+resourceId+'-'+desired.desired_sha:'';
+      const job=desired&&[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE request_id=? OR substr(request_id,1,?)=? ORDER BY created_at DESC LIMIT 1",requestId,requestId.length+7,requestId+'-retry-')][0];
       const release=job?JSON.parse(job.data) as PipelineJob:undefined;
       const configured=policy.deployEnabled&&policy.autoDeployEnabled&&policy.steps.length===0&&source?.resourceAdapters?.includes(resourceId)===true;
       const priorUncertain=desired&&!release&&[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='uncertain' AND json_extract(data,'$.resourceId')=? ORDER BY created_at DESC LIMIT 1",resourceId)][0];
@@ -887,8 +891,8 @@ export class PipelineState {
           const unsupported=[...new Set([...(cursor?JSON.parse(cursor.unsupported) as string[]:[]),...changes.unsupportedPackages])].sort();
           this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
           if(report.baseSha!==null){
-            // Carry pending package changes to the newest master revision.
-            this.ctx.storage.sql.exec("UPDATE cd_targets SET desired_sha=?,reported_at=? WHERE desired_sha!=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id='cd-'||cd_targets.resource_id||'-'||cd_targets.desired_sha AND state='succeeded')",report.headSha,report.checkedAt,report.headSha);
+            // Keep mobile's exact native source/cache across unrelated master changes.
+            this.ctx.storage.sql.exec(carryPendingCdTargetsSql,report.headSha,report.checkedAt,report.headSha);
             for(const resourceId of changes.resources)this.ctx.storage.sql.exec('INSERT INTO cd_targets VALUES (?,?,?) ON CONFLICT(resource_id) DO UPDATE SET desired_sha=excluded.desired_sha,reported_at=excluded.reported_at',resourceId,report.headSha,report.checkedAt);
           }
           return {observed:true,resources:changes.resources,unsupportedPackages:unsupported};
@@ -920,8 +924,8 @@ export class PipelineState {
         }
         if(source.headSha!==source.commits[0].sha)throw Error('Source head mismatch');
         await this.ctx.storage.transaction(async tx=>{
-          const prior=await tx.get<{checkedAt:number}>('github-source'),updates:Record<string,unknown>={};
-          if(!prior||prior.checkedAt<=source.checkedAt)updates['github-source']=source;
+          const prior=await tx.get<components['schemas']['PipelineSource']>('github-source'),updates:Record<string,unknown>={};
+          if(!prior||prior.checkedAt<=source.checkedAt)updates['github-source']={...source,commits:retainMobileCapabilities(source.commits,prior?.commits??[])};
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });
