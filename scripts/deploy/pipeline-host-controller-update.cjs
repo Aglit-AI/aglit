@@ -7,15 +7,23 @@ const {validate}=require('./package-customer-mac.cjs');
 const macSchema=require('./customer-installer-manifest.schema.json');
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 const closed=(value,keys)=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==[...keys].sort().join(','))throw Error('Unknown or missing host-controller update fields');};
-const absolute=file=>{if(typeof file!=='string'||!path.isAbsolute(file)||path.resolve(file)!==file||/[\r\n]/.test(file))throw Error('Canonical absolute host installer input required');return file;};
+const absolute=file=>{if(typeof file!=='string'||file.length>4096||!path.isAbsolute(file)||path.resolve(file)!==file||/[\r\n]/.test(file))throw Error('Canonical absolute host installer input required');return file;};
+const producerPath=(file,platform)=>platform==='win'&&typeof file==='string'&&/^[A-Za-z]:\\/.test(file)?require('./pipeline-host-artifact-import.cjs').windowsPath(file):absolute(file);
 const stamp=st=>[st.dev,st.ino,st.nlink,st.size,st.mode,st.mtimeMs,st.ctimeMs].join(':');
 function privateBytes(file,maximum){absolute(file);const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>maximum||fs.realpathSync(file)!==file)throw Error('Canonical bounded installer metadata required');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const bytes=fs.readFileSync(fd);if(stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Installer metadata changed');return bytes;}finally{fs.closeSync(fd);}}
 function parseHostControllerUpdate(value){
  closed(value,[...schema.required,...(Object.hasOwn(value,'buildFlavor')?['buildFlavor']:[]),...(Object.hasOwn(value,'hostProducerAdmission')?['hostProducerAdmission']:[])]);if(Object.hasOwn(value,'buildFlavor')&&value.buildFlavor!=='managed-existing-vm')throw Error('Unknown managed host release flavor');if(value.kind!==schema.properties.kind.const||!new RegExp(schema.properties.releaseId.pattern).test(value.releaseId)||!new RegExp(schema.properties.sourceCommit.pattern).test(value.sourceCommit)||!Array.isArray(value.deviceIds)||value.deviceIds.length<1||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Invalid explicit host installer release identity');
  if(!value.installers||typeof value.installers!=='object'||Array.isArray(value.installers)||Object.keys(value.installers).length<1||Object.keys(value.installers).some(platform=>!['mac','win'].includes(platform)))throw Error('Explicit host installer platforms required');
- for(const [platform,installer] of Object.entries(value.installers)){closed(installer,[...schema.$defs.installer.required,...(Object.hasOwn(installer,'windowsPublisher')?['windowsPublisher']:[]),...(Object.hasOwn(installer,'artifactSourceCommit')?['artifactSourceCommit','hostInputSha256']:[])]);if(Object.hasOwn(installer,'windowsPublisher')){if(platform!=='win')throw Error('Windows publisher is restricted to Windows installers');parseWindowsPublisher(installer.windowsPublisher);}if(Object.hasOwn(installer,'artifactSourceCommit')&&(!/^[a-f0-9]{40}$/.test(installer.artifactSourceCommit)||!/^[a-f0-9]{64}$/.test(installer.hostInputSha256)))throw Error('Exact cached artifact provenance required');absolute(installer.manifestPath);absolute(installer.installerPath);if(typeof installer.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.manifestSha256))throw Error('Pinned shared installer manifest required');}
+ for(const [platform,installer] of Object.entries(value.installers)){closed(installer,[...schema.$defs.installer.required,...(Object.hasOwn(installer,'windowsPublisher')?['windowsPublisher']:[]),...(Object.hasOwn(installer,'artifactSourceCommit')?['artifactSourceCommit','hostInputSha256']:[])]);if(Object.hasOwn(installer,'windowsPublisher')){if(platform!=='win')throw Error('Windows publisher is restricted to Windows installers');parseWindowsPublisher(installer.windowsPublisher);}if(Object.hasOwn(installer,'artifactSourceCommit')&&(!/^[a-f0-9]{40}$/.test(installer.artifactSourceCommit)||!/^[a-f0-9]{64}$/.test(installer.hostInputSha256)))throw Error('Exact cached artifact provenance required');producerPath(installer.manifestPath,platform);producerPath(installer.installerPath,platform);if(typeof installer.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.manifestSha256))throw Error('Pinned shared installer manifest required');}
  if(Object.hasOwn(value,'hostProducerAdmission')){const ref=require('./pipeline-host-producer-admission.cjs').parseReference(value.hostProducerAdmission);if(ref.sourceCommit!==value.sourceCommit||ref.buildFlavor!==(value.buildFlavor??'customer-full')||JSON.stringify(ref.deviceIds)!==JSON.stringify(value.deviceIds)||Object.keys(value.installers).length!==1||!value.installers[ref.platform])throw Error('Sealed host admission differs from release binding');}
  return value;
+}
+function assertSealedHostControllerBinding(config,job,registered,binding){
+ if(binding.releaseId!==job.releaseId||binding.sourceCommit!==job.sha||!Array.isArray(job.deviceIds)||!job.deviceIds.length||job.deviceIds.some(id=>!binding.deviceIds.includes(id)||!registered[id]?.connection||!binding.installers[registered[id].platform]))throw Error('Sealed shared host release differs from queued target/source');
+ if(Boolean(binding.hostProducerAdmission)!==Boolean(job.hostProducerAdmission)||binding.hostProducerAdmission&&binding.hostProducerAdmission.admissionSha256!==require('./pipeline-host-producer-admission.cjs').parseReference(job.hostProducerAdmission).admissionSha256)throw Error('Original sealed host recipe admission required');
+ if(binding.hostProducerAdmission)require('./pipeline-host-producer-admission.cjs').assertRecipePolicy(config,binding.hostProducerAdmission);
+ if(job.resetPermissions===true)throw Error('Host updates cannot reset guest permissions');
+ return binding;
 }
 function selectHostControllerUpdate(config,job,registered,stateDirectory){
  if(job.deploymentTarget!=='host-controller')return null;
@@ -24,10 +32,8 @@ function selectHostControllerUpdate(config,job,registered,stateDirectory){
   const file=path.join(stateDirectory,'host-controller-releases',job.releaseId+'.json');
   const bytes=privateBytes(file,65536);if(typeof job.receiptDigest!=='string'||sha(bytes)!==job.receiptDigest)throw Error('Host release differs from authenticated sealed build receipt');
   const binding=parseHostControllerUpdate(JSON.parse(bytes));
-  if(binding.releaseId!==job.releaseId||binding.sourceCommit!==job.sha||!job.deviceIds.length||job.deviceIds.some(id=>!binding.deviceIds.includes(id)||!registered[id]?.connection||!binding.installers[registered[id].platform]))throw Error('Sealed shared host release differs from queued target/source');
-  if(Boolean(binding.hostProducerAdmission)!==Boolean(job.hostProducerAdmission)||binding.hostProducerAdmission&&binding.hostProducerAdmission.admissionSha256!==require('./pipeline-host-producer-admission.cjs').parseReference(job.hostProducerAdmission).admissionSha256)throw Error('Original sealed host recipe admission required');
-  if(binding.hostProducerAdmission)require('./pipeline-host-producer-admission.cjs').assertRecipePolicy(config,binding.hostProducerAdmission);
-  if(job.resetPermissions===true)throw Error('Host updates cannot reset guest permissions');return binding;
+  assertSealedHostControllerBinding(config,job,registered,binding);
+  return require('./pipeline-host-artifact-import.cjs').localizeImportedHostBinding({config,job,registered,binding,receiptDigest:sha(bytes)});
  }
  if(config.hostControllerUpdates===undefined)throw Error('Shared host installer producer inputs are not configured');
  if(!Array.isArray(config.hostControllerUpdates)||config.hostControllerUpdates.length>100)throw Error('Invalid host-controller release bindings');
@@ -80,4 +86,4 @@ async function sealHostControllerRelease(stateDirectory,job,binding,admitted,all
  const sealed={...binding,releaseId:job.id,installers};for(const platform of Object.keys(installers))await admitHostControllerInstaller(sealed,platform,allowUnsignedWindows);
  const bytes=Buffer.from(JSON.stringify(sealed)),file=path.join(directory,job.id+'.json');fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});return{binding:sealed,receiptDigest:sha(bytes)};
 }
-module.exports={selectHostControllerAcceptance,sealHostControllerRelease,parseHostControllerUpdate,selectHostControllerUpdate,admitHostControllerInstaller,assertHostControllerReceipt};
+module.exports={selectHostControllerAcceptance,sealHostControllerRelease,parseHostControllerUpdate,assertSealedHostControllerBinding,selectHostControllerUpdate,admitHostControllerInstaller,assertHostControllerReceipt};
