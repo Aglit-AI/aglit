@@ -7,7 +7,9 @@ const {spawnSync,execFileSync}=require('node:child_process');
 const recoverCapacity=process.argv.length===3&&process.argv[2]==='--recover-capacity';
 const planLegacy=process.argv[2]==='--plan-legacy-dependencies';
 const recoverLegacy=process.argv[2]==='--recover-legacy-dependencies';
-if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy)throw Error('Unknown Pipeline retention arguments');
+const planGradle=process.argv.length===3&&process.argv[2]==='--plan-gradle-cache';
+const recoverGradle=process.argv.length===3&&process.argv[2]==='--recover-gradle-cache';
+if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle)throw Error('Unknown Pipeline retention arguments');
 const legacyJobIds=[];
 if(planLegacy||recoverLegacy){
  const args=process.argv.slice(3);
@@ -27,7 +29,7 @@ function assertRecoveryLease(){
  const owner=JSON.parse(fs.readFileSync(file,'utf8'));
  if(Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)!==process.ppid||owner.pid!==process.ppid||owner.family!=='build'||!execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js')))throw Error('Recovery must be the original heavy lease child');
 }
-if(recoverCapacity||planLegacy||recoverLegacy)assertRecoveryLease();
+if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
@@ -42,6 +44,10 @@ async function api(body){
  const {nativePackageManager}=require('./native-package-manager.cjs');
  const {pipelineRoot}=require('./pipeline-build-lane.cjs');
  const store=path.join(pipelineRoot(config),'shared','package-store');
+ if(planGradle||recoverGradle){
+  await require('./pipeline-gradle-cache-retention.cjs').retireGradleCache({config,apply:recoverGradle,assertRecoveryLease});
+  return;
+ }
  if(planLegacy||recoverLegacy){
   const policy=require('./pipeline-package-store.cjs');
   const close=await policy.acquireStore({store,jobId:'idle-legacy-failed-dependency-retention',wait:false});
