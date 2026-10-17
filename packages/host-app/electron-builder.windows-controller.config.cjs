@@ -55,7 +55,7 @@ const verifyCopied=root=>{for(const [name,,bytes]of publicResources)if(!read(pat
  const actual=fs.readdirSync(root).sort(),allowed=['app.asar',...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
- directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
+ directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
  win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},

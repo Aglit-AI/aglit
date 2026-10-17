@@ -18,7 +18,7 @@ function lanePaths(config, job) {
   const root = pipelineRoot(config);
   // Keep pending-install custody away from older runners that do not invalidate
   // the new evidence file before they start writing dependencies.
-  const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-dependencies-v2' : '';
+  const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v3' : '';
   const lane = path.join(root, target, `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}${dependencyProtocol}`);
   // Keep the resource lock shared while preserving every older revision's
   // source index and preparation bytes, including uncertain publications.
@@ -104,7 +104,14 @@ async function checkout(config, source, sha, run, { hostApp = false } = {}) {
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
   git(source, ['update-ref', 'refs/pipeline/source', sha]);
   const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json'], sourceEnvironment));
-  const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), '/packages/', '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
+  // A new lane owns this narrower source profile. Never rewrite an older
+  // revision's sparse index or uncertain package/dependency evidence.
+  const packageSources = hostApp ? [
+    '/packages/host-app/', '/packages/host-setup-shared/',
+    '/packages/types/src/', '/packages/types/schema/',
+    '/packages/desktop-app/scripts/gcp-sign-windows.js',
+  ] : ['/packages/'];
+  const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), ...packageSources, '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
   execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
@@ -203,7 +210,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Older runners recognize only dependencies.json and must never mistake a
   // completed-but-unadmitted install for a cache hit during listener handoff.
   const durableInstall = job.deploymentTarget === 'host-controller';
-  if (durableInstall && (path.basename(lane.lane) !== `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-dependencies-v2` || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
+  if (durableInstall && (path.basename(lane.lane) !== `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v3` || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
   const pendingReceipt = path.join(path.dirname(lane.source), 'dependencies-pending-capacity.json');
   let pending, pendingStat;
   if (durableInstall) try { pendingStat = fs.lstatSync(pendingReceipt); } catch (error) { if (error.code !== 'ENOENT') throw error; }
