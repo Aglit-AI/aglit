@@ -3,7 +3,20 @@
 // Invoked only by the existing idle build listener, inside the canonical machine
 // heavy lease. No scheduler, alternate owner, process termination or rm fallback.
 const fs=require('node:fs'),path=require('node:path');
-const {spawnSync}=require('node:child_process');
+const {spawnSync,execFileSync}=require('node:child_process');
+const recoverCapacity=process.argv.length===3&&process.argv[2]==='--recover-capacity';
+if(process.argv.length!==2&&!recoverCapacity)throw Error('Unknown Pipeline retention arguments');
+const sourceRoot=path.resolve(__dirname,'../..');
+function assertRecoveryLease(){
+ if(process.platform!=='darwin')throw Error('Native macOS capacity recovery required');
+ const leaseRoot=path.join(require('node:os').homedir(),'.aglit-ai/deploy/aglit-ai/.deploy-locks');
+ if(process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT&&path.resolve(process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT)!==leaseRoot)throw Error('Canonical machine-heavy lease required');
+ const file=path.join(leaseRoot,'build.lease/owner.json'),st=fs.lstatSync(file);
+ if(!st.isFile()||st.isSymbolicLink()||st.uid!==process.getuid()||(st.mode&0o022)||st.size>32768)throw Error('Original heavy lease owner unavailable');
+ const owner=JSON.parse(fs.readFileSync(file,'utf8'));
+ if(Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)!==process.ppid||owner.pid!==process.ppid||owner.family!=='build'||!execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js')))throw Error('Recovery must be the original heavy lease child');
+}
+if(recoverCapacity)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
@@ -18,11 +31,21 @@ async function api(body){
  const {nativePackageManager}=require('./native-package-manager.cjs');
  const {pipelineRoot}=require('./pipeline-build-lane.cjs');
  const store=path.join(pipelineRoot(config),'shared','package-store');
- if(fs.existsSync(store))await require('./pipeline-package-store.cjs').retireStore({store,pm:nativePackageManager('pnpm'),run:async(executable,args,options)=>{
-  const result=spawnSync(executable,args,{encoding:'utf8',timeout:options.timeout,maxBuffer:256000});
+ const env={...process.env,COREPACK_DEFAULT_TO_LATEST:'0',COREPACK_ENABLE_DOWNLOAD_PROMPT:'0',CI:'true'};
+ const pm=nativePackageManager('pnpm');
+ if(recoverCapacity&&!fs.existsSync(store))throw Error('Configured package store unavailable');
+ if(recoverCapacity){
+  const pin=JSON.parse(fs.readFileSync(path.join(sourceRoot,'package.json'),'utf8')).packageManager;
+  const version=spawnSync(pm.executable,[...pm.args,'--version'],{cwd:sourceRoot,env,encoding:'utf8',timeout:120000,maxBuffer:4096});
+  if(version.error||version.status!==0||typeof pin!=='string'||pin.split('+')[0]!=='pnpm@'+version.stdout.trim())throw Error('Capacity recovery requires the frozen package-manager pin');
+ }
+ if(fs.existsSync(store))await require('./pipeline-package-store.cjs').retireStore({store,pm,capacityRecovery:recoverCapacity,run:async(executable,args,options)=>{
+  if(recoverCapacity)assertRecoveryLease();
+  const result=spawnSync(executable,args,{cwd:sourceRoot,env,encoding:'utf8',timeout:options.timeout,maxBuffer:256000});
   if(result.error||result.status!==0)throw Error('Supported pnpm store retirement failed; no deletion fallback');
   process.stdout.write(result.stdout||'');
  }});
+ if(recoverCapacity)return;
  require('./pipeline-tooling-retention.cjs').retireTooling(config);
  const {jobs}=await api({action:'retention-candidates'});
  if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid retention candidates');

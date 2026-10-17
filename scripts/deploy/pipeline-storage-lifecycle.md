@@ -29,6 +29,14 @@ in `shared/retention.json`. It never deletes the compiler or durable Nx cache. S
 [pnpm store](https://pnpm.io/cli/store); future branch switches can re-download retired
 packages. Older writers must be drained before adopting this shared lock protocol.
 
+For an observed capacity failure after that daily pass, the same helper accepts
+`--recover-capacity` as a direct child of its canonical machine-heavy wrapper.
+It requires the source-pinned package manager, idle lanes and the shared store
+lock, then remeasures capacity. Only a current admission failure permits another
+supported prune; healthy capacity is a no-op. This mode stops after the store
+operation and does not retire snapshots or job candidates. The prior receipt
+remains unchanged when no prune is needed. No admission limit is bypassed.
+
 Runner snapshots in `release-tooling/runner-<sha>/source` register private lifecycle
 receipts and per-process runtime pins. Clean listener shutdown records completion and
 removes only its own pin. Each job has a separate pin released only after an

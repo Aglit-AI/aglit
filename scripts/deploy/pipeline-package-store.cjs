@@ -85,20 +85,26 @@ async function assertCapacity(store) {
   console.log(JSON.stringify({ pipelineStorage: value }));
   if (!value.admitted) throw Error('Pipeline storage budget exceeded; retire verified obsolete data before a new dependency install');
 }
-async function retireStore({ store, run, pm }) {
+async function retireStore({ store, run, pm, capacityRecovery = false }) {
+  if (typeof capacityRecovery !== 'boolean') throw Error('Invalid Pipeline capacity recovery mode');
   // Run only inside the existing idle listener's canonical machine-heavy lease.
   const receipt = path.join(path.dirname(store), 'retention.json');
   if (fs.existsSync(receipt)) {
     const stat = fs.lstatSync(receipt);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32768 || (stat.mode & 0o077)) throw Error('Unsafe store retirement receipt');
     const previous = JSON.parse(fs.readFileSync(receipt, 'utf8'));
-    if (Number.isSafeInteger(previous.after?.observedAt) && Date.now() - previous.after.observedAt < 86400000) return;
+    if (!capacityRecovery && Number.isSafeInteger(previous.after?.observedAt) && Date.now() - previous.after.observedAt < 86400000) return;
   }
   assertIdleLanes(storeRoot(store));
   const close = await acquireStore({ store, jobId: 'idle-retention', wait: false });
   try {
     assertIdleLanes(storeRoot(store));
     const before = await capacity(store);
+    if (capacityRecovery && before.admitted) {
+      console.log(JSON.stringify({ pipelineCapacityRecovery: { state: 'not-needed', capacity: before } }));
+      return;
+    }
+    assertIdleLanes(storeRoot(store));
     await run(pm.executable, [...pm.args, 'store', 'prune', '--store-dir', store], { timeout: 240000 });
     const after = await capacity(store);
     const report = { version: 1, before, after, netFreeBytes: after.freeBytes - before.freeBytes };
