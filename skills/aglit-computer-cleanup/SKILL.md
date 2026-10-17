@@ -88,6 +88,12 @@ now runs exclusive file/directory and Restart Manager mapping checks too. Use
 installer mutex and a final authenticated selection check after native inspection
 remain required. Embedded provider data requires owner-aware migration, never a
 forced recursive purge.
+The adjacent `inspect-managed-windows-deployment.ps1` runs in an exact owned native
+subprocess with a watchdog; a timed-out or incomplete probe preserves the bundle.
+Retain its process handle and query the kernel exit status: Iris returned an empty
+PowerShell `Process.ExitCode` after a successful probe. Removal persists a private
+outside-Git intent before mutation and a completion receipt only after native absence,
+with before/after actual free bytes. Preserve incomplete intents for recovery.
 
 Windows installer archives use `scripts/deploy/remove-managed-windows-staging.ps1`.
 Generation promotion must invoke it before returning, as well as after legacy readiness;

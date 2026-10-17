@@ -6,6 +6,8 @@ param(
   [System.IO.FileStream]$ResourcesInstallLock,
   [ValidateRange(1,8)][int]$MaxRemovals = 4,
   [string[]]$CandidatePaths = @(),
+  [ValidateRange(10,300)][int]$NativeTimeoutSeconds = 60,
+  [string]$NativeInspectionScript,
   [switch]$OrphanRenderersOnly,
   [switch]$DryRun
 )
@@ -118,14 +120,14 @@ function Get-ProtectedDeploymentPaths {
       $paths += [string]$p.ExecutablePath
       # Windows can report an executable through 8.3 directory aliases. Compare
       # its expanded path too, or a live provider can look like an unused bundle.
-      $paths += [Aglit.DeploymentTreeRemovalV7]::LongPath([string]$p.ExecutablePath)
+      $paths += [Aglit.DeploymentTreeRemovalV8]::LongPath([string]$p.ExecutablePath)
     }
     if ($p.CommandLine) {
       $paths += [string]$p.CommandLine
       foreach ($argument in [regex]::Matches([string]$p.CommandLine, '"([^"\r\n]+)"|([^\s"]+)')) {
         $value = $argument.Value.Trim('"')
         if ($value -match '^(?:[A-Za-z]:\\|\\\\)') {
-          $paths += [Aglit.DeploymentTreeRemovalV7]::LongPath($value)
+          $paths += [Aglit.DeploymentTreeRemovalV8]::LongPath($value)
         }
       }
     }
@@ -135,15 +137,16 @@ function Get-ProtectedDeploymentPaths {
   # expanded references; comparing only a fully short candidate misses mixtures.
   foreach ($reference in @($paths)) {
     if ($reference -match '^(?:[A-Za-z]:\\|\\\\)') {
-      $paths += [Aglit.DeploymentTreeRemovalV7]::LongPath([string]$reference)
+      $paths += [Aglit.DeploymentTreeRemovalV8]::LongPath([string]$reference)
     }
   }
+  $script:ManagedRetentionSelection = [ordered]@{activeGenerationId=[string]$s.activeGenerationId;rollbackGenerationId=[string]$s.rollbackGenerationId;controllerPath=[string]$s.process.appPath;controllerPid=$s.process.pid}
   return $paths
 }
 
 # Delete links themselves, never their targets. .NET avoids the per-file
 # PowerShell overhead on large packaged node_modules trees.
-if (-not ('Aglit.DeploymentTreeRemovalV7' -as [type])) {
+if (-not ('Aglit.DeploymentTreeRemovalV8' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
 using System.IO;
@@ -153,7 +156,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 namespace Aglit {
-  public static class DeploymentTreeRemovalV7 {
+  public static class DeploymentTreeRemovalV8 {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern uint GetLongPathName(string path, StringBuilder result, uint size);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -161,36 +164,13 @@ namespace Aglit {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint sharing,
       IntPtr security, uint creation, uint flags, IntPtr template);
-    [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)]
-    private static extern uint RmStartSession(out uint handle, uint flags, StringBuilder key);
-    [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)]
-    private static extern uint RmRegisterResources(uint handle, uint files, string[] paths,
-      uint applications, IntPtr processes, uint services, string[] serviceNames);
-    [DllImport("rstrtmgr.dll")]
-    private static extern uint RmGetList(uint handle, out uint needed, ref uint count,
-      IntPtr processes, out uint rebootReasons);
-    [DllImport("rstrtmgr.dll")]
-    private static extern uint RmEndSession(uint handle);
-    private static void AssertNoMappedOwners(List<string> files, Stopwatch clock) {
-      if (files.Count == 0) return;
-      if (clock.ElapsedMilliseconds > 45000) throw new IOException("Mapping inventory budget exhausted; preserving bundle.");
-      uint session;
-      if (RmStartSession(out session, 0, new StringBuilder(33)) != 0)
-        throw new IOException("Mapping inventory unavailable; preserving bundle.");
-      try {
-        // Register the bounded bundle as one component. Microsoft documents the
-        // registry writes as expensive; separate sessions per 256 files made a
-        // real 7,334-file bundle exceed the native inventory budget.
-        // https://learn.microsoft.com/windows/win32/api/restartmanager/nf-restartmanager-rmregisterresources
-        var paths = files.ToArray();
-        if (RmRegisterResources(session, (uint)paths.Length, paths, 0, IntPtr.Zero, 0, null) != 0)
-          throw new IOException("Mapping inventory incomplete; preserving bundle.");
-        uint needed, count = 0, reasons;
-        uint status = RmGetList(session, out needed, ref count, IntPtr.Zero, out reasons);
-        if (status == 234 || needed > 0) throw new IOException("Mapped dependency has a live owner; preserving bundle.");
-        if (status != 0) throw new IOException("Mapping inventory failed; preserving bundle.");
-        if (clock.ElapsedMilliseconds > 45000) throw new IOException("Mapping inventory budget exhausted; preserving bundle.");
-      } finally { RmEndSession(session); }
+    [DllImport("kernel32.dll", SetLastError=true)]
+    private static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+    public static uint ExitCode(IntPtr process) {
+      uint code;
+      if (!GetExitCodeProcess(process, out code) || code == 259)
+        throw new IOException("Owned native process exit is unknown.");
+      return code;
     }
     public static string LongPath(string path) {
       var result = new StringBuilder(32768);
@@ -248,7 +228,7 @@ namespace Aglit {
       var files = new List<string>();
       var clock = Stopwatch.StartNew();
       ValidateDirectory(root, files, clock);
-      AssertNoMappedOwners(files, clock);
+      // Mapping inspection runs in the separate owned watchdog process.
     }
     public static void Remove(string path, Action recheckOwner) {
       Validate(path);
@@ -280,16 +260,87 @@ namespace Aglit {
 '@
 }
 
+
+function Invoke-ManagedNativeInspection {
+  param([string]$Path)
+  $source = $NativeInspectionScript
+  if ([string]::IsNullOrWhiteSpace($source)) {
+    if (-not $PSScriptRoot) { throw 'Missing shipped native inspection helper.' }
+    $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'inspect-managed-windows-deployment.ps1'))
+  }
+  if ([Text.Encoding]::UTF8.GetByteCount($source) -gt 131072) { throw 'Invalid native inspection source.' }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { $digest = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($source)))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+  $tools = Join-Path $env:LOCALAPPDATA 'Aglit AI\Maintenance\deployment-native-inspection'
+  [IO.Directory]::CreateDirectory($tools) | Out-Null
+  for ($parent = $tools; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+    if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Aliased native helper directory.' }
+  }
+  $helper = Join-Path $tools ($digest + '.ps1')
+  if (-not (Test-Path -LiteralPath $helper)) {
+    $stream = [IO.File]::Open($helper, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+    try { $bytes = [Text.Encoding]::UTF8.GetBytes($source); $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) }
+    finally { $stream.Dispose() }
+  }
+  if ((Get-Item -LiteralPath $helper -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+      (Get-FileHash -LiteralPath $helper -Algorithm SHA256).Hash -ine $digest) { throw 'Native helper changed.' }
+  $script:ManagedNativeSourceSha256 = $digest
+  $nonce = [Guid]::NewGuid().ToString('N')
+  $stdout = Join-Path $tools ($nonce + '.out'); $stderr = Join-Path $tools ($nonce + '.err')
+  $probe = $null; $exited = $false
+  try {
+    $arguments = @('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"'),'-Candidate',('"'+$Path+'"'))
+    $probe = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $handle = $probe.Handle
+    $birth = $probe.StartTime.ToUniversalTime()
+    if (-not $probe.WaitForExit($NativeTimeoutSeconds * 1000)) {
+      # The only child is this exact reviewed read-only probe and its compiler.
+      # Recheck its birth before terminating its owned tree, never another app.
+      $live = Get-Process -Id $probe.Id -ErrorAction SilentlyContinue
+      if ($live -and $live.StartTime.ToUniversalTime() -eq $birth) {
+        & taskkill.exe /PID $probe.Id /T /F 2>$null | Out-Null
+      }
+      $exited = $probe.WaitForExit(5000)
+      if (-not $exited) { throw 'Owned native probe did not exit; bundle preserved.' }
+      throw 'Native inspection timed out; bundle preserved.'
+    }
+    $exited = $true
+    $probe.WaitForExit()
+    if ((Get-Item -LiteralPath $stdout).Length -gt 8192 -or (Get-Item -LiteralPath $stderr).Length -ne 0) { throw 'Invalid native inspection output.' }
+    $answer = [IO.File]::ReadAllText($stdout) | ConvertFrom-Json
+    $exitCode = [Aglit.DeploymentTreeRemovalV8]::ExitCode($handle)
+    if ($exitCode -ne 0 -or $answer.complete -ne $true) {
+      $reason = [string]$answer.reason
+      if ($reason.Length -gt 2048) { $reason = 'Native inspection failed.' }
+      throw ('Native inspection deferred: exit=' + $exitCode + '; complete=' + $answer.complete + '; ' + $reason)
+    }
+  } finally {
+    if ($probe) { $probe.Dispose() }
+    if ($exited) { foreach ($file in @($stdout,$stderr)) { if (Test-Path -LiteralPath $file) { [IO.File]::Delete($file) } } }
+  }
+}
+
+
+function Write-ManagedRetentionEvidence {
+  param([string]$Path, $Value)
+  $bytes = [Text.Encoding]::UTF8.GetBytes(($Value | ConvertTo-Json -Depth 6 -Compress))
+  $stream = [IO.File]::Open($Path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+  try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) }
+  finally { $stream.Dispose() }
+}
+
 $orphanResults = @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun)
 $results = @(); $inspected = 0
 foreach ($candidate in $candidates) {
   $path = $candidate.FullName
+  $intentPath = $null
   if ($selected.Count -and $selected -inotcontains $path) {
     $results += [pscustomobject]@{path=$path;status='preserved';reason='outside-selected-batch'}
     continue
   }
   try {
-    $aliases = @($path, [Aglit.DeploymentTreeRemovalV7]::ShortPath($path))
+    $aliases = @($path, [Aglit.DeploymentTreeRemovalV8]::ShortPath($path))
     $protected = @(Get-ProtectedDeploymentPaths)
     if (@($protected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) {
       $results += [pscustomobject]@{path=$path;status='retained'}
@@ -303,19 +354,32 @@ foreach ($candidate in $candidates) {
     $inspected++
     # Delete probes also cover exact directory handles/cwds; Restart Manager
     # separately protects mapped images before the first surrounding deletion.
-    [Aglit.DeploymentTreeRemovalV7]::Validate($path)
+    Invoke-ManagedNativeInspection -Path $path
+    [Aglit.DeploymentTreeRemovalV8]::Validate($path)
     # Refresh ownership immediately before removal.
     $protected = @(Get-ProtectedDeploymentPaths)
     if (@($protected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) { throw 'Bundle acquired an owner; preserving it.' }
     if ($DryRun) { $results += [pscustomobject]@{path=$path;status='eligible'}; continue }
-    [Aglit.DeploymentTreeRemovalV7]::Remove($path, [Action]{
+    $proofRoot = Join-Path $env:LOCALAPPDATA 'Aglit AI\Maintenance\deployment-retention'
+    [IO.Directory]::CreateDirectory($proofRoot) | Out-Null
+    for ($parent = $proofRoot; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+      if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+          (Test-Path -LiteralPath (Join-Path $parent '.git'))) { throw 'Retention evidence needs an unaliased outside-Git directory.' }
+    }
+    $beforeFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($AppRoot)).AvailableFreeSpace
+    $intentPath = Join-Path $proofRoot ('remove-' + [Guid]::NewGuid().ToString('N') + '.json')
+    Write-ManagedRetentionEvidence -Path $intentPath -Value ([ordered]@{kind='managed-windows-bundle-removal-intent-v1';path=$path;at=[DateTime]::UtcNow.ToString('o');pid=$PID;beforeFreeBytes=$beforeFree;nativeSourceSha256=$script:ManagedNativeSourceSha256;selection=$script:ManagedRetentionSelection})
+    [Aglit.DeploymentTreeRemovalV8]::Remove($path, [Action]{
       $freshProtected = @(Get-ProtectedDeploymentPaths)
       if (@($freshProtected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) { throw 'Bundle acquired an owner during native inspection; preserving it.' }
     })
     if (Test-Path -LiteralPath $path) { throw 'Bundle removal was incomplete.' }
-    $results += [pscustomobject]@{path=$path;status='removed'}
+    $afterFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($AppRoot)).AvailableFreeSpace
+    $receiptPath = $intentPath + '.receipt.json'
+    Write-ManagedRetentionEvidence -Path $receiptPath -Value ([ordered]@{kind='managed-windows-bundle-removal-completed-v1';intentSha256=(Get-FileHash -LiteralPath $intentPath -Algorithm SHA256).Hash.ToLowerInvariant();path=$path;at=[DateTime]::UtcNow.ToString('o');beforeFreeBytes=$beforeFree;afterFreeBytes=$afterFree})
+    $results += [pscustomobject]@{path=$path;status='removed';beforeFreeBytes=$beforeFree;afterFreeBytes=$afterFree;receipt=$receiptPath}
   } catch {
-    $results += [pscustomobject]@{path=$path;status='preserved';reason=$_.Exception.Message}
+    $results += [pscustomobject]@{path=$path;status=$(if($intentPath){'removal-incomplete'}else{'preserved'});reason=$_.Exception.Message;intent=$intentPath}
   }
 }
 $results | ConvertTo-Json -Depth 3 -Compress
