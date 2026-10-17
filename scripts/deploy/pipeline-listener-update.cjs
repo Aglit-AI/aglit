@@ -80,7 +80,9 @@ async function prepareListenerSource({config,source,jobId,run}){
  // An installed successor owns its Git refs as well as its working tree. Read
  // ancestry from the durable integration checkout instead of fetching into it.
  native('git',['-C',config.repo,'merge-base','--is-ancestor',source,'refs/remotes/origin/master']);
- if(fresh)await checkout(config,sourceRoot,source,run);
+ // Reusing a prepared successor is recovery-only. Materializing a new source
+ // still writes hundreds of MB and must honor the same machine disk floor.
+ if(fresh){require('./pipeline-disk-budget.cjs').assertBuildCapacity(config);await checkout(config,sourceRoot,source,run);}
  sourceIdentity(config,sourceRoot,source);
  // Only this fresh preparation may create lifecycle custody. Historical
  // snapshots without a receipt remain protected rather than being adopted.
