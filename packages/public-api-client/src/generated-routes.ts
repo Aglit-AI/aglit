@@ -180,6 +180,13 @@ export interface GeneratedPublicApiRoutes {
     input: components['schemas']['PipelineControlRequest'];
     output: components['schemas']['PipelinePolicy'];
   };
+  '/pipeline/native-recovery-capabilities': {
+    input: {};
+    output: {
+  "version": number;
+  "listenerCapability": string;
+};
+  };
   '/pipeline/runner': {
     input: components['schemas']['PipelineRunnerRequest'];
     output: Record<string, unknown>;
@@ -899,6 +906,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: ["action","requestId","deploymentId","deviceId","expectedRevision","originatingExecutionId","kind","operationDescription","authorization","step","codeSha256","executionIds","decision","reason","flowId","channel","deployEnabled","rollbackEnabled","autoRollbackEnabled","steps","releaseId","stepId","workflowId"],
+  },
+  '/pipeline/native-recovery-capabilities': {
+    pathTemplate: '/pipeline/native-recovery-capabilities',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
   },
   '/pipeline/runner': {
     pathTemplate: '/pipeline/runner',

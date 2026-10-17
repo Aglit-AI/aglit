@@ -42,6 +42,21 @@ function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, c
       resource.storeState==='present' && ['present','unknown'].includes(resource.preparationState) ||
       resource.storeState==='absent' && resource.preparationState==='present');
 }
+// A stopped web build can retain output without a verifiable publication
+// manifest. Preserve its outcome and artifacts, but allow a distinct source
+// once a fresh exact-job inspection proves no runner is still publishing it.
+function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+  const proof=check?.reconciliation, resource=proof?.resource;
+  return job.action==='resource-release' && job.resourceId==='public-worker' &&
+    job.state==='uncertain' && job.sha!==nextSha && !job.resourceReceipt &&
+    check?.action==='reconcile' && check.state==='succeeded' && check.targetJobId===job.id &&
+    proof?.targetJobId===job.id && proof.expectedUpdatedAt===job.updatedAt &&
+    proof.outcome==='unknown' && proof.runnerState==='idle' &&
+    Number.isSafeInteger(proof.checkedAt) && Date.now()>=proof.checkedAt &&
+    Date.now()-proof.checkedAt<120000 && resource?.resourceId==='public-worker' &&
+    resource.sha===job.sha && resource.publicationState==='unknown' &&
+    ['present','unknown'].includes(resource.preparationState);
+}
 export class PipelineState {
   private policies:PipelinePolicies;
   private runnerSockets:PipelineRunnerSockets;
@@ -241,6 +256,10 @@ export class PipelineState {
           // Keep both outcomes exclusive within their own operation without
           // releasing or reinterpreting the original publication quarantine.
           if(Boolean(j.listenerUpdateOnly)!==Boolean(command.listenerUpdateOnly))return false;
+          if(command.resourceId==='public-worker'&&!command.listenerUpdateOnly){
+            const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
+            return !priorWebPublicationIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);
+          }
           if(command.resourceId!=='testflight'||command.compileOnly||command.resumeFromJobId)return true;
           const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
           return !priorTestFlightUploadIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);
@@ -327,7 +346,7 @@ export class PipelineState {
             if(command.deploymentTarget==='host-controller'){
               const receipt=canary?.hostControllerReceipts?.[id],device=teams.flatMap(team=>team.devices).find(device=>device.deviceId===id)!;
               const expected=release.build.hostControllerInstallers?.[device.platform as 'mac'|'win'];
-              if(!canary||canary.releaseId!==release.id||canary.state!=='succeeded'||!receipt||receipt.sourceCommit!==sha||receipt.installerSha256!==expected?.installerSha256||receipt.installedVersion!==expected?.installedVersion||receipt.physicalHost!==device.host)throw new Conflict('Verified host installer Squad canary required before promotion');
+              if(!canary||canary.releaseId!==release.id||canary.state!=='succeeded'||!receipt||receipt.sourceCommit!==expected?.sourceCommit||receipt.installerSha256!==expected?.installerSha256||receipt.installedVersion!==expected?.installedVersion||receipt.physicalHost!==device.host)throw new Conflict('Verified host installer Squad canary required before promotion');
               if(history.some(j=>j.action==='permission-reset'&&j.createdAt>=canary.createdAt&&j.deviceIds.includes(id)&&j.state!=='cancelled'))throw new Conflict('Rerun Squad canary after OS permissions are reapproved');
               if(!history.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=canary.updatedAt&&j.results?.[id]?.health?.state==='healthy'))throw new Conflict('Post-install Squad guest sanity required before host promotion');
               continue;
@@ -450,7 +469,7 @@ export class PipelineState {
         await this.scheduleRunnerWake();
         const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(r=>JSON.parse(r.data) as PipelineJob);
         const active=this.active();
-        const resourceChecks=active.filter(j=>j.action==='resource-release'&&j.resourceId==='testflight'&&j.state==='uncertain').flatMap(j=>
+        const resourceChecks=active.filter(j=>j.action==='resource-release'&&['testflight','public-worker'].includes(j.resourceId??'')&&j.state==='uncertain').flatMap(j=>
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
@@ -885,8 +904,9 @@ export class PipelineState {
           const entries=Object.entries(body.build.hostControllerInstallers);
           if(!entries.length||entries.length!==Object.keys(body.build.modes).length)throw Error('Host installer platform binding required');
           for(const [platform,installer]of entries){
-            strictObject(installer,['sourceCommit','installerSha256','installedVersion']);
-            if(Object.keys(installer).length!==3||installer.sourceCommit!==job.sha||typeof installer.installerSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.installerSha256)||typeof installer.installedVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(installer.installedVersion)||body.build.modes[platform]!=='full'||!job.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).some(device=>device.deviceId===id&&device.platform===platform)))throw Error('Immutable host installer source/platform binding required');
+            strictObject(installer,['sourceCommit','installerSha256','installedVersion','requestedSourceCommit','hostInputSha256']);
+            const reused=installer.requestedSourceCommit!==undefined||installer.hostInputSha256!==undefined;
+            if(Object.keys(installer).length!==(reused?5:3)||typeof installer.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(installer.sourceCommit)||(reused?(installer.requestedSourceCommit!==job.sha||typeof installer.hostInputSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.hostInputSha256)):installer.sourceCommit!==job.sha)||typeof installer.installerSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.installerSha256)||typeof installer.installedVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(installer.installedVersion)||body.build.modes[platform]!=='full'||!job.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).some(device=>device.deviceId===id&&device.platform===platform)))throw Error('Immutable host installer source/platform binding required');
           }
         }
         if(body.success&&job.deploymentTarget==='host-controller'&&!body.build.hostControllerInstallers)throw new Conflict('Sealed shared host installer required');
@@ -907,7 +927,7 @@ export class PipelineState {
       if(new Set(parsedHosts.map(r=>r.deviceId)).size!==parsedHosts.length||parsedHosts.some(receipt=>{
         const device=pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===receipt.deviceId);
         const expected=device?hostRelease?.build?.hostControllerInstallers?.[device.platform as 'mac'|'win']:undefined;
-        return !job.deviceIds.includes(receipt.deviceId)||!device||receipt.physicalHost!==device.host||receipt.platform!==device.platform||receipt.jobId!==job.id||receipt.sourceCommit!==job.sha||receipt.checkedAt<job.createdAt-120000||receipt.installerSha256!==expected?.installerSha256||receipt.installedVersion!==expected?.installedVersion;
+        return !job.deviceIds.includes(receipt.deviceId)||!device||receipt.physicalHost!==device.host||receipt.platform!==device.platform||receipt.jobId!==job.id||receipt.sourceCommit!==expected?.sourceCommit||receipt.checkedAt<job.createdAt-120000||receipt.installerSha256!==expected?.installerSha256||receipt.installedVersion!==expected?.installedVersion;
       }))throw Error('Host result does not match original target and sealed installer');
       if(body.success&&job.deploymentTarget==='host-controller'&&['canary','promote'].includes(job.action)&&!job.deviceIds.every(id=>parsedHosts.some(receipt=>receipt.deviceId===id)))throw new Conflict('Verified host installer receipt required for every target');
       const results = body.results === undefined ? [] : body.results;
