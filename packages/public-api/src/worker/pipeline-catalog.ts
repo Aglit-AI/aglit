@@ -33,3 +33,11 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
     {id:'desktop-download',name:'Downloadable app',stage:'production',provider:'Public GitHub Releases',integration:'pending',url:'https://github.com/Aglit-AI/desktop-app-release/releases',note:'macOS, Windows and Linux installers. Publish verified, signed release assets to the public download repository.'},
   ]},
 ];
+
+/** Closed shell paths only; API and authorization routes keep their namespace. */
+export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=packageName(pkg.packageName);return {name,path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
+export function canonicalPipelinePagePath(path:string):string|null {
+  if(path==='/'||path==='/pipeline')return '/';
+  const normalized=path.endsWith('/')?path.slice(0,-1):path;
+  return pipelinePageRoutes.find(page=>page.path===normalized||page.aliases.includes(normalized))?.path??null;
+}
