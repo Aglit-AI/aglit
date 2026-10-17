@@ -23,9 +23,10 @@ function lanePaths(config, job) {
   let preservedHostSource;
 
   const lane = path.join(root, target, abi + dependencyProtocol);
-  // Keep the resource lock shared while preserving every older revision's
-  // source index and preparation bytes, including uncertain publications.
-  const revision = path.join(lane, 'sources', job.sha);
+  // One source and dependency install per locked target/ABI. Old revision
+  // directories remain untouched for their original recovery/retention owners.
+  // The existing lane lock stays held until native children have settled.
+  const revision = path.join(lane, 'reusable-v1');
   return { root, lane, preservedHostSource, source: path.join(revision, 'source'), cache: path.join(revision, 'cache'), store: path.join(root, 'shared', 'package-store') };
 }
 function directory(dir) {
@@ -79,7 +80,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
     if (!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
     // Preserve manually edited tracked files; never reset or stash another owner's work.
-    if (git(source, ['status', '--porcelain', '--untracked-files=no'])) throw Error('Pipeline build source has tracked edits; preserved for inspection');
+    if (git(source, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Pipeline build source has authored edits; preserved for inspection');
   }
   let sourceEnvironment = process.env;
   const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
@@ -171,6 +172,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
+    require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id);
     await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
