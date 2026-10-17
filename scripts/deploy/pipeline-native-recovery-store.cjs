@@ -23,7 +23,7 @@ function openStore(config){
  const write=(file,job)=>{const fd=fs.openSync(file,'wx',0o600);try{fs.writeFileSync(fd,JSON.stringify(job)+'\n');fs.fsyncSync(fd);}finally{fs.closeSync(fd);}};
  const syncDirectory=()=>{const fd=fs.openSync(root,'r');try{fs.fsyncSync(fd);}finally{fs.closeSync(fd);}};
  const save=(job,exclusive=false)=>{validate(job,jobSchema);const file=jobFile(job.id);if(exclusive){write(file,job);syncDirectory();return;}
-  const prior=get(job.id);if(prior.revision+1!==job.revision||prior.source!==job.source||prior.actor.userId!==job.actor.userId||prior.requestId!==job.requestId)throw Error('Native repair revision changed');
+  const prior=get(job.id);if(prior.revision+1!==job.revision||prior.source!==job.source||prior.actor.userId!==job.actor.userId||prior.requestId!==job.requestId||prior.targetJobId!==job.targetJobId||prior.targetUpdatedAt!==job.targetUpdatedAt||prior.targetDigest!==job.targetDigest||JSON.stringify(prior.publicationContinuation)!==JSON.stringify(job.publicationContinuation))throw Error('Native repair revision changed');
   const temporary=file+'.'+crypto.randomUUID()+'.tmp';write(temporary,job);fs.renameSync(temporary,file);syncDirectory();
  };
  const list=()=>{const names=fs.readdirSync(root).filter(n=>/^[a-f0-9-]{36}\.json$/.test(n));if(names.length>100)throw Error('Native repair history limit reached');return names.map(n=>get(n.slice(0,-5))).sort((a,b)=>b.createdAt-a.createdAt);};
