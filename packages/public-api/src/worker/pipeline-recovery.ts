@@ -15,6 +15,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
     const n=h.nativeListener;strictObject(n,['jobId','source','planDigest','pid','birthDigest','ticket']);
     if(h.source!==target.sha||results.length||value.runnerState!=='idle'||['manifestSha256','outputPlanSha256'].some(k=>typeof h[k]!=='string'||!/^[a-f0-9]{64}$/.test(h[k]))||!Number.isSafeInteger(h.ownerPid)||Number(h.ownerPid)<1||['manifestFinished','childrenClosed','outputsAbsent','releaseAbsent'].some(k=>h[k]!==true)||
       typeof n.jobId!=='string'||!idPattern.test(n.jobId)||typeof n.source!=='string'||!/^[a-f0-9]{40}$/.test(n.source)||['planDigest','birthDigest'].some(k=>typeof n[k]!=='string'||!/^[a-f0-9]{64}$/.test(n[k]))||!Number.isSafeInteger(n.pid)||Number(n.pid)<1||typeof n.ticket!=='string'||!idPattern.test(n.ticket)||!validateHostListener?.(n as NonNullable<Reconciliation['hostBuild']>['nativeListener']))throw Error('Original closed native host build evidence required');
+    const {ticket,...nativeListener}=n;return {...value,hostBuild:{...h,nativeListener}} as Reconciliation;
   }
   if(resourceTarget){
     const r=value.resource;
@@ -48,7 +49,6 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
   }
   if (new Set(value.devices.map(d=>d.deviceId)).size !== value.devices.length) throw Error('Duplicate reconciliation device');
   results.forEach(parseInventory);
-  if(hostBuildTarget){const {ticket,...nativeListener}=value.hostBuild.nativeListener;return {...value,hostBuild:{...value.hostBuild,nativeListener}} as Reconciliation;}
   return value as Reconciliation;
 }
 
@@ -72,7 +72,7 @@ export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliati
     if(receipt.runnerState==='idle'&&receipt.resource?.preparationState==='source-only')return 'failed';
     return receipt.runnerState==='idle'&&['absent','unsigned'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.storeState==='absent'?'failed':'unknown';
   }
-  if(target.action==='build'&&target.deploymentTarget==='host-controller')return receipt.runnerState==='idle'&&receipt.hostBuild?.source===target.sha&&receipt.hostBuild.manifestFinished===true&&receipt.hostBuild.childrenClosed===true&&receipt.hostBuild.outputsAbsent===true&&receipt.hostBuild.releaseAbsent===true?'failed':'unknown';
+  if(target.action==='build'&&target.deploymentTarget==='host-controller'){const h=receipt.hostBuild;return receipt.runnerState==='idle'&&h!==undefined&&h.source===target.sha&&h.manifestFinished===true&&h.childrenClosed===true&&h.outputsAbsent===true&&h.releaseAbsent===true?'failed':'unknown';}
   if(target.action==='build')return receipt.runnerState==='idle'?'failed':receipt.runnerState==='active'?'active':'unknown';
   if (receipt.runnerState==='active' || receipt.devices.some(d=>d.operationState==='active')) return 'active';
   if (receipt.runnerState!=='idle' || receipt.devices.some(d=>d.operationState!=='idle') || results.length!==pipelineOwnedDeviceIds(target).length || results.some(r=>r.untrackedRuntimeCount!==0)) return results.length ? 'partial' : 'unknown';
