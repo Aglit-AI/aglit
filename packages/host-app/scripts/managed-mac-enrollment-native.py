@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Private source-only administrative enrollment worker; stdin carries public registry metadata."""
-import base64, hashlib, json, os, pathlib, re, secrets, stat, subprocess, sys, tempfile
+import base64, hashlib, json, os, pathlib, re, secrets, shlex, stat, subprocess, sys, tempfile
 
 PHASES = ('input', 'native-host', 'host-assignment', 'hardware', 'vm-config',
           'tart-publisher', 'vm-state', 'ssh-custody', 'guest-identity-proof',
@@ -69,7 +69,26 @@ def main():
     if len(config_bytes) > 65536: raise RuntimeError('Bounded original VM config required')
     step('tart-publisher')
     tart = None
-    for app in [home/'Applications/tart.app', pathlib.Path('/Applications/tart.app')]:
+    apps = [home/'Applications/tart.app', pathlib.Path('/Applications/tart.app')]
+    # Homebrew's existing executable resolves into its installed versioned wrapper.
+    # Admit that exact app with the same publisher requirement as direct installs;
+    # never install Tart or choose an arbitrary Cellar version during enrollment.
+    brew_executable = pathlib.Path('/opt/homebrew/bin/tart')
+    if brew_executable.exists():
+        executable = brew_executable.resolve(strict=True)
+        cellar = pathlib.Path('/opt/homebrew/Cellar/tart')
+        version = executable.parent.parent
+        if (executable.name == 'tart' and executable.parent.name == 'bin'
+                and version.parent == cellar
+                and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,63}', version.name)):
+            app = version/'libexec/tart.app'
+            expected = '#!/bin/bash\nexec "'+str(app/'Contents/MacOS/tart')+'" "$@"\n'
+            wrapper = executable.lstat()
+            if (stat.S_ISREG(wrapper.st_mode) and wrapper.st_uid in (0, uid)
+                    and not wrapper.st_mode & 0o022 and wrapper.st_size <= 512
+                    and executable.read_text() == expected):
+                apps.append(app)
+    for app in apps:
         if not app.exists() or app.resolve() != app: continue
         try:
             run(['/usr/bin/codesign','--verify','--strict','--deep','-R','=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', str(app)])
@@ -102,10 +121,75 @@ def main():
         pub.write_text(request['devicePublicKey']); sig.write_bytes(signature)
         run(['/usr/bin/openssl','dgst','-sha256','-verify',str(pub),'-signature',str(sig)],challenge,256)
     step('guest-runtime-port')
-    sdk_command = 'set -eu; f="$HOME/Library/Application Support/Aglit AI/ipc/sdk-ipc.json"; test -f "$f"; test ! -L "$f"; test "$(/usr/bin/stat -f %u "$f")" = "$(/usr/bin/id -u)"; test "$(/usr/bin/stat -f %Lp "$f")" = 600; /usr/bin/plutil -extract httpBaseUrl raw -o - "$f"'
+    sdk_probe = r'''
+import json, os, pathlib, re, stat, subprocess, urllib.request
+p = pathlib.Path.home()/'Library/Application Support/Aglit AI/ipc/sdk-ipc.json'
+s = p.lstat()
+def identity(value):
+    return (value.st_dev,value.st_ino,value.st_mtime_ns,value.st_ctime_ns,value.st_size,value.st_mode,value.st_nlink,value.st_uid)
+def private(value):
+    return stat.S_ISREG(value.st_mode) and value.st_uid == os.getuid() and stat.S_IMODE(value.st_mode) == 0o600 and value.st_nlink == 1 and value.st_size <= 65536
+if not private(s):
+    raise RuntimeError('Private original SDK configuration required')
+fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+opened = os.fstat(fd)
+if not private(opened) or identity(opened) != identity(s):
+    raise RuntimeError('Original SDK descriptor changed before read')
+raw = os.read(fd, 65537)
+if len(raw) > 65536:
+    raise RuntimeError('Bounded original SDK descriptor required')
+d = json.loads(raw)
+if not isinstance(d, dict):
+    raise RuntimeError('Original SDK configuration object required')
+base = d.get('httpBaseUrl')
+if 'httpBaseUrl' not in d:
+    # Older native SDK descriptors omit the stable product API URL. Prove the
+    # standard main port against its real authenticated supervisor and owner;
+    # never enroll the separate diagnostic port or an immutable generation port.
+    base = 'http://127.0.0.1:49117'
+    request = urllib.request.Request(base+'/__aglit/deploy/status', headers={'x-aglit-sdk-authorization':d['token']})
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            raise RuntimeError('Supervisor redirect denied')
+    with urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(request, timeout=8) as response:
+        payload = response.read(65537)
+        if len(payload) > 65536:
+            raise RuntimeError('Bounded original supervisor status required')
+        body = json.loads(payload)
+    supervisor = body.get('supervisor') or {}
+    active = supervisor.get('activeGenerationId')
+    generation = (supervisor.get('generations') or {}).get(active) or {}
+    health = generation.get('lastHealth') or {}
+    owner = (supervisor.get('process') or {}).get('pid')
+    pid = generation.get('pid')
+    if (body.get('success') is not True or not isinstance(active, str) or not active
+            or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0
+            or not isinstance(owner, int) or isinstance(owner, bool) or owner <= 0
+            or generation.get('status') != 'ready'
+            or any(health.get(k) is not True for k in ['ok','mainOk','remoteOk'])
+            or health.get('mainGenerationId') != active or health.get('remoteGenerationId') != active):
+        raise RuntimeError('Healthy original supervisor required')
+    os.kill(pid, 0)
+    os.kill(owner, 0)
+    listeners = subprocess.run(['/usr/sbin/lsof','-nP','-a','-iTCP:49117','-sTCP:LISTEN','-Fp'], capture_output=True, text=True, timeout=5)
+    fields = listeners.stdout.splitlines()
+    if (listeners.returncode or {f for f in fields if f.startswith('p')} != {'p'+str(owner)}
+            or not any(re.fullmatch(r'f[0-9]+', f) for f in fields)
+            or any(not re.fullmatch(r'[pf][0-9]+', f) for f in fields)):
+        raise RuntimeError('Original stable main API owner required')
+if not isinstance(base, str):
+    raise RuntimeError('Existing SDK URL required')
+after = p.lstat()
+held = os.fstat(fd)
+if not private(after) or not private(held) or identity(s) != identity(after) or identity(s) != identity(held):
+    raise RuntimeError('Original SDK configuration changed')
+os.close(fd)
+print(base)
+'''
+    sdk_command = '/usr/bin/python3 -c ' + shlex.quote(sdk_probe)
     from urllib.parse import urlparse
     runtime = urlparse(run(ssh+[sdk_command],limit=256).decode().strip())
-    if runtime.scheme != 'http' or runtime.hostname not in ['localhost','127.0.0.1'] or runtime.username or runtime.password or runtime.path not in ['', '/'] or runtime.query or runtime.fragment or not runtime.port:
+    if runtime.scheme != 'http' or runtime.hostname not in ['localhost','127.0.0.1'] or runtime.username or runtime.password or runtime.path not in ['', '/'] or runtime.query or runtime.fragment or not runtime.port or runtime.port == 49118:
         raise RuntimeError('Existing guest SDK stable loopback runtime required')
     step('enrollment-record')
     current_alias = vm_alias.lstat()
