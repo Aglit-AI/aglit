@@ -835,7 +835,7 @@ async function execute(job){
   const job=JSON.parse(input);
   // Resource inspections use the same authenticated native build claim. They
   // may need reviewed inspection code before an older listener is replaced.
-  const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform==='mac'&&['public-worker','testflight','website','web-app'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
+  const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform==='mac'&&['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   if(!['build','resource-release'].includes(job.action)&&!resourceInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
   await api({action:'authorize',jobId:job.id,lease:job.lease});
   await execute(job);return;

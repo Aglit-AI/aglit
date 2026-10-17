@@ -150,8 +150,40 @@ function inspectPublicWorker(config,job){
  return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:job.resourceId,sha:job.sha,preparationState,publicationState:'unknown',...(retainedPreparation?{retainedPreparation}:{})}};
 }
 
+// Android recovery is deliberately limited to a stopped pre-upload attempt.
+// No signed bundle, Play edit or publication outcome is adopted or retried.
+function inspectAndroidPreparation(config,job){
+ let preparationState='unknown',runnerState='unknown';
+ try{
+  const workspace=buildWorkspace(config,job.targetJobId);
+  if(!emptyMobilePreparation(workspace.outputs)||fs.readdirSync(workspace.outputs).length)throw Error('Retained Android output');
+  const provenancePath=path.join(workspace.root,'source-provenance.json'),st=fs.lstatSync(provenancePath);
+  if(!st.isFile()||st.isSymbolicLink()||(st.mode&0o077)||st.uid!==process.getuid()||st.size>32768)throw Error('Unknown Android provenance');
+  const raw=fs.readFileSync(provenancePath),p=JSON.parse(raw),source=p.sourceRoot;
+  if(Object.keys(p).sort().join(',')!=='jobId,sourceCommit,sourceRoot,sourceTree,version'||p.version!==1||p.jobId!==job.targetJobId||p.sourceCommit!==job.sha||typeof source!=='string'||!path.isAbsolute(source))throw Error('Unbound Android source');
+  const lane=require('./pipeline-lane-layout.cjs').sourceLaneWithin(path.join(pipelineRoot(config),'mobile/android'),source,job.sha,new RegExp('^'+process.platform+'-'+process.arch+'-node[1-9][0-9]*$'));
+  if(!lane||fs.realpathSync(source)!==source||!fs.lstatSync(path.join(source,'.git')).isDirectory())throw Error('Unknown Android lane');
+  const ownerPath=path.join(path.dirname(source),'source-owner.json'),os=fs.lstatSync(ownerPath),ownerBytes=fs.readFileSync(ownerPath);
+  if(!os.isFile()||os.isSymbolicLink()||(os.mode&0o077)||os.uid!==process.getuid()||os.size>32768||!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,JSON.parse(ownerBytes)))throw Error('Unknown Android owner');
+  const git=args=>execFileSync('git',args,{cwd:source,encoding:'utf8',timeout:5000}).trim();
+  if(git(['rev-parse','HEAD'])!==job.sha||git(['rev-parse','HEAD^{tree}'])!==p.sourceTree)throw Error('Android source changed');
+  git(['diff','--quiet','HEAD']);
+  const app=JSON.parse(fs.readFileSync(path.join(source,'packages/mobile-app/app.json'))),pkg=JSON.parse(fs.readFileSync(path.join(source,'packages/mobile-app/package.json')));
+  if(app.expo?.android?.package!=='ai.aglit.mobile'||!Number.isSafeInteger(app.expo.android.versionCode)||app.expo.android.versionCode<1||app.expo.version!==pkg.version)throw Error('Unknown Android native identity');
+  for(const root of [workspace.source,path.join(config.stateDirectory,'candidates',job.targetJobId),path.join(workspace.base,'candidates',job.targetJobId),path.join(path.dirname(config.stateDirectory),'builds/pipeline/jobs',job.targetJobId)])if(fs.existsSync(root))throw Error('Another retained preparation');
+  if(!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source))throw Error('Android occurrence still protected');
+  const cwd=execFileSync('/usr/sbin/lsof',['-a','-d','cwd','-Fpn'],{encoding:'utf8',timeout:10000,maxBuffer:4000000});
+  if(cwd.split('\n').some(line=>line.startsWith('n')&&(line.slice(1)===source||line.slice(1).startsWith(source+path.sep))))throw Error('Android source remains in use');
+  git(['diff','--quiet','HEAD']);
+  if(git(['rev-parse','HEAD'])!==job.sha||!fs.readFileSync(ownerPath).equals(ownerBytes)||!fs.readFileSync(provenancePath).equals(raw)||fs.readdirSync(workspace.outputs).length||!require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreparation(config,job,source))throw Error('Android preparation changed');
+  preparationState='source-only';runnerState='idle';
+ }catch{} // Every unknown input or retained artifact keeps the original quarantine.
+ return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState,devices:[],resource:{resourceId:'google-play',sha:job.sha,preparationState,publicationState:'unknown'}};
+}
+
 function inspect(config,job){
- if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','public-worker','website','web-app'].includes(job.resourceId)||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play','public-worker','website','web-app'].includes(job.resourceId)||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
+ if(job.resourceId==='google-play')return inspectAndroidPreparation(config,job);
  if(['public-worker','website','web-app'].includes(job.resourceId))return inspectPublicWorker(config,job);
  const read=file=>execFileSync('git',['show',job.sha+':'+file],{cwd:config.repo,encoding:'utf8',timeout:10000,maxBuffer:256000});
  const app=JSON.parse(read('packages/mobile-app/app.json'));

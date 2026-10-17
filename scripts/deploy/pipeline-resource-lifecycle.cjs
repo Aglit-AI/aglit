@@ -155,7 +155,7 @@ function inspectStoppedResourcePreflight(config,job){
 // source, owner, empty outputs and the absence of every candidate/upload marker.
 function inspectStoppedResourcePreparation(config,job,source){
  try{
-  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight'||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
+  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play'].includes(job.resourceId)||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
   const workspace=buildWorkspace(config,job.targetJobId);
   canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
   if(fs.readdirSync(workspace.root).sort().join(',')!=='outputs,resource-lifecycle.json,source-provenance.json')return false;

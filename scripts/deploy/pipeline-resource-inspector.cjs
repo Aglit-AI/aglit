@@ -34,7 +34,7 @@ function inspect(job){
     let claimed;
     do{
      const {job}=await api({action:'claim-resource-inspection',platform:'mac'});claimed=Boolean(job);if(!job)break;
-     if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','public-worker','website','web-app'].includes(job.resourceId))throw Error('Unexpected resource inspection assignment');
+     if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play','public-worker','website','web-app'].includes(job.resourceId))throw Error('Unexpected resource inspection assignment');
      let lost=false;
      const heartbeat=setInterval(()=>{void api({action:'heartbeat',jobId:job.id,lease:job.lease}).catch(()=>{lost=true;child?.kill('SIGTERM');});},15000);
      try{
