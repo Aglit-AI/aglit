@@ -7,7 +7,7 @@ $defs:
       action:
         type: string
         const: create
-        description: Delegate and immediately start or queue a new task on a direct report's assigned laptop. Returns the persistent employee chat even when provider capacity is full.
+        description: Delegate and immediately start or queue a new task on another enrolled same-team employee's assigned laptop. Returns the persistent employee chat even when provider capacity is full.
         x_aglit_ai_action_presentation:
           create:
             actionLabel: Delegate Task
@@ -15,7 +15,7 @@ $defs:
       employee_id:
         type: string
         minLength: 1
-        description: Direct-report employee ID. Required. Individual contributors cannot create tasks for teammates.
+        description: Code-owned employee ID in the authenticated source-device squad. Existing team task creation does not depend on reporting lines; enrolled device keys and runtime approvals remain required.
       name:
         type: string
         description: 'Task name. For agent-generated names, use 3-7 concise words, start with an imperative verb, and name one observable outcome.'
@@ -26,11 +26,11 @@ $defs:
         type: string
         minLength: 1
         maxLength: 20000
-        description: Manager-written handoff shown verbatim with the employee task and used when its run starts.
+        description: Caller-written handoff shown verbatim with the employee task and used when its run starts.
       estimated_duration_minutes:
         type: number
         minimum: 1
-        description: Optional manager estimate of work duration, not a promised start time. Omit when unknown.
+        description: Optional caller estimate of work duration, not a promised start time. Omit when unknown.
       complexity:
         type: string
         enum: [low, medium, high]
@@ -41,7 +41,7 @@ $defs:
       project_id:
         type: string
         minLength: 1
-        description: Manager-owned Project task or ticket id in the assigned workspace. Validated before creating the delegated task; distinct from legacy parentTaskId.
+        description: Existing Project task or ticket id in the assigned workspace. Validated before creating the delegated task; distinct from legacy parentTaskId.
       priority:
         type: string
         enum: [p0, p1, p2]

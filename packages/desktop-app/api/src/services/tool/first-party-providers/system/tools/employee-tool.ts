@@ -9,6 +9,7 @@ import {
   type EmployeeTaskReference,
 } from '../../../../devices/employee-task-dispatch';
 import { scopeEmployeeTaskResult } from '../../../../devices/employee-task-result';
+import { readEmployeeDelegationCapability, employeeDelegationCreateDenial } from '../../../../devices/employee-delegation-capability';
 import { listEmployeeTasks } from '../../../../devices/employee-task-discovery';
 import { requestEmployeeVmRestart } from '../../../../devices/employee-vm-restart';
 import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
@@ -111,6 +112,10 @@ export class EmployeeTool extends BaseTool {
         context
       ));
     }
+    // Validate before capability reads or any normal create admission. Unknown
+    // fields cannot turn a malformed request into qualifying denial evidence.
+    if (['list', 'create'].includes(String(args.action)) && !validateGeneratedToolInput('p1_employee', args).ok)
+      return this.createErrorResult('Invalid employee discovery or create input.');
     args = omitRetiredWorkspaceSelectors(args);
     const action = typeof args.action === 'string' ? args.action : '';
     if (TASK_APPROVAL_ACTIONS.has(action) && !validateGeneratedToolInput('p1_employee', args).ok)
@@ -142,7 +147,8 @@ export class EmployeeTool extends BaseTool {
     }
     if (action === 'list') {
       const roster = await listManagedEmployees(context, args.include_capacity === true);
-      return this.createSuccessResult({ ...roster, action: 'list' });
+      const delegationCapability = await readEmployeeDelegationCapability(context);
+      return this.createSuccessResult({ ...roster, action: 'list', delegationCapability });
     }
     if (EMPLOYEE_ID_REQUIRED.has(action) && typeof args.employee_id !== 'string') {
       return this.createErrorResult(
@@ -153,6 +159,16 @@ export class EmployeeTool extends BaseTool {
       return this.createSuccessResult(
         await getManagedEmployeeComputerLoad(args.employee_id as string, context)
       );
+    }
+    if (action === 'create') {
+      const capability = await readEmployeeDelegationCapability(context);
+      const denial = employeeDelegationCreateDenial(args, context, capability);
+      if (denial) {
+        const error = 'No enrolled same-team peer is available';
+        return this.createErrorResult(error, {
+          result: { success: false, action: 'error', error, delegationDenial: denial },
+        });
+      }
     }
     let result = await executeEmployeeTaskOperation(args, context);
     let reference = result._meta?.employeeTask as EmployeeTaskReference | undefined;

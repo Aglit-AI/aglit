@@ -8,7 +8,7 @@ $defs:
       action:
         type: string
         const: list
-        description: Discover your code-owned manager, other authenticated workspace employees, and direct reports, with last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Teammates can continue existing work; they cannot create tasks for each other.
+        description: Discover code-owned employees in the authenticated source-device squad, current delegation capability, and last-known delegated task status. Does not poll remote employees unless include_capacity is explicitly true. Existing same-team task operations, including create, do not depend on reporting lines; enrolled device keys, task scope and runtime approvals remain required.
       include_capacity:
         type: boolean
         default: false
@@ -58,6 +58,7 @@ $defs:
       - action
       - self
       - employees
+      - delegationCapability
     properties:
       success:
         type: boolean
@@ -70,15 +71,18 @@ $defs:
           - $ref: '#/$defs/TaskEmployeeDirectoryEntry'
           - type: 'null'
         description: Current code-owned employee, or null when the workspace has no employee assignments.
+      delegationCapability:
+        $ref: './delegation_capability.yaml#/$defs/P1EmployeeDelegationCapability'
+        readOnly: true
       manager:
         $ref: '#/$defs/TaskEmployeeDirectoryEntry'
       employees:
         type: array
-        description: Code-owned direct reports. Empty for individual contributors.
+        description: Legacy direct-report collection. The complete current same-team roster is returned in teammates.
         items:
           $ref: '#/$defs/TaskEmployeeDirectoryEntry'
       teammates:
         type: array
-        description: Other employees assigned to the authenticated workspace, excluding self, manager and direct reports. Use continue with employee_id and an exact task_id for follow-up. Lifecycle control and acceptance remain manager-only.
+        description: Other code-assigned employees in the authenticated source-device squad, excluding self. Existing same-team task operations do not depend on reporting lines. Native membership, enrolled device keys, exact task scope and runtime approvals remain enforced.
         items:
           $ref: '#/$defs/TaskEmployeeDirectoryEntry'
