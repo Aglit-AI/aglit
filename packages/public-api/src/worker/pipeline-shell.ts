@@ -157,8 +157,12 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       }
       return job?.releaseId===releaseId&&job.state==='succeeded'&&!!result&&result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha)&&!data.jobs.some(r=>r.action==='permission-reset'&&r.createdAt>=job.createdAt&&r.deviceIds.includes(d.deviceId)&&r.state!=='cancelled')&&data.jobs.some(j=>j.action==='sanity'&&j.channel==='canary'&&j.state==='succeeded'&&j.createdAt>=job.updatedAt&&j.results?.[d.deviceId]?.activeGenerationId===result.activeGenerationId&&j.results[d.deviceId].generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha));
     });};
-    const selected=location.hash.slice(1),hostPage=selected==='host-app';(document.querySelector('#history') as HTMLElement).hidden=!selected||hostPage;const flows=data.flows||[];
-    document.querySelector('#pipeline-title')!.textContent=hostPage?'Host app':flows.find(f=>f.id===selected)?.name||'Pipelines';
+    const selected=location.hash.slice(1),flows=data.flows||[];
+    const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
+    const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
+    const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
+    (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow||hostPage;
+    document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
     cdBadge.hidden=data.cd?.full!==true;
     cdBadge.title=data.cd?.full?'All connected deployment paths automatically release changed packages with verified receipts':'';
@@ -168,31 +172,25 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
     cdDetails.hidden=data.cd?.full===true;
     const cdReasons=document.querySelector<HTMLElement>('#cd-reasons')!;
     cdReasons.replaceChildren(...(data.cd?.reasons||['CD status unavailable']).map(reason=>element('li',reason)));
-    if(!hostPage&&!flows.some(f=>f.id===selected)){
+    if(!selectedFlow){
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of flows){const link=element('a',undefined,'list-row');link.href='#'+flow.id;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');append(link,element('strong',flow.name),arrow);append(list,link);}
-      const hostLink=element('a',undefined,'list-row');hostLink.href='#host-app';
-      const hostSummary=element('div'),hostArrow=element('span','→','list-arrow');hostArrow.setAttribute('aria-hidden','true');
-      const verified=squadDevices.filter(device=>hostMigrationFor(device).verified).length;
-      const latestHost=hostJobs.find(job=>['canary','promote'].includes(job.action)&&job.state!=='cancelled');
-      const hostState=verified===squadDevices.length&&verified>0?'Verified':latestHost?latestHost.state==='uncertain'?'Outcome uncertain':latestHost.state==='failed'?'Needs attention':latestHost.state==='succeeded'?'Control acceptance pending':'Rollout '+latestHost.state:'No host deployment recorded';
-      append(hostSummary,element('strong','Host app'),element('small',verified+' of '+squadDevices.length+' migrations verified · '+hostState));append(hostLink,hostSummary,hostArrow);append(list,hostLink);
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href='#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');append(link,element('strong',flow.name),arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }
     sourceRoot.removeAttribute('hidden');const back=element('a','← All pipelines','back') as HTMLAnchorElement;back.href='#';append(root,back);
-    for(const flow of flows.filter(f=>hostPage?f.id==='desktop':f.id===selected)){
+    for(const flow of selectedFlow?[selectedFlow]:[]){
       const row=element('section',undefined,'flow');const heading=element('div',undefined,'flow-title');append(heading,element('h2',flow.name),element('span',flow.id==='desktop'?'Device canary → managed teams + customer installers':'Independent release flow'));append(row,heading);
       if(hostPage)append(row,sourceRoot);
       if(hostPage){
         const squad=data.teams.find(team=>team.teamId==='aglit-squad');
         const devices=squad?.devices??[];
         const policy=data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='canary');
-        const panel=element('section',undefined,'workflows host-migration');panel.setAttribute('aria-label','Host app deployment and migration');
+        const panel=element('section',undefined,'workflows host-migration');panel.setAttribute('aria-label',flow.name+' deployment and migration');
         const panelHeading=element('div',undefined,'workflow-heading');const progress=element('span',undefined,'status');
-        append(panelHeading,element('h2','Host app migration'),progress);append(panel,panelHeading);
+        append(panelHeading,element('h2',flow.name+' migration'),progress);append(panel,panelHeading);
         append(panel,element('p','Original physical hosts and VMs. Installation and verified VM control are tracked separately; enrollment and merged source do not mark a device migrated.','muted'));
         const cdPanel=element('section',undefined,'resource');cdPanel.setAttribute('aria-label','Host continuous deployment');
         append(cdPanel,element('h3','Host continuous deployment'),element('p','Build the latest changed source, stage on the original canary devices, then verify host and guest acceptance. Production delivery is a separate scope using the same signed installer. Native approvals remain required.','muted'));
@@ -231,8 +229,8 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const target=element('select');target.setAttribute('aria-label','Host app rollout device');
         for(const device of devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows'));option.value=device.deviceId;append(target,option);}restoreSelection(target);
         const candidate=element('select');candidate.setAttribute('aria-label','Host app release candidate');
-        const build=button('Build host app',async()=>command({action:'build',sha:select.value,deviceId:target.value,deploymentTarget:'host-controller',...hostBuildInputs(target.value,select.value)}));
-        const deploy=button('Deploy host app',async()=>command({action:'canary',releaseId:candidate.value,deviceId:target.value,deploymentTarget:'host-controller'}));
+        const build=button('Build '+flow.name,async()=>command({action:'build',sha:select.value,deviceId:target.value,deploymentTarget:'host-controller',...hostBuildInputs(target.value,select.value)}));
+        const deploy=button('Deploy '+flow.name,async()=>command({action:'canary',releaseId:candidate.value,deviceId:target.value,deploymentTarget:'host-controller'}));
         const controls=element('div',undefined,'deploy-controls');append(controls,target,candidate,build,deploy);append(panel,controls);
         const readiness=element('p',undefined,'muted');append(panel,readiness);
         const rows=element('div');append(panel,rows);append(row,panel);
