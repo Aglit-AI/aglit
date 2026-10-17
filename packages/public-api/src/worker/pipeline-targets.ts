@@ -3,7 +3,7 @@ import registry from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 const registered = normalizeManagedDeviceRegistry(registry);
 export function pipelineTargets() {
-  return [{ id: 'aglit-squad', channel: 'canary' }, { id: 'demo-team', channel: 'production' }].map(({ id: teamId, channel }) => {
+  return [{ id: 'aglit-squad', channel: 'canary' }, { id: 'demo-team', channel: 'production' }, { id: 'family-assistant', channel: 'production' }].map(({ id: teamId, channel }) => {
     const matches = TEAM_ACCESS_CATALOG.filter(team => team.companyId === 'aglit.ai' && team.teamId === teamId);
     if (matches.length !== 1) throw new Error('Pipeline team binding missing or ambiguous: ' + teamId);
     const team = matches[0];

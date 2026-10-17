@@ -414,7 +414,7 @@ export class PipelineState {
         this.save(job);return {job,created:true};
       }
       const teams = pipelineTargets();
-      const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
+      const ids = (channel: string) => teams.filter(team => team.channel === channel).flatMap(team => team.devices.map(device => device.deviceId));
       let deviceIds = command.action === 'canary' || command.action === 'build' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
       if(command.action==='build') {
         const target=(command.deploymentTarget==='host-controller'?teams.flatMap(team=>team.devices):teams.find(team=>team.channel==='canary')!.devices).find(device=>device.deviceId===command.deviceId);

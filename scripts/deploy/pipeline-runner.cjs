@@ -108,8 +108,8 @@ function trustedDevices(){
  if(!path.isAbsolute(configurationRoot))throw Error('Invalid Pipeline configuration root');
  const registry=JSON.parse(fs.readFileSync(path.join(configurationRoot,'packages/pipeline/data/managed-device-registry.json'),'utf8'));
  const workspaces=JSON.parse(fs.readFileSync(path.join(configurationRoot,'packages/pipeline/data/generated-enterprise-workspaces.json'),'utf8'));
- const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team'].includes(t.id));
- if(teams.length!==2||new Set(teams.map(t=>t.id)).size!==2)throw Error('Team catalog mismatch');
+ const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team','family-assistant'].includes(t.id));
+ if(teams.length!==3||new Set(teams.map(t=>t.id)).size!==3)throw Error('Team catalog mismatch');
  const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){
   const matches=registry.filter(d=>d.deviceId===id&&d.rolloutEnabled===true&&d.runtimeTarget!=='host');
   if(matches.length!==1||!matches[0].dns||!matches[0].deviceIdentity?.publicKeyFingerprint)throw Error('Managed device binding missing');

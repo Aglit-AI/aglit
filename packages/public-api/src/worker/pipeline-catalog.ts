@@ -24,7 +24,7 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   ]},
   {id:'desktop',name:packageName(desktopPackage),packages:[{packageName:desktopPackage,deploymentTarget:'guest-desktop'},{packageName:hostPackage,deploymentTarget:'host-controller'}],resources:[
     {id:'squad',name:'Aglit Squad',stage:'canary',provider:'Managed devices',integration:'desktop-runner',note:'Sealed candidate → registered Squad devices.'},
-    {id:'managed-teams',name:'Managed teams',stage:'production',provider:'Managed devices · Demo Team',integration:'desktop-runner',note:'Promote the same candidate after Squad validation.'},
+    {id:'managed-teams',name:'Managed teams',stage:'production',provider:'Managed devices · Production teams',integration:'desktop-runner',note:'Promote the same candidate to Support & Demo Squad and Family Assistant after Squad validation.'},
     {id:'desktop-download',name:'Downloadable app',stage:'production',provider:'Public GitHub Releases',integration:'pending',url:'https://github.com/Aglit-AI/desktop-app-release/releases',note:'macOS, Windows and Linux installers. Publish verified, signed release assets to the public download repository.'},
   ]},
 ];
