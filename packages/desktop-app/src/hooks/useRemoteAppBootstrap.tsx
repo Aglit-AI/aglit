@@ -3146,9 +3146,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (cachedResponse) {
         await applyDeviceList(cachedResponse, { refreshNames: false });
         try {
+          // Mount/focus and employee changes can restart this refresher while the
+          // account roster is still fresh. The minute timer naturally expires
+          // its 30-second TTL; explicit mutation refreshes invalidate separately.
           const freshResponse = await loadRemoteUserDeviceList(publicApiClient, {
             deviceId: remoteHeaderSelectedDeviceId,
-            force: true,
           });
           await applyDeviceList(freshResponse);
         } catch (error) {

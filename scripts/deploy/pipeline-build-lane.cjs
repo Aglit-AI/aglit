@@ -11,7 +11,7 @@ function pipelineRoot(config) {
   return path.resolve(root);
 }
 function lanePaths(config, job) {
-  const id = job.resourceId;
+  const id = job.deploymentTarget === 'host-controller' ? 'host-app' : job.resourceId;
   const target = id ? resources[id] || (/^[a-z][a-z0-9-]{0,63}$/.test(id) ? id : null) : 'desktop';
   if (!target) throw Error('Unknown Pipeline build target');
   if (!/^[a-f0-9]{40}$/.test(job.sha)) throw Error('Invalid Pipeline source revision');
@@ -42,7 +42,8 @@ function resolveLanePaths(config, job) {
   return { ...paths, source: path.join(revision, 'source'), cache: path.join(revision, 'cache') };
 }
 
-function directory(dir) {
+async function directory(dir,authorize) {
+  if(process.platform==='win32')return require('./pipeline-windows-private.cjs').ensurePrivateDirectory(dir,authorize);
   for (let p = dir; ; p = path.dirname(p)) {
     if (fs.existsSync(p)) { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink()) throw Error('Pipeline directory must not contain links'); }
     if (p === path.dirname(p)) break;
@@ -57,20 +58,22 @@ function legacySourceIdentity(config, source, sha) {
   const sourceStat=fs.lstatSync(source), gitStat=fs.lstatSync(path.join(source,'.git'));
   if(!sourceStat.isDirectory()||sourceStat.isSymbolicLink()||!gitStat.isDirectory()||gitStat.isSymbolicLink()||fs.realpathSync(source)!==source||process.getuid&&(sourceStat.uid!==process.getuid()||gitStat.uid!==process.getuid()))throw Error('Original legacy host source required');
   const file=path.join(path.dirname(source),'source-owner.json'),st=fs.lstatSync(file);
-  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>16384||st.mode&0o077||process.getuid&&st.uid!==process.getuid()||fs.realpathSync(file)!==file)throw Error('Protected legacy host owner required');
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>16384||process.platform!=='win32'&&(st.mode&0o077)||process.getuid&&st.uid!==process.getuid()||fs.realpathSync(file)!==file)throw Error('Protected legacy host owner required');
+  if(process.platform==='win32')require('./pipeline-windows-private.cjs').heldPrivateBytes(file,16384);
   const owner=JSON.parse(fs.readFileSync(file));
   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
   return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
 }
-async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation } = {}) {
+async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation, publicWorker = false } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
   const commonDirectory = fs.realpathSync(git(config.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
-  directory(path.dirname(source));
+  await directory(path.dirname(source));
   const fresh = !fs.existsSync(source);
   if(preservedHostSource&&(fresh||JSON.stringify(legacySourceIdentity(config,source,sha))!==JSON.stringify(preservedHostSource)))throw Error('Legacy host source changed before locked admission');
   if (fresh) {
+    await directory(source);
     // A regular local clone owns its index/config; no Git worktree registration.
     // Git ignores local/shared clone optimization for a shallow source and
     // transfers its entire available history. Initialize an independent index
@@ -89,7 +92,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     fs.writeFileSync(marker, JSON.stringify({ version: 1, repository, commonDirectory }), { flag: 'wx', mode: 0o600 });
     git(source, ['config', 'core.hooksPath', '/dev/null']);
   } else {
-    directory(source);
+    await directory(source);
     const owner = JSON.parse(fs.readFileSync(marker, 'utf8'));
     if (!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner) || !fs.lstatSync(path.join(source, '.git')).isDirectory()) throw Error('Unknown Pipeline source owner');
     // Preserve manually edited tracked files; never reset or stash another owner's work.
@@ -98,7 +101,15 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
       await require('./pipeline-generated-route-proof.cjs').restoreGeneratedRoute({root:source,sha,...mobilePreparation});
       if(git(source,['status','--porcelain','--untracked-files=no']))throw Error('Authored source edits preserved after route preparation');
     }
-    if (git(source, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Pipeline build source has authored edits; preserved for inspection');
+    // A previous frozen Worker built these exact generated paths before the
+    // canonical ignore rules existed. Preserve their bytes while admitting the
+    // next source; the preceding tracked/staged check still covers ALL paths.
+    const untrackedStatus = ['status', '--porcelain', '--untracked-files=normal'];
+    if (publicWorker) untrackedStatus.push('--', '.',
+      ':(exclude,literal)packages/desktop-app/dist-remote-access',
+      ':(exclude,literal)packages/public-api/remote-access-dist/.well-known',
+      ':(exclude,literal)packages/public-api/remote-access-dist/_headers');
+    if (git(source, untrackedStatus)) throw Error('Pipeline build source has authored edits; preserved for inspection');
   }
   let sourceEnvironment = process.env;
   const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
@@ -112,8 +123,9 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     try{fs.writeFileSync(credentialPath,credentialCode,{flag:'wx',mode:0o600});}catch(error){
       if(error.code!=='EEXIST')throw error;
       const s=fs.lstatSync(credentialPath);
-      if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||!fs.readFileSync(credentialPath).equals(credentialCode))throw Error('Unsafe Pipeline credential helper');
+      if(!s.isFile()||s.isSymbolicLink()||process.platform!=='win32'&&(s.mode&0o077)||!fs.readFileSync(credentialPath).equals(credentialCode))throw Error('Unsafe Pipeline credential helper');
     }
+    if(process.platform==='win32'&&!require('./pipeline-windows-private.cjs').heldPrivateBytes(credentialPath,65536).equals(credentialCode))throw Error('Unsafe native Pipeline credential helper');
     const helper = '!AGLIT_PIPELINE_SOURCE_GITHUB_EXECUTABLE='+quote(shellPath(config.githubExecutable))+' '+quote(shellPath(process.execPath))+' '+quote(shellPath(credentialPath));
     // The operator checkout is a partial clone. Preserve promisor semantics in
     // its independent build clone, or thin packs can reference absent blobs.
@@ -157,7 +169,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
 async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {
-  const paths = resolveLanePaths(config, job); directory(paths.root);
+  const paths = resolveLanePaths(config, job); await directory(paths.root,authorize);
   const rootStat = fs.lstatSync(paths.root);
   if (process.getuid && (rootStat.uid !== process.getuid() || (rootStat.mode & 0o077))) throw Error('Pipeline build root must be owner-private');
   // This task-owned boundary also excludes caches from enclosing home-directory
@@ -166,7 +178,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '# Private Pipeline build areas and caches\n*\n', { flag: 'wx', mode: 0o600 });
   else if (!fs.lstatSync(ignore).isFile() || fs.lstatSync(ignore).isSymbolicLink()) throw Error('Unsafe Pipeline ignore boundary');
   require('../../packages/desktop-app/scripts/utils/generated-output-git-guard.cjs').assertGeneratedOutputsExcludedFromGit([paths.lane, paths.store]);
-  directory(paths.lane); directory(paths.store); directory(outputs);
+  await directory(paths.lane,authorize); await directory(paths.store,authorize); await directory(outputs,authorize);
   const lock = path.join(paths.lane, '.build-lock');
   const start = Date.now();
   for (;;) {
@@ -191,7 +203,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   try {
     assertFreeSpace(paths.store);
     require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id);
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // Resolve the frozen repository pin without changing Corepack global defaults.
@@ -263,8 +275,8 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   if (durableInstall) try { pendingStat = fs.lstatSync(pendingReceipt); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   if (pendingStat) {
     const stat = pendingStat;
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 || (stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid()) throw Error('Protected pending dependency evidence required');
-    pending = JSON.parse(fs.readFileSync(pendingReceipt, 'utf8'));
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 || process.platform!=='win32'&&(stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid()) throw Error('Protected pending dependency evidence required');
+    pending = JSON.parse(process.platform==='win32'?require('./pipeline-windows-private.cjs').heldPrivateBytes(pendingReceipt,65536):fs.readFileSync(pendingReceipt, 'utf8'));
     if (!pending || Object.keys(pending).sort().join(',') !== 'completedAt,fingerprint,kind,source,version' || pending.kind !== 'aglit-pipeline-dependencies-pending-capacity-v1' || pending.version !== 1 || !/^[a-f0-9]{64}$/.test(pending.fingerprint) || !/^[a-f0-9]{40}$/.test(pending.source) || !Number.isSafeInteger(pending.completedAt) || pending.completedAt < 1) throw Error('Unknown pending dependency evidence preserved');
   }
   const pendingCapacity = pending?.fingerprint === fingerprint && pending.source === job.sha && modulesPresent && layoutMatches;

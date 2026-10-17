@@ -26,11 +26,12 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
     try{
      const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');
      const value={paired:adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized'),review:adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview'),compileOnly:adapter.includes('authorization?.compileOnly')&&sourceFile('scripts/deploy/pipeline-local-ios.cjs').includes('Compilation-only Pipeline authorization required')&&ios.includes('Compilation-only Pipeline jobs cannot sign or upload')};
+     value.automaticPublication=value.review&&adapter.includes('authorization.automaticPublication')&&ios.includes('ios-app-store-publication.cjs')&&sourceFile('scripts/deploy/ios-app-store-publication.cjs').includes('aglit-ios-publication-v1');
      capabilities.set(sha,value);return value;
-    }catch{return {paired:false,review:false,compileOnly:false};}
+    }catch{return {paired:false,review:false,automaticPublication:false,compileOnly:false};}
    };
    if(buildPlatform==='mac')for(const sha of relevant)sourceCapabilities(sha);
-   const selected=capabilities.get(mobileSource.sha)??{paired:false,review:false,compileOnly:false};
+   const selected=capabilities.get(mobileSource.sha)??{paired:false,review:false,automaticPublication:false,compileOnly:false};
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
    const observeHostProducers=async admissionSupported=>{
@@ -67,6 +68,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
      const commit=commits.find(c=>c.sha===sha),value=sourceCapabilities(sha);if(!commit)throw Error('Verified mobile source missing');
      commit.pairedMobileRelease=value.paired;
      if(observed.iosReviewSubmissionSupported===true)commit.iosReviewSubmission=value.review;
+     if(observed.iosAutomaticPublicationSupported===true)commit.iosAutomaticPublication=value.automaticPublication;
      if(observed.iosCompileOnlySupported===true)commit.iosCompileOnly=value.compileOnly;
     }
     publish=true;
@@ -94,7 +96,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
      await api({action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated});
     }
    }
-   return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&selected.review,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&selected.compileOnly};
+   return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&selected.review,iosAutomaticPublicationObserved:observed.iosAutomaticPublicationSupported===true&&selected.automaticPublication,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&selected.compileOnly};
   };
  return reportSource;
 }

@@ -52,7 +52,7 @@ const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
 let runnerConnection;
 let stopping=false,diskWatchActive=false;const ownedChildren=new Set(),idleWaiters=new Set();
-process.on('SIGINT',stop);process.on('SIGTERM',stop);
+process.on('SIGINT',stop);process.on('SIGTERM',stop);process.on('SIGHUP',stop);
 function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren){
  if((executingBuild||diskWatchActive)&&process.platform!=='win32'&&child.pid){
   const pid=child.pid;
@@ -80,7 +80,8 @@ function run(exe,args,options={}){
   const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
-  const child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});ownedChildren.add(child);
+  const outputArtifact=options.outputArtifact===undefined?null:require('./pipeline-host-artifact-stream.cjs').createArtifactOutput(options.outputArtifact);
+  let child;try{child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});}catch(error){outputArtifact?.abort();return reject(error);}ownedChildren.add(child);
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
    const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
@@ -103,12 +104,14 @@ function run(exe,args,options={}){
   }
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   if(options.inputFile){const stream=fs.createReadStream(options.inputFile);stream.on('error',()=>child.kill());child.stdin.on('error',()=>stream.destroy());stream.pipe(child.stdin);}
-  let output='',diagnostic='',size=0,timedOut=false,killTimer;
+  let output='',diagnostic='',size=0,timedOut=false,artifactFailure=false,killTimer;
   child.stderr.on('data',data=>{if(!options.capture)runnerLog.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;if(hostCustody)hostCustody.uncertain=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
-  if(!options.capture)child.stdout.on('data',data=>runnerLog.write(data));
-  if(options.capture)child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
-  child.on('error',error=>{if(hostCustody)hostCustody.uncertain=true;clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
-  child.on('close',code=>{clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));const commandFailure=classifyPipelineCommandFailure(diagnostic);const nativeReason=['windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable'].find(reason=>diagnostic.split(/[^a-z-]+/).includes(reason));code===0&&!timedOut&&size<=256000?resolve(output):reject(Error('Runner command failed ('+code+')'+(commandFailure?' — '+commandFailure.message:nativeReason?' — '+nativeReason:/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
+  const cancelArtifact=()=>{if(artifactFailure)return;artifactFailure=true;child.kill('SIGTERM');clearTimeout(killTimer);killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);};
+  if(outputArtifact){outputArtifact.onPressure(cancelArtifact);child.stdout.on('data',data=>{if(!outputArtifact.write(data))cancelArtifact();});}
+  else if(!options.capture)child.stdout.on('data',data=>runnerLog.write(data));
+  else child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
+  child.on('error',error=>{outputArtifact?.abort();if(hostCustody)hostCustody.uncertain=true;clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
+  child.on('close',code=>{const outputAdmitted=!outputArtifact||outputArtifact.finish(code===0&&!timedOut&&!artifactFailure);clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));const commandFailure=classifyPipelineCommandFailure(diagnostic);const nativeReason=['windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable'].find(reason=>diagnostic.split(/[^a-z-]+/).includes(reason));code===0&&!timedOut&&size<=256000&&outputAdmitted?resolve(output):reject(Error('Runner command failed ('+code+')'+(!outputAdmitted?' — artifact byte bounds or digest mismatch':commandFailure?' — '+commandFailure.message:nativeReason?' — '+nativeReason:/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
  });
 }
 function trustedDevices(){
@@ -620,7 +623,10 @@ async function execute(job){
     }
     await installDependencies({lane:pipelineLane,job,run,authorize,stopped:()=>stopping||lostLease,log:value=>logger.log(value)});
     binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value),allowUnsignedWindows:config.allowUnsignedWindows===true}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
-   }else binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
+   }else{
+    await require('./pipeline-host-artifact-import.cjs').importHostControllerRelease({config,job,registered,run,authorize});
+    binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
+   }
    await authorize();
    // These are the same customer producer artifacts, never guest runtime ZIPs.
    // Native publisher/OS admission runs on the original host before replacement.
@@ -866,7 +872,7 @@ async function execute(job){
  let closeTooling=()=>{};
  try{
   closeTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config);
-  if(buildMode)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
+  if(buildMode&&!listeningBuilds)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(!process.argv.includes('--once')){
@@ -874,7 +880,15 @@ async function execute(job){
    runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.runnerDependencyRoot||config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
   }
   if(watching){await watchDevices();return;}
-  if(!buildMode||listeningBuilds)await require('./pipeline-listener-update.cjs').acknowledgeListenerStartup({config,configPath,api,kind:listeningBuilds?'build':'commands'});
+  if(!buildMode||listeningBuilds){
+   const handoff=require('./pipeline-listener-update.cjs'),kind=listeningBuilds?'build':'commands';
+   await handoff.acknowledgeListenerStartup({config,configPath,api,kind});
+   while(!stopping&&!handoff.listenerHandoffPairReady({config,configPath,kind}))await pause(500);
+   if(stopping)return;
+  }
+  // A build successor acknowledges its original readiness before housekeeping;
+  // both handoffs must then verify before retention, Git observation or claims.
+  if(listeningBuilds)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   let lastRetentionAt=0,lastRetentionAttemptAt=0,retentionPending=false;
   const retainIdleCandidates=async()=>{
    const now=Date.now();

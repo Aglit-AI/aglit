@@ -132,6 +132,23 @@ closed, authenticated native observation before that route can be enabled. The
 Pipeline CD summary retains this blocker and public-download/store publication
 limitations rather than claiming Full CD from a policy toggle.
 
+Automatic iOS publication is an explicit immutable review intent. CD selects it
+only for an exact verified source and enabled automatic production with no gates.
+Production and staging remain checked at admission and before provider mutations.
+The native uploader verifies the exact build and AFTER_APPROVAL provider mode
+before submitting review; Apple approval remains external. Manual review jobs
+keep MANUAL publication. The separate “Build → publish after Apple approval”
+Pipeline action requests automatic publication for a selected supported source
+under the same enabled automatic production policy. An explicitly authorized standalone submission can use
+`--submit-only --submit-for-review --automatic-publication` for an already uploaded
+build; it never rebuilds or uploads that build.
+
+Upload/status tooling and erased public API interface changes do not change an
+installed app. They update deployment tooling or the public Worker without
+advancing mobile CD. Native/app/shared/client runtime inputs still advance mobile
+targets. This prevents republishing a reserved native build number for a tooling
+change; a subsequent app release includes the latest reviewed upload adapter.
+
 
 The native build listener claims only one build/resource worker at a time. Later
 requests remain queued without a runner lease, rather than consuming a running

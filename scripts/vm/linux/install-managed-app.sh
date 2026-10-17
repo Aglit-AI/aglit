@@ -1220,7 +1220,7 @@ ensure_chromium_extension() {
     return 0
   fi
 
-  sudo env AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS}" python3 - <<'PY'
+  sudo env AGLIT_CHROME_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS}" AGLIT_POLICY_USER_HOME="${HOME}" python3 - <<'PY'
 import json
 import os
 
@@ -1261,7 +1261,24 @@ def discover_ids():
                     ids.append(extension_id)
     return ids
 
-extension_ids = sorted({*known_ids, *discover_ids()})
+# Resolve the existing per-device Aglit identity without walking browser data.
+managed_ids_from_metadata = []
+policy_home = os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~")
+metadata_support = "Library/Application Support/Aglit AI" if os.uname().sysname == "Darwin" else ".config/Aglit AI"
+metadata_file = os.path.join(policy_home, metadata_support, "deploy", "chrome-extension-managed", "metadata.json")
+try:
+    if not os.path.islink(metadata_file) and os.path.getsize(metadata_file) <= 4096:
+        with open(metadata_file, encoding="utf-8") as handle:
+            managed_metadata = json.load(handle)
+        managed_id = managed_metadata.get("extensionId") if isinstance(managed_metadata, dict) else None
+        if isinstance(managed_id, str) and len(managed_id) == 32 and all(char in "abcdefghijklmnop" for char in managed_id):
+            managed_ids_from_metadata.append(managed_id)
+except (OSError, ValueError):
+    pass
+
+# Keep native Codex IDs separate from legacy Aglit retirement candidates.
+codex_ids = {"hehggadaopoacecdllhhajmbjkdcmajg", "odlomjlbamekndcpllcnffbgeohgkmjh"}
+extension_ids = sorted({*known_ids, *discover_ids(), *managed_ids_from_metadata, *codex_ids})
 for directory in (
     "/etc/opt/chrome/policies/managed",
     "/etc/chromium/policies/managed",
@@ -1285,7 +1302,7 @@ for directory in (
         if not isinstance(record, dict):
             raise ValueError("Existing extension settings must be an object")
         record["file_url_navigation_allowed"] = True
-    # Default Store install stays outside Aglit's file URL permission set.
+    # Third-party Store defaults stay outside the Aglit/Codex file URL grant set.
     nopecha_id = "dknlfmjaanfblgfdfebhijalfmhmjjjo"
     force_list = policy.setdefault("ExtensionInstallForcelist", [])
     if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):

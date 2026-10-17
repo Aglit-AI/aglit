@@ -22,18 +22,24 @@ const packageResources: Record<string, readonly CdResourceId[]> = {
   'crypto': cdResourceIds,
 };
 
-export function changedCdResources(paths: readonly string[]): { resources: CdResourceId[]; unsupportedPackages: string[] } {
+export function changedCdResources(paths: readonly string[], previousUnsupported: readonly string[] = []): { resources: CdResourceId[]; unsupportedPackages: string[] } {
   const resources = new Set<CdResourceId>();
   const unsupportedPackages = new Set<string>();
+  const includePackage = (name: string) => {
+    const owned = Object.hasOwn(packageResources, name) ? packageResources[name] : undefined;
+    if (owned) for (const resource of owned) resources.add(resource);
+    else unsupportedPackages.add(name);
+  };
+  // Reclassify historical gaps when an adapter is added. Its resources still
+  // need delivery at the observed source; mapping alone is not release proof.
+  for (const name of previousUnsupported) includePackage(name);
   for (const path of paths) {
     // Upload tooling and erased public API interfaces do not change installed apps.
     if(/^packages\/mobile-app\/scripts\/(?:deploy-ios\.js|asc-status\.js)$/.test(path)){resources.add('public-worker');continue;}
     if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(path)){resources.add('public-worker');continue;}
     const packageName = /^packages\/([a-z][a-z0-9-]*)\//.exec(path)?.[1];
     if (packageName) {
-      const owned = packageResources[packageName];
-      if (owned) for (const resource of owned) resources.add(resource);
-      else unsupportedPackages.add(packageName);
+      includePackage(packageName);
       continue;
     }
     if (/^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|nx\.json)$/.test(path)) {
@@ -62,12 +68,12 @@ export function retainPinnedMobileSources<T extends {sha:string}>(commits:T[],pr
   return [...commits.slice(0,20-missing.length),...missing];
 }
 
-type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosCompileOnly?:boolean};
+type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosAutomaticPublication?:boolean;iosCompileOnly?:boolean};
 export function retainMobileCapabilities<T extends MobileCapability>(commits:T[], prior:readonly MobileCapability[]):T[] {
   return commits.map(commit => {
     const previous=prior.find(value=>value.sha===commit.sha),next={...commit};
     // An omitted optional field is no new observation. Explicit false revokes it.
-    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosCompileOnly'] as const)
+    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosAutomaticPublication','iosCompileOnly'] as const)
       if(next[key]===undefined && previous?.[key]!==undefined)next[key]=previous[key];
     return next;
   });

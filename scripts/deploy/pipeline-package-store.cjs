@@ -5,7 +5,8 @@ const fs = require('node:fs'), path = require('node:path'), crypto = require('no
 const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const GiB = 1024 ** 3;
 const MINIMUM_FREE_BYTES = require('./pipeline-disk-budget.cjs').RUNNING_RESERVE_BYTES;
-function privateDirectory(directory) {
+async function privateDirectory(directory,authorize) {
+  if(process.platform==='win32')return require('./pipeline-windows-private.cjs').ensurePrivateDirectory(directory,authorize);
   for (let p = directory; ; p = path.dirname(p)) {
     if (fs.existsSync(p)) { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink()) throw Error('Unsafe Pipeline store path'); }
     if (p === path.dirname(p)) break;
@@ -25,21 +26,24 @@ function storeOccupied(store) {
   for (let p = store; ; p = path.dirname(p)) {
     let stat;try { stat = fs.lstatSync(p); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw Error('Unsafe Pipeline store path; queued builds preserved');
-    if (stat && [store, path.dirname(store)].includes(p) && ((stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid())) throw Error('Pipeline store must be owner-private; queued builds preserved');
+    if (stat && [store, path.dirname(store)].includes(p)) {
+      if(process.platform==='win32')require('./pipeline-windows-private.cjs').admitPrivateDirectory(p);
+      else if((stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid())throw Error('Pipeline store must be owner-private; queued builds preserved');
+    }
     if (p === path.dirname(p)) break;
   }
   try { fs.lstatSync(path.join(path.dirname(store), '.package-store-lock')); return true; }
   catch (error) { if (error.code === 'ENOENT') return false; throw error; }
 }
 async function acquireStore({ store, jobId, authorize = async () => {}, stopped = () => false, wait = true }) {
-  storeRoot(store); privateDirectory(path.dirname(store)); privateDirectory(store);
+  storeRoot(store); await privateDirectory(path.dirname(store),authorize); await privateDirectory(store,authorize);
   const lock = path.join(path.dirname(store), '.package-store-lock'), owner = path.join(lock, 'owner.json');
   const bytes = JSON.stringify({ version: 1, jobId, pid: process.pid, nonce: crypto.randomUUID(), startedAt: Date.now() });
   const started = Date.now();
   for (;;) {
     if (stopped()) throw Error('Pipeline store operation stopped');
     await authorize();
-    try { fs.mkdirSync(lock, { mode: 0o700 }); break; }
+    try { if(process.platform==='win32')require('./pipeline-windows-private.cjs').createExclusiveDirectory(lock);else fs.mkdirSync(lock, { mode: 0o700 }); break; }
     catch (error) {
       if (error.code !== 'EEXIST') throw error;
       if (!wait || Date.now() - started > 600000) throw Error('Pipeline package store occupied; existing owner preserved');
@@ -50,7 +54,8 @@ async function acquireStore({ store, jobId, authorize = async () => {}, stopped 
   let closed = false;
   return () => {
     if (closed) return;
-    if (fs.lstatSync(lock).isSymbolicLink() || fs.lstatSync(owner).isSymbolicLink() || fs.readFileSync(owner, 'utf8') !== bytes) throw Error('Pipeline store owner changed; lock preserved');
+    const current=process.platform==='win32'?require('./pipeline-windows-private.cjs').heldPrivateBytes(owner,32768).toString('utf8'):fs.readFileSync(owner,'utf8');
+    if (fs.lstatSync(lock).isSymbolicLink() || fs.lstatSync(owner).isSymbolicLink() || current !== bytes) throw Error('Pipeline store owner changed; lock preserved');
     fs.unlinkSync(owner); fs.rmdirSync(lock); closed = true;
   };
 }

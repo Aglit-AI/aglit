@@ -356,8 +356,8 @@ function Install-ManagedChromeFileUrlPolicy {
     New-Item -Path $policyPath -Force | Out-Null
     $forceListPath = Join-Path $policyPath 'ExtensionInstallForcelist'
     New-Item -Path $forceListPath -Force | Out-Null
-    # Default Store extensions. Keep third-party installs out of $ids: that set
-    # grants Aglit's file:// navigation permission, not installation defaults.
+    # Default Store extensions. Installation defaults are separate from the
+    # Aglit/Codex file:// navigation grants below.
     # NopeCHA identity/source/permissions: docs/managed-default-chrome-extensions.md.
     $defaultStoreExtensions = @(
       'hehggadaopoacecdllhhajmbjkdcmajg',
@@ -404,6 +404,17 @@ function Install-ManagedChromeFileUrlPolicy {
       }
     } catch {}
 
+    # The prepared per-device identity can precede Chrome's profile record.
+    try {
+      $metadataPath = Join-Path $env:APPDATA 'Aglit AI\deploy\chrome-extension-managed\metadata.json'
+      $metadata = Get-Item -LiteralPath $metadataPath -ErrorAction Stop
+      if ($metadata.Length -le 4096 -and -not ($metadata.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $managedId = (Get-Content -LiteralPath $metadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).extensionId
+        if ($managedId -is [string] -and $managedId -cmatch '^[a-p]{32}$') { [void]$ids.Add($managedId) }
+      }
+    } catch {}
+    # Native Codex stable/dev and Aglit need file URL navigation.
+    foreach ($nativeId in @('hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh')) { [void]$ids.Add($nativeId) }
     foreach ($id in $ids) {
       $record = @{}
       if ($settings.ContainsKey($id) -and $null -ne $settings[$id]) {
@@ -425,6 +436,7 @@ function Install-ManagedChromeFileUrlPolicy {
         foreach ($property in $settings[$codexId].PSObject.Properties) { $codexRecord[$property.Name] = $property.Value }
       }
     }
+    $codexRecord['file_url_navigation_allowed'] = $true
     $codexRecord['installation_mode'] = 'force_installed'
     $codexRecord['update_url'] = 'https://clients2.google.com/service/update2/crx'
     $settings[$codexId] = $codexRecord
