@@ -88,14 +88,21 @@ function verifyUpdaterProfile({root,config,configPath}){
  }
  return source;
 }
-function verifyContinuation({authorization,source},config){
+function verifyContinuation({authorization,source,sourceOnlyInstallation=false},config){
  const c=authorization.listenerContinuation;if(!c)return;
  if(Object.keys(c).sort().join(',')!=='continuedAt,parentBuildBirthDigest,parentBuildPid,parentBuildPlanDigest,parentJobId,parentSource,parentUpdatedAt'||!/^[a-f0-9-]{36}$/.test(c.parentJobId)||!/^[a-f0-9]{40}$/.test(c.parentSource)||source===c.parentSource)throw Error('Closed original listener continuation required');
  const directory=path.join(config.stateDirectory,'listener-handoffs'),file=path.join(directory,c.parentJobId+'-build.json');
  privateDirectory(directory);
  const h=readHandoff(file),p=h.plan;
- if(h.phase!=='verified'||p.listenerKind!=='build'||p.jobId!==c.parentJobId||p.source!==c.parentSource||h.planDigest!==c.parentBuildPlanDigest||p.configurationPath!==authorization.configurationPath||p.configurationSha256!==hash(regular(p.configurationPath).bytes)||p.credentials.some(({file,stat})=>JSON.stringify(regular(file).stat)!==JSON.stringify(stat))||fs.existsSync(path.join(directory,c.parentJobId+'-commands.json'))||fs.existsSync(path.join(directory,c.parentJobId+'.json')))throw Error('Preserved partial listener custody changed');
+ if(!['attempted','verified'].includes(h.phase)||h.phase==='attempted'&&!sourceOnlyInstallation&&authorization.continuationParentVerified!==true||p.listenerKind!=='build'||p.jobId!==c.parentJobId||p.source!==c.parentSource||h.planDigest!==c.parentBuildPlanDigest||p.configurationPath!==authorization.configurationPath||p.configurationSha256!==hash(regular(p.configurationPath).bytes)||p.credentials.some(({file,stat})=>JSON.stringify(regular(file).stat)!==JSON.stringify(stat))||fs.existsSync(path.join(directory,c.parentJobId+'-commands.json'))||fs.existsSync(path.join(directory,c.parentJobId+'.json')))throw Error('Preserved partial listener custody changed');
+ const original=regular(path.join(directory,c.parentJobId+'-build-original.plist'));
+ if(hash(original.bytes)!==p.selectorSha256)throw Error('Preserved original selector changed');
+ const prior=JSON.parse(native('/usr/bin/plutil',['-convert','json','-o','-','-'],original.bytes)),priorPath=prior.EnvironmentVariables?.PATH;
+ if(prior.Label!==definition('build').label||typeof priorPath!=='string'||!priorPath||priorPath.length>8192||/[\r\n]/.test(priorPath)||prior.ProgramArguments?.[0]!==p.nodeExecutable||prior.ProgramArguments?.[1]!==p.oldScript)throw Error('Original partial selector profile changed');
+ const expected={...prior,ProgramArguments:[p.nodeExecutable,p.newScript,'listen-builds'],EnvironmentVariables:{...prior.EnvironmentVariables,PATH:[...new Set([...priorPath.split(':'),'/usr/sbin','/sbin'])].join(':'),AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
+ const expectedBytes=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(expected))+'\n');
  const build=selectorState(p.selector,'build');
+ if(!build.original.bytes.equals(expectedBytes))throw Error('Exact partial successor selector changed');
  if(build.pid!==c.parentBuildPid||build.birthDigest!==c.parentBuildBirthDigest||build.plist.ProgramArguments[1]!==p.newScript||build.plist.EnvironmentVariables?.AGLIT_PIPELINE_LISTENER_HANDOFF!==file||build.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==p.configurationPath||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256)throw Error('Original partial build successor changed');
  native('git',['-C',__dirname,'merge-base','--is-ancestor',c.parentSource,source]);
 }
