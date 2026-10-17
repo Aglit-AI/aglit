@@ -7,6 +7,7 @@ import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery'
 import { isPipelineOperator } from './pipeline-access';
 import { PipelinePolicies, parseControl, PipelinePolicyConflict } from './pipeline-policy';
 import { pipelineFlows } from './pipeline-catalog';
+import { changedCdResources, cdResourceIds, type CdResourceId } from './pipeline-cd';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
@@ -64,6 +65,7 @@ export class PipelineState {
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env);
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS cd_cursor (id INTEGER PRIMARY KEY CHECK (id=1), head_sha TEXT NOT NULL, unsupported TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cd_targets (resource_id TEXT PRIMARY KEY, desired_sha TEXT NOT NULL, reported_at INTEGER NOT NULL);');
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
@@ -457,7 +459,53 @@ export class PipelineState {
   private async notifyQueuedRunners(observedDeviceIds?: Set<string>): Promise<void> {
     await this.runnerSockets.notify(pipelineWakeChannels(this.active(), Boolean(this.env.PIPELINE_GITHUB_TOKEN), observedDeviceIds));
   }
-  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
+  private cdCursor(){return [...this.ctx.storage.sql.exec<{head_sha:string;unsupported:string}>('SELECT head_sha,unsupported FROM cd_cursor WHERE id=1')][0];}
+  private cdTargets(){return [...this.ctx.storage.sql.exec<{resource_id:CdResourceId;desired_sha:string;reported_at:number}>('SELECT resource_id,desired_sha,reported_at FROM cd_targets')];}
+  private cdPolicy(resourceId:CdResourceId){
+    const target:Record<CdResourceId,['mobile'|'public-api'|'web','canary'|'production]>={
+      'public-worker':['public-api','production'],testflight:['mobile','canary'],'google-play':['mobile','production'],website:['web','production'],'web-app':['web','production']};
+    const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
+  }
+  private async scheduleCd():Promise<void>{
+    const source=await this.ctx.storage.get<{headSha:string;checkedAt:number;resourceAdapters?:string[];commits?:{sha:string}[]}>('github-source');
+    if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
+    for(const target of this.cdTargets()){
+      const resourceId=target.resource_id,sha=target.desired_sha;
+      const {flowId,channel,policy}=this.cdPolicy(resourceId);
+      // A policy switch grants no authority to bypass release windows or QA.
+      if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!source.resourceAdapters?.includes(resourceId)||source.headSha!==sha||!source.commits?.some(c=>c.sha===sha))continue;
+      if(resourceId==='google-play'&&(!this.policies.read('mobile','canary').deployEnabled||!source.commits.some(c=>c.sha===sha&&(c as {pairedMobileRelease?:boolean}).pairedMobileRelease===true)))continue;
+      if(this.active().some(j=>j.action==='resource-release'&&j.resourceId===resourceId))continue;
+      const requestId='cd-'+resourceId+'-'+sha;
+      if([...this.ctx.storage.sql.exec('SELECT 1 FROM jobs WHERE request_id=? LIMIT 1',requestId)].length)continue;
+      // A previous uncertain publication keeps ownership until an operator reconciles it.
+      if([...this.ctx.storage.sql.exec('SELECT 1 FROM jobs WHERE state=? AND json_extract(data,\'$.resourceId\')=? LIMIT 1','uncertain',resourceId)].length)continue;
+      const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{})};
+      try{this.command(command,'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
+    }
+  }
+  private cdStatus(source?:{headSha?:string;checkedAt:number;resourceAdapters?:string[]}){
+    const cursor=this.cdCursor(),targets=this.cdTargets(),unsupported=cursor?JSON.parse(cursor.unsupported) as string[]:[];
+    const reasons:string[]=[];
+    if(!cursor)reasons.push('No verified GitHub change baseline');
+    if(!source||Date.now()-source.checkedAt>180000||source.headSha!==cursor?.head_sha)reasons.push('The verified package change report is behind the current master head');
+    if(unsupported.length)reasons.push('Packages or source areas without release adapters: '+unsupported.join(', '));
+    reasons.push('Desktop managed devices and download publication are not connected to automatic deployment');
+    reasons.push('App Store and Google Play production publication still require external review or manual release');
+    const projected=cdResourceIds.map(resourceId=>{
+      const desired=targets.find(t=>t.resource_id===resourceId),{policy}=this.cdPolicy(resourceId);
+      const job=desired&&[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE request_id=? LIMIT 1','cd-'+resourceId+'-'+desired.desired_sha)][0];
+      const release=job?JSON.parse(job.data) as PipelineJob:undefined;
+      const configured=policy.deployEnabled&&policy.autoDeployEnabled&&policy.steps.length===0&&source?.resourceAdapters?.includes(resourceId)===true;
+      const priorUncertain=desired&&!release&&[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='uncertain' AND json_extract(data,'$.resourceId')=? ORDER BY created_at DESC LIMIT 1",resourceId)][0];
+      const state=!configured?'unconfigured':!desired?'pending':release?.state==='succeeded'&&release.resourceReceipt?'verified':release?.state==='queued'?'queued':release&&['running','dispatching'].includes(release.state)?'running':release||priorUncertain?'blocked':'pending';
+      if(!configured)reasons.push(resourceId+' automatic release policy is disabled or gated');
+      else if(state!=='verified')reasons.push(resourceId+' has no verified automatic release for its latest change');
+      return {resourceId,state,desiredSha:desired?.desired_sha??null,...(release?{jobId:release.id}:{}),...(release?.error?{reason:release.error}:priorUncertain?{reason:'An uncertain previous publication requires reconciliation'}:{})};
+    });
+    return {full:reasons.length===0,headSha:cursor?.head_sha??null,reasons,targets:projected};
+  }
+  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
   private async handleRequest(request: Request): Promise<Response> {
     try {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
@@ -488,10 +536,10 @@ export class PipelineState {
         const projectJob=(value:PipelineJob)=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.hostAcceptance)job.hostAcceptance=Object.fromEntries(Object.entries(job.hostAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};return {...job,...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};};
         const jobs=[...visible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(projectJob);
         const hostRolloutJobs=[...hostVisible.values()].sort((a,b)=>b.createdAt-a.createdAt).map(projectJob);
-        const resourceSource=await this.ctx.storage.get<{checkedAt:number;resourceAdapters?:string[]}>('github-source');
+        const resourceSource=await this.ctx.storage.get<{headSha:string;checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
-        return Response.json({ flows, policies:this.policies.all(), teams: pipelineTargets(), jobs, hostRolloutJobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
+        return Response.json({ flows, policies:this.policies.all(), cd:this.cdStatus(resourceSource), teams: pipelineTargets(), jobs, hostRolloutJobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
       if(operation==='source') {
         const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
@@ -663,7 +711,9 @@ export class PipelineState {
           this.ctx.storage.sql.exec('INSERT INTO workflow_decisions VALUES (?,?,?,?)',control.requestId,JSON.stringify(control),actor!,JSON.stringify({job}));
           return Response.json({job});
         });
-        return Response.json(this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined,actor!));
+        const updated=this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined,actor!);
+        if(control.action==='configure'){await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();}
+        return Response.json(updated);
       }
       if (operation === 'command') {
         const command = body as PipelineCommand;
@@ -697,6 +747,35 @@ export class PipelineState {
         if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
         return Response.json({ job });
       }
+      if(operation==='build-runner'&&(body as {action?:string}).action==='cd-cursor'){
+        strictObject(body,['action']);return Response.json({version:1,headSha:this.cdCursor()?.head_sha??null});
+      }
+      if(operation==='build-runner'&&(body as {action?:string}).action==='cd-report'){
+        strictObject(body,['action','baseSha','headSha','checkedAt','paths','truncated']);
+        const report=body as {baseSha:string|null;headSha:string;checkedAt:number;paths:string[];truncated:boolean};
+        if(report.baseSha!==null&&!/^[a-f0-9]{40}$/.test(report.baseSha)||!/^[a-f0-9]{40}$/.test(report.headSha)||
+          !Number.isSafeInteger(report.checkedAt)||Math.abs(Date.now()-report.checkedAt)>60000||typeof report.truncated!=='boolean'||
+          !Array.isArray(report.paths)||report.paths.length>500||new Set(report.paths).size!==report.paths.length||
+          report.paths.some(path=>typeof path!=='string'||path.length<1||path.length>300||path.startsWith('/')||path.includes('..')||path.includes('\\'))||
+          report.baseSha===null&&report.paths.length!==0||report.truncated)throw Error('Invalid or incomplete GitHub change report');
+        const source=await this.ctx.storage.get<{headSha:string;checkedAt:number}>('github-source');
+        if(!source||source.headSha!==report.headSha||Date.now()-source.checkedAt>180000)throw new Conflict('Exact fresh observed master head required');
+        const result=this.ctx.storage.transactionSync(()=>{
+          const cursor=this.cdCursor();
+          if((cursor?.head_sha??null)!==report.baseSha)throw new Conflict('GitHub change cursor moved; compare again');
+          if(report.baseSha===report.headSha)return {observed:true,resources:[]};
+          const changes=changedCdResources(report.paths);
+          const unsupported=[...new Set([...(cursor?JSON.parse(cursor.unsupported) as string[]:[]),...changes.unsupportedPackages])].sort();
+          this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
+          if(report.baseSha!==null){
+            // Carry pending package changes to the newest master revision.
+            this.ctx.storage.sql.exec("UPDATE cd_targets SET desired_sha=?,reported_at=? WHERE desired_sha!=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id='cd-'||cd_targets.resource_id||'-'||cd_targets.desired_sha AND state='succeeded')",report.headSha,report.checkedAt,report.headSha);
+            for(const resourceId of changes.resources)this.ctx.storage.sql.exec('INSERT INTO cd_targets VALUES (?,?,?) ON CONFLICT(resource_id) DO UPDATE SET desired_sha=excluded.desired_sha,reported_at=excluded.reported_at',resourceId,report.headSha,report.checkedAt);
+          }
+          return {observed:true,resources:changes.resources,unsupportedPackages:unsupported};
+        });
+        await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();return Response.json(result);
+      }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
         strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers']);const source=value as components['schemas']['PipelineSource'];
@@ -726,6 +805,7 @@ export class PipelineState {
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });
+        await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();
         return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){

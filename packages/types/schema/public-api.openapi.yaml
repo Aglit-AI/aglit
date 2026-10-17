@@ -3711,6 +3711,7 @@ components:
         deployEnabled: { type: boolean, default: false }
         rollbackEnabled: { type: boolean, default: false }
         autoRollbackEnabled: { type: boolean, default: false }
+        autoDeployEnabled: { type: boolean, default: false }
         steps:
           type: array
           maxItems: 10
@@ -3745,6 +3746,7 @@ components:
             deployEnabled: { type: boolean }
             rollbackEnabled: { type: boolean }
             autoRollbackEnabled: { type: boolean, default: false }
+            autoDeployEnabled: { type: boolean, default: false }
             steps:
               type: array
               maxItems: 10
@@ -4053,6 +4055,44 @@ components:
               message: { type: string, maxLength: 500 }
               committedAt: { type: string }
               url: { type: string }
+    PipelineCdChangeReport:
+      description: Exact GitHub comparison observed by the authenticated original Mac source listener.
+      type: object
+      additionalProperties: false
+      required: [action, baseSha, headSha, checkedAt, paths, truncated]
+      properties:
+        action: { type: string, const: cd-report }
+        baseSha: { type: [string, 'null'], pattern: '^[a-f0-9]{40}$' }
+        headSha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        checkedAt: { type: integer, minimum: 0 }
+        paths:
+          type: array
+          maxItems: 500
+          uniqueItems: true
+          items: { type: string, minLength: 1, maxLength: 300 }
+        truncated: { type: boolean }
+    PipelineCdStatus:
+      type: object
+      additionalProperties: false
+      required: [full, headSha, reasons, targets]
+      properties:
+        full: { type: boolean }
+        headSha: { type: [string, 'null'], pattern: '^[a-f0-9]{40}$' }
+        reasons:
+          type: array
+          items: { type: string }
+        targets:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [resourceId, state, desiredSha]
+            properties:
+              resourceId: { type: string }
+              state: { type: string, enum: [unconfigured, pending, queued, running, verified, blocked] }
+              desiredSha: { type: [string, 'null'], pattern: '^[a-f0-9]{40}$' }
+              jobId: { type: string }
+              reason: { type: string }
     PipelineObservation:
       type: object
       additionalProperties: false
@@ -4236,6 +4276,12 @@ components:
           properties:
             action: { type: string, const: source }
             source: { $ref: '#/components/schemas/PipelineSource' }
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, const: cd-cursor }
+        - $ref: '#/components/schemas/PipelineCdChangeReport'
         - type: object
           additionalProperties: false
           required: [action, results]
@@ -4737,6 +4783,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PipelineFlow'
+        cd: { $ref: '#/components/schemas/PipelineCdStatus' }
         localCanaryUrl:
           type: string
     PipelineFlow:

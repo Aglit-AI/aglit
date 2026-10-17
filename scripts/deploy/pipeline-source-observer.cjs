@@ -35,6 +35,23 @@ function createSourceObserver({config,buildPlatform,api}){
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
    }
    if(publish)await api({action:'source',source:enriched});
+   // The CD cursor lives in the state service, not in this listener's checkout.
+   // An older Worker has no cursor action and retains the existing manual path.
+   if(buildPlatform==='mac'){
+    let cursor;try{cursor=await api({action:'cd-cursor'});}catch{/* Older Worker: no automatic release claim. */}
+    if(cursor&&cursor.version===1&&(cursor.headSha===null||/^[a-f0-9]{40}$/.test(cursor.headSha))&&cursor.headSha!==source.headSha){
+     let paths=[],truncated=false;
+     if(cursor.headSha){
+      const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/compare/'+cursor.headSha+'...'+source.headSha],{cwd:config.repo,encoding:'utf8',timeout:30000,maxBuffer:4000000});
+      const comparison=JSON.parse(raw);
+      if(comparison.status!=='ahead'||comparison.merge_base_commit?.sha!==cursor.headSha||!Array.isArray(comparison.files))throw Error('GitHub CD comparison is not an exact forward master range');
+      paths=[...new Set(comparison.files.flatMap(file=>file.status==='renamed'&&file.previous_filename?[file.previous_filename,file.filename]:[file.filename]))];
+      truncated=comparison.files.length>=300||paths.length>500;
+      if(truncated)paths=[];
+     }
+     await api({action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated});
+    }
+   }
    return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&iosCompileOnlyCapability};
   };
  return reportSource;

@@ -1,22 +1,22 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
-  { id:'mobile', name:'Mobile app', resources:[
+  { id:'mobile', name:'mobile-app', resources:[
     {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'One signed upload → verified TestFlight distribution → App Store review with manual publication; staging gates apply.'},
     {id:'android-internal',name:'Android internal build',stage:'canary',provider:'Google Play',integration:'shared-release',note:'Internal testing uses the same signed bundle and release job as Google Play production.'},
     {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'Review uses the staging release’s signed build. Apple approval waits for manual publication; the production transition remains separate.'},
     {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
-  {id:'public-api',name:'Public API',resources:[
+  {id:'public-api',name:'public-api',resources:[
     {id:'local-api',name:'Local public API',stage:'canary',provider:'Wrangler local',integration:'local',note:'Local development; no staging Worker assumed.'},
     {id:'public-worker',name:'aglit-public-api',stage:'production',provider:'Cloudflare Workers',integration:'resource-runner',note:'Manual exact revision → fresh hosted UI and Workers → verified deployed asset hashes.',url:'https://console.aglit.ai'},
   ]},
-  {id:'web',name:'Web',resources:[
+  {id:'web',name:'web-app',resources:[
     {id:'local-console',name:'console.aglit.app',stage:'canary',provider:'Local development',integration:'local',note:'Local console stays local.',url:'https://console.aglit.app'},
     {id:'website',name:'aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-home',integration:'resource-runner',note:'Website build and Pages deployment.',url:'https://aglit.ai'},
     {id:'web-app',name:'app.aglit.ai',stage:'production',provider:'Cloudflare Pages · aglit-app',integration:'resource-runner',note:'Web app build and Pages deployment.',url:'https://app.aglit.ai'},
   ]},
-  {id:'desktop',name:'Desktop app',resources:[
+  {id:'desktop',name:'desktop-app',resources:[
     {id:'squad',name:'Aglit Squad',stage:'canary',provider:'Managed devices',integration:'desktop-runner',note:'Sealed candidate → registered Squad devices.'},
     {id:'managed-teams',name:'Managed teams',stage:'production',provider:'Managed devices · Demo Team',integration:'desktop-runner',note:'Promote the same candidate after Squad validation.'},
     {id:'desktop-download',name:'Downloadable app',stage:'production',provider:'Public GitHub Releases',integration:'pending',url:'https://github.com/Aglit-AI/desktop-app-release/releases',note:'macOS, Windows and Linux installers. Publish verified, signed release assets to the public download repository.'},

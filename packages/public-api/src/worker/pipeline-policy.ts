@@ -11,13 +11,14 @@ export class PipelinePolicyConflict extends Error {}
 export function parseControl(value:unknown):Control {
   if(value&&typeof value==='object'&&['verify-host-features','attempt-host-feature','review-host-features','authorize-host-prompt'].includes(String((value as {action?:string}).action)))return parseHostControl(value);
   if(value&&typeof value==='object'&&(value as {action?:string}).action==='verify-features')return parseVerifyFeatures(value);
-  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps','releaseId','stepId','deploymentId','workflowId','reason']);
+  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','steps','releaseId','stepId','deploymentId','workflowId','reason']);
   if(!['configure','complete-step','bypass-workflow','retry-workflow','bypass-capacity'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
     typeof value.requestId!=='string'||!idPattern.test(value.requestId)||!Number.isSafeInteger(value.expectedRevision)||Number(value.expectedRevision)<0)throw Error('Invalid policy request');
   if(value.action==='configure'){
-    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','steps']);
+    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','steps']);
     if(typeof value.deployEnabled!=='boolean'||typeof value.rollbackEnabled!=='boolean'||!Array.isArray(value.steps)||value.steps.length>10)throw Error('Invalid transition policy');
     if(value.autoRollbackEnabled!==undefined&&typeof value.autoRollbackEnabled!=='boolean'||value.autoRollbackEnabled===true&&(value.flowId!=='desktop'||value.rollbackEnabled!==true))throw Error('Automatic rollback requires Desktop rollbacks to be enabled');
+    if(value.autoDeployEnabled!==undefined&&(typeof value.autoDeployEnabled!=='boolean'||value.autoDeployEnabled&&(!value.deployEnabled||value.steps.length!==0||value.flowId==='desktop')))throw Error('Automatic release requires an enabled, ungated connected resource flow');
     const ids=new Set<string>();
     for(const step of value.steps){
       strictObject(step,['id','type','label','notBefore']);
@@ -39,7 +40,7 @@ export class PipelinePolicies {
   constructor(private ctx:DurableObjectState){ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS policies (policy_key TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS policy_events (request_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, inputs TEXT NOT NULL, result TEXT NOT NULL, actor TEXT NOT NULL);');}
   read(flowId:Policy['flowId'],channel:Policy['channel']):Policy {
     const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM policies WHERE policy_key = ?',flowId+':'+channel)][0];
-    return row?{autoRollbackEnabled:false,...JSON.parse(row.data)}:{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
+    return row?{autoRollbackEnabled:false,autoDeployEnabled:false,...JSON.parse(row.data)}:{flowId,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
   }
   all(){return pipelineFlows.flatMap(f=>(['canary','production'] as const).map(c=>this.read(f.id,c)));}
   update(control:Exclude<Control,{action:'verify-features'|'verify-host-features'|'attempt-host-feature'|'review-host-features'|'authorize-host-prompt'}>,release:PipelineJob|undefined,actor:string):Policy {
@@ -50,7 +51,7 @@ export class PipelinePolicies {
       const policy=this.read(control.flowId,control.channel);
       if(policy.revision!==control.expectedRevision)throw new PipelinePolicyConflict('Policy changed; refresh before editing');
       if(control.action==='configure'){
-        policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.autoRollbackEnabled=control.autoRollbackEnabled??false;policy.steps=control.steps;policy.approvals=[];
+        policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.autoRollbackEnabled=control.autoRollbackEnabled??false;policy.autoDeployEnabled=control.autoDeployEnabled??false;policy.steps=control.steps;policy.approvals=[];
       }else if(control.action==='complete-step'){
         if(!release||!(release.action==='build'&&release.state==='succeeded'&&release.build?.receiptDigest||release.action==='resource-release'&&release.flowId===control.flowId&&(release.channel===control.channel||release.flowId==='mobile'&&release.pairedMobileRelease)&&release.state==='queued'))throw new PipelinePolicyConflict('Select an immutable successful release');
         if(release.action==='build'&&control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
