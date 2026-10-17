@@ -237,7 +237,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
       if(hostPage){append(root,row);finishRender();return;}
       const stages=element('div',undefined,'stages');append(stages,sourceRoot);append(row,stages);append(root,row);
       for(const channel of ['canary','production'] as const){
-        const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
+        const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
         const arrow=button('→',async()=>editTransition(policy,flow.id==='desktop'?releases:data.jobs.filter(j=>j.action==='resource-release'&&j.flowId===flow.id&&(j.channel===channel||flow.id==='mobile'&&j.pairedMobileRelease)&&j.state==='queued'),data.teams.find(t=>t.channel===channel)!.devices,data));arrow.className='arrow '+(policy.deployEnabled?'enabled':'');arrow.setAttribute('aria-label',(channel==='canary'?'Source to Staging':'Staging to Production')+' transition — '+(policy.deployEnabled?'enabled':'disabled'));arrow.title='Enable / disable deploys and rollbacks';const connector=element('div',undefined,'connector');append(connector,arrow,element('small',policy.deployEnabled?'Enabled':'Disabled'));append(stages,connector);
         const stage=element('div',undefined,'stage '+(channel==='production'?'production':''));const stageHeading=element('div',undefined,'stage-heading');append(stageHeading,element('h3',channel==='canary'?'Staging':'Production'),element('small',policy.deployEnabled?'Deploys enabled':'Deploys disabled'));const deployment=data.jobs.find(j=>flow.id==='desktop'?j.action===(channel==='canary'?'canary':'promote'):j.action==='resource-release'&&!j.compileOnly&&j.flowId===flow.id&&j.channel===channel);
         const failedWorkflow=deployment&&deployment.state!=='cancelled'&&workflowSteps(deployment).some(j=>!deployment.workflowBypasses?.some(b=>b.workflowId===j.id)&&workflowFailed(j));
@@ -369,7 +369,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         }
       }
       for(const channel of ['canary','production'] as const){
-        const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,steps:[],approvals:[]};
+        const policy=data.policies?.find(p=>p.flowId===flow.id&&p.channel===channel)||{flowId:flow.id,channel,revision:0,deployEnabled:false,rollbackEnabled:false,autoRollbackEnabled:false,autoDeployEnabled:false,steps:[],approvals:[]};
         const stageLabel=channel==='canary'?'Staging':'Production';
         const workflows=element('section',undefined,'workflows '+channel);workflows.setAttribute('aria-label',stageLabel+' workflows');const workflowStage=stages.querySelector(channel==='canary'?'.stage:not(.production)':'.stage.production')!;workflowStage.parentNode!.insertBefore(workflows,workflowStage.nextSibling);
         const workflowHeading=element('div',undefined,'workflow-heading');append(workflowHeading,element('h3','Workflows'));append(workflows,workflowHeading);

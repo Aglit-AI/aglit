@@ -1,6 +1,6 @@
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps} from './pipeline-host-acceptance';
-import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps, type Acceptance } from './pipeline-feature-acceptance';
+import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { pipelineWakeChannels } from './pipeline-runner-wake';
 import { parseReconciliation, reconciliationOutcome } from './pipeline-recovery';
