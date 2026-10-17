@@ -3,6 +3,9 @@ param(
   [Parameter(Mandatory=$true)][string]$SdkConfigPath,
   [Parameter(Mandatory=$true)][string[]]$RollbackAppPaths,
   [datetime]$ObservedBefore = (Get-Date),
+  [System.IO.FileStream]$ResourcesInstallLock,
+  [ValidateRange(1,8)][int]$MaxRemovals = 4,
+  [string[]]$CandidatePaths = @(),
   [switch]$OrphanRenderersOnly,
   [switch]$DryRun
 )
@@ -39,19 +42,39 @@ function Remove-ManagedOrphanRenderers {
   }
 }
 
-$orphanResults = @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun)
-if ($OrphanRenderersOnly) { $orphanResults | ConvertTo-Json -Depth 3 -Compress; return }
+if ($OrphanRenderersOnly) {
+  if ($CandidatePaths.Count) { throw 'Candidate selection is invalid for orphan-only cleanup.' }
+  @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun) | ConvertTo-Json -Depth 3 -Compress
+  return
+}
+$lockPath = Join-Path ([IO.Path]::GetFullPath($AppRoot)) 'resources.managed-install.lock'
+$ownedLock = $null
+if ($ResourcesInstallLock) {
+  if ($ResourcesInstallLock.Name -ine $lockPath -or -not $ResourcesInstallLock.CanWrite -or
+      $ResourcesInstallLock.SafeFileHandle.IsClosed -or $ResourcesInstallLock.SafeFileHandle.IsInvalid) { throw 'Unknown installer lease.' }
+} else {
+  $ownedLock = [IO.File]::Open($lockPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+}
+try {
 # Only immutable managed bundles are eligible. Never walk user data or backups.
 $candidates = @()
 foreach ($container in @('controllers', 'generations')) {
   $parent = Join-Path $deployRoot $container
   if (Test-Path -LiteralPath $parent) {
     if ((Get-Item -LiteralPath $parent).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deployment container is a reparse point.' }
-    $candidates += @(Get-ChildItem -LiteralPath $parent -Directory | Where-Object { $_.Name -match '^deploy-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$' -and $_.CreationTime -lt $ObservedBefore })
+    $candidates += @(Get-ChildItem -LiteralPath $parent -Directory | Where-Object {
+      ($_.Name -cmatch '^deploy-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$' -or
+       ($container -ceq 'generations' -and $_.Name -cmatch '^idle-probe-recovery-[a-f0-9]{32}$')) -and
+      $_.CreationTime -lt $ObservedBefore
+    })
   }
 }
 if ((Get-Item -LiteralPath $deployRoot).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Deployment root is a reparse point.' }
 $candidates += @(Get-ChildItem -LiteralPath $deployRoot -Directory | Where-Object { $_.Name -match '^deploy-[0-9]{8}-[0-9]{6}-[a-f0-9]{8}\.stage$' -and $_.CreationTime -lt $ObservedBefore })
+$selected = @($CandidatePaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
+foreach ($selection in $selected) {
+  if (@($candidates | Where-Object { $_.FullName -ieq $selection }).Count -ne 1) { throw 'Selected bundle is not an exact inventoried managed candidate.' }
+}
 if (-not @($RollbackAppPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }).Count) { throw 'Cleanup requires an explicit rollback baseline.' }
 
 foreach ($rollback in $RollbackAppPaths) {
@@ -84,18 +107,25 @@ function Get-ProtectedDeploymentPaths {
   $processes = @(Get-CimInstance Win32_Process -ErrorAction Stop)
   if (-not $processes.Count) { throw 'Process inventory unavailable; cleanup skipped.' }
   foreach ($p in $processes) {
+    if ($p.Name -match '^(node|electron|Aglit AI|powershell|pwsh|cmd)\.exe$' -and
+        (-not $p.ExecutablePath -or -not $p.CommandLine)) {
+      # CIM can include a process that exited while the snapshot was captured.
+      # A still-live inaccessible owner remains protection; PID reuse is unknown.
+      if ($null -ne (Get-ManagedLiveProcess -ProcessId $p.ProcessId)) { throw 'Runtime process ownership unavailable; preserving bundles.' }
+      continue
+    }
     if ($p.ExecutablePath) {
       $paths += [string]$p.ExecutablePath
       # Windows can report an executable through 8.3 directory aliases. Compare
       # its expanded path too, or a live provider can look like an unused bundle.
-      $paths += [Aglit.DeploymentTreeRemovalV2]::LongPath([string]$p.ExecutablePath)
+      $paths += [Aglit.DeploymentTreeRemovalV7]::LongPath([string]$p.ExecutablePath)
     }
     if ($p.CommandLine) {
       $paths += [string]$p.CommandLine
       foreach ($argument in [regex]::Matches([string]$p.CommandLine, '"([^"\r\n]+)"|([^\s"]+)')) {
         $value = $argument.Value.Trim('"')
         if ($value -match '^(?:[A-Za-z]:\\|\\\\)') {
-          $paths += [Aglit.DeploymentTreeRemovalV2]::LongPath($value)
+          $paths += [Aglit.DeploymentTreeRemovalV7]::LongPath($value)
         }
       }
     }
@@ -105,7 +135,7 @@ function Get-ProtectedDeploymentPaths {
   # expanded references; comparing only a fully short candidate misses mixtures.
   foreach ($reference in @($paths)) {
     if ($reference -match '^(?:[A-Za-z]:\\|\\\\)') {
-      $paths += [Aglit.DeploymentTreeRemovalV2]::LongPath([string]$reference)
+      $paths += [Aglit.DeploymentTreeRemovalV7]::LongPath([string]$reference)
     }
   }
   return $paths
@@ -113,15 +143,17 @@ function Get-ProtectedDeploymentPaths {
 
 # Delete links themselves, never their targets. .NET avoids the per-file
 # PowerShell overhead on large packaged node_modules trees.
-if (-not ('Aglit.DeploymentTreeRemovalV2' -as [type])) {
+if (-not ('Aglit.DeploymentTreeRemovalV7' -as [type])) {
   Add-Type -TypeDefinition @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Collections.Generic;
+using System.Diagnostics;
 using Microsoft.Win32.SafeHandles;
 namespace Aglit {
-  public static class DeploymentTreeRemovalV2 {
+  public static class DeploymentTreeRemovalV7 {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern uint GetLongPathName(string path, StringBuilder result, uint size);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
@@ -129,6 +161,37 @@ namespace Aglit {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     private static extern SafeFileHandle CreateFile(string path, uint access, uint sharing,
       IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)]
+    private static extern uint RmStartSession(out uint handle, uint flags, StringBuilder key);
+    [DllImport("rstrtmgr.dll", CharSet=CharSet.Unicode)]
+    private static extern uint RmRegisterResources(uint handle, uint files, string[] paths,
+      uint applications, IntPtr processes, uint services, string[] serviceNames);
+    [DllImport("rstrtmgr.dll")]
+    private static extern uint RmGetList(uint handle, out uint needed, ref uint count,
+      IntPtr processes, out uint rebootReasons);
+    [DllImport("rstrtmgr.dll")]
+    private static extern uint RmEndSession(uint handle);
+    private static void AssertNoMappedOwners(List<string> files, Stopwatch clock) {
+      if (files.Count == 0) return;
+      if (clock.ElapsedMilliseconds > 45000) throw new IOException("Mapping inventory budget exhausted; preserving bundle.");
+      uint session;
+      if (RmStartSession(out session, 0, new StringBuilder(33)) != 0)
+        throw new IOException("Mapping inventory unavailable; preserving bundle.");
+      try {
+        // Register the bounded bundle as one component. Microsoft documents the
+        // registry writes as expensive; separate sessions per 256 files made a
+        // real 7,334-file bundle exceed the native inventory budget.
+        // https://learn.microsoft.com/windows/win32/api/restartmanager/nf-restartmanager-rmregisterresources
+        var paths = files.ToArray();
+        if (RmRegisterResources(session, (uint)paths.Length, paths, 0, IntPtr.Zero, 0, null) != 0)
+          throw new IOException("Mapping inventory incomplete; preserving bundle.");
+        uint needed, count = 0, reasons;
+        uint status = RmGetList(session, out needed, ref count, IntPtr.Zero, out reasons);
+        if (status == 234 || needed > 0) throw new IOException("Mapped dependency has a live owner; preserving bundle.");
+        if (status != 0) throw new IOException("Mapping inventory failed; preserving bundle.");
+        if (clock.ElapsedMilliseconds > 45000) throw new IOException("Mapping inventory budget exhausted; preserving bundle.");
+      } finally { RmEndSession(session); }
+    }
     public static string LongPath(string path) {
       var result = new StringBuilder(32768);
       var length = GetLongPathName(path, result, (uint)result.Capacity);
@@ -154,31 +217,43 @@ namespace Aglit {
           throw new IOException("Deployment has a locked or inaccessible dependency; preserving the bundle. Path: " + entry.FullName + "; Win32 error: " + Marshal.GetLastWin32Error());
       }
     }
-    private static void ValidateDirectory(DirectoryInfo directory) {
+    private static void ValidateDirectory(DirectoryInfo directory, List<string> files, Stopwatch clock) {
       AssertDeletable(directory);
       foreach (var entry in directory.EnumerateFileSystemInfos()) {
+        if (files.Count > 100000 || clock.ElapsedMilliseconds > 45000)
+          throw new IOException("File/directory inventory budget exhausted; preserving bundle.");
         AssertDeletable(entry);
         if ((entry.Attributes & FileAttributes.ReparsePoint) != 0) continue;
         var child = entry as DirectoryInfo;
         if (child != null) {
-          if (child.Name == ".codex" || child.Name == ".codex-home" ||
-              child.Name == "codex-home" || child.Name == "codex-proxy-home")
-            throw new IOException("Embedded provider data requires migration; preserving the bundle.");
-          ValidateDirectory(child);
-        } else if (entry.Name == "history.jsonl" ||
-            (entry.Name.StartsWith("rollout-") && entry.Name.EndsWith(".jsonl")) ||
-            (entry.Name.StartsWith("state_") && entry.Name.EndsWith(".sqlite"))) {
+          var name = child.Name.ToLowerInvariant();
+          if (name == ".git" || name.StartsWith(".codex") || name.StartsWith(".hermes") ||
+              name.StartsWith(".grok") || name == "codex-home" || name == "codex-proxy-home" ||
+              name == "grok-home")
+            throw new IOException("Embedded provider data requires migration; preserving the bundle. Path: " + child.FullName);
+          ValidateDirectory(child, files, clock);
+        } else if (entry.Name.Equals("history.jsonl", StringComparison.OrdinalIgnoreCase) ||
+            (entry.Name.StartsWith("rollout-", StringComparison.OrdinalIgnoreCase) && entry.Name.EndsWith(".jsonl", StringComparison.OrdinalIgnoreCase)) ||
+            (entry.Name.StartsWith("state_", StringComparison.OrdinalIgnoreCase) && entry.Name.ToLowerInvariant().Contains(".sqlite"))) {
           throw new IOException("Embedded provider history requires migration; preserving the bundle.");
-        }
+        } else { files.Add(LongPath(entry.FullName.Substring(4))); }
       }
     }
-    public static void Remove(string path) {
+    public static void Validate(string path) {
       AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
       AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
       var root = new DirectoryInfo(@"\\?\" + Path.GetFullPath(path));
       if ((root.Attributes & FileAttributes.ReparsePoint) != 0)
         throw new IOException("Bundle root is a reparse point; preserving it.");
-      ValidateDirectory(root);
+      var files = new List<string>();
+      var clock = Stopwatch.StartNew();
+      ValidateDirectory(root, files, clock);
+      AssertNoMappedOwners(files, clock);
+    }
+    public static void Remove(string path, Action recheckOwner) {
+      Validate(path);
+      recheckOwner();
+      var root = new DirectoryInfo(@"\\?\" + Path.GetFullPath(path));
       RemoveDirectory(root);
     }
     private static void RemoveDirectory(DirectoryInfo directory) {
@@ -205,22 +280,38 @@ namespace Aglit {
 '@
 }
 
-$results = @()
+$orphanResults = @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun)
+$results = @(); $inspected = 0
 foreach ($candidate in $candidates) {
   $path = $candidate.FullName
+  if ($selected.Count -and $selected -inotcontains $path) {
+    $results += [pscustomobject]@{path=$path;status='preserved';reason='outside-selected-batch'}
+    continue
+  }
   try {
-    $aliases = @($path, [Aglit.DeploymentTreeRemovalV2]::ShortPath($path))
+    $aliases = @($path, [Aglit.DeploymentTreeRemovalV7]::ShortPath($path))
     $protected = @(Get-ProtectedDeploymentPaths)
     if (@($protected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) {
       $results += [pscustomobject]@{path=$path;status='retained'}
       continue
     }
     if ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Bundle root is a reparse point; preserving it.' }
+    if ($inspected -ge $MaxRemovals) {
+      $results += [pscustomobject]@{path=$path;status='preserved';reason='inspection-budget'}
+      continue
+    }
+    $inspected++
+    # Delete probes also cover exact directory handles/cwds; Restart Manager
+    # separately protects mapped images before the first surrounding deletion.
+    [Aglit.DeploymentTreeRemovalV7]::Validate($path)
     # Refresh ownership immediately before removal.
     $protected = @(Get-ProtectedDeploymentPaths)
     if (@($protected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) { throw 'Bundle acquired an owner; preserving it.' }
     if ($DryRun) { $results += [pscustomobject]@{path=$path;status='eligible'}; continue }
-    [Aglit.DeploymentTreeRemovalV2]::Remove($path)
+    [Aglit.DeploymentTreeRemovalV7]::Remove($path, [Action]{
+      $freshProtected = @(Get-ProtectedDeploymentPaths)
+      if (@($freshProtected | Where-Object { $reference = $_; @($aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) { throw 'Bundle acquired an owner during native inspection; preserving it.' }
+    })
     if (Test-Path -LiteralPath $path) { throw 'Bundle removal was incomplete.' }
     $results += [pscustomobject]@{path=$path;status='removed'}
   } catch {
@@ -228,3 +319,5 @@ foreach ($candidate in $candidates) {
   }
 }
 $results | ConvertTo-Json -Depth 3 -Compress
+
+} finally { if ($ownedLock) { $ownedLock.Dispose() } }

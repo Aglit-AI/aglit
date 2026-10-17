@@ -5,6 +5,7 @@ const paths={
   'prune-dev-generations.js':'packages/desktop-app/scripts/prune-dev-generations.js',
   'inspect-dev-generation-windows.ps1':'packages/desktop-app/scripts/inspect-dev-generation-windows.ps1',
   'remove-managed-windows-staging.ps1':'scripts/deploy/remove-managed-windows-staging.ps1',
+  'remove-managed-windows-deployments.ps1':'scripts/deploy/remove-managed-windows-deployments.ps1',
 };
 function maintenanceBundle(repo){
   const revision=cp.execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8',timeout:10000}).trim();
