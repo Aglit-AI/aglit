@@ -1,5 +1,8 @@
 # Aglit host app
 
+[Release privacy](RELEASE-PRIVACY.md) defines the host-only payload, distribution
+checks and compatibility with the established installers.
+
 `@aglit-ai/host-app` owns the native controller entry points and VM maintenance tooling. The controller sets up and displays the local mini computer; AI and browser execution run inside the VM. Native setup, controller lifecycle and host packaging live in `packages/host-app/electron` and this package’s build scripts/configs. `@aglit-ai/host-setup-shared` contains only setup UI, native protocols and the small shared account/hardware primitives. The guest desktop retains compatibility re-exports; the host compiler rejects desktop-package source. Product chat, tasks and controllable-stream UI remain the existing guest/Console product, rather than a second host dashboard.
 
 Build with `pnpm --filter @aglit-ai/host-app run build` (optionally append an absolute output directory). The entry point enters both canonical resource queues, selects production compilation and uses native priority 19; the frozen compiler still verifies the actual leases and source. Package Mac releases with `package:mac` through the required release queues and signing gates. The packaged application contains only the explicit compiled host closure. Fresh setup first opens the existing public Console setup route without requiring login; a network/HTTP failure falls back to the signed bundled setup screen. Only that exact setup main frame can invoke the fixed native setup bridge, which retains native-owner checks and account-copy consent.

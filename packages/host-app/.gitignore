@@ -1,4 +1,5 @@
 images/
+.build/
 *.img
 *.qcow2
 *.vhdx

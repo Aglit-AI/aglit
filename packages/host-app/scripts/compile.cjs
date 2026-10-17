@@ -3,6 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),{builtinModules}=require('node:module'),{execFileSync}=require('node:child_process');
 const repo=path.resolve(__dirname,'../../..'),controller=path.join(repo,'packages/host-app');
 const {parse,hash}=require('../../../scripts/deploy/customer-controller-package.cjs');
+const {assertPublicHostBytes}=require('../../../scripts/deploy/host-release-privacy.cjs');
 const git=args=>execFileSync('git',['-C',repo,...args],{stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim();
 const windows=process.platform==='win32'?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
 const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
@@ -97,7 +98,7 @@ async function build(output){
    for(const name of Object.keys(result.metafile.inputs)){const real=fs.realpathSync(path.resolve(name)),relative=path.relative(repo,real).split(path.sep).join('/');
     if(!relative||relative==='..'||relative.startsWith('../')||path.isAbsolute(relative)||!sourceAllowed(relative)||relative.includes('/.env')||/\.(node|map|swift|c|dylib|exe)$/.test(relative))throw Error('Thin controller contains guest/runtime source');
     const snapshot=snapshots.get(real);if(!snapshot||inputStamp(fs.fstatSync(snapshot.fd))!==inputStamp(snapshot.st)||inputStamp(fs.lstatSync(real))!==inputStamp(snapshot.st))throw Error('Actual held compiler input changed');if(windows)windows.admitWindowsCompilerSnapshot(real,snapshot.bytes);inputs.set(relative,hash(snapshot.bytes));}}
-  for(const name of ['packages/host-app/scripts/compile.cjs','packages/host-app/scripts/build.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
+  for(const name of ['packages/host-app/scripts/compile.cjs','packages/host-app/scripts/build.cjs','scripts/deploy/customer-controller-package.cjs','scripts/deploy/host-release-privacy.cjs','scripts/deploy/customer-controller-package.schema.json','pnpm-lock.yaml','packages/host-app/package.json','packages/host-setup-shared/package.json',...(windows?['scripts/deploy/customer-controller-windows-custody.cjs','scripts/deploy/customer-controller-windows-custody.schema.json']:[])])inputs.set(name,hash(execFileSync('git',['-C',repo,'show',source+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:33554432})));
   const page=snapshots.get(path.join(repo,'packages/host-setup-shared/src/ui/CustomerLocalSetupPage.tsx'))?.bytes.toString('utf8');if(!page)throw Error('Actual compiled setup page missing');
  compileStage='styles';
   const css=await postcss([tailwind({content:[{raw:page,extension:'tsx'}],corePlugins:{preflight:true}})]).process('@tailwind base;\n@tailwind components;\n@tailwind utilities;',{from:undefined,map:false});
@@ -105,13 +106,14 @@ async function build(output){
   if(git(['rev-parse','HEAD'])!==source||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen source changed during controller compile');
   if(windows)windows.createPrivateWindowsDirectory(output);else fs.mkdirSync(output,{mode:0o700});created=true;const app=path.join(output,'app');
   if(windows){for(const directory of [app,path.join(app,'controller'),path.join(app,'renderer')])windows.createPrivateWindowsDirectory(directory);}else fs.mkdirSync(app,{mode:0o700});
-  for(const result of results)for(const file of result.outputFiles){if(windows)windows.admitWindowsDirectory(path.dirname(file.path),true);else fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}
+  for(const result of results)for(const file of result.outputFiles){assertPublicHostBytes(Buffer.from(file.contents));if(windows)windows.admitWindowsDirectory(path.dirname(file.path),true);else fs.mkdirSync(path.dirname(file.path),{recursive:true,mode:0o700});fs.writeFileSync(file.path,file.contents,{flag:'wx',mode:0o400});}
   fs.writeFileSync(path.join(app,'renderer/setup.css'),css.css,{flag:'wx',mode:0o400});
   fs.writeFileSync(path.join(app,'renderer/index.html'),'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Aglit AI</title><link rel="stylesheet" href="/setup.css"></head><body><div id="root"></div><script src="/setup.js" defer></script></body></html>',{flag:'wx',mode:0o400});
   const version=JSON.parse(fs.readFileSync(path.join(controller,'package.json'))).version;if(typeof version!=='string'||!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))throw Error('Native host release version required');
   fs.writeFileSync(path.join(app,'package.json'),JSON.stringify({name:'aglit-host-app',version,main:'controller/main.cjs',private:true,dependencies:{}}),{flag:'wx',mode:0o400});
   const paths=require('../../../scripts/deploy/customer-controller-package.schema.json').properties.files.items.properties.path.enum;
-  const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});
+  compileStage='privacy';
+  const manifest=parse({kind:'aglit-customer-controller-build-v1',sourceCommit:source,version,files:paths.map(name=>{const bytes=fs.readFileSync(path.join(app,name));assertPublicHostBytes(bytes);return{path:name,bytes:bytes.length,sha256:hash(bytes)};}),sourceInputs:[...inputs].sort((a,b)=>a[0].localeCompare(b[0])).map(([path,sha256])=>({path,sha256}))});
   fs.writeFileSync(path.join(output,'customer-controller-build.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx',mode:0o400});
   return {manifest:path.join(output,'customer-controller-build.json'),sourceCommit:source,files:manifest.files.length,bytes:manifest.files.reduce((n,r)=>n+r.bytes,0),signed:false};
  }catch(error){if(created)throw Error('Controller build did not finish; exact task output retained for inspection');throw error;}finally{for(const snapshot of snapshots.values())fs.closeSync(snapshot.fd);esbuild.stop();}

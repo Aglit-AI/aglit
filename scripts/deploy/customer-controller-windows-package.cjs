@@ -4,6 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('no
 const shared=require('./customer-controller-package.cjs');
 const custody=require('./customer-controller-windows-custody.cjs');
 const schema=require('./customer-controller-package.schema.json');
+const {assertPublicHostBytes}=require('./host-release-privacy.cjs');
 const same=(a,b)=>a.toLowerCase()===b.toLowerCase();
 function read(file,maximum=33554432){if(process.platform!=='win32'||!path.isAbsolute(file)||!same(path.resolve(file),file))throw Error('Canonical Windows package input required');
  const bytes=custody.heldBytes(file,maximum);if(bytes.length>maximum)throw Error('Bounded Windows package input required');return bytes;}
@@ -21,7 +22,7 @@ function admit(manifestPath,source,repo){const original=read(manifestPath,104857
   for(const dir of [parent,app,path.join(app,'controller'),path.join(app,'renderer')])custody.admitWindowsDirectory(dir,true);
   const actual=[];const visit=(dir,prefix='')=>{for(const item of fs.readdirSync(dir,{withFileTypes:true})){const full=path.join(dir,item.name),name=prefix+item.name;if(item.isSymbolicLink())throw Error('Windows controller link denied');if(item.isDirectory())visit(full,name+'/');else if(item.isFile())actual.push(name);else throw Error('Windows controller special file denied');}};visit(app);
   if(actual.sort().join(',')!==[...schema.properties.files.items.properties.path.enum].sort().join(','))throw Error('Unadmitted Windows controller runtime files');
-  for(const row of manifest.files){const bytes=read(path.join(app,row.path));if(bytes.length!==row.bytes||shared.hash(bytes)!==row.sha256)throw Error('Actual Windows controller output differs');}
+  for(const row of manifest.files){const bytes=read(path.join(app,row.path));if(bytes.length!==row.bytes||shared.hash(bytes)!==row.sha256)throw Error('Actual Windows controller output differs');assertPublicHostBytes(bytes);}
  };verify();return Object.freeze({manifest,app,verify,assertSource});
 }
 function verifyAsar(archive,admitted,asar){
@@ -29,6 +30,6 @@ function verifyAsar(archive,admitted,asar){
  if(entries.join(',')!==[...schema.properties.files.items.properties.path.enum].sort().join(','))throw Error('Windows controller ASAR contains unadmitted runtime files');
  for(const row of admitted.manifest.files){const native=row.path.split('/').join(path.sep),stat=asar.statFile(archive,native);
   if(stat.link||stat.unpacked)throw Error('Windows controller code must remain in its ASAR');const bytes=asar.extractFile(archive,native);
-  if(bytes.length!==row.bytes||shared.hash(bytes)!==row.sha256)throw Error('Windows controller ASAR bytes differ');}
+  if(bytes.length!==row.bytes||shared.hash(bytes)!==row.sha256)throw Error('Windows controller ASAR bytes differ');assertPublicHostBytes(bytes);}
 }
 module.exports={admit,read,hash:shared.hash,verifyAsar};
