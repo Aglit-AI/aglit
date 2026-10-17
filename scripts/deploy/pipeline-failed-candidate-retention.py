@@ -180,7 +180,7 @@ def dependency_snapshot(source, sha, updated):
     status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
     return {"metadata": metadata, "packageInputs": manifests, "targets": targets,
             "preservedSourceStatusSha256": hashlib.sha256(status.encode()).hexdigest(),
-            "preservedSourceDiffSha256": hashlib.sha256(guards.git(source, "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout.encode()).hexdigest()}
+            "preservedSourceDiffSha256": hashlib.sha256(guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout.encode()).hexdigest()}
 
 
 def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retention"):
@@ -211,7 +211,9 @@ def scoped_manual_references(source):
     require(found.returncode in (0, 1) and not found.stderr.strip(), "manual-scoped-pgrep-unavailable")
     allowed = {os.getpid(), os.getppid(), int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))}
     require(all(int(pid) in allowed for pid in found.stdout.split()), "manual-live-command-reference")
-    opened = guards.run(["/usr/sbin/lsof", "-nP", "-Fpn", "+D", str(source)], timeout=45, check=False)
+    # This walks the original dependency/build tree. A verified native pass on
+    # Agle took 63 seconds; 45 seconds made valid large installs uncollectable.
+    opened = guards.run(["/usr/sbin/lsof", "-nP", "-Fpn", "+D", str(source)], timeout=90, check=False)
     require(opened.returncode == 1 and not opened.stdout.strip() and not opened.stderr.strip(),
             "manual-live-open-cwd-map-reference-or-incomplete-inventory")
 
@@ -392,7 +394,7 @@ def manual_main(args):
                             "manual-dependency-root-changed-after-intent")
                     shutil.rmtree(path)
                 status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
-                diff = guards.git(source, "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout
+                diff = guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
                 require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]
                         and hashlib.sha256(diff.encode()).hexdigest() == selection["preservedSourceDiffSha256"]
                         and guards.git(args.repo, "rev-parse", "--verify", selection["branch"]).stdout.strip() == sha
@@ -411,6 +413,9 @@ def manual_main(args):
             record.update(action="interrupted-manual-dependency-retirement" if record.get("intentPath") else "keep",
                           reason=str(error) if isinstance(error, ValueError) else "manual-guard-unavailable",
                           errorCategory=type(error).__name__)
+            if isinstance(error, guards.subprocess.TimeoutExpired):
+                record["guardExecutable"] = Path(error.cmd[0]).name
+                record["guardTimeoutSeconds"] = error.timeout
         record.update(freeBytesBefore=before, freeBytesAfter=free_bytes(state))
         record["netFreeBytes"] = record["freeBytesAfter"] - before
         with open(ledger / (str(time.time_ns()) + ".json"), "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
@@ -578,7 +583,7 @@ def main():
                     status = guards.git(Path(latest["path"]), "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
                     require(hashlib.sha256(status.encode()).hexdigest() == latest["preservedSourceStatusSha256"],
                             "preserved-source-status-changed")
-                    diff = guards.git(Path(latest["path"]), "diff", "HEAD", "--binary", "--no-ext-diff", timeout=15).stdout
+                    diff = guards.git(Path(latest["path"]), "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
                     require(hashlib.sha256(diff.encode()).hexdigest() == latest["preservedSourceDiffSha256"],
                             "preserved-source-content-changed")
                     record["action"] = "retired-legacy-dependencies"
