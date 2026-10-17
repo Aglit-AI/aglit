@@ -8,6 +8,7 @@ This operates on source worktrees only, never managed app generations or user da
 import argparse
 import bisect
 import fcntl
+import hashlib
 import stat
 import json
 import math
@@ -215,6 +216,33 @@ def rotate_entries(entries, after):
     return ordered[offset:] + ordered[:offset]
 
 
+def removal_intent(repo, path, entry, record):
+    # A timeout can interrupt Git after it has removed only some tracked files.
+    # Persist the accepted original state before mutation, separately from stdout.
+    root = Path('/private/var/tmp') / ('aglit-worktree-maintenance-' + str(os.getuid()))
+    root.mkdir(mode=0o700, exist_ok=True)
+    metadata = root.lstat()
+    if (not stat.S_ISDIR(metadata.st_mode) or root.resolve() != root
+            or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077
+            or any((parent / '.git').exists() for parent in root.parents)):
+        raise RuntimeError('Private outside-Git removal evidence required')
+    target = root / (str(time.time_ns()) + '-' + hashlib.sha256(os.fsencode(path)).hexdigest()[:20] + '.json')
+    volume = os.statvfs(path)
+    value = {**record, 'action': 'removing', 'repo': str(repo), 'registration': entry,
+             'gitLink': (path / '.git').read_text(), 'ownerPid': os.getpid(),
+             'freeBytesBefore': volume.f_bavail * volume.f_frsize, 'observedAt': time.time()}
+    with open(target, 'x', opener=lambda file, flags: os.open(file, flags | os.O_NOFOLLOW, 0o600)) as out:
+        json.dump(value, out, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    directory = os.open(root, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return str(target)
+
+
 def acquire_state(path, repo):
     """Cursor changes scheduling only; every deletion still needs fresh guards."""
     if path.is_symlink() or not path.parent.is_dir():
@@ -343,7 +371,10 @@ def main():
                                          min_age_seconds=0,
                                          refs=runtime_references())
                     if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
-                        removed = git(repo, "worktree", "remove", "--", str(path), timeout=30, check=False)
+                        record['removalIntent'] = removal_intent(repo, path, current, latest)
+                        # Large generated dependency trees exceeded 30 seconds,
+                        # leaving a dirty half-removed checkout forever protected.
+                        removed = git(repo, "worktree", "remove", "--", str(path), timeout=600, check=False)
                         if removed.returncode:
                             record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
                         else:
