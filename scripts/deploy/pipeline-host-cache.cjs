@@ -29,13 +29,22 @@ async function frozenBatch(source, commit, names) {
  if(names.some(name=>/[\r\n]/.test(name)))throw Error('Canonical frozen host paths required');
  const output=await new Promise((resolve,reject)=>{
   const child=spawn('git',['-C',source,'cat-file','--batch'],{stdio:['pipe','pipe','ignore']});
-  const chunks=[];let size=0,settled=false;
-  const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);if(error)child.kill();error?reject(error):resolve(value);};
-  const timer=setTimeout(()=>{child.kill();finish(Error('Frozen host batch timed out'));},120000);
-  child.on('error',()=>finish(Error('Frozen host batch unavailable')));
-  child.stdin.on('error',()=>finish(Error('Frozen host batch input failed')));
-  child.stdout.on('data',chunk=>{if(settled)return;size+=chunk.length;if(size>128*1024**2){child.kill();finish(Error('Frozen host closure exceeds byte bound'));}else chunks.push(chunk);});
-  child.on('close',code=>{if(settled)return;code===0?finish(null,Buffer.concat(chunks)):finish(Error('Frozen host batch failed'));});
+  const chunks=[];let size=0,failure,killTimer;
+  // A failed read must retain its caller's lane until the actual native reader
+  // closes. Sending a signal alone is not process-close evidence.
+  const fail=error=>{
+   if(failure)return;failure=error;
+   try{child.kill('SIGTERM');}catch{/* The close event remains authoritative. */}
+   if(child.pid)killTimer=setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},5000);
+  };
+  const timer=setTimeout(()=>fail(Error('Frozen host batch timed out')),120000);
+  child.on('error',()=>fail(Error('Frozen host batch unavailable')));
+  child.stdin.on('error',()=>fail(Error('Frozen host batch input failed')));
+  child.stdout.on('data',chunk=>{if(failure)return;size+=chunk.length;if(size>128*1024**2)fail(Error('Frozen host closure exceeds byte bound'));else chunks.push(chunk);});
+  child.on('close',code=>{
+   clearTimeout(timer);clearTimeout(killTimer);
+   if(failure||code!==0)reject(failure||Error('Frozen host batch failed'));else resolve(Buffer.concat(chunks));
+  });
   child.stdin.end(names.map(name=>commit+':'+name+'\n').join(''));
  });
  const files=new Map();let offset=0;
