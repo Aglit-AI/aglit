@@ -7179,7 +7179,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       ...req.headers,
       host: `127.0.0.1:${targetPort}`,
     };
-    delete headers['x-aglit-sdk-authorization'];
+    // Local SDK credentials must reach the generation's consolidated scope
+    // middleware. Removing the header selects its human/browser alternative
+    // and skips the key-bound SDK admission after the supervisor's token check.
+    // Encrypted remote viewer requests retain their separate authorization path.
+    if (url.pathname.startsWith('/remote-access/')) {
+      delete headers['x-aglit-sdk-authorization'];
+    }
     const upstream = http.request(
       {
         host: '127.0.0.1',

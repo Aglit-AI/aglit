@@ -349,7 +349,9 @@ export function validateGeneratedToolInput(
   args: Record<string, unknown>,
   options?: { authenticatedEmployeeDelegation?: boolean }
 ): GeneratedToolInputValidation {
-  const validationArgs = omitRetiredToolScopeInput(toolId, args);
+  // New requests must satisfy the declared schema; migration of persisted task
+  // definitions may omit retired hints separately, before execution.
+  const validationArgs = { ...args };
   if (toolId === 'p1_task' && options?.authenticatedEmployeeDelegation) {
     // These values are signed handoff metadata, not public p1_task input. The employee
     // delegation middleware validates them before this generic execution boundary, while
