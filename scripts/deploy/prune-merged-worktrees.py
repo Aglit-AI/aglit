@@ -71,9 +71,13 @@ def disposable_ignored(path, root=None):
             return False
         try:
             marker = (root / path).lstat()
-            return (stat.S_ISREG(marker.st_mode) and marker.st_uid == os.getuid()
-                    and marker.st_size == 0 and not marker.st_mode & 0o022
-                    and not getattr(marker, "st_flags", 0))
+            legacy = b"Aglit deploy/generated artifacts are intentionally excluded from Spotlight indexing.\n"
+            if (not stat.S_ISREG(marker.st_mode) or marker.st_uid != os.getuid()
+                    or marker.st_nlink != 1 or marker.st_mode & 0o022
+                    or getattr(marker, "st_flags", 0) or marker.st_size not in (0, len(legacy))):
+                return False
+            with (root / path).open('rb') as contents:
+                return contents.read(len(legacy) + 1) in (b'', legacy)
         except OSError:
             return False
     # Desktop caches/compiler generations can hold runtime pins or signed output.
