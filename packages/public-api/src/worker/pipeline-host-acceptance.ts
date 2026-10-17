@@ -73,3 +73,70 @@ export function reviewHostOutcome(current:HostAcceptance,control:Extract<ReturnT
  const records=visualSteps.map(s=>current.evidence!.guest.records.find(r=>r.executionId===current.steps[s].executionId));if(control.decision==='verified'&&(records.some(r=>!r?.success||r.state!=='completed'||!r.imageAssetUri||!r.imageSha256)||new Set(records.map(r=>r?.imageSha256)).size<4||current.gates.reconnect.state==='failed'||current.promptAuthorization&&(!hasNativePromptTarget(current)||current.evidence.guest.records.find(r=>r.executionId===current.steps['native-prompt-before'].executionId)?.imageSha256===current.evidence.guest.records.find(r=>r.executionId===current.steps['native-prompt-after'].executionId)?.imageSha256||!current.evidence.guest.originatingAudit||current.evidence.guest.originatingAudit.approvalPending||current.evidence.guest.originatingAudit.state!=='completed'||!current.evidence.guest.originatingAudit.success||current.gates['native-security-prompt'].reason!=='visual-review-required')))throw Error('Actual before/after/reconnected original frames required');
  const next=structuredClone(current);for(const name of (current.promptAuthorization?['native-screen','click-type','reconnect','native-security-prompt']:['native-screen','click-type','reconnect']) as Array<keyof HostAcceptance['gates']>)next.gates[name]={...next.gates[name],state:control.decision,reason:control.decision==='verified'?'none':'evidence-mismatch',checkedAt:Date.now()};next.review={actor,checkedAt:Date.now(),executionIds:control.executionIds,decision:control.decision,reason:control.reason};refreshRemoteEntry(next);next.revision++;next.updatedAt=Date.now();return next;
 }
+
+// Admission proof is checked at enqueue and again at queued -> running. Once
+// admitted, the original runner lease and installer custody govern the rollout.
+export function hostPromotionBlocker(
+ canary:PipelineJob|undefined, release:PipelineJob, guest:PipelineJob|undefined,
+ inventory:import('./pipeline-contract').PipelineInventory|undefined, deviceId:string,
+ now=Date.now()
+):string|null {
+ const check=canary?.hostAcceptance?.[deviceId];
+ const target=pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===deviceId);
+ const device=normalizeManagedDeviceRegistry(registry).find(d=>d.deviceId===deviceId&&d.rolloutEnabled);
+ const artifact=release.build?.hostControllerInstallers?.[target?.platform as 'mac'|'win'];
+ const installed=canary?.hostControllerReceipts?.[deviceId];
+ if(!canary||canary.action!=='canary'||canary.state!=='succeeded'||canary.deploymentTarget!=='host-controller'||
+    canary.releaseId!==release.id||!canary.deviceIds.includes(deviceId)||release.action!=='build'||
+    release.state!=='succeeded'||release.deploymentTarget!=='host-controller'||!release.build?.receiptDigest||
+    !artifact||!installed||!check||!target?.host||!device?.deviceIdentity?.publicKeyFingerprint||
+    check.deploymentId!==canary.id||check.releaseId!==release.id||
+    check.releaseReceiptDigest!==release.build.receiptDigest||check.deviceId!==deviceId||
+    check.physicalHost!==target.host||check.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint||
+    check.hostSource!==artifact.sourceCommit||check.installerSha256!==artifact.installerSha256||
+    installed.jobId!==canary.id||installed.sourceCommit!==check.hostSource||
+    installed.installerSha256!==check.installerSha256||installed.physicalHost!==check.physicalHost||
+    installed.installedVersion!==artifact.installedVersion||installed.hostEntryAdmitted!==true||
+    !['notarized-developer-id','authenticode-windows'].includes(installed.nativeSignatureAdmitted))
+   return 'Original sealed host canary acceptance required: '+deviceId;
+ const core=['host-package','original-guest','host-bridge','native-screen','click-type','audited-terminal','reconnect','responsiveness'] as const;
+ if(core.some(name=>check.gates[name].state!=='verified')||
+    check.promptAuthorization&&check.gates['native-security-prompt'].state!=='verified')
+   return 'Complete original host canary control gates: '+deviceId;
+ const visualSteps=check.promptAuthorization
+   ? [...hostVisualSteps,'native-prompt-before','native-prompt-resolve','native-prompt-after'] as const
+   : hostVisualSteps;
+ const expected=visualSteps.map(step=>check.steps[step].executionId).sort();
+ if(check.review?.decision!=='verified'||check.review.checkedAt>now||
+    JSON.stringify([...check.review.executionIds].sort())!==JSON.stringify(expected)||
+    visualSteps.some(step=>check.steps[step].phase!=='observed'))
+   return 'Exact original host canary visual review required: '+deviceId;
+ const evidence=check.evidence;
+ const fresh=(at:number)=>Number.isSafeInteger(at)&&at<=now&&now-at<=120000;
+ if(!evidence||!fresh(evidence.host.checkedAt)||!fresh(evidence.guest.checkedAt)||
+    !inventory||inventory.deviceId!==deviceId||!fresh(inventory.observedAt))
+   return 'Refresh original host canary observation and inventory: '+deviceId;
+ if(check.ownershipHeld||check.workerActive||Object.values(check.steps).some(step=>step.phase==='attempted')||
+    check.steps['terminal-close'].phase!=='observed'||evidence.guest.records.some(record=>record.approvalPending)||
+    check.promptAuthorization&&(!evidence.guest.originatingAudit||evidence.guest.originatingAudit.approvalPending||
+      evidence.guest.originatingAudit.state!=='completed'||!evidence.guest.originatingAudit.success))
+   return 'Original host canary execution or approval remains unresolved: '+deviceId;
+ const result=guest?.results?.[deviceId],g=evidence.guest,h=evidence.host;
+ if(!check.scope||g.scopeState!=='ready'||!g.scope||
+    (['agentId','taskId','sessionId'] as const).some(key=>g.scope![key]!==check.scope![key])||
+    !check.runtimeAccount||g.runtimeAccount!==check.runtimeAccount||
+    h.deviceId!==deviceId||h.physicalHost!==check.physicalHost||h.hostSource!==check.hostSource||
+    h.installerSha256!==check.installerSha256||h.deviceFingerprint!==check.deviceFingerprint||
+    !guest||guest.id!==check.guestDeploymentId||guest.state!=='succeeded'||
+    !['canary','promote'].includes(guest.action)||guest.deploymentTarget==='host-controller'||
+    !guest.deviceIds.includes(deviceId)||guest.sha!==check.guestSource||
+    result?.activeGenerationId!==check.guestGenerationId||
+    !result.generations.some(value=>value.id===check.guestGenerationId&&value.live&&value.gitCommit===check.guestSource)||
+    g.sourceCommit!==check.guestSource||g.generationId!==check.guestGenerationId||
+    inventory.activeGenerationId!==check.guestGenerationId||
+    !inventory.generations.some(value=>value.id===check.guestGenerationId&&value.live&&value.gitCommit===check.guestSource))
+   return 'Original host canary guest identity or generation changed: '+deviceId;
+ // remote-entry is a separate exposure policy. Preserve recovery SSH while
+ // proving native control; disabling that transport is not promotion evidence.
+ return null;
+}

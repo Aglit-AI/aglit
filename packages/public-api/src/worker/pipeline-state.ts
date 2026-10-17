@@ -1,5 +1,5 @@
 import type {components} from '@aglit-ai/types/generated/public-api-types';
-import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps} from './pipeline-host-acceptance';
+import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostPromotionBlocker} from './pipeline-host-acceptance';
 import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
 import { pipelineWakeChannels } from './pipeline-runner-wake';
@@ -166,8 +166,33 @@ export class PipelineState {
     const release=this.read(job.releaseId),modes=Object.values(release?.build?.modes??{});
     return release?.action==='build'&&release.state==='succeeded'&&Boolean(release.build?.receiptDigest)&&modes.length>0&&modes.every(mode=>mode==='runtime');
   }
+  private hostPromotionBlocking(release:PipelineJob,deviceIds:string[]):string|null {
+    const teams=pipelineTargets(),devices=teams.flatMap(team=>team.devices);
+    const staging=teams.find(team=>team.channel==='canary')!.devices;
+    const platforms=new Set(deviceIds.map(id=>devices.find(device=>device.deviceId===id)?.platform));
+    if(!platforms.size||platforms.has(undefined)||[...platforms].some(platform=>!staging.some(device=>device.platform===platform)))
+      return 'A verified host canary is required for every promotion platform';
+    const now=Date.now();
+    for(const device of staging.filter(device=>platforms.has(device.platform))){
+      const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.action')='canary' AND json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) ORDER BY created_at DESC LIMIT 1",device.deviceId)][0];
+      const canary=row?JSON.parse(row.data) as PipelineJob:undefined;
+      if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',device.deviceId,device.deviceId,now)].length)
+        return 'Original host canary feature worker remains active: '+device.deviceId;
+      const check=canary?.hostAcceptance?.[device.deviceId];
+      const blocked=hostPromotionBlocker(canary,release,check?this.read(check.guestDeploymentId):undefined,this.inventory(device.deviceId),device.deviceId,now);
+      if(blocked)return blocked;
+    }
+    return null;
+  }
   private workflowBlocking(job:PipelineJob):string|null {
     if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
+    // Check before workflow bypasses, and only before the original runner lease
+    // admits dispatch. Time alone must not interrupt a serial native installation.
+    if(job.action==='promote'&&job.deploymentTarget==='host-controller'&&job.state==='queued'){
+      const release=job.releaseId?this.read(job.releaseId):undefined;
+      if(!release)return 'Original sealed host release is unavailable';
+      const blocked=this.hostPromotionBlocking(release,job.deviceIds);if(blocked)return blocked;
+    }
     if(this.isRuntimeUpdate(job))return 'GitHub runtime updates are retired; build and deploy a native installer';
     if(!['canary','promote'].includes(job.action))return null;
     const required=this.workflows(job);
@@ -343,6 +368,9 @@ export class PipelineState {
         deviceIds=deviceIds.filter(compatible);
         if(!deviceIds.length)throw new Conflict('Candidate has no devices in this environment');
         if (command.action === 'promote') {
+          if(command.deploymentTarget==='host-controller'){
+            const blocked=this.hostPromotionBlocking(release,deviceIds);if(blocked)throw new Conflict(blocked);
+          }
           const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 100')].map(r=>JSON.parse(r.data) as PipelineJob);
           for(const id of ids('canary').filter(compatible)){
             const canary=history.find(j=>j.action==='canary'&&j.deviceIds.includes(id)&&(j.deploymentTarget??'guest-desktop')===(command.deploymentTarget??'guest-desktop'));
