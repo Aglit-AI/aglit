@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Independently inspected GitHub package release",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "package", "platform", "version", "sourceCommit", "assets"],
+  "properties": {
+    "kind": {"const": "aglit-github-release-v1"},
+    "package": {"enum": ["host-app", "desktop-app"]},
+    "platform": {"enum": ["mac", "win"]},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "assets": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "size", "sha256", "sha512"],
+        "properties": {
+          "name": {"type": "string", "pattern": "^Aglit\\.(?:Customer|AI)-[0-9]+\\.[0-9]+\\.[0-9]+-(?:mac-arm64|win-x64|windows-x64)\\.(?:dmg|zip|exe)(?:\\.blockmap)?$"},
+          "size": {"type": "integer", "minimum": 1, "maximum": 2147483648},
+          "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "sha512": {"type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$"}
+        }
+      }
+    },
+    "publisher": {"$ref": "customer-installer-windows-manifest.schema.json#/properties/publisher"}
+  },
+  "allOf": [{
+    "if": {"properties": {"package": {"const": "host-app"}, "platform": {"const": "win"}}},
+    "then": {"required": ["publisher"]},
+    "else": {"properties": {"publisher": false}}
+  }]
+}

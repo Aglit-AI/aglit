@@ -89,7 +89,7 @@ paths:
     get:
       operationId: get_api_downloads_customer_mac_versions_version_assets_assetName
       summary: Public immutable customer installer asset
-      description: Only the currently admitted customer manifest and matching signed DMG are downloadable. Unknown queries and arbitrary artifact names are rejected.
+      description: Only a publisher-admitted customer manifest and matching signed DMG are downloadable. Versioned GitHub host releases remain pinned to their inspected receipt. Unknown queries and arbitrary artifact names are rejected.
       security: []
       parameters:
         - name: version
@@ -118,7 +118,7 @@ paths:
     get:
       operationId: get_api_downloads_customer_windows
       summary: Public customer Windows installer
-      description: Public publisher-owned installer metadata only. Never exposes user, device, fleet, repository, or storage metadata. Windows installers are currently unsigned.
+      description: Public publisher-owned installer metadata only. Never exposes user, device, fleet, repository, or storage metadata. Signed Windows manifests bind the verified public publisher; legacy unsigned releases require an explicit unsigned manifest.
       security: []
       responses:
         '200':
@@ -133,7 +133,7 @@ paths:
     get:
       operationId: get_api_downloads_customer_windows_versions_version_assets_assetName
       summary: Public immutable customer Windows installer asset
-      description: Only the currently admitted customer manifest and matching Windows EXE are downloadable. Unknown queries and arbitrary artifact names are rejected.
+      description: Only a publisher-admitted customer manifest and matching Windows EXE are downloadable. Versioned GitHub host releases remain pinned to their inspected receipt. Unknown queries and arbitrary artifact names are rejected.
       security: []
       parameters:
         - name: version

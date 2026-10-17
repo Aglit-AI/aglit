@@ -35,10 +35,23 @@ Unrelated managed rollout and signing policies retain their existing behavior.
 Desktop VM runtime releases retain ordinary `v<version>` tags and the existing
 latest pointer. Host releases use `host-v<version>` and never change that pointer,
 so the legacy desktop updater cannot accidentally install a host controller into
-a VM. Host discovery/download routing must select the host tag explicitly before
-customer publication is enabled. Both retain `Aglit AI`, bundle identifier
+a VM. Set the public worker's `PUBLIC_API_CUSTOMER_RELEASE_STORAGE=github` only
+after native acceptance and a verified host publication. Its existing customer
+download/update routes select `host-v` tags explicitly in the fixed platform repo;
+they never consult the fleet latest pointer or fall back to fleet/R2 bytes. Without
+that setting the existing R2 customer channel remains selected. Both retain `Aglit AI`, bundle identifier
 `ai.aglit.desktop`, their existing installer filenames and updater manifest formats.
 This avoids rebuilding/notarizing the host when only the VM runtime changes.
+
+The worker admits only a published, non-prerelease host release with the exact five
+assets and the closed `github-release.json` receipt. The native Windows inspector
+records the actual valid certificate's public publisher binding in that receipt.
+The shared pure contract generates the customer manifest and version-pinned updater
+YAML from the inspected names/hashes. Public download metadata still exposes only
+installer/manifest names, types and sizes. Binary streams verify SHA-256 and size;
+GitHub credentials go only to the fixed GitHub API, never to CDN redirects or users.
+Malformed/missing receipts or releases return unavailable. No second artifact
+upload, repository or update service is introduced.
 
 ## Privacy and promotion
 
