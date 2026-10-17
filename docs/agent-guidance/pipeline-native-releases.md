@@ -137,7 +137,9 @@ only for an exact verified source and enabled automatic production with no gates
 Production and staging remain checked at admission and before provider mutations.
 The native uploader verifies the exact build and AFTER_APPROVAL provider mode
 before submitting review; Apple approval remains external. Manual review jobs
-keep MANUAL publication. An explicitly authorized standalone submission can use
+keep MANUAL publication. The separate “Build → publish after Apple approval”
+Pipeline action requests automatic publication for a selected supported source
+under the same enabled automatic production policy. An explicitly authorized standalone submission can use
 `--submit-only --submit-for-review --automatic-publication` for an already uploaded
 build; it never rebuilds or uploads that build.
 
