@@ -3786,6 +3786,8 @@ components:
           additionalProperties: false
           required: [action, requestId, sha, flowId, resourceId, channel]
           allOf:
+            - if: { required: [automaticPublication], properties: { automaticPublication: { const: true } } }
+              then: { required: [submitForReview], properties: { submitForReview: { const: true }, flowId: { const: mobile }, resourceId: { const: testflight }, channel: { const: canary }, compileOnly: { const: false }, pairedMobileRelease: { const: false } } }
             - if: { required: [continueListenerJobId] }
               then: { required: [expectedListenerUpdatedAt, listenerUpdateOnly], properties: { listenerUpdateOnly: { const: true }, resourceId: { const: public-worker }, flowId: { const: public-api }, channel: { const: production } } }
             - if: { required: [expectedListenerUpdatedAt] }
@@ -3797,7 +3799,8 @@ components:
             expectedListenerUpdatedAt: { type: integer, minimum: 1 }
             pairedMobileRelease: { type: boolean, description: Release one signed artifact to testing and production submission; both transition gates apply. }
             compileOnly: { type: boolean, description: "iOS staging cache measurement only. No signing, upload or store submission; staging gates remain required." }
-            submitForReview: { type: boolean, description: "iOS staging only. Distribute the same signed build to TestFlight, then submit for App Store review with verified MANUAL release. Never publishes or changes production policy; staging QA and time gates apply." }
+            submitForReview: { type: boolean, description: "Distribute the same iOS build to TestFlight, then submit for App Store review. Publication stays MANUAL unless automaticPublication is explicitly authorized." }
+            automaticPublication: { type: boolean, description: "Requires iOS review submission, exact source capability and an enabled, automatic, ungated mobile production transition. Selects verified AFTER_APPROVAL publication; never bypasses Apple review." }
             resumeFromJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             expectedUpdatedAt: { type: integer, minimum: 1 }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
@@ -4091,6 +4094,7 @@ components:
               pairedMobileRelease: { type: boolean }
               iosCompileOnly: { type: boolean, description: Exact source supports an authorized unsigned native cache check. }
               iosReviewSubmission: { type: boolean, description: Exact source supports guarded iOS review submission with manual publication. }
+              iosAutomaticPublication: { type: boolean, description: Exact source supports guarded App Store publication after Apple approval. }
               message: { type: string, maxLength: 500 }
               committedAt: { type: string }
               url: { type: string }
@@ -4763,6 +4767,7 @@ components:
         resumeFromJobId: { type: string, readOnly: true }
         pairedMobileRelease: { type: boolean }
         submitForReview: { type: boolean }
+        automaticPublication: { type: boolean, readOnly: true }
         compileOnly: { type: boolean }
         resourceResume: { $ref: '#/components/schemas/PipelineResourceResume' }
         platform: { type: string, enum: [mac, win], readOnly: true }
