@@ -225,7 +225,6 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
       const content = notification.request.content;
       console.log('[PushNotifications] Notification received', {
         requestId: notification.request.identifier,
-        title: content.title,
         hasImageUrl: typeof content.data?.imageUrl === 'string',
         type: content.data?.type ?? null,
       });
