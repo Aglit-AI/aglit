@@ -8,6 +8,7 @@ param(
  [switch]$ReadPasswordFromPrivateStdin
 )
 $ErrorActionPreference='Stop';$clear=$null;$secret=$null;$pointer=[IntPtr]::Zero
+. (Join-Path $PSScriptRoot 'private-windows-enrollment-file.ps1')
 try{
  $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
  $vm=@(Get-VM -Id ([guid]$VmId));if($vm.Count -ne 1){throw 'Existing original VM required'}
@@ -15,7 +16,7 @@ try{
  if(!$hardware -or $hardware -ceq '00000000-0000-0000-0000-000000000000'){throw 'Original native host required'}
  $sha=[Security.Cryptography.SHA256]::Create()
  try{$binding='customer-windows:'+([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($hardware)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
- if($ReadPasswordFromPrivateStdin){$raw=[Console]::In.ReadLine();if(!$raw -or $raw.Length -gt 4096){throw 'Bounded private credential input required'};$secret=ConvertTo-SecureString $raw -AsPlainText -Force;$raw=$null}
+ if($ReadPasswordFromPrivateStdin){$raw=[Console]::In.ReadLine();if(!$raw -or $raw.Length -gt 4096){throw 'Bounded private credential input required'};$secret=New-Object Security.SecureString;$characters=$raw.ToCharArray();try{foreach($character in $characters){$secret.AppendChar($character)};$secret.MakeReadOnly()}finally{[Array]::Clear($characters,0,$characters.Length);$character=[char]0;$raw=$null}}
  else{$secret=Read-Host 'Existing assigned VM account password' -AsSecureString}
  $credential=[Management.Automation.PSCredential]::new($GuestUser,$secret)
  # Actual original VM/SID proof before persisting credentials. No session grants.
@@ -46,8 +47,8 @@ try{
  $encrypted=[Security.Cryptography.ProtectedData]::Protect($clear,$entropy,[Security.Cryptography.DataProtectionScope]::CurrentUser)
  [Array]::Clear($clear,0,$clear.Length);$clear=$null
  $record=[ordered]@{kind='aglit-managed-windows-direct-credential-v1';hostBinding=$binding;runtimeSid=$sid.Value;vmId=$VmId;deviceId=$DeviceId;guestSid=$GuestSid;guestUser=$GuestUser;passwordDpapi=[Convert]::ToBase64String($encrypted)}
- $stream=[IO.File]::Open($file,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
- try{$bytes=[Text.Encoding]::UTF8.GetBytes(($record|ConvertTo-Json -Compress));$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+ $stream=New-AglitManagedEnrollmentFile $file $sid.Value
+ try{$bytes=[Text.Encoding]::UTF8.GetBytes(($record|ConvertTo-Json -Compress));Write-AglitManagedEnrollmentFile $stream $file $sid.Value $bytes}finally{$stream.Dispose()}
  $record.passwordDpapi=$null;[Array]::Clear($encrypted,0,$encrypted.Length)
  [pscustomobject]@{state='existing-credential-protected';credentialFile=$file;credentialSha256=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant();vmChanged=$false}|ConvertTo-Json -Compress
 }catch{throw 'Existing VM credential protection failed; no VM or account changed'}
