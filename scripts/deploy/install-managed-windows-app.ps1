@@ -960,6 +960,7 @@ $guestInstallPayloadJson = [ordered]@{
   codexProxyWrapperPs1Base64 = $CodexProxyWrapperPs1Base64
   codexSignedProxyJsBase64 = $CodexSignedProxyJsBase64
   deploymentCleanupScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'remove-managed-windows-deployments.ps1'))
+  deploymentNativeInspectionScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'inspect-managed-windows-deployment.ps1'))
   stagingCleanupScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'remove-managed-windows-staging.ps1'))
   nativeControlBootstrapScript = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'managed-windows-native-controls.ps1'))
   hostUtcIso = $hostUtcIsoForLaunch
@@ -1719,7 +1720,7 @@ try {
   # Reap only proven orphans before expensive staging; preserve every live owner.
   if ($useGenerationPromotion) {
     try {
-      $orphanCleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore -OrphanRenderersOnly
+      $orphanCleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore -ResourcesInstallLock $resourcesInstallLock -NativeInspectionScript ([string]$payload.deploymentNativeInspectionScript) -OrphanRenderersOnly
       Write-Output ("Managed Windows orphan renderer cleanup: " + $orphanCleanup)
     } catch { Write-Warning ("Orphan renderer ownership could not be verified; preserving processes: " + $_.Exception.Message) }
   }
@@ -3935,7 +3936,7 @@ console.log('AGLIT_PACKED_WS_READY');
       # This branch returns before legacy resource retirement. Run immutable
       # bundle cleanup here, only after the exact new generation is healthy.
       try {
-        $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore
+        $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $cleanupRollbackAppPaths -ObservedBefore $cleanupObservedBefore -ResourcesInstallLock $resourcesInstallLock -NativeInspectionScript ([string]$payload.deploymentNativeInspectionScript)
         Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
       } catch {
         Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
@@ -4607,7 +4608,7 @@ namespace AglitManaged {
     try {
       $rollbackPaths = @($cleanupRollbackAppPaths | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
       if ($rollbackPaths.Count -eq 0) { $rollbackPaths = @($exePath) }
-      $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $rollbackPaths -ObservedBefore $cleanupObservedBefore
+      $cleanup = & ([scriptblock]::Create([string]$payload.deploymentCleanupScript)) -AppRoot $appRoot -SdkConfigPath $sdkConfigPath -RollbackAppPaths $rollbackPaths -ObservedBefore $cleanupObservedBefore -ResourcesInstallLock $resourcesInstallLock -NativeInspectionScript ([string]$payload.deploymentNativeInspectionScript)
       Write-Output ("Managed Windows deployment cleanup: " + $cleanup)
     } catch {
       Write-Warning ("Managed Windows deployment cleanup deferred; serving runtime preserved: " + $_.Exception.Message)
