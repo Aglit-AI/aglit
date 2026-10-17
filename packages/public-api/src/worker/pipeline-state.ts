@@ -442,6 +442,7 @@ export class PipelineState {
     try {
       const { operation, body, actor } = await request.json() as { operation: string; body: unknown; actor?: string };
       if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
+      if(operation==='recovery-capabilities')return Response.json({version:1,listenerCapability:'guarded-listeners-v2'});
       if (operation === 'snapshot') {
         // Alarm delivery may be delayed. Preserve expired command ownership as
         // uncertain before presenting it; a current runner lease remains live.

@@ -204,6 +204,27 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
+  /api/pipeline/native-recovery-capabilities:
+    get:
+      operationId: get_api_pipeline_native_recovery_capabilities
+      summary: Inspect loaded native Pipeline recovery contracts
+      description: Read-only original operator request through both the consolidated Pipeline authentication boundary and the current Durable Object. A publication acknowledgement alone does not prove this contract is loaded.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Loaded Worker and state-service capability
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [version, listenerCapability]
+                properties:
+                  version: { type: integer, const: 1 }
+                  listenerCapability: { type: string, const: guarded-listeners-v2 }
+        '401': { description: Human authentication required }
+        '403': { description: Pipeline operator required }
   /api/pipeline/commits:
     get:
       operationId: pipeline_commits
