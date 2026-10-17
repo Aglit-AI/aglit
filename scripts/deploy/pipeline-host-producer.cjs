@@ -64,7 +64,8 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const startedAt=Date.now();
  const signed=producer.platform==='mac'||Boolean(producer.windowsPublisher);
  const cache=signed?require('./pipeline-host-cache.cjs'):null;
- const hostIdentity=cache?cache.identity({source,producer}):null;
+ const recipeSha256=job.hostProducerAdmission?require('./pipeline-host-producer-admission.cjs').parseReference(job.hostProducerAdmission).recipeSha256:undefined;
+ const hostIdentity=cache?cache.identity({source,producer,recipeSha256}):null;
  if(cache){const reused=await cache.load({workspace,identity:hostIdentity,producer,job,source});if(reused){await admitInputs(producer);await authorize();if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Frozen host source changed during cache admission');log(JSON.stringify({hostProducerCache:{jobId:job.id,state:'verified-signed-hit',requestedSourceCommit:job.sha,artifactSourceCommit:reused.receipt.artifactSourceCommit,hostInputSha256:hostIdentity.sha256,finishedAt:Date.now()}}));return reused.binding;}}
  const controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
  const managed=producer.buildFlavor==='managed-existing-vm';
@@ -96,7 +97,7 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  if(typeof manifest.fileName!=='string'||path.basename(manifest.fileName)!==manifest.fileName||manifest.sourceCommit!==job.sha)throw Error('Ordinary host producer output differs from job');
  log(JSON.stringify({hostProducerTiming:{jobId:job.id,startedAt,compiledAt,packagedAt,finishedAt:Date.now(),installerBytes:manifest.size}}));
  const binding={kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,...(managed?{buildFlavor:'managed-existing-vm'}:{}),installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName),...(producer.windowsPublisher?{windowsPublisher:producer.windowsPublisher}:{})}}};
- if(cache){await authorize();if(cache.identity({source,producer}).sha256!==hostIdentity.sha256)throw Error('Host inputs changed during production');return (await cache.store({workspace,identity:hostIdentity,producer,job,binding,source,controller})).binding;}
+ if(cache){await authorize();if(cache.identity({source,producer,recipeSha256}).sha256!==hostIdentity.sha256)throw Error('Host inputs changed during production');return (await cache.store({workspace,identity:hostIdentity,producer,job,binding,source,controller})).binding;}
  return binding;
 }
 module.exports={parse,select,admitInputs,produce};

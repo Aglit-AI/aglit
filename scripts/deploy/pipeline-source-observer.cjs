@@ -5,7 +5,8 @@ function createSourceObserver({config,buildPlatform,api}){
  let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false,iosCompileOnlyCapability=false;
  const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
-   const commits=JSON.parse(raw).map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
+   const verifiedCommits=JSON.parse(raw);
+   const commits=verifiedCommits.map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    if(buildPlatform==='mac'&&pairedSourceSha!==commits[0].sha){
     // Admit this capability only from the exact selected source, not the runner version.
     const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+commits[0].sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
@@ -32,6 +33,12 @@ function createSourceObserver({config,buildPlatform,api}){
       return {platform:p.platform,sourceCommit:p.sourceCommit,deviceIds:[...p.deviceIds],buildFlavor:p.buildFlavor??'customer-full'};
     }).filter(p=>p.platform===buildPlatform);
     if(!['mac','win'].includes(buildPlatform))throw Error('Native host producer observation required');
+    if(observed.hostProducerAdmissionSupported===true&&buildPlatform==='mac'&&config.hostControllerProducerRecipes!==undefined){
+      const head=verifiedCommits[0];
+      if(head?.sha!==source.headSha||typeof head?.commit?.tree?.sha!=='string'||!/^[a-f0-9]{40}$/.test(head.commit.tree.sha))throw Error('Verified canonical master tree unavailable');
+      producers.push(...await require('./pipeline-host-producer-admission.cjs').observeAdmissions({config,platform:buildPlatform,sourceCommit:head.sha,sourceTree:head.commit.tree.sha}));
+    }
+    if(producers.length>100)throw Error('Host producer observation bound reached');
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
    }
    if(publish)await api({action:'source',source:enriched});

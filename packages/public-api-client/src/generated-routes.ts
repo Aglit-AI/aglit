@@ -889,7 +889,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","listenerUpdateOnly","pairedMobileRelease","compileOnly","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
+    requestBodyKeys: ["action","listenerUpdateOnly","pairedMobileRelease","compileOnly","submitForReview","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","hostProducerRecipeId","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
@@ -905,7 +905,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","deploymentId","deviceId","expectedRevision","originatingExecutionId","kind","operationDescription","authorization","step","codeSha256","executionIds","decision","reason","flowId","channel","deployEnabled","rollbackEnabled","autoRollbackEnabled","steps","releaseId","stepId","workflowId"],
+    requestBodyKeys: ["action","requestId","deploymentId","deviceId","expectedRevision","originatingExecutionId","kind","operationDescription","authorization","step","codeSha256","executionIds","decision","reason","flowId","channel","deployEnabled","rollbackEnabled","autoRollbackEnabled","autoDeployEnabled","steps","releaseId","stepId","workflowId"],
   },
   '/pipeline/native-recovery-capabilities': {
     pathTemplate: '/pipeline/native-recovery-capabilities',
@@ -921,7 +921,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","jobId","lease","planDigest","oldPid","listenerKind","ticket","source","pid","birthDigest","deploymentId","deviceId","expectedRevision","reason","observation","step","platform","expectedUpdatedAt","completions","observations","results","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance","listenerSource","listenerCapability"],
+    requestBodyKeys: ["action","jobId","lease","planDigest","oldPid","listenerKind","ticket","source","pid","birthDigest","deploymentId","deviceId","expectedRevision","reason","observation","step","platform","expectedUpdatedAt","completions","baseSha","headSha","checkedAt","paths","truncated","observations","results","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance","listenerSource","listenerCapability"],
   },
   '/pipeline/runner/connection': {
     pathTemplate: '/pipeline/runner/connection',

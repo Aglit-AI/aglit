@@ -50,7 +50,8 @@ function dependencyIdentity(lock, yaml) {
  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
  return digest(JSON.stringify(stable(selected)));
 }
-function identity({source,producer}) {
+function identity({source,producer,recipeSha256}) {
+ if(recipeSha256!==undefined&&(typeof recipeSha256!=='string'||!/^[a-f0-9]{64}$/.test(recipeSha256)))throw Error('Stable frozen host recipe policy digest required');
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  // tailwind's resolved YAML peer is part of the same frozen host dependency closure.
  const yaml=createRequire(own.resolve('tailwindcss/package.json'))('yaml');
@@ -63,7 +64,7 @@ function identity({source,producer}) {
  const toolchain={node:process.version,nodeSha256:digest(fs.readFileSync(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
  if(process.platform==='darwin')toolchain.osBuild=execFileSync('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','ignore']}).trim();
  if(process.platform==='darwin')toolchain.xcode=execFileSync('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore']}).trim();
- const value={sourceSha256:digest(JSON.stringify(files)),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
+ const value={sourceSha256:digest(JSON.stringify(recipeSha256===undefined?files:{files,recipeSha256})),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
  return {value,sha256:digest(JSON.stringify(value))};
 }
 function parse(value) {

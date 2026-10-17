@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Protected versioned native Pipeline host producer recipe",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "platform",
+    "deviceIds",
+    "inputs",
+    "recipeId",
+    "policyRevision",
+    "repository",
+    "branch"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-pipeline-host-producer-recipe-v1"
+    },
+    "platform": {
+      "enum": [
+        "mac",
+        "win"
+      ]
+    },
+    "deviceIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{16}$"
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": {
+          "$ref": "#/$defs/input"
+        },
+        "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": {
+          "$ref": "#/$defs/input"
+        }
+      }
+    },
+    "publisherIdentity": {
+      "type": "string"
+    },
+    "notaryProfile": {
+      "type": "string"
+    },
+    "windowsPublisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "certificateThumbprint"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?=.*(?:^|,\\s*)CN=Aglit AI(?:,|$))[^\\r\\n\\u0000]+$"
+        },
+        "certificateThumbprint": {
+          "type": "string",
+          "pattern": "^[A-F0-9]{40}$"
+        }
+      }
+    },
+    "buildFlavor": {
+      "const": "managed-existing-vm"
+    },
+    "recipeId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "policyRevision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "repository": {
+      "const": "Aglit-AI/monorepo"
+    },
+    "branch": {
+      "const": "master"
+    }
+  },
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "platform": {
+            "const": "mac"
+          }
+        },
+        "not": {
+          "required": [
+            "buildFlavor"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "publisherIdentity",
+          "notaryProfile"
+        ],
+        "properties": {
+          "inputs": {
+            "required": [
+              "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
+              "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST",
+              "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST",
+              "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST"
+            ],
+            "properties": {
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST": false,
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE": false
+            }
+          },
+          "windowsPublisher": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "platform": {
+            "const": "win"
+          }
+        },
+        "not": {
+          "required": [
+            "buildFlavor"
+          ]
+        }
+      },
+      "then": {
+        "required": [],
+        "properties": {
+          "inputs": {
+            "required": [
+              "AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS",
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST",
+              "AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE"
+            ],
+            "properties": {
+              "AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST": false,
+              "AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST": false,
+              "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": false
+            }
+          },
+          "publisherIdentity": false,
+          "notaryProfile": false
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "buildFlavor"
+        ]
+      },
+      "then": {
+        "properties": {
+          "inputs": {
+            "maxProperties": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "platform": {
+            "const": "mac"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "publisherIdentity",
+          "notaryProfile"
+        ],
+        "properties": {
+          "windowsPublisher": false
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "buildFlavor"
+        ],
+        "properties": {
+          "platform": {
+            "const": "win"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "windowsPublisher"
+        ],
+        "properties": {
+          "publisherIdentity": false,
+          "notaryProfile": false
+        }
+      }
+    }
+  ]
+}
