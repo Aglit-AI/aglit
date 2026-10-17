@@ -74,7 +74,7 @@ export const logPushDiagnostic = async (
   context: PushContext,
   stage: string,
   data?: Record<string, unknown>
-): Promise<void> => {
+): Promise<boolean> => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 3000);
   try {
@@ -94,8 +94,10 @@ export const logPushDiagnostic = async (
         signal: controller.signal,
       }
     );
+    return true;
   } catch {
     // Intentionally noop; diagnostics should never block the flow.
+    return false;
   } finally {
     clearTimeout(timeout);
   }

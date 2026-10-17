@@ -28,14 +28,53 @@ class SharedKeychainModule: NSObject {
         return "\(normalizedPrefix)\(keychainAccessGroupSuffix)"
     }
 
-    static func verifiedNotificationPayload(_ userInfo: [AnyHashable: Any]) -> [String: Any]? {
+    static func verifiedNotificationPayload(_ userInfo: [AnyHashable: Any], recordReplay: Bool = false) -> [String: Any]? {
         var encrypted = userInfo["encryptedPayload"] as? [String: Any]
         if encrypted == nil, let text = userInfo["encryptedPayload"] as? String,
            let data = text.data(using: .utf8) {
             encrypted = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         }
         guard let encrypted else { return nil }
-        return NativeNotificationVerifier().verifiedPayload(encrypted)
+        return NativeNotificationVerifier().verifiedPayload(encrypted, recordReplay: recordReplay)
+    }
+
+    @objc
+    func verifyForegroundNotification(_ userInfo: NSDictionary, resolver: @escaping RCTPromiseResolveBlock,
+                                      rejecter: @escaping RCTPromiseRejectBlock) {
+        // The foreground JS handler can receive the unmodified APNs alert. It may
+        // display content only after the same signed proof and replay gate as the
+        // service extension have succeeded.
+        resolver(Self.verifiedNotificationPayload(userInfo as? [AnyHashable: Any] ?? [:],
+                                                 recordReplay: true))
+    }
+
+    @objc
+    func readNotificationServiceStages(_ resolver: @escaping RCTPromiseResolveBlock,
+                                       rejecter: @escaping RCTPromiseRejectBlock) {
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else {
+            resolver([]); return
+        }
+        defaults.synchronize()
+        let key = "notification-service-stages-v1"
+        let stages = defaults.stringArray(forKey: key) ?? []
+        resolver(stages)
+    }
+
+    @objc
+    func acknowledgeNotificationServiceStages(_ stages: NSArray, resolver: @escaping RCTPromiseResolveBlock,
+                                              rejecter: @escaping RCTPromiseRejectBlock) {
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile"),
+              let received = stages as? [String], !received.isEmpty else {
+            resolver(false); return
+        }
+        defaults.synchronize()
+        let key = "notification-service-stages-v1"
+        let current = defaults.stringArray(forKey: key) ?? []
+        guard Array(current.prefix(received.count)) == received else {
+            resolver(false); return
+        }
+        defaults.set(Array(current.dropFirst(received.count)), forKey: key)
+        resolver(defaults.synchronize())
     }
 
     @objc
@@ -242,8 +281,8 @@ private let logger = OSLog(subsystem: "ai.aglit.mobile", category: "Notification
 private let keychainAccessGroupSuffix = "group.ai.aglit.mobile"
 private let encryptionKeyKeychainKey = "ai.aglit.mobile.encryptionPrivateKey"
 private final class NativeNotificationVerifier {
-    func verifiedPayload(_ encrypted: [String: Any]) -> [String: Any]? {
-        guard verifyNotificationSender(encrypted, recordReplay: false),
+    func verifiedPayload(_ encrypted: [String: Any], recordReplay: Bool = false) -> [String: Any]? {
+        guard verifyNotificationSender(encrypted, recordReplay: recordReplay),
               let sender = encrypted["senderPublicKey"] as? String,
               let envelope = encrypted["envelope"] as? [String: Any],
               let data = decryptEnvelopeData(senderPublicKeyBase64: sender, envelope: envelope),

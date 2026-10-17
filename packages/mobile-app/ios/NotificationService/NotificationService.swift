@@ -57,6 +57,23 @@ class NotificationService: UNNotificationServiceExtension {
     var bestAttemptContent: UNMutableNotificationContent?
     private let deliveryLock = NSLock()
 
+    private func unavailableContent() -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        content.title = "Aglit AI"
+        content.body = "Notification content unavailable."
+        return content
+    }
+
+    private func recordStage(_ stage: String) {
+        // Persist only a bounded outcome code and time for diagnosis on the
+        // recipient phone. Never persist notification text or ciphertext here.
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else { return }
+        var entries = defaults.stringArray(forKey: "notification-service-stages-v1") ?? []
+        entries.append("\(Int64(Date().timeIntervalSince1970 * 1000)):\(stage)")
+        defaults.set(Array(entries.suffix(64)), forKey: "notification-service-stages-v1")
+        defaults.synchronize()
+    }
+
     private func deliver(_ content: UNNotificationContent) {
         // A download callback can finish just before the extension is torn down.
         // Deliver immediately, and let only one callback consume the handler.
@@ -68,19 +85,30 @@ class NotificationService: UNNotificationServiceExtension {
         NSLog("[NotificationService] Delivering %lu attachment(s)", content.attachments.count)
         if let account = content.userInfo["_aglitVerifiedAccountHash"] as? String,
            !notificationAccountIsCurrent(account) {
-            handler(UNMutableNotificationContent())
-        } else { handler(content) }
+            recordStage("account_changed")
+            handler(unavailableContent())
+        } else {
+            if content.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                recordStage("delivered_unavailable")
+                handler(unavailableContent())
+            } else {
+                recordStage("delivered_content")
+                handler(content)
+            }
+        }
     }
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         os_log("NotificationService didReceive called", log: logger, type: .info)
+        recordStage("started")
 
         self.contentHandler = contentHandler
         bestAttemptContent = (request.content.mutableCopy() as? UNMutableNotificationContent)
 
         guard let bestAttemptContent = bestAttemptContent else {
             os_log("Failed to get mutable content", log: logger, type: .error)
-            deliver(UNMutableNotificationContent())
+            recordStage("mutable_copy_failed")
+            deliver(unavailableContent())
             return
         }
 
@@ -97,9 +125,11 @@ class NotificationService: UNNotificationServiceExtension {
         bestAttemptContent.attachments = []
         bestAttemptContent.userInfo = [:]
         guard let decryptedData = decryptPayload(from: request.content.userInfo) else {
-            deliver(bestAttemptContent)
+            recordStage("verification_or_decryption_failed")
+            deliver(unavailableContent())
             return
         }
+        recordStage("verified")
         if let title = decryptedData["title"] as? String { bestAttemptContent.title = title }
         if let body = notificationBody(from: decryptedData) { bestAttemptContent.body = body }
         if let category = decryptedData["category"] as? String { bestAttemptContent.categoryIdentifier = category }
@@ -134,6 +164,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     override func serviceExtensionTimeWillExpire() {
         // Called just before the extension will be terminated by the system.
+        recordStage("expired")
         if let bestAttemptContent = bestAttemptContent {
             deliver(bestAttemptContent)
         }
@@ -250,7 +281,10 @@ class NotificationService: UNNotificationServiceExtension {
     }
 
     private func verifyNotificationSender(_ encrypted: [String: Any], recordReplay: Bool) -> Bool {
-        guard notificationTrustIsEnabled() else { return false }
+        guard notificationTrustIsEnabled() else {
+            recordStage("trust_disabled")
+            return false
+        }
         guard let auth = encrypted["authentication"] as? [String: Any],
               (auth["version"] as? NSNumber)?.intValue == 1,
               let source = auth["sourceDeviceId"] as? String,
@@ -264,16 +298,29 @@ class NotificationService: UNNotificationServiceExtension {
               let nonce = envelope["nonce"] as? String,
               let ciphertext = envelope["ciphertext"] as? String,
               let signatureText = auth["signature"] as? String,
-              let signature = Data(base64Encoded: signatureText),
-              let privateText = getPrivateKeyFromKeychain(), let privateData = Data(base64Encoded: privateText),
-              let privateKey = try? importPrivateKey(from: privateData) else { return false }
+              let signature = Data(base64Encoded: signatureText) else {
+            recordStage("proof_structure_invalid")
+            return false
+        }
+        guard let privateText = getPrivateKeyFromKeychain(),
+              let privateData = Data(base64Encoded: privateText),
+              let privateKey = try? importPrivateKey(from: privateData) else {
+            recordStage("private_key_unavailable")
+            return false
+        }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
         let createdAt = created.int64Value, expiresAt = expires.int64Value
         guard createdAt <= now + 60_000, expiresAt > now, expiresAt > createdAt,
-              expiresAt - createdAt <= 86_400_000 else { return false }
+              expiresAt - createdAt <= 86_400_000 else {
+            recordStage("proof_time_invalid")
+            return false
+        }
         let actualFingerprint = SHA256.hash(data: privateKey.publicKey.derRepresentation)
             .map { String(format: "%02x", $0) }.joined()
-        guard fingerprint == actualFingerprint else { return false }
+        guard fingerprint == actualFingerprint else {
+            recordStage("recipient_key_mismatch")
+            return false
+        }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
             kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
@@ -281,17 +328,33 @@ class NotificationService: UNNotificationServiceExtension {
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let trustData = result as? Data,
-              let trust = try? JSONSerialization.jsonObject(with: trustData) as? [String: Any],
-              trust["activeAccountHash"] as? String == account,
-              let anchors = trust["anchors"] as? [String: String],
-              let pem = anchors[source], let keyData = rsaKeyData(pem),
+              let trust = try? JSONSerialization.jsonObject(with: trustData) as? [String: Any] else {
+            recordStage("trust_record_unavailable")
+            return false
+        }
+        guard trust["activeAccountHash"] as? String == account else {
+            recordStage("account_mismatch")
+            return false
+        }
+        guard let anchors = trust["anchors"] as? [String: String],
+              let pem = anchors[source] else {
+            recordStage("source_anchor_missing")
+            return false
+        }
+        guard let keyData = rsaKeyData(pem),
               let key = SecKeyCreateWithData(keyData as CFData,
                 [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPublic] as CFDictionary, nil)
-        else { return false }
+        else {
+            recordStage("source_anchor_invalid")
+            return false
+        }
         let canonical = ["aglit-notification-v1", source, account, fingerprint,
             String(createdAt), String(expiresAt), messageId, sender, nonce, ciphertext].joined(separator: "\n")
         guard SecKeyVerifySignature(key, .rsaSignatureMessagePKCS1v15SHA256,
-            Data(canonical.utf8) as CFData, signature as CFData, nil) else { return false }
+            Data(canonical.utf8) as CFData, signature as CFData, nil) else {
+            recordStage("signature_invalid")
+            return false
+        }
         if !recordReplay { return true }
         var all: AnyObject?
         let list: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -300,12 +363,18 @@ class NotificationService: UNNotificationServiceExtension {
             kSecReturnAttributes as String: true, kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitAll]
         let listStatus = SecItemCopyMatching(list as CFDictionary, &all)
-        guard listStatus == errSecSuccess || listStatus == errSecItemNotFound else { return false }
+        guard listStatus == errSecSuccess || listStatus == errSecItemNotFound else {
+            recordStage("replay_store_failed")
+            return false
+        }
         // Retain every unexpired proof so high notification volume cannot reject new messages.
         for row in (all as? [[String: Any]] ?? []) {
             guard let id = row[kSecAttrAccount as String] as? String,
                   let data = row[kSecValueData as String] as? Data,
-                  let text = String(data: data, encoding: .utf8), let expiry = Int64(text) else { return false }
+                  let text = String(data: data, encoding: .utf8), let expiry = Int64(text) else {
+                recordStage("replay_store_invalid")
+                return false
+            }
             if expiry <= now {
                 SecItemDelete([kSecClass as String: kSecClassGenericPassword,
                     kSecAttrService as String: "ai.aglit.mobile.notificationReplay",
@@ -322,7 +391,11 @@ class NotificationService: UNNotificationServiceExtension {
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
             kSecValueData as String: Data(String(expiresAt).utf8)]
         // Keychain insertion is atomic across concurrent extension processes.
-        guard SecItemAdd(replayQuery as CFDictionary, nil) == errSecSuccess else { return false }
+        let replayStatus = SecItemAdd(replayQuery as CFDictionary, nil)
+        guard replayStatus == errSecSuccess else {
+            recordStage(replayStatus == errSecDuplicateItem ? "replay_duplicate" : "replay_store_failed")
+            return false
+        }
         return true
     }
 
@@ -359,6 +432,7 @@ class NotificationService: UNNotificationServiceExtension {
         guard let encryptedPayload = extractEncryptedPayload(from: userInfo),
               let senderPublicKeyBase64 = encryptedPayload["senderPublicKey"] as? String,
               let envelope = encryptedPayload["envelope"] as? [String: Any] else {
+            recordStage("payload_structure_invalid")
             os_log("No valid encrypted payload structure found", log: logger, type: .debug)
             return nil
         }
@@ -370,6 +444,7 @@ class NotificationService: UNNotificationServiceExtension {
         os_log("Found encrypted payload, attempting decryption", log: logger, type: .info)
 
         guard let decryptedData = decryptEnvelopeData(senderPublicKeyBase64: senderPublicKeyBase64, envelope: envelope) else {
+            recordStage("decrypt_failed")
             return nil
         }
 
@@ -384,6 +459,7 @@ class NotificationService: UNNotificationServiceExtension {
             os_log("Failed to parse decrypted payload JSON: %{public}@", log: logger, type: .error, error.localizedDescription)
         }
 
+        recordStage("decrypted_json_invalid")
         return nil
     }
 
