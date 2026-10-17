@@ -42,6 +42,21 @@ function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, c
       resource.storeState==='present' && ['present','unknown'].includes(resource.preparationState) ||
       resource.storeState==='absent' && resource.preparationState==='present');
 }
+// A stopped web build can retain output without a verifiable publication
+// manifest. Preserve its outcome and artifacts, but allow a distinct source
+// once a fresh exact-job inspection proves no runner is still publishing it.
+function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+  const proof=check?.reconciliation, resource=proof?.resource;
+  return job.action==='resource-release' && job.resourceId==='public-worker' &&
+    job.state==='uncertain' && job.sha!==nextSha && !job.resourceReceipt &&
+    check?.action==='reconcile' && check.state==='succeeded' && check.targetJobId===job.id &&
+    proof?.targetJobId===job.id && proof.expectedUpdatedAt===job.updatedAt &&
+    proof.outcome==='unknown' && proof.runnerState==='idle' &&
+    Number.isSafeInteger(proof.checkedAt) && Date.now()>=proof.checkedAt &&
+    Date.now()-proof.checkedAt<120000 && resource?.resourceId==='public-worker' &&
+    resource.sha===job.sha && resource.publicationState==='unknown' &&
+    ['present','unknown'].includes(resource.preparationState);
+}
 export class PipelineState {
   private policies:PipelinePolicies;
   private runnerSockets:PipelineRunnerSockets;
@@ -241,6 +256,10 @@ export class PipelineState {
           // Keep both outcomes exclusive within their own operation without
           // releasing or reinterpreting the original publication quarantine.
           if(Boolean(j.listenerUpdateOnly)!==Boolean(command.listenerUpdateOnly))return false;
+          if(command.resourceId==='public-worker'&&!command.listenerUpdateOnly){
+            const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
+            return !priorWebPublicationIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);
+          }
           if(command.resourceId!=='testflight'||command.compileOnly||command.resumeFromJobId)return true;
           const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
           return !priorTestFlightUploadIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);
@@ -449,7 +468,7 @@ export class PipelineState {
         await this.scheduleRunnerWake();
         const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 50')].map(r=>JSON.parse(r.data) as PipelineJob);
         const active=this.active();
-        const resourceChecks=active.filter(j=>j.action==='resource-release'&&j.resourceId==='testflight'&&j.state==='uncertain').flatMap(j=>
+        const resourceChecks=active.filter(j=>j.action==='resource-release'&&['testflight','public-worker'].includes(j.resourceId??'')&&j.state==='uncertain').flatMap(j=>
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
