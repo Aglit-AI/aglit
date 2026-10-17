@@ -97,6 +97,14 @@ function main() {
       } catch { return false; }
     });
     if (profile) {
+      // Navigation policy is not the profile's Allow access to file URLs switch.
+      // Never rewrite protected Chrome preferences to manufacture that consent.
+      const settings = {};
+      for (const name of ['Preferences', 'Secure Preferences']) {
+        try { Object.assign(settings, read(path.join(chromeRoot, profile, name)).extensions?.settings || {}); } catch {}
+      }
+      const codexIds = ['hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh'];
+      const missingFileAccess = codexIds.filter(id => settings[id] && settings[id].newAllowFileAccess !== true);
       const url = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(prepared.version)}`;
       const executable = process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
         : process.platform === 'win32' ? path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google/Chrome/Application/chrome.exe') : '/usr/bin/google-chrome';
@@ -104,6 +112,12 @@ function main() {
         const child = spawn(executable, [`--profile-directory=${profile}`, url], { stdio: 'ignore' });
         child.on('error', () => { process.stderr.write('Chrome updater could not be opened.\n'); });
         child.unref();
+        for (const id of missingFileAccess) {
+          const setup = spawn(executable, [`--profile-directory=${profile}`, `chrome://extensions/?id=${id}`], { stdio: 'ignore' });
+          setup.on('error', () => { process.stderr.write('Chrome file URL access setup could not be opened.\n'); });
+          setup.unref();
+          process.stderr.write(`Enable Allow access to file URLs for Codex (${id}) in this Chrome profile.\n`);
+        }
       }
     } else process.stderr.write('Prepared extension is not installed in an existing Chrome profile; initial setup is required.\n');
   }

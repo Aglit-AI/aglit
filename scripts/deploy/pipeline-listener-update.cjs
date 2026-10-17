@@ -215,10 +215,29 @@ async function acknowledgeListenerStartup({config,configPath,api,kind}){
  const result=await api({action:'listener-ready',listenerKind:kind,jobId:p.jobId,ticket:handoff.ticket,planDigest:handoff.planDigest,source:p.source,pid:process.pid,birthDigest:birth(process.pid)});
  if(result.listenerUpdate?.state!==(kind==='build'?'build-ready':'verified')||(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)!==process.pid||(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)!==birth(process.pid))throw Error('Original successor receipt unconfirmed');
 }
+function listenerHandoffPairReady({config,configPath,kind}){
+ const file=process.env.AGLIT_PIPELINE_LISTENER_HANDOFF;if(!file)return true;
+ const directory=path.join(config.stateDirectory,'listener-handoffs');privateDirectory(directory);definition(kind);
+ if(file!==path.join(directory,path.basename(file))||!/^[-a-f0-9]{36}-(?:build|commands)\.json$/.test(path.basename(file)))throw Error('Original private handoff path required');
+ const current=readHandoff(file),p=current.plan;
+ if(p.listenerKind!==kind||file!==path.join(directory,p.jobId+'-'+kind+'.json')||p.configurationPath!==configPath||p.newScript!==__dirname+'/pipeline-runner.cjs'||process.argv[1]!==p.newScript||p.sourceRoot!==path.resolve(__dirname,'../..')||hash(regular(configPath).bytes)!==p.configurationSha256||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||p.credentials.some(c=>JSON.stringify(regular(c.file).stat)!==JSON.stringify(c.stat)))throw Error('Original successor bootstrap custody changed');
+ // Filesystem-only polling leaves both listeners childless while the updater
+ // obtains its original stable-idle proof. Never query Git, claim or retain here.
+ const identity=['version','kind','jobId','source','deviceId','physicalHost','configurationPath','configurationSha256','nodeExecutable','sourceRoot','sourceTree','newScript','newScriptSha256'];
+ let ready=current.phase==='verified';
+ for(const listenerKind of ['build','commands']){
+  const sibling=path.join(directory,p.jobId+'-'+listenerKind+'.json');
+  try{fs.lstatSync(sibling);}catch(error){if(error.code==='ENOENT'){ready=false;continue;}throw error;}
+  const handoff=readHandoff(sibling),other=handoff.plan;
+  if(other.listenerKind!==listenerKind||identity.some(key=>other[key]!==p[key])||JSON.stringify(other.credentials)!==JSON.stringify(p.credentials))throw Error('Original listener handoff pair identity changed');
+  if(handoff.phase!=='verified')ready=false;
+ }
+ return ready;
+}
 function classifyListenerFailure(message){
  if(/still owns native work|not running|PID binding|owner changed/.test(message))return 'listener_owner_busy';
  if(/source preparation|source custody|source layout|Prepared listener source|pinned listener dependencies/.test(message))return 'listener_source_unavailable';
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
