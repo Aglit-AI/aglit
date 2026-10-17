@@ -136,6 +136,20 @@ function acknowledgeResourceCompletion(workspace,{success,resourceReceipt,comple
  write(workspace,v);
 }
 function finishResourceLifecycle(workspace){const v=load(workspace),current=identity(process.pid);if(current.pid!==v.owner.pid||current.birth!==v.owner.birth||current.commandSha256!==v.owner.commandSha256||v.children.length||!jobProcessesAbsent(workspace,v)||v.laneLock&&fs.existsSync(v.laneLock))throw Error('Original resource occurrence still active or uncertain');retainOriginalReceipt(workspace,v);v.finished=true;v.executionFinishedAt=Date.now();write(workspace,v);}
+// An acknowledged stopped attempt can fail before any source lane or child is
+// admitted. This point read establishes absence of preparation, never publication.
+function inspectStoppedResourcePreflight(config,job){
+ try{
+  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='testflight'||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
+  const workspace=buildWorkspace(config,job.targetJobId);
+  canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
+  if(fs.readdirSync(workspace.root).sort().join(',')!=='outputs,resource-lifecycle.json'||fs.readdirSync(workspace.outputs).length)return false;
+  const file=manifestPath(workspace),before=read(file),v=load(workspace);
+  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!v.finished||!v.completionAcknowledged||v.success!==false||v.completionProof?.updatedAt!==job.expectedUpdatedAt||!['failed','uncertain'].includes(v.completionProof.state)||v.sourceRoot!==null||v.laneLock!==null||v.children.length||v.observedChildren.length||v.publication!=='unknown'||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
+  if(!processAbsent(v.owner)||!jobProcessesAbsent(workspace,v))return false;
+  return read(file).equals(before)&&fs.readdirSync(workspace.outputs).length===0;
+ }catch{return false;}
+}
 function inspectResourcePayloads(config){
  const root=path.join(artifactRoot(config),'jobs'),rows=[],resources=[];
  if(!fs.existsSync(root))return{rows,resources};
@@ -175,4 +189,4 @@ function collectResourcePayloads(config){
  }
  return rows;
 }
-module.exports={beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectResourcePayloads,collectResourcePayloads};
+module.exports={beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectStoppedResourcePreflight,inspectResourcePayloads,collectResourcePayloads};
