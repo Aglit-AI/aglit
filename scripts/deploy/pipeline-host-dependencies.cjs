@@ -1,0 +1,126 @@
+'use strict';
+// Derive a host-only install project; never ask pnpm's filtered installer to
+// materialize the desktop workspace root. Original Git inputs remain unchanged.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const {createRequire}=require('node:module');
+const PROTOCOL='aglit-host-dependencies-v2';
+const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+function planHostDependencies(source,revision,dependencyRoot){
+ if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
+ const files=new Map();
+ const frozen=(name,maximum=32*1024**2)=>{
+  const file=path.join(source,name),s=fs.lstatSync(file);
+  if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size<1||s.size>maximum||fs.realpathSync(file)!==file)throw Error('Canonical frozen dependency input required');
+  const bytes=fs.readFileSync(file),expected=execFileSync('git',['-C',source,'show',revision+':'+name],{stdio:['ignore','pipe','ignore'],maxBuffer:maximum,timeout:30000});
+  if(!bytes.equals(expected))throw Error('Host dependency input differs from frozen Git');return bytes;
+ };
+ const root=JSON.parse(frozen('package.json',1024**2)),host=JSON.parse(frozen('packages/host-app/package.json',1024**2));
+ if(!path.isAbsolute(dependencyRoot??'')||fs.realpathSync(dependencyRoot)!==dependencyRoot)throw Error('Canonical provisioned runner dependency root required');
+ const own=createRequire(path.join(dependencyRoot,'package.json')),parser=own.resolve('yaml/package.json'),realParser=fs.realpathSync(parser);
+ if(!realParser.startsWith(dependencyRoot+path.sep)||JSON.parse(fs.readFileSync(realParser)).version!==root.devDependencies?.yaml||!/^\d+\.\d+\.\d+$/.test(root.devDependencies?.yaml??''))throw Error('Exact frozen YAML parser must be provisioned in the runner runtime');
+ const yaml=own('yaml');
+ const docs=bytes=>{const values=yaml.parseAllDocuments(bytes.toString('utf8'),{uniqueKeys:true});if(!values.length||values.some(d=>d.errors.length))throw Error('Valid unique-key host dependency YAML required');return values.map(d=>d.toJS({maxAliasCount:0}));};
+ if(host.name!=='@aglit-ai/host-app'||!root.packageManager||!/^pnpm@\d+\.\d+\.\d+(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.test(root.packageManager))throw Error('Exact host package and package-manager pin required');
+ for(const section of ['dependencies','devDependencies','optionalDependencies','peerDependencies'])for(const pin of Object.values(host[section]??{}))
+  if(typeof pin!=='string'||/^(?:workspace:|link:|file:)/.test(pin))throw Error('Host-only installer requires independently locked registry dependencies');
+ for(const name of ['preinstall','install','postinstall','prepare','prepublish','pnpm:devPreinstall'])if(host.scripts?.[name]||root.scripts?.[name])throw Error('Host lifecycle script requires explicit projection support');
+ const names=new Set(Object.keys(host.dependencies??{}).concat(Object.keys(host.devDependencies??{}),Object.keys(host.optionalDependencies??{}),Object.keys(host.peerDependencies??{})));
+ const manifests=fs.readdirSync(path.join(source,'packages'),{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>'packages/'+e.name+'/package.json');
+ manifests.push('packages/sdk/typescript/package.json');
+ for(const name of manifests){if(name==='packages/host-app/package.json'||!fs.existsSync(path.join(source,name)))continue;const pkg=JSON.parse(frozen(name,1024**2));if(names.has(pkg.name))throw Error('Host dependency on a local workspace requires explicit projection support');}
+ for(const name of ['.pnpmfile.cjs','.pnpmfile.js','pnpmfile.cjs'])if(fs.existsSync(path.join(source,name)))throw Error('Host-only dependency projection requires explicit pnpmfile support');
+ const policies=docs(frozen('pnpm-workspace.yaml',1024**2));
+ if(policies.length!==1||!policies[0]||typeof policies[0]!=='object'||Array.isArray(policies[0]))throw Error('One frozen workspace policy required');
+ const policy=policies[0];
+ if(policy.pnpmfile||policy.globalPnpmfile||policy.configDependencies)throw Error('Host dependency policy hook requires explicit projection support');
+ const locks=docs(frozen('pnpm-lock.yaml'));
+ if(locks.length<1||locks.length>2||locks.some(l=>!l||l.lockfileVersion!=='9.0'||!l.importers||!l.packages||!l.snapshots))throw Error('Known frozen lockfile documents required');
+ const lock=locks.at(-1),importer=lock.importers['packages/host-app'];
+ if(!importer)throw Error('Frozen host importer required');
+ for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const row of Object.values(importer[section]??{}))
+  if(typeof row?.version!=='string'||/^(?:workspace:|link:|file:)/.test(row.version))throw Error('Resolved registry host importer required');
+ // Follow the frozen graph, including optional platform packages and resolved
+ // peer contexts. Never resolve a new version or substitute an unlocked node.
+ const snapshots={},packages={},queue=[];
+ const add=(name,version)=>{
+  if(typeof version!=='string'||/^(?:workspace:|link:|file:)/.test(version))throw Error('Registry-only frozen host graph required');
+  const key=Object.hasOwn(lock.snapshots,name+'@'+version)?name+'@'+version:version;
+  if(!Object.hasOwn(lock.snapshots,key))throw Error('Frozen host dependency snapshot is unavailable');
+  if(!Object.hasOwn(snapshots,key)){snapshots[key]=lock.snapshots[key];queue.push(key);}
+ };
+ for(const section of ['dependencies','devDependencies','optionalDependencies'])for(const [name,row]of Object.entries(importer[section]??{}))add(name,row.version);
+ for(let i=0;i<queue.length;i++){
+  if(queue.length>10000)throw Error('Bounded host dependency closure required');
+  const key=queue[i],base=key.split('(')[0],entry=lock.packages[base];
+  if(!entry||typeof entry.resolution?.integrity!=='string')throw Error('Frozen registry host package integrity required');
+  packages[base]=entry;
+  for(const section of ['dependencies','optionalDependencies'])for(const [name,version]of Object.entries(snapshots[key][section]??{}))add(name,version);
+ }
+ const selectedPatches={},selectedPolicyPatches={};
+ for(const [key,pin]of Object.entries(lock.patchedDependencies??{})){
+  const expected=typeof pin==='string'?pin:pin?.hash;
+  if(!/^[a-f0-9]{64}$/.test(expected??''))throw Error('Known frozen patch hash required');
+  const at=key.lastIndexOf('@'),name=at>0?key.slice(0,at):key,version=at>0?key.slice(at+1):null;
+  const used=queue.some(snapshot=>{
+   const base=snapshot.split('(')[0],split=base.lastIndexOf('@');
+   return base.slice(0,split)===name&&(!version||base.slice(split+1)===version)&&snapshot.includes('(patch_hash='+expected+')');
+  });
+  if(used){selectedPatches[key]=pin;selectedPolicyPatches[key]=policy.patchedDependencies?.[key];}
+ }
+ for(const key of queue)for(const match of key.matchAll(/\(patch_hash=([a-f0-9]{64})\)/g)){
+  const base=key.split('(')[0],split=base.lastIndexOf('@');
+  if(!Object.entries(selectedPatches).some(([patch,pin])=>{
+   const at=patch.lastIndexOf('@'),name=at>0?patch.slice(0,at):patch,version=at>0?patch.slice(at+1):null;
+   return base.slice(0,split)===name&&(!version||base.slice(split+1)===version)&&(typeof pin==='string'?pin:pin.hash)===match[1];
+  }))throw Error('Reachable host patch requires explicit projection support');
+ }
+ // The original patch policy is validated below even for omitted packages.
+ // Only unreachable patch declarations leave the derived install policy.
+ const projected={...lock,importers:{'.':importer},packages,snapshots,patchedDependencies:selectedPatches};
+ files.set('package.json',Buffer.from(JSON.stringify({...host,packageManager:root.packageManager})+'\n'));
+ // All non-patch policy remains identical. Reachable patch declarations and
+ // package/snapshot entries remain exact copies of the frozen original graph.
+ files.set('pnpm-workspace.yaml',Buffer.from(yaml.stringify({...policy,packages:[],patchedDependencies:selectedPolicyPatches})));
+ files.set('pnpm-lock.yaml',Buffer.from(locks.slice(0,-1).concat(projected).map(l=>'---\n'+yaml.stringify(l)).join('')));
+ files.set('.npmrc',frozen('.npmrc',1024**2));
+ for(const [key,pin]of Object.entries(lock.patchedDependencies??{})){
+  const name=policy.patchedDependencies?.[key];
+  if(typeof name!=='string'||!/^patches\/[A-Za-z0-9@._+/-]+\.patch$/.test(name)||name.split('/').some(p=>p==='..'||p==='.'||!p))throw Error('Canonical repository patch path required');
+  const bytes=frozen(name),expected=typeof pin==='string'?pin:pin?.hash;
+  if(!/^[a-f0-9]{64}$/.test(expected??'')||digest(bytes)!==expected||typeof pin==='object'&&pin.path!==name)throw Error('Exact frozen native patch integrity required');
+  if(Object.hasOwn(selectedPatches,key))files.set(name,bytes);
+ }
+ if(Object.keys(policy.patchedDependencies??{}).some(key=>!Object.hasOwn(lock.patchedDependencies??{},key)))throw Error('Unresolved frozen patch policy denied');
+ const identity=JSON.stringify({protocol:PROTOCOL,source:revision,files:[...files].map(([name,bytes])=>[name,digest(bytes)])});
+ const directory=path.join(source,'node_modules/.pipeline-host');
+ const owner=Buffer.from(identity+'\n');
+ const ownedDirectory=dir=>{
+  if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});
+  const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owned host dependency directory required');
+ };
+ const same=(file,bytes)=>{const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.size!==bytes.length||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077))||!fs.readFileSync(file).equals(bytes))throw Error('Host dependency projection changed; preserve original');};
+ const verify=()=>{
+  ownedDirectory(directory);
+  const allowed=new Set(['.inputs.json',...Array.from(files.keys(),name=>name.split('/')[0]),'node_modules']);
+  if(fs.readdirSync(directory).some(name=>!allowed.has(name)))throw Error('Unknown host dependency project input; preserve original');
+  same(path.join(directory,'.inputs.json'),owner);for(const [name,bytes]of files)same(path.join(directory,name),bytes);
+ };
+ const prepare=()=>{
+  const modules=path.join(source,'node_modules');ownedDirectory(modules);
+  if(fs.readdirSync(modules).some(name=>name!=='.pipeline-host'))throw Error('Host dependency root contains another installation; preserve original');
+  if(fs.existsSync(directory))same(path.join(directory,'.inputs.json'),owner);
+  else{ownedDirectory(directory);fs.writeFileSync(path.join(directory,'.inputs.json'),owner,{flag:'wx',mode:0o600});}
+  for(const [name,bytes]of files){const file=path.join(directory,name);let parent=directory;for(const dir of name.split('/').slice(0,-1)){parent=path.join(parent,dir);ownedDirectory(parent);}if(fs.existsSync(file))same(file,bytes);else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}
+  verify();
+ };
+ const verifyLink=()=>{const file=path.join(source,'packages/host-app/node_modules');if(!fs.lstatSync(file).isSymbolicLink()||fs.realpathSync(file)!==path.join(directory,'node_modules'))throw Error('Canonical host dependency link required');};
+ const link=()=>{
+  verify();const target=path.join(directory,'node_modules'),file=path.join(source,'packages/host-app/node_modules');
+  if(!fs.statSync(target).isDirectory()||fs.realpathSync(target)!==target)throw Error('Canonical projected host modules required');
+  try{const s=fs.lstatSync(file);if(!s.isSymbolicLink()||fs.realpathSync(file)!==target)throw Error('Original host modules preserved');}
+  catch(error){if(error.code!=='ENOENT')throw error;fs.symlinkSync(target,file,process.platform==='win32'?'junction':'dir');}
+ };
+ return {protocol:PROTOCOL,directory,modules:path.join(directory,'node_modules/.modules.yaml'),fingerprint:digest(owner),prepare,verify,verifyLink,link};
+}
+module.exports={planHostDependencies};
