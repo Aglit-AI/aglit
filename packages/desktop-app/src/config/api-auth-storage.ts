@@ -925,9 +925,11 @@ export const setRemoteUserEmail = (email: string | null | undefined): void => {
     return;
   }
 
+  const previous = getRemoteUserEmail();
   const normalized = sanitizeToken(email)?.toLowerCase() ?? null;
   if (normalized) (window as any).__AGLIT_REMOTE_USER_EMAIL__ = normalized;
   else (window as any).__AGLIT_REMOTE_USER_EMAIL__ = null;
+  if (previous !== normalized) notifyRemoteSessionCredentialsChanged(REMOTE_USER_EMAIL_STORAGE_KEY);
   try {
     if (normalized) {
       window.localStorage.setItem(REMOTE_USER_EMAIL_STORAGE_KEY, normalized);
