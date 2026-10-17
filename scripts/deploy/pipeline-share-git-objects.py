@@ -265,6 +265,7 @@ def main():
     if logical_bytes > 8 * 1024**3 or free_before < reserve + logical_bytes * 1.1 + 32 * 1024**2:
         raise ValueError('Object preservation would cross the existing disk reserve')
     durable(intent, {'state': 'preserving', 'plan': plan, 'freeBytesBefore': free_before})
+    original_intent = identity(intent, True)
     # Pin every verified canonical pack; even unreachable original objects survive future GC.
     for row in coverage:
         idx = Path(row['index'])
@@ -339,7 +340,15 @@ def main():
                'uniqueObjectsPreserved': len(missing), 'sourceStateUnchanged': True,
                'freeBytesBefore': free_before, 'freeBytesAfter': after.f_bavail * after.f_frsize,
                'netFreeBytes': after.f_bavail * after.f_frsize - free_before}
-    durable(evidence / (key + '-receipt.json'), receipt)
+    receipt_file = evidence / (key + '-receipt.json')
+    durable(receipt_file, receipt)
+    completed = intent.with_suffix('.completed.tmp')
+    durable(completed, {'state': 'completed', 'receiptPath': str(receipt_file),
+                        'receiptSha256': digest(receipt_file.read_bytes()), 'planSha256': digest(plan_file.read_bytes())})
+    if identity(intent, True) != original_intent:
+        raise ValueError('Original intent changed; completed receipt retained')
+    os.replace(completed, intent)
+    sync_directory(evidence)
     print(json.dumps(receipt))
 
 
