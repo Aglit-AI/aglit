@@ -52,7 +52,7 @@ const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
 let runnerConnection;
 let stopping=false,diskWatchActive=false;const ownedChildren=new Set(),idleWaiters=new Set();
-process.on('SIGINT',stop);process.on('SIGTERM',stop);
+process.on('SIGINT',stop);process.on('SIGTERM',stop);process.on('SIGHUP',stop);
 function stop(){stopping=true;runnerConnection?.close();for(const resume of idleWaiters)resume();for(const child of ownedChildren){
  if((executingBuild||diskWatchActive)&&process.platform!=='win32'&&child.pid){
   const pid=child.pid;
@@ -866,7 +866,7 @@ async function execute(job){
  let closeTooling=()=>{};
  try{
   closeTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config);
-  if(buildMode)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
+  if(buildMode&&!listeningBuilds)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
   if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(!process.argv.includes('--once')){
@@ -874,7 +874,15 @@ async function execute(job){
    runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.runnerDependencyRoot||config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
   }
   if(watching){await watchDevices();return;}
-  if(!buildMode||listeningBuilds)await require('./pipeline-listener-update.cjs').acknowledgeListenerStartup({config,configPath,api,kind:listeningBuilds?'build':'commands'});
+  if(!buildMode||listeningBuilds){
+   const handoff=require('./pipeline-listener-update.cjs'),kind=listeningBuilds?'build':'commands';
+   await handoff.acknowledgeListenerStartup({config,configPath,api,kind});
+   while(!stopping&&!handoff.listenerHandoffPairReady({config,configPath,kind}))await pause(500);
+   if(stopping)return;
+  }
+  // A build successor acknowledges its original readiness before housekeeping;
+  // both handoffs must then verify before retention, Git observation or claims.
+  if(listeningBuilds)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   let lastRetentionAt=0,lastRetentionAttemptAt=0,retentionPending=false;
   const retainIdleCandidates=async()=>{
    const now=Date.now();
