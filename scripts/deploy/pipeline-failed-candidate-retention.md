@@ -169,3 +169,11 @@ when the entry is a symlink resolving to an exact project in the validated origi
 pnpm workspace metadata and its scoped package name matches that project's frozen
 manifest identity. Their source targets remain outside all removal roots. Arbitrary
 links, unknown files and empty unknown scope directories remain protected.
+
+Manual dependency retirement retains the same complete scoped native checks before
+each removal. Its native file query allows 90 seconds because Agle's original
+large checkout took 63 seconds to inventory; the parent allows 20 minutes for
+serial revalidation and removal. A native timeout still preserves the selection
+and records only the executable and timeout, without command arguments. Source
+diff preservation uses full object IDs so unrelated Git object growth cannot
+change an otherwise identical diff's abbreviation and reject verification.

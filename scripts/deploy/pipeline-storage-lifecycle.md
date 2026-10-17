@@ -145,16 +145,6 @@ authorizes source deletion. Native inventory or cloning failures preserve the
 file; there is no full-copy or hard-link fallback. Review the ledger and actual
 filesystem free-space change before counting recovery.
 
-A public Worker cache can retain `packages/desktop-app/dist-remote-access/`,
-`packages/public-api/remote-access-dist/.well-known/` and its generated `_headers`.
-The next revision must explicitly ignore these build outputs. Under the current
-job's private lane lock and fresh authorization, the runner may retain them
-through a non-forced checkout only when all untracked paths belong to these
-outputs, neither revision tracks them, and native file custody remains stable.
-Tracked edits, other untracked paths and symlinks remain protected. Qualification
-reads metadata asynchronously; it never moves or deletes cached files or changes
-private Git exclusions.
-
 On macOS the allocation child clears only its own Darwin background role before
 executing `du`, retaining the inherited CPU nice priority. Each query remains
 bounded to five minutes; incomplete accounting still refuses admission. The

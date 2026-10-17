@@ -657,9 +657,17 @@ app.all('/remote-access/api/notification-assets/*', async c => {
   return c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw);
 });
 
+// Pipeline has already passed the consolidated operator boundary above. Finish
+// its hostname before Console's root handler, which requires a remote context.
+app.route('/', pipelineApp);
+app.use('*', async (c,next) => {
+  if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  return next();
+});
+
 applyRemoteAccessApiRoutes(app);
 
-// Health check endpoint must be registered before mounted service apps so auth middleware
+// Health check endpoint must be registered before the remaining service apps so auth middleware
 // in those apps cannot shadow it.
 app.get('/health', c => {
   return c.json({
@@ -733,11 +741,6 @@ app.route('/api/subdomains', publicSubdomainManagementApp);
 // Music has already passed consolidated auth. Keep its dedicated worker
 // principal out of the human-only service catch-all middleware.
 app.route('/api/users', musicApp);
-app.route('/', pipelineApp);
-app.use('*', async (c,next) => {
-  if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
-  return next();
-});
 // Public installer handlers must finish before the mounted user worker's
 // wildcard authentication. The consolidated boundary still admits only the
 // exact GET download exceptions; private and malformed routes stay protected.
