@@ -3,34 +3,127 @@
   "title": "Original managed Windows VM SSH bootstrap",
   "type": "object",
   "additionalProperties": false,
-  "required": ["kind", "transactionId", "deviceId", "expectedEnrollmentSha256", "runtimeSid", "hostHardwareId", "vmId", "vmName", "guestUser", "guestSid", "guestHardwareId", "guestAddress", "hostAddress", "previousGuestAddress", "guestNodePath", "guestNodeSha256", "publicKeyFingerprint", "sshdConfigSha256", "recoveryKeysSha256", "sshdExeSha256", "guestHostPublicKey"],
+  "required": [
+    "kind",
+    "transactionId",
+    "deviceId",
+    "expectedEnrollmentSha256",
+    "runtimeSid",
+    "hostHardwareId",
+    "vmId",
+    "vmName",
+    "guestUser",
+    "guestSid",
+    "guestHardwareId",
+    "guestAddress",
+    "hostAddress",
+    "previousGuestAddress",
+    "guestNodePath",
+    "guestNodeSha256",
+    "publicKeyFingerprint",
+    "sshdConfigSha256",
+    "recoveryKeysSha256",
+    "sshdExeSha256",
+    "guestHostPublicKey",
+    "sshdServicePath",
+    "sshdServiceAccount"
+  ],
   "properties": {
-    "kind": {"const": "aglit-managed-existing-windows-ssh-bootstrap-v1"},
-    "transactionId": {"$ref": "#/$defs/uuid"},
-    "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
-    "expectedEnrollmentSha256": {"$ref": "#/$defs/sha"},
-    "runtimeSid": {"$ref": "#/$defs/sid"},
-    "hostHardwareId": {"$ref": "#/$defs/uuid"},
-    "vmId": {"$ref": "#/$defs/uuid"},
-    "vmName": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"},
-    "guestUser": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"},
-    "guestSid": {"$ref": "#/$defs/sid"},
-    "guestHardwareId": {"$ref": "#/$defs/uuid"},
-    "guestAddress": {"$ref": "#/$defs/ipv4"},
-    "hostAddress": {"$ref": "#/$defs/ipv4"},
-    "previousGuestAddress": {"$ref": "#/$defs/ipv4"},
-    "guestNodePath": {"type": "string", "minLength": 12, "maxLength": 4096},
-    "guestNodeSha256": {"$ref": "#/$defs/sha"},
-    "publicKeyFingerprint": {"$ref": "#/$defs/sha"},
-    "sshdConfigSha256": {"$ref": "#/$defs/sha"},
-    "recoveryKeysSha256": {"$ref": "#/$defs/sha"},
-    "sshdExeSha256": {"$ref": "#/$defs/sha"},
-    "guestHostPublicKey": {"type": "string", "maxLength": 512, "pattern": "^ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\\r\\n]*)?$"}
+    "kind": {
+      "const": "aglit-managed-existing-windows-ssh-bootstrap-v1"
+    },
+    "transactionId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "deviceId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{16}$"
+    },
+    "expectedEnrollmentSha256": {
+      "$ref": "#/$defs/sha"
+    },
+    "runtimeSid": {
+      "$ref": "#/$defs/sid"
+    },
+    "hostHardwareId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "vmId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "vmName": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"
+    },
+    "guestUser": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "guestSid": {
+      "$ref": "#/$defs/sid"
+    },
+    "guestHardwareId": {
+      "$ref": "#/$defs/uuid"
+    },
+    "guestAddress": {
+      "$ref": "#/$defs/ipv4"
+    },
+    "hostAddress": {
+      "$ref": "#/$defs/ipv4"
+    },
+    "previousGuestAddress": {
+      "$ref": "#/$defs/ipv4"
+    },
+    "guestNodePath": {
+      "type": "string",
+      "minLength": 12,
+      "maxLength": 4096,
+      "pattern": "^[A-Za-z]:\\\\"
+    },
+    "guestNodeSha256": {
+      "$ref": "#/$defs/sha"
+    },
+    "publicKeyFingerprint": {
+      "$ref": "#/$defs/sha"
+    },
+    "sshdConfigSha256": {
+      "$ref": "#/$defs/sha"
+    },
+    "recoveryKeysSha256": {
+      "$ref": "#/$defs/sha"
+    },
+    "sshdExeSha256": {
+      "$ref": "#/$defs/sha"
+    },
+    "guestHostPublicKey": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^ssh-ed25519 [A-Za-z0-9+/=]+(?: [^\\r\\n]*)?$"
+    },
+    "sshdServicePath": {
+      "type": "string",
+      "maxLength": 1024
+    },
+    "sshdServiceAccount": {
+      "const": "LocalSystem"
+    }
   },
   "$defs": {
-    "uuid": {"type": "string", "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"},
-    "sha": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-    "sid": {"type": "string", "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"},
-    "ipv4": {"type": "string", "pattern": "^(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2\\d|3[01])\\.)[0-9.]+$"}
+    "uuid": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
+    "sha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sid": {
+      "type": "string",
+      "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"
+    },
+    "ipv4": {
+      "type": "string",
+      "pattern": "^(?:10\\.|192\\.168\\.|172\\.(?:1[6-9]|2\\d|3[01])\\.)[0-9.]+$"
+    }
   }
 }
