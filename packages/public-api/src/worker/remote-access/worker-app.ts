@@ -168,6 +168,11 @@ const REMOTE_USER_API_PREFIX = '/remote-access/user/api';
 const REMOTE_PUBLIC_API_PREFIX = '/remote-access/public/api';
 const REMOTE_ACCESS_PAGE_PREFIX = '/remote-access';
 const REMOTE_ACCESS_AUTH_PATH = `${REMOTE_API_PREFIX}/auth`;
+
+const isLightweightRemoteAuthRequest = (url: URL, header?: string): boolean =>
+  url.pathname === REMOTE_ACCESS_AUTH_PATH &&
+  (url.searchParams.get('lightweight') === '1' ||
+    url.searchParams.get('lightweight') === 'true' || header === '1');
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
@@ -3031,7 +3036,11 @@ export const createRemoteRequestMiddleware = (): MiddlewareHandler => createAuth
       // Only bootstrap/auth responses consume the full picker. Device-scoped
       // data requests still authorize their live target, but must not hydrate
       // and reauthorize every other device on each poll or stream connection.
-      const needsDeviceCatalog = inputs.isDocument || inputs.isAuth || !deviceId;
+      const lightweightAuth = inputs.isAuth &&
+        isLightweightRemoteAuthRequest(new URL(c.req.url), c.req.header('x-aglit-auth-lightweight'));
+      // Lightweight auth still authorizes the selected device above. It must not
+      // discover and authorize unrelated devices merely to trim them later.
+      const needsDeviceCatalog = inputs.isDocument || (inputs.isAuth && !lightweightAuth) || !deviceId;
       let visible: DeviceRegistration[] = [];
       const registeredTargetWorkspace = !needsDeviceCatalog && deviceId && workspaceId &&
         MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId.toLowerCase())?.workspaces?.some(w => w.workspaceId === workspaceId) &&
@@ -4898,10 +4907,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const proxiedAuthenticatedUser: AuthenticatedUser | null = authenticatedUser;
   const isLightweightWorkspaceAuthRequest =
-    url.pathname === REMOTE_ACCESS_AUTH_PATH &&
-    (url.searchParams.get('lightweight') === '1' ||
-      url.searchParams.get('lightweight') === 'true' ||
-      c.req.header('x-aglit-auth-lightweight') === '1');
+    isLightweightRemoteAuthRequest(url, c.req.header('x-aglit-auth-lightweight'));
   let publishedWorkspaceAccessPayload: Record<string, unknown> | null | undefined;
   const loadPublishedWorkspaceAccessPayload = async (): Promise<Record<string, unknown> | null> => {
     if (typeof publishedWorkspaceAccessPayload !== 'undefined') {

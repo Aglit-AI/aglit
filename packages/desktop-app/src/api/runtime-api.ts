@@ -1618,6 +1618,8 @@ const repairRemoteSessionAuth = async (
     let authPath = `${getResolvedRemoteApiPrefix()}/auth`;
     if (deviceId) {
       authPath = appendQueryParamIfMissing(authPath, 'deviceId', deviceId);
+      // Session repair consumes the selected device's credentials, not its picker.
+      authPath = appendQueryParamIfMissing(authPath, 'lightweight', '1');
     }
 
     const headers: Record<string, string> = {
