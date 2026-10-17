@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { devChatDocumentRequest } from './src/utils/devChatDocumentRequest';
-import { callLocalSdkIpc } from '@aglit-ai/sdk';
+import { createRequire } from 'node:module';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
@@ -170,6 +170,11 @@ const localSdkToolExecutionBridge = () => ({
       }
 
       try {
+        // This bridge is development-only; production UI compilation must not
+        // depend on a compiled local SDK entrypoint.
+        const { callLocalSdkIpc } = createRequire(path.join(__dirname, 'package.json'))(
+          '@aglit-ai/sdk'
+        ) as typeof import('@aglit-ai/sdk');
         const body = await readJsonBody(req);
         const result = await callLocalSdkIpc({
           method: 'POST',
