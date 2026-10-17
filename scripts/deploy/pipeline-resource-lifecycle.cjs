@@ -153,14 +153,19 @@ function inspectStoppedResourcePreflight(config,job){
 // A modern source-only attempt retains its closed lifecycle beside provenance.
 // This validates native occurrence custody; the caller must still verify frozen
 // source, owner, empty outputs and the absence of every candidate/upload marker.
-function inspectStoppedResourcePreparation(config,job,source){
+function inspectStoppedResourcePreparation(config,job,source,closedAndroidLease=false){
  try{
   if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play'].includes(job.resourceId)||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9-]{36}$/.test(job.targetJobId)||!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.expectedUpdatedAt))return false;
   const workspace=buildWorkspace(config,job.targetJobId);
   canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
   if(fs.readdirSync(workspace.root).sort().join(',')!=='outputs,resource-lifecycle.json,source-provenance.json')return false;
   const file=manifestPath(workspace),before=read(file),v=load(workspace);
-  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!v.finished||!v.completionAcknowledged||v.success!==false||v.completionProof?.updatedAt!==job.expectedUpdatedAt||!['failed','uncertain'].includes(v.completionProof.state)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
+  const acknowledged=v.completionAcknowledged&&v.success===false&&v.completionProof?.updatedAt===job.expectedUpdatedAt&&['failed','uncertain'].includes(v.completionProof.state);
+  // Canonical reconciliation already requires the original target's expired lease.
+  // No acknowledgement is invented: only a closed pre-upload Android occurrence
+  // qualified by the caller's frozen adapter proof may use this separate case.
+  const leaseLost=closedAndroidLease===true&&job.resourceId==='google-play'&&v.completionAcknowledged===false&&v.success===null&&v.completionProof===null&&Number.isSafeInteger(v.executionFinishedAt)&&v.executionFinishedAt>=v.createdAt&&job.expectedUpdatedAt>=v.executionFinishedAt;
+  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!v.finished||!(acknowledged||leaseLost)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
   if(!processAbsent(v.owner)||!jobProcessesAbsent(workspace,v))return false;
   return read(file).equals(before);
  }catch{return false;}

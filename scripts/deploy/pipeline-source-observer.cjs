@@ -3,18 +3,30 @@
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
  if(mobileSourceSha!==undefined&&!/^[a-f0-9]{40}$/.test(mobileSourceSha))throw Error('Exact mobile source revision required');
- let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false,iosCompileOnlyCapability=false;
+ let capabilities=new Map();
  const reportSource=async()=>{
-   const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
-   const verifiedCommits=JSON.parse(raw);
+   let cursor;if(buildPlatform==='mac')try{cursor=await api({action:'cd-cursor'});}catch{/* Older Worker: no automatic release claim. */}
+   const github=route=>JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/'+route],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:4000000}));
+   const latest=github('commits?sha=master&per_page=20');
+   const pins=cursor?.mobileSourceShas??[];
+   if(!Array.isArray(pins)||pins.length>2||pins.some(sha=>typeof sha!=='string'||!/^[a-f0-9]{40}$/.test(sha)))throw Error('Invalid mobile CD source pins');
+   const verifiedCommits=require('./pipeline-mobile-source-history.cjs').verifiedMobileHistory(latest,[...pins,...(mobileSourceSha?[mobileSourceSha]:[])],github);
    const commits=verifiedCommits.map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    const mobileSource=mobileSourceSha?commits.find(c=>c.sha===mobileSourceSha):commits[0];
    if(!mobileSource)throw Error('Selected mobile source is outside the verified master history');
-   if(buildPlatform==='mac'&&pairedSourceSha!==mobileSource.sha){
-    // Admit this capability only from the exact selected source, not the runner version.
-    const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+mobileSource.sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
-    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');iosCompileOnlyCapability=adapter.includes("authorization?.compileOnly")&&sourceFile("scripts/deploy/pipeline-local-ios.cjs").includes("Compilation-only Pipeline authorization required")&&ios.includes("Compilation-only Pipeline jobs cannot sign or upload");pairedSourceSha=mobileSource.sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;iosCompileOnlyCapability=false;pairedSourceSha=undefined;}
-   }
+   const relevant=new Set([mobileSource.sha,...pins]);
+   capabilities=new Map([...capabilities].filter(([sha])=>relevant.has(sha)));
+   const sourceCapabilities=sha=>{
+    if(capabilities.has(sha))return capabilities.get(sha);
+    const sourceFile=file=>{const value=github('contents/'+file+'?ref='+sha);if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
+    try{
+     const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');
+     const value={paired:adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized'),review:adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview'),compileOnly:adapter.includes('authorization?.compileOnly')&&sourceFile('scripts/deploy/pipeline-local-ios.cjs').includes('Compilation-only Pipeline authorization required')&&ios.includes('Compilation-only Pipeline jobs cannot sign or upload')};
+     capabilities.set(sha,value);return value;
+    }catch{return {paired:false,review:false,compileOnly:false};}
+   };
+   if(buildPlatform==='mac')for(const sha of relevant)sourceCapabilities(sha);
+   const selected=capabilities.get(mobileSource.sha)??{paired:false,review:false,compileOnly:false};
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
    // Publish the legacy shape first so an older API can still admit its own update.
@@ -24,9 +36,12 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
    const enriched={...source,checkedAt:Date.now(),commits,...(modelProxy?{modelProxy,resourceAdapters:[...source.resourceAdapters,'model-proxy']}:{})};let publish=Boolean(modelProxy);
 
    if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
-    mobileSource.pairedMobileRelease=pairedSourceCapability;
-    if(observed.iosReviewSubmissionSupported===true)mobileSource.iosReviewSubmission=iosReviewSourceCapability;
-    if(observed.iosCompileOnlySupported===true)mobileSource.iosCompileOnly=iosCompileOnlyCapability;
+    for(const sha of relevant){
+     const commit=commits.find(c=>c.sha===sha),value=sourceCapabilities(sha);if(!commit)throw Error('Verified mobile source missing');
+     commit.pairedMobileRelease=value.paired;
+     if(observed.iosReviewSubmissionSupported===true)commit.iosReviewSubmission=value.review;
+     if(observed.iosCompileOnlySupported===true)commit.iosCompileOnly=value.compileOnly;
+    }
     publish=true;
    }
    if(observed.hostProducerSummarySupported===true){
@@ -51,7 +66,6 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
    // The CD cursor lives in the state service, not in this listener's checkout.
    // An older Worker has no cursor action and retains the existing manual path.
    if(buildPlatform==='mac'){
-    let cursor;try{cursor=await api({action:'cd-cursor'});}catch{/* Older Worker: no automatic release claim. */}
     if(cursor&&cursor.version===1&&(cursor.headSha===null||/^[a-f0-9]{40}$/.test(cursor.headSha))&&cursor.headSha!==source.headSha){
      let paths=[],truncated=false;
      if(cursor.headSha){
@@ -65,7 +79,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
      await api({action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated});
     }
    }
-   return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&iosCompileOnlyCapability};
+   return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&selected.review,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&selected.compileOnly};
   };
  return reportSource;
 }
