@@ -61,6 +61,10 @@ function windowsInspection(action, candidate, processId) {
       '-NoLogo',
       '-NoProfile',
       '-NonInteractive',
+      // Managed Windows keeps its persistent policy Restricted. This reviewed
+      // read-only adapter needs the same process-local policy as the installer.
+      '-ExecutionPolicy',
+      'Bypass',
       '-File',
       path.join(__dirname, 'inspect-dev-generation-windows.ps1'),
       '-Action',
