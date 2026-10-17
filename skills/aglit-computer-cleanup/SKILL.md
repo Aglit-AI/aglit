@@ -275,6 +275,11 @@ locations must be accounted for before collection. Include the configured
 `--state-root <absolute-owning-user-data>` for additional verified supervisor roots.
 The collector preserves both the platform temporary launcher lease and the existing
 legacy `TMPDIR || /tmp` lease; never move a live lock as cleanup.
+Windows keeps its persistent PowerShell policy unchanged. Invoke the shipped native
+adapter with process-local `-ExecutionPolicy Bypass`, as the managed installer does.
+On Eglit, the collector failed before inventory under `Restricted`; the exact adapter
+completed read-only inventory with that process-local option. Diagnose the original
+adapter failure before treating a generic deferred summary as a locked generation.
 The authoritative supervisor selection is the `deploy/runtime-generations` key in
 `storage-v2.sqlite` (`storage_entries`), with `deploy.json` and
 `deploy/runtime-generations.json` retained as conservative legacy inputs. The collector
