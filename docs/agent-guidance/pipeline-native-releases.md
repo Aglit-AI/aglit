@@ -273,3 +273,8 @@ existing per-platform summary and master records update independently, while the
 Mac `github-source` record, release adapters and freshness timestamp remain intact.
 Windows summaries cannot advertise Mac resource, mobile or model-proxy capability.
 The legacy Mac observation sequence remains compatible with older Workers.
+
+Original guest health inspection uses the same loopback HTTP fallback as inventory
+when legacy SDK metadata has no `httpBaseUrl`. This compatibility does not repair
+or replace SDK socket credentials: a refused socket or denied handshake remains
+explicitly blocked even when the authenticated supervisor reports a healthy runtime.
