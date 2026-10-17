@@ -64,7 +64,7 @@ function legacySourceIdentity(config, source, sha) {
   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
   return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
 }
-async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation } = {}) {
+async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation, publicWorkerPreparation } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
@@ -101,7 +101,10 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
       await require('./pipeline-generated-route-proof.cjs').restoreGeneratedRoute({root:source,sha,...mobilePreparation});
       if(git(source,['status','--porcelain','--untracked-files=no']))throw Error('Authored source edits preserved after route preparation');
     }
-    if (git(source, ['status', '--porcelain', '--untracked-files=normal'])) throw Error('Pipeline build source has authored edits; preserved for inspection');
+    if (git(source, ['status', '--porcelain', '--untracked-files=normal'])) {
+      if(!publicWorkerPreparation)throw Error('Pipeline build source has authored edits; preserved for inspection');
+      await require('./pipeline-generated-web-output-proof.cjs').allowGeneratedWebOutputs({root:source,sha,...publicWorkerPreparation});
+    }
   }
   let sourceEnvironment = process.env;
   const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
@@ -195,7 +198,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   try {
     assertFreeSpace(paths.store);
     require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id);
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}), ...(job.resourceId==='public-worker'?{publicWorkerPreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // Resolve the frozen repository pin without changing Corepack global defaults.

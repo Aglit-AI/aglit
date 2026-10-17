@@ -277,6 +277,9 @@ cdktf.out/
 *.tfstate.*
 
 # Public API build bundles
+packages/desktop-app/dist-remote-access/
+packages/public-api/remote-access-dist/.well-known/
+packages/public-api/remote-access-dist/_headers
 packages/public-api/dist-bundle/
 packages/public-api/chat-dist/
 dist-dev/
