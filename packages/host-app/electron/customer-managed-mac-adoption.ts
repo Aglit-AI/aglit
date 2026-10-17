@@ -104,6 +104,15 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
 
   get options(): Readonly<LocalMacGuestOptions> { return this.enrollment.options; }
 
+  /** Main-only observation after the signed device challenge; never renderer authority. */
+  auditBinding() {
+    this.assertBinding();
+    return {deviceId:this.enrollment.deviceId,
+      deviceFingerprint:digest(createPublicKey(this.enrollment.devicePublicKey).export({type:'spki',format:'der'})),
+      vmId:this.enrollment.options.vmId,hostBinding:this.enrollment.physicalHostUuid,
+      enrollmentSha256:this.enrollmentSha256};
+  }
+
   private assertBinding(): void {
     this.assertRuntime();
     const enrollment = this.enrollment;
