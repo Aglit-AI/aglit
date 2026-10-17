@@ -185,7 +185,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted,pageRoutes:ty
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?'/'+flow.name:'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');append(link,element('strong',flow.name),arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');append(link,element('strong',flow.name),arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }

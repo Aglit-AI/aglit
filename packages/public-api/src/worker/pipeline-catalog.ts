@@ -4,6 +4,7 @@ import { name as publicApiPackage } from '../../package.json';
 import { name as webPackage } from '../../../web-app/package.json';
 import { name as desktopPackage } from '../../../desktop-app/package.json';
 import { name as hostPackage } from '../../../host-app/package.json';
+import { name as pipelinePackage } from '../../../pipeline/package.json';
 import { name as modelProxyPackage } from '../../../model-proxy-service/package.json';
 const packageName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
@@ -18,9 +19,9 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
     {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'Review uses the staging release’s signed build. Apple approval waits for manual publication; the production transition remains separate.'},
     {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
-  {id:'public-api',name:packageName(publicApiPackage),packages:[{packageName:publicApiPackage}],resources:[
+  {id:'public-api',name:packageName(publicApiPackage),packages:[{packageName:publicApiPackage},{packageName:pipelinePackage}],resources:[
     {id:'local-api',name:'Local public API',stage:'canary',provider:'Wrangler local',integration:'local',note:'Local development; no staging Worker assumed.'},
-    {id:'public-worker',name:'aglit-public-api',stage:'production',provider:'Cloudflare Workers',integration:'resource-runner',note:'Manual exact revision → fresh hosted UI and Workers → verified deployed asset hashes.',url:'https://console.aglit.ai'},
+    {id:'public-worker',name:'aglit-public-api',stage:'production',provider:'Cloudflare Workers',integration:'resource-runner',note:'Committed revision → fresh hosted Pipeline and public API → verified deployed asset hashes. Automatic updates follow this transition’s release policy.',url:'https://console.aglit.ai'},
   ]},
   {id:'web',name:packageName(webPackage),packages:[{packageName:webPackage}],resources:[
     {id:'local-console',name:'console.aglit.app',stage:'canary',provider:'Local development',integration:'local',note:'Local console stays local.',url:'https://console.aglit.app'},
@@ -35,7 +36,7 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
 ];
 
 /** Closed shell paths only; API and authorization routes keep their namespace. */
-export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=packageName(pkg.packageName);return {name,path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
+export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=packageName(pkg.packageName);return {name,path:name==='pipeline'?'/pipeline-app':'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;
