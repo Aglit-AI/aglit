@@ -49,6 +49,12 @@ Enrollment and the installed controller both retain canonical-bundle and native
 publisher checks. They never install Tart, search arbitrary versions, or replace
 the original VM to satisfy adoption.
 
+Windows host delivery launches its reviewed local PowerShell adapter with
+process-only `RemoteSigned` execution. This supports the default client policy
+without writing machine or user policy; managed Group Policy remains effective.
+Native installer signatures, original enrollment and VM preservation remain
+mandatory before a successful host receipt.
+
 The source schema is `packages/types/schema/public-api.openapi.yaml`. Existing
 schema generation materializes ignored API types during builds; no new endpoint,
 manual generated client contract or independent permission surface is introduced.
