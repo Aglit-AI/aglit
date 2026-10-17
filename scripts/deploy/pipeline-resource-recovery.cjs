@@ -158,6 +158,9 @@ function inspectPublicWorker(config,job){
 // Qualification is exact reviewed adapter content, never an inferred upload result.
 const {closedAndroidLeaseQualified}=require('./pipeline-android-preparation-proof.cjs');
 function inspectAndroidPreparation(config,job){
+ // No lane, child or artifact ever existed: use the same canonical closed
+ // preflight proof as iOS and Worker recovery, without adopting an upload.
+ if(require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreflight(config,job))return {targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:'idle',devices:[],resource:{resourceId:'google-play',sha:job.sha,preparationState:'source-only',publicationState:'unknown'}};
  let preparationState='unknown',runnerState='unknown';
  try{
   const workspace=buildWorkspace(config,job.targetJobId);
