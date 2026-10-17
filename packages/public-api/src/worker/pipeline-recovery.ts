@@ -3,12 +3,19 @@ import { idPattern, parseInventory, strictObject, pipelineOwnedDeviceIds, type P
 
 export type Reconciliation = components['schemas']['PipelineReconciliation'];
 
-export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[], allowLegacyVerification=false): Reconciliation {
+export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[], allowLegacyVerification=false, validateHostListener?: (value: NonNullable<Reconciliation['hostBuild']>['nativeListener']) => boolean): Reconciliation {
+  const hostBuildTarget = target.action==='build'&&target.deploymentTarget==='host-controller';
   const resourceTarget = target.action==='resource-release';
-  strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices',...(resourceTarget?['resource']:[])]);
+  strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices',...(resourceTarget?['resource']:[]),...(hostBuildTarget?['hostBuild']:[])]);
   if (value.targetJobId !== target.id || !idPattern.test(String(value.targetJobId)) || value.expectedUpdatedAt !== target.updatedAt ||
       !Number.isSafeInteger(value.checkedAt) || Math.abs(Date.now()-Number(value.checkedAt)) > 20_000 ||
       !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'||resourceTarget?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
+  if(hostBuildTarget){
+    const h=value.hostBuild;strictObject(h,['source','manifestSha256','outputPlanSha256','ownerPid','manifestFinished','childrenClosed','outputsAbsent','releaseAbsent','nativeListener']);
+    const n=h.nativeListener;strictObject(n,['jobId','source','planDigest','pid','birthDigest','ticket']);
+    if(h.source!==target.sha||results.length||value.runnerState!=='idle'||['manifestSha256','outputPlanSha256'].some(k=>typeof h[k]!=='string'||!/^[a-f0-9]{64}$/.test(h[k]))||!Number.isSafeInteger(h.ownerPid)||Number(h.ownerPid)<1||['manifestFinished','childrenClosed','outputsAbsent','releaseAbsent'].some(k=>h[k]!==true)||
+      typeof n.jobId!=='string'||!idPattern.test(n.jobId)||typeof n.source!=='string'||!/^[a-f0-9]{40}$/.test(n.source)||['planDigest','birthDigest'].some(k=>typeof n[k]!=='string'||!/^[a-f0-9]{64}$/.test(n[k]))||!Number.isSafeInteger(n.pid)||Number(n.pid)<1||typeof n.ticket!=='string'||!idPattern.test(n.ticket)||!validateHostListener?.(n as NonNullable<Reconciliation['hostBuild']>['nativeListener']))throw Error('Original closed native host build evidence required');
+  }
   if(resourceTarget){
     const r=value.resource;
     if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
@@ -41,6 +48,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
   }
   if (new Set(value.devices.map(d=>d.deviceId)).size !== value.devices.length) throw Error('Duplicate reconciliation device');
   results.forEach(parseInventory);
+  if(hostBuildTarget){const {ticket,...nativeListener}=value.hostBuild.nativeListener;return {...value,hostBuild:{...value.hostBuild,nativeListener}} as Reconciliation;}
   return value as Reconciliation;
 }
 
@@ -64,6 +72,7 @@ export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliati
     if(receipt.runnerState==='idle'&&receipt.resource?.preparationState==='source-only')return 'failed';
     return receipt.runnerState==='idle'&&['absent','unsigned'].includes(receipt.resource?.preparationState??'')&&receipt.resource?.storeState==='absent'?'failed':'unknown';
   }
+  if(target.action==='build'&&target.deploymentTarget==='host-controller')return receipt.runnerState==='idle'&&receipt.hostBuild?.source===target.sha&&receipt.hostBuild.manifestFinished===true&&receipt.hostBuild.childrenClosed===true&&receipt.hostBuild.outputsAbsent===true&&receipt.hostBuild.releaseAbsent===true?'failed':'unknown';
   if(target.action==='build')return receipt.runnerState==='idle'?'failed':receipt.runnerState==='active'?'active':'unknown';
   if (receipt.runnerState==='active' || receipt.devices.some(d=>d.operationState==='active')) return 'active';
   if (receipt.runnerState!=='idle' || receipt.devices.some(d=>d.operationState!=='idle') || results.length!==pipelineOwnedDeviceIds(target).length || results.some(r=>r.untrackedRuntimeCount!==0)) return results.length ? 'partial' : 'unknown';
