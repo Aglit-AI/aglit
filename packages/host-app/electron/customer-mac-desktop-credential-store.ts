@@ -5,11 +5,14 @@ import { LocalAccountKeyStore, type MacProtectedStorage } from './local-account-
 import { parseCustomerLocalOsPrincipal, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { parseFactoryJson, parseCustomerMacFactoryProof, type CustomerMacFactoryMaterial } from './customer-mac-factory-contract';
 import schema from './customer-mac-desktop-continuation.schema.json';
+import sharedAdminSchema from './customer-mac-desktop-continuation-v3.schema.json';
+import { isSharedAdmin, customerMacGuestUser, assertCustomerMacCredential, type CustomerMacCredentialPolicy } from './customer-mac-credential-policy';
 
 const namespace = 'customer-mac-desktop-v1';
 const failure = () => new Error('The original mini computer credential is unavailable; its setup is preserved');
 type StableOwner = Omit<CustomerLocalOsPrincipal, 'nativeSessionId'>;
 export interface CustomerMacDesktopBinding {
+  credentialPolicy?: CustomerMacCredentialPolicy;
   kind: 'aglit-customer-mac-desktop-binding-v1'; owner: StableOwner; vmId: string; restoreId: string;
   catalogSha256: string; factoryId: string; workerSourceCommit: string;
   cloneConfigurationSha256: string; cloneVZIdentifierSha256: string; actualMac: string; actualSerial: string;
@@ -32,12 +35,16 @@ type JsonObject = Record<string, unknown>;
 export function checkCustomerMacDesktopContract(value: unknown, name: keyof typeof schema.$defs): void {
   type Rule = { $ref?: string; type?: string; const?: unknown; enum?: unknown[]; pattern?: string; format?: string;
     minimum?: number; maximum?: number; required?: string[]; properties?: Record<string, Rule>; additionalProperties?: boolean };
+  const candidate = value as { kind?: unknown; credentialPolicy?: unknown; binding?: { credentialPolicy?: unknown } };
+  const source = candidate && (Object.hasOwn(candidate, 'credentialPolicy') ||
+    (candidate.binding && Object.hasOwn(candidate.binding, 'credentialPolicy')) ||
+    (typeof candidate.kind === 'string' && candidate.kind.endsWith('-v3'))) ? sharedAdminSchema : schema;
   const visit = (v: unknown, r: Rule, depth: number): void => {
     if (depth > 12) throw failure();
     if (r.$ref) {
       const key = /^#\/\$defs\/([A-Za-z]+)$/.exec(r.$ref)?.[1];
-      if (!key || !Object.hasOwn(schema.$defs, key)) throw failure();
-      return visit(v, (schema.$defs as unknown as Record<string, Rule>)[key], depth + 1);
+      if (!key || !Object.hasOwn(source.$defs, key)) throw failure();
+      return visit(v, (source.$defs as unknown as Record<string, Rule>)[key], depth + 1);
     }
     if ((Object.hasOwn(r, 'const') && v !== r.const) || (r.enum && !r.enum.includes(v))) throw failure();
     if (r.type === 'object') {
@@ -54,7 +61,7 @@ export function checkCustomerMacDesktopContract(value: unknown, name: keyof type
         (r.maximum !== undefined && (v as number) > r.maximum))) throw failure();
     if (r.type === 'boolean' && typeof v !== 'boolean') throw failure();
   };
-  visit(value, schema.$defs[name] as unknown as Rule, 0);
+  visit(value, source.$defs[name] as unknown as Rule, 0);
 }
 export function canonicalDesktopJson(value: unknown): string {
   if (value === null || typeof value !== 'object') {
@@ -73,6 +80,7 @@ function contextChecked(context: CustomerMacDesktopContext): CustomerMacDesktopB
   checkCustomerMacDesktopContract(context.binding, 'binding');
   const b = context.binding;
   if (process.platform !== 'darwin' || process.getuid?.() !== context.owner.uid || !same(b.owner, desktopStableOwner(context.owner)) ||
+      isSharedAdmin(context.catalog) !== isSharedAdmin(b) ||
       context.catalog.manifest.factoryId !== b.factoryId || context.catalog.manifest.workerSourceCommit !== b.workerSourceCommit ||
       context.catalog.factorySourceCommit !== b.workerSourceCommit || context.catalog.manifest.factoryMac === b.actualMac ||
       context.catalog.manifest.factoryVZIdentifierSha256 === b.cloneVZIdentifierSha256) throw failure();
@@ -178,8 +186,7 @@ export class CustomerMacDesktopCredentialStore {
   }
   async reserve(context: CustomerMacDesktopContext, credential: Readonly<Buffer>, assertLive: () => Promise<void>): Promise<void> {
     await assertLive(); const binding = contextChecked(context); this.profileDirectory();
-    if (!Buffer.isBuffer(credential) || credential.length !== 64 || !credential.every(c =>
-      (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95)) throw failure();
+    assertCustomerMacCredential(binding, credential);
     let newRoot = false;
     try { fs.mkdirSync(this.root, { mode: 0o700 }); newRoot = true; }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw failure(); }
@@ -217,7 +224,7 @@ export class CustomerMacDesktopCredentialStore {
       cloneVZIdentifierSha256: binding.cloneVZIdentifierSha256, cloneConfigurationSha256: binding.cloneConfigurationSha256 };
     const proof = parseCustomerMacFactoryProof(rawProof, observed.action, context.catalog, request, binding.sshClientPublicKey);
     if (proof.enrollmentNonce !== binding.enrollmentNonce || proof.sshClientPublicKey !== binding.sshClientPublicKey ||
-        proof.guestUser !== 'aglit' || proof.guestUid !== 501 || typeof proof.guestGeneratedUid !== 'string' ||
+        proof.guestUser !== customerMacGuestUser(context.binding) || proof.guestUid !== 501 || typeof proof.guestGeneratedUid !== 'string' ||
         typeof proof.sshHostPublicKey !== 'string' || hostFingerprint(proof.sshHostPublicKey) !== proof.sshHostFingerprint) throw failure();
     const result: CustomerMacDesktopEnrollment = { kind: 'aglit-customer-mac-desktop-enrolled-v1', binding,
       // Hash actual stable proof fields; never manufacture an enroll observation from status.
@@ -256,8 +263,7 @@ export class CustomerMacDesktopCredentialStore {
         firstChunk = decipher.update(Buffer.from(reserved.ciphertext, 'base64'));
         lastChunk = decipher.final(); credential = Buffer.concat([firstChunk, lastChunk]);
       } finally { firstChunk?.fill(0); lastChunk?.fill(0); }
-      if (credential.length !== 64 || !credential.every(c => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
-          (c >= 97 && c <= 122) || c === 45 || c === 95)) throw failure();
+      assertCustomerMacCredential(context.binding, credential);
       await assertLive(); const result = await consume(credential); await assertLive(); return result;
     } finally { key?.fill(0); credential?.fill(0); }
   }

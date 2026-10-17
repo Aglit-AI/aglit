@@ -5,6 +5,8 @@ const { createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const source = require('../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json');
 const materialSchema = require('./input.schema.json');
+const sharedAdminMaterialSchema = require('./input-shared-admin-v1.schema.json');
+const sharedAdminSource = require('../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json');
 const buildSchema = require('./build-input.schema.json');
 const { hasHardenedCodeDirectory } = require('../../../deploy/customer-mac-factory-bundle.cjs');
 const publisher = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"';
@@ -46,18 +48,20 @@ function parse(raw) {
   const result = value(); space(); need(at === raw.length); return result;
 }
 
-function validate(value, rule, depth = 0) {
+function validate(value, rule, depth = 0, rules = source) {
   need(depth <= 32);
   if (rule.$ref) {
     let resolved;
-    if (rule.$ref.startsWith('#/$defs/')) resolved = source.$defs[rule.$ref.slice(8)];
+    if (rule.$ref.startsWith('#/$defs/')) resolved = rules.$defs[rule.$ref.slice(8)];
     else {
-      const prefix = '../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#';
+      const prefix = rules === source
+        ? '../../../../packages/desktop-app/electron/customer-mac-factory-consumer.schema.json#'
+        : '../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#';
       need(rule.$ref.startsWith(prefix)); const pointer = rule.$ref.slice(prefix.length);
       need(/^\/(?:properties\/(?:tartVersion|factorySourceCommit|workerProtocolSchemaSha256|image|transportHelperSha256|desktopPayload|lifetimeHelper|archive\/properties\/(?:sha256|bytes))|\$defs\/factoryManifest)$/.test(pointer));
-      resolved = pointer.slice(1).split('/').reduce((object, key) => object?.[key], source);
+      resolved = pointer.slice(1).split('/').reduce((object, key) => object?.[key], rules);
     }
-    need(resolved); return validate(value, resolved, depth + 1);
+    need(resolved); return validate(value, resolved, depth + 1, rules);
   }
   if (Object.hasOwn(rule, 'const')) need(value === rule.const);
   if (rule.enum) need(rule.enum.includes(value));
@@ -65,7 +69,7 @@ function validate(value, rule, depth = 0) {
     need(value && typeof value === 'object' && !Array.isArray(value));
     need(!(rule.required || []).some(key => !Object.hasOwn(value, key)));
     if (rule.additionalProperties === false) need(!Object.keys(value).some(key => !Object.hasOwn(rule.properties || {}, key)));
-    for (const [key, child] of Object.entries(rule.properties || {})) if (Object.hasOwn(value, key)) validate(value[key], child, depth + 1);
+    for (const [key, child] of Object.entries(rule.properties || {})) if (Object.hasOwn(value, key)) validate(value[key], child, depth + 1, rules);
   }
   if (rule.type === 'string') need(typeof value === 'string' && !value.includes('\0') &&
     (!rule.maxLength || value.length <= rule.maxLength) && (!rule.pattern || new RegExp(rule.pattern).test(value)) &&
@@ -73,15 +77,17 @@ function validate(value, rule, depth = 0) {
   if (rule.type === 'integer') need(Number.isSafeInteger(value) && (rule.minimum === undefined || value >= rule.minimum) &&
     (rule.maximum === undefined || value <= rule.maximum));
   if (rule.type === 'boolean') need(typeof value === 'boolean');
-  const matches = candidate => { try { validate(value, candidate, depth + 1); return true; } catch { return false; } };
-  for (const candidate of rule.allOf || []) validate(value, candidate, depth + 1);
-  if (rule.if && matches(rule.if) && rule.then) validate(value, rule.then, depth + 1);
+  const matches = candidate => { try { validate(value, candidate, depth + 1, rules); return true; } catch { return false; } };
+  for (const candidate of rule.allOf || []) validate(value, candidate, depth + 1, rules);
+  if (rule.if && matches(rule.if) && rule.then) validate(value, rule.then, depth + 1, rules);
   if (rule.not) need(!matches(rule.not));
   if (rule.anyOf) need(rule.anyOf.some(matches));
 }
 function buildInput(raw) { const value = parse(raw); validate(value, buildSchema); return value; }
 function materialInput(raw) {
-  const value = parse(raw); validate(value, materialSchema);
+  const value = parse(raw);
+  const sharedAdmin = value?.kind === 'aglit-customer-mac-shared-admin-qualification-input-v1';
+  validate(value, sharedAdmin ? sharedAdminMaterialSchema : materialSchema, 0, sharedAdmin ? sharedAdminSource : source);
   need(value.manifest.workerSourceCommit === value.factorySourceCommit && value.manifest.workerSchemaSha256 === value.workerProtocolSchemaSha256);
   // This source proves Tart's native configuration PIDLock against the owned child.
   // Claimed fields grant nothing: signed bytes are independently admitted below.
