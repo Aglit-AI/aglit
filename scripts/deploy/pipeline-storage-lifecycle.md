@@ -82,3 +82,6 @@ checkout, its exact recovery branch and every authored/output file. It does not
 fetch or require merged ancestry for dependency disposal. Whole-worktree removal
 retains its separate fetched-master ancestry requirement. Configured compiler
 dependency roots are protected alongside runner and operator roots.
+Workspace package manifests may retain pnpm-created hard links: these read-only
+inputs must still match the frozen Git bytes and original package identity. Their
+source paths remain outside all deletion targets and their hashes are preserved.

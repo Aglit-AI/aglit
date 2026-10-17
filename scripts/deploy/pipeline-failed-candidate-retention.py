@@ -143,7 +143,9 @@ def legacy_inspect(repo, state, observation, refs):
         directory(path)
         manifest = path / "package.json"
         st = manifest.lstat()
-        require(stat.S_ISREG(st.st_mode) and not manifest.is_symlink() and st.st_nlink == 1
+        # pnpm can hard-link workspace manifests into generated dependencies.
+        # This input is only read and remains outside every deletion target.
+        require(stat.S_ISREG(st.st_mode) and not manifest.is_symlink()
                 and st.st_uid == os.getuid() and 0 < st.st_size <= 1024 ** 2,
                 "legacy-original-package-input-required")
         raw = manifest.read_bytes()
@@ -308,7 +310,7 @@ def main():
                     require(json.loads(plan_path.read_text()) == plan, "legacy-target-differs-from-reviewed-plan")
                 else:
                     temporary = ledger_dir / (plan_path.name + "." + str(time.time_ns()) + ".tmp")
-                    with temporary.open("x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                    with open(temporary, "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
                         json.dump(plan, out)
                         out.flush()
                         os.fsync(out.fileno())
@@ -330,7 +332,7 @@ def main():
                 if args.legacy_dependencies_only:
                     intent = ledger_dir / (observation["jobId"] + "-legacy-dependency-intent.json")
                     require(not os.path.lexists(intent), "prior-legacy-retirement-intent-is-protected")
-                    with intent.open("x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                    with open(intent, "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
                         json.dump({"version": 1, "state": "retiring", "observation": observation, "plan": latest}, out)
                         out.flush()
                         os.fsync(out.fileno())
