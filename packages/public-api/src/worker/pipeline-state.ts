@@ -987,10 +987,13 @@ export class PipelineState {
         const result=this.ctx.storage.transactionSync(()=>{
           const cursor=this.cdCursor();
           if((cursor?.head_sha??null)!==report.baseSha)throw new Conflict('GitHub change cursor moved; compare again');
-          if(report.baseSha===report.headSha)return {observed:true,resources:[]};
-          const changes=changedCdResources(report.paths);
-          if(report.baseSha!==null){this.hostCd.report(report.headSha,changesHostDelivery(report.paths));this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths));}
-          const unsupported=[...new Set([...(cursor?JSON.parse(cursor.unsupported) as string[]:[]),...changes.unsupportedPackages])].sort();
+          const previousUnsupported=cursor?JSON.parse(cursor.unsupported) as string[]:[],advanced=report.baseSha!==report.headSha;
+          // A repeated head may reconcile an added adapter, but its supplied
+          // paths cannot claim a new source change or restart native rollouts.
+          const changes=changedCdResources(advanced?report.paths:[],previousUnsupported);
+          if(!advanced&&JSON.stringify(previousUnsupported)===JSON.stringify(changes.unsupportedPackages))return {observed:true,resources:[]};
+          if(report.baseSha!==null&&advanced){this.hostCd.report(report.headSha,changesHostDelivery(report.paths));this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths));}
+          const unsupported=changes.unsupportedPackages;
           this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
           if(report.baseSha!==null){
             // Keep mobile's exact native source/cache across unrelated master changes.
