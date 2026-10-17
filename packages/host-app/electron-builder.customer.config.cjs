@@ -63,7 +63,7 @@ const verifyCopied=root=>{if(managed){for(const leaf of ['customer-mac-factory.j
  for(const [name,bytes]of [['customer-host-entry.json',entryBytes],...(!managed?[['customer-guest-baseline.json',baselineBytes],['customer-fleet-public-keys.json',exclusionsBytes]]:[]),...(trustBytes?[['customer-guest-release-trust.json',trustBytes]]:[])])if(!read(path.join(root,name),262144).equals(bytes))throw Error('Packaged public controller resource differs');
  verifyAsar(path.join(root,'app.asar'),controller,controllerRequire('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:true,asar:true,asarUnpack:[],
- directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
+ directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(row=>row.path)}],
  mac:{icon:defaults.mac.icon,target:defaults.mac.target,category:defaults.mac.category,hardenedRuntime:true,gatekeeperAssess:false,notarize:false,
   entitlements:path.join(__dirname,'resources/entitlements.customer-controller.plist'),entitlementsInherit:path.join(__dirname,'resources/entitlements.customer-controller.plist'),
   extendInfo:{LSUIElement:false,NSLocalNetworkUsageDescription:'Aglit connects to your mini computer on this Mac.'},
