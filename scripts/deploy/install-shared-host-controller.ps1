@@ -15,13 +15,15 @@ $ErrorActionPreference='Stop'
 foreach($file in @($Installer,$Manifest)){$item=Get-Item -LiteralPath $file -Force;if(![IO.Path]::IsPathRooted($file) -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical shared installer input required'}}
 if((Get-Item -LiteralPath $Manifest).Length -gt 16384){throw 'Bounded installer manifest required'}
 $m=Get-Content -LiteralPath $Manifest -Raw|ConvertFrom-Json
+$managed=$m.kind -ceq 'aglit-managed-host-installer';$stem=if($managed){'Aglit.Managed-'}else{'Aglit.Customer-'}
+if($managed -and (!$m.signed -or !$ExpectedDeviceId -or !$ExpectedPublicKeyFingerprint -or $AllowUnsignedWindows)){throw 'Managed artifact requires signed publisher and original enrollment'}
 $manifestKeys='arch,fileName,kind,notarized,platform,sha256,signed,size,sourceCommit,version'
 if($m.signed -isnot [bool]){throw 'Explicit Windows manifest signing mode required'}
 if($m.signed){
  $manifestKeys='arch,fileName,kind,notarized,platform,publisher,sha256,signed,size,sourceCommit,version'
  if(!$m.publisher -or (@($m.publisher.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'certificateThumbprint,subject' -or $m.publisher.subject -isnot [string] -or $m.publisher.subject.Length -gt 1024 -or $m.publisher.subject -cmatch '[\r\n\x00]' -or $m.publisher.subject -cnotmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)' -or $m.publisher.certificateThumbprint -isnot [string] -or $m.publisher.certificateThumbprint -cnotmatch '^[A-F0-9]{40}$' -or $ExpectedPublisherSubject -cne $m.publisher.subject -or $ExpectedPublisherCertificateThumbprint -cne $m.publisher.certificateThumbprint){throw 'Exact protected Windows publisher pin required'}
 }else{if(!$AllowUnsignedWindows -or $ExpectedPublisherSubject -or $ExpectedPublisherCertificateThumbprint){throw 'Signed Windows release cannot downgrade; existing unsigned policy required'}}
-if((@($m.PSObject.Properties.Name|Sort-Object)-join ',') -cne $manifestKeys -or $m.kind -cne 'aglit-customer-installer' -or $m.platform -cne 'windows' -or $m.arch -cne 'x64' -or $m.notarized -isnot [bool] -or $m.notarized -or $m.sourceCommit -cne $Source -or $m.sha256 -cne $Sha256 -or $m.version -cnotmatch '^\d+\.\d+\.\d+$' -or $m.fileName -cne ('Aglit.Customer-'+$m.version+'-windows-x64.exe') -or [IO.Path]::GetFileName($Installer) -cne $m.fileName){throw 'Exact shared customer installer required'}
+if((@($m.PSObject.Properties.Name|Sort-Object)-join ',') -cne $manifestKeys -or (!$managed -and $m.kind -cne 'aglit-customer-installer') -or $m.platform -cne 'windows' -or $m.arch -cne 'x64' -or $m.notarized -isnot [bool] -or $m.notarized -or $m.sourceCommit -cne $Source -or $m.sha256 -cne $Sha256 -or $m.version -cnotmatch '^\d+\.\d+\.\d+$' -or $m.fileName -cne ($stem+$m.version+'-windows-x64.exe') -or [IO.Path]::GetFileName($Installer) -cne $m.fileName){throw 'Exact shared customer installer required'}
 if((Get-Item -LiteralPath $Installer).Length -ne $m.size -or (Get-FileHash -LiteralPath $Installer -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Sha256){throw 'Installer bytes differ'}
 function Assert-ExpectedWindowsSignature([string]$Executable){
  $file=Get-Item -LiteralPath $Executable -Force
@@ -57,6 +59,7 @@ $installedFile=Get-Item -LiteralPath $installedExecutable -Force
 if($installedFile.PSIsContainer -or ($installedFile.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Actual installed Windows executable required'}
 if($m.signed){$installedSignature=Assert-ExpectedWindowsSignature $installedExecutable;if($installedSignature -cne $nativeSignature){throw 'Installed Windows signature differs'}}
 $entry=Get-Content -LiteralPath (Join-Path $target 'resources\customer-host-entry.json') -Raw|ConvertFrom-Json
+if(($managed -and $entry.buildFlavor -cne 'managed-existing-vm') -or (!$managed -and $entry.PSObject.Properties.Name -contains 'buildFlavor')){throw 'Installed artifact flavor differs'}
 if($entry.kind -cne 'aglit-customer-controller-entry-v1' -or $entry.sourceCommit -cne $Source -or $entry.version -cne $m.version){throw 'Installed shared host source differs'}
 if($enrollmentHash){if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash){throw 'Original enrollment changed'};$vm=Get-VM -Id $vmId;if($vm.State -ne $vmState){throw 'Original VM power state changed'}}
 return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey}|ConvertTo-Json -Compress

@@ -1,3 +1,4 @@
+import { isManagedExistingVmPackage } from './customer-host-package';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import {createHash} from 'node:crypto';
 import { mountCustomerHostSdk, type CustomerHostProductConnection } from './customer-host-sdk';
@@ -63,6 +64,7 @@ async function startController() {
   const managed = ManagedMacGuestAuthority.open(assertRuntime);
   const managedWindows = process.platform === 'win32' ? await readCustomerManagedWindowsHyperV() : null;
   const adopted = Boolean(managed || managedWindows);
+  if(isManagedExistingVmPackage(process.resourcesPath)&&!adopted)throw new Error('This signed host artifact requires existing administrator-enrolled original VM');
   let authority: CustomerGuestAuthority | undefined = managed;
   let updating = false;
   let updateCustody: Awaited<ReturnType<typeof mountCustomerHostUpdateCustody>> | undefined;

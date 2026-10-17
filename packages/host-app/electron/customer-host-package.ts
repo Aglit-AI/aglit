@@ -98,7 +98,9 @@ export function isCustomerHostPackage(runtime: {
     const entry = JSON.parse(fs.readFileSync(entryPath, 'utf8'));
     // This packaged marker selects a private profile only (Windows may be unsigned). It grants no
     // owner, device, guest, inference or publishing authority.
+    if(Object.hasOwn(entry??{},'buildFlavor')&&entry.buildFlavor!=='managed-existing-vm')return false;
     const expected: Record<string, unknown> = entry?.kind === 'aglit-customer-controller-entry-v1' ? {
+      ...(entry.buildFlavor==='managed-existing-vm'?{buildFlavor:'managed-existing-vm'}:{}),
       kind: 'aglit-customer-controller-entry-v1', runtimeMode: 'production', managedIdentity: false,
       anywhereAccessDefault: false, guestActivationDefault: false, modelExecution: 'guest',
       setupAuthentication: 'native-local-os-owner', hostTaskRuntime: false,
@@ -232,4 +234,10 @@ foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityId
     return execFileSync(path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),
       ['-NoLogo','-NoProfile','-NonInteractive','-Command',script], { encoding:'utf8',input:JSON.stringify({path:profile,created}),timeout:10000,maxBuffer:1024,windowsHide:true }).trim() === 'private';
   } catch { return false; }
+}
+
+/** Immutable signed package selection only; actual native enrollment is mandatory. */
+export function isManagedExistingVmPackage(resourcesPath:string):boolean {
+ if(!isCustomerControllerPackage(resourcesPath))return false;
+ return JSON.parse(fs.readFileSync(path.join(resourcesPath,'customer-host-entry.json'),'utf8')).buildFlavor==='managed-existing-vm';
 }

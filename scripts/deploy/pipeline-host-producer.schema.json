@@ -83,6 +83,9 @@
           "pattern": "^[A-F0-9]{40}$"
         }
       }
+    },
+    "buildFlavor": {
+      "const": "managed-existing-vm"
     }
   },
   "$defs": {
@@ -111,6 +114,11 @@
           "platform": {
             "const": "mac"
           }
+        },
+        "not": {
+          "required": [
+            "buildFlavor"
+          ]
         }
       },
       "then": {
@@ -141,6 +149,11 @@
           "platform": {
             "const": "win"
           }
+        },
+        "not": {
+          "required": [
+            "buildFlavor"
+          ]
         }
       },
       "then": {
@@ -158,6 +171,59 @@
               "AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST": false
             }
           },
+          "publisherIdentity": false,
+          "notaryProfile": false
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "buildFlavor"
+        ]
+      },
+      "then": {
+        "properties": {
+          "inputs": {
+            "maxProperties": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "platform": {
+            "const": "mac"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "publisherIdentity",
+          "notaryProfile"
+        ],
+        "properties": {
+          "windowsPublisher": false
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "buildFlavor"
+        ],
+        "properties": {
+          "platform": {
+            "const": "win"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "windowsPublisher"
+        ],
+        "properties": {
           "publisherIdentity": false,
           "notaryProfile": false
         }

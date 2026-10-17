@@ -9,8 +9,9 @@ function parseWindowsPublisher(value){
    typeof value.certificateThumbprint!=='string'||!/^[A-F0-9]{40}$/.test(value.certificateThumbprint))throw Error('Exact public Windows publisher pin required');
  return value;
 }
-function parseWindowsInstallerManifest(value){
- require('./package-customer-mac.cjs').validate(schema,value);
+function parseWindowsInstallerManifest(value,managedExisting=false){
+ if(typeof managedExisting!=='boolean')throw Error('Explicit Windows artifact flavor required');
+ require('./package-customer-mac.cjs').validate(managedExisting?require('./managed-host-windows-installer-manifest.schema.json'):schema,value);
  if(typeof value.signed!=='boolean'||(value.signed?!Object.hasOwn(value,'publisher'):Object.hasOwn(value,'publisher')))throw Error('Windows manifest signing identity required');
  if(value.signed)parseWindowsPublisher(value.publisher);
  return value;

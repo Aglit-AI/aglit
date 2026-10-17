@@ -27,34 +27,38 @@ if(signed){
  }
 }
 const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value).toLowerCase()!==value.toLowerCase())throw Error('Absolute reviewed Windows controller input required: '+name);return value;};
-const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entry=validate(entrySchema,JSON.parse(entryBytes));
+const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entryValue=JSON.parse(entryBytes),managed=Object.hasOwn(entryValue,'buildFlavor'),entry=validate(managed?require('../../scripts/deploy/managed-controller-entry.schema.json'):entrySchema,entryValue);
+if(managed&&!signed)throw Error('Managed existing-VM artifact requires exact native signer');
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Windows controller source/version mismatch');
-const baselinePath=input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=read(baselinePath,3*1024**2);
-const baseline=require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
-if(baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
+if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
+const baselinePath=managed?null:input('AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST'),baselineBytes=managed?null:read(baselinePath,3*1024**2);
+const baseline=managed?null:require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerWindowsGuestBaseline(JSON.parse(baselineBytes));
+if(!managed&&baseline.fastGitUpdates!==false)throw Error('Unqualified Windows Git updates denied');
 const trustPath=process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST?input('AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'):null;
 const trustBytes=trustPath?read(trustPath,16384):null;
 if(trustBytes)require(path.join(controller.app,'controller/baseline-admission.cjs')).parseCustomerGuestReleaseTrust(JSON.parse(trustBytes));
 
 // Guest release bytes are acquired separately under private native custody; never bundled in the host.
-const exclusionsPath=input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'),exclusionsBytes=read(exclusionsPath,262144),exclusions=JSON.parse(exclusionsBytes);
+const exclusionsPath=managed?null:input('AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS'),exclusionsBytes=managed?null:read(exclusionsPath,262144),exclusions=managed?null:JSON.parse(exclusionsBytes);
+if(!managed){
 if(!exclusions||Object.keys(exclusions).sort().join(',')!=='kind,publicKeys'||exclusions.kind!=='aglit-fleet-public-key-exclusions-v1'||!Array.isArray(exclusions.publicKeys)||exclusions.publicKeys.length<1||exclusions.publicKeys.length>100||new Set(exclusions.publicKeys).size!==exclusions.publicKeys.length)throw Error('Actual public fleet exclusions required');
 for(const key of exclusions.publicKeys)if(typeof key!=='string'||key.length>16384||!/^-----BEGIN PUBLIC KEY-----\r?\n(?:[A-Za-z0-9+/]{1,64}\r?\n)*[A-Za-z0-9+/]{1,64}={0,2}\r?\n-----END PUBLIC KEY-----(?:\r?\n)?$/.test(key)||createPublicKey(key).asymmetricKeyType!=='rsa')throw Error('Public RSA exclusions required');
-const templates=[['customer-windows-unattended.xml','72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
+}
+const templates=managed?[]:[['customer-windows-unattended.xml','72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
 if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New task-owned Windows controller output required');
 admitWindowsDirectory(path.dirname(output),false);
-const publicResources=[['customer-host-entry.json',entryPath,entryBytes],['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes],...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
+const publicResources=[['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const verifyCopied=root=>{for(const [name,,bytes]of publicResources)if(!read(path.join(root,name),3*1024**2).equals(bytes))throw Error('Copied Windows controller resource differs: '+name);
  const actual=fs.readdirSync(root).sort(),allowed=['app.asar',...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
  directories:{app:controller.app,output},files:[{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
- win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']}],artifactName:'Aglit.Customer-${version}-windows-x64.${ext}'},
+ win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
- afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(signed?{appExecutable:signedAppExecutable}:{})})];},
+ afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm'}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
  extraResources:publicResources.map(([to,from])=>({from,to}))};
