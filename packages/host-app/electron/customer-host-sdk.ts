@@ -1,3 +1,4 @@
+import type {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import { createCustomerHostVoiceSocket } from './customer-host-voice-socket';
 import http from 'node:http';
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
@@ -19,7 +20,7 @@ function parse(input:unknown):CustomerHostRequest {
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
-export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable'}) {
+export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
   let closed=false;
   const pending=new Set<http.ClientRequest>();
   const streams=new Map<string,{request:http.ClientRequest;frame:Electron.WebFrameMain;timer:ReturnType<typeof setInterval>}>();
@@ -64,6 +65,8 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     if(streaming&&(typeof action.id!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(action.id)||streams.has(action.id)||streams.size>=8))throw new Error('Bounded native stream required');
     if(pending.size>=16)throw new Error('Native product requests busy');
     const prepared=await prepare(event,action.request),id=action.id as string;
+    const auditTicket=!streaming?await deps.audit?.begin(action.request as CustomerHostRequest,prepared.connection):undefined;
+    if(auditTicket){await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}
     if(pending.size>=16||streaming&&(streams.has(id)||streams.size>=8))throw new Error('Native product transport busy');
     if(streaming&&prepared.operation.method!=='GET' && !(prepared.operation.method==='POST' &&
       ['providerStreamPublic','streamTerminalSessionPublicPost'].includes((action.request as CustomerHostRequest).operationId)))throw new Error('Declared native event stream required');
@@ -88,7 +91,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
             }
             else chunks.push(Buffer.from(chunk));
           });
-          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(()=>{if(settled)return;settled=true;const bytes=Buffer.concat(chunks);resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:bytes.toString('base64')});bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}).catch(fail);}});
+          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');await deps.audit!.complete(auditTicket,response.statusCode,bytes);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;settled=true;resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:bytes.toString('base64')});}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(fail);}});
           response.once('error',fail);
         }).catch(()=>{response.destroy();fail();});
       });
