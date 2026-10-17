@@ -153,14 +153,14 @@ export class PipelineState {
   private active(): PipelineJob[] {
     return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('queued','running','dispatching','uncertain') ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
   }
-  private retentionEligible(job: PipelineJob): boolean {
+  private retentionEligible(job: PipelineJob, hostIntermediates = false): boolean {
     // Failed builds cannot be promoted; preserve uncertain/recent/artifact owners.
     if (job.action !== 'build' || job.state !== 'failed' || job.build || !job.sha ||
-        !/^[a-f0-9]{40}$/.test(job.sha) || Date.now() - job.updatedAt < 48 * 3600000 ||
+        !/^[a-f0-9]{40}$/.test(job.sha) || (hostIntermediates ? job.deploymentTarget !== 'host-controller' : Date.now() - job.updatedAt < 48 * 3600000) ||
         (job.leaseExpiresAt ?? 0) >= Date.now()) return false;
     const pins = [...this.ctx.storage.sql.exec<{id:string}>(
-      "SELECT id FROM jobs WHERE id != ? AND (json_extract(data, '$.releaseId') = ? OR (json_extract(data, '$.sha') = ? AND state IN ('queued','dispatching','running','uncertain')) OR (json_extract(data, '$.sha') = ? AND json_extract(data, '$.build') IS NOT NULL)) LIMIT 1",
-      job.id, job.id, job.sha, job.sha)];
+      "SELECT id FROM jobs WHERE id != ? AND (json_extract(data, '$.releaseId') = ? OR json_extract(data, '$.baselineReleaseId') = ? OR (json_extract(data, '$.sha') = ? AND state IN ('queued','dispatching','running','uncertain')) OR (json_extract(data, '$.sha') = ? AND json_extract(data, '$.build') IS NOT NULL)) LIMIT 1",
+      job.id, job.id, job.id, job.sha, job.sha)];
     return pins.length === 0;
   }
   private inventory(id: string): PipelineInventory | undefined {
@@ -965,23 +965,29 @@ export class PipelineState {
         ? (body as Record<string, unknown>).action : undefined;
       if (retentionAction === 'retention-candidates' || retentionAction === 'retention-authorize') {
         if (operation !== 'build-runner') throw new Conflict('Retention requires the build credential');
-        strictObject(body, retentionAction === 'retention-candidates' ? ['action'] : ['action','jobId','expectedUpdatedAt']);
+        strictObject(body, retentionAction === 'retention-candidates' ? ['action','scope'] : ['action','jobId','expectedUpdatedAt','scope']);
+        if(body.scope!==undefined&&body.scope!=='host-intermediates')throw Error('Unknown retention scope');
+        const hostIntermediates=body.scope==='host-intermediates';
         if (body.action === 'retention-candidates') {
           return this.ctx.storage.transactionSync(() => {
-            const cursor = [...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>('SELECT created_at,job_id FROM retention_poll_cursor WHERE id = 1')][0] ?? {created_at:0,job_id:''};
+            const table=hostIntermediates?'host_retention_poll_cursor':'retention_poll_cursor';
+            if(hostIntermediates)this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_retention_poll_cursor(id INTEGER PRIMARY KEY CHECK(id=1),created_at INTEGER NOT NULL,job_id TEXT NOT NULL)');
+            const cursor = [...this.ctx.storage.sql.exec<{created_at:number;job_id:string}>(`SELECT created_at,job_id FROM ${table} WHERE id = 1`)][0] ?? {created_at:0,job_id:''};
+            const limit=hostIntermediates?4:100;
             const rows = [...this.ctx.storage.sql.exec<{id:string;created_at:number;data:string}>(
-              "SELECT id,created_at,data FROM jobs WHERE state = 'failed' AND json_extract(data, '$.action') = 'build' AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at,id LIMIT 100",cursor.created_at,cursor.created_at,cursor.job_id)];
+              `SELECT id,created_at,data FROM jobs WHERE state = 'failed' AND json_extract(data, '$.action') = 'build' ${hostIntermediates?"AND json_extract(data, '$.deploymentTarget') = 'host-controller'":''} AND (created_at > ? OR (created_at = ? AND id > ?)) ORDER BY created_at,id LIMIT ?`,cursor.created_at,cursor.created_at,cursor.job_id,limit)];
             const last = rows.at(-1);
-            if (rows.length === 100 && last) this.ctx.storage.sql.exec('INSERT INTO retention_poll_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id',last.created_at,last.id);
-            else this.ctx.storage.sql.exec('DELETE FROM retention_poll_cursor WHERE id = 1');
-            const jobs = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionEligible(job));
+            if (rows.length === limit && last) this.ctx.storage.sql.exec(`INSERT INTO ${table} VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id`,last.created_at,last.id);
+            else this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE id = 1`);
+            const jobs = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionEligible(job,hostIntermediates));
             return Response.json({jobs:jobs.map(job => ({jobId:job.id,sha:job.sha,updatedAt:job.updatedAt}))});
           });
         }
         if (typeof body.jobId !== 'string' || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(body.jobId) || !Number.isSafeInteger(body.expectedUpdatedAt)) throw Error('Invalid retention owner');
         const job = this.read(body.jobId);
-        if (!job || job.updatedAt !== body.expectedUpdatedAt || !this.retentionEligible(job)) throw new Conflict('Retention owner is protected or changed');
+        if (!job || job.updatedAt !== body.expectedUpdatedAt || !this.retentionEligible(job,hostIntermediates)) throw new Conflict('Retention owner is protected or changed');
         return Response.json({jobId:job.id,action:'build',status:'failed',sha:job.sha,observedAt:Date.now()/1000,
+          ...(hostIntermediates?{scope:'host-intermediates'}:{}),
           evidence:'https://pipeline.aglit.ai/api/pipeline/runner#'+job.id,authority:'authenticated-pipeline-runner'});
       }
       if(['listener-prepare','listener-attempt','listener-status','listener-ready'].includes(String((body as {action?:string})?.action))){

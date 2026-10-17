@@ -182,7 +182,28 @@ function collectArtifacts(config) {
     return result;
   } finally { unlock(); }
 }
-module.exports = { collectArtifacts, saveManifest, pinRelease };
+async function retireClosedFailedHostArtifacts(config, candidates, authorize, assertIdle) {
+  const root=artifactRoot(config);privateDirectory(root,root);const unlock=acquire(root),rows=[];
+  try {
+    let inspected=0;
+    for(const candidate of candidates){
+      if(!candidate||!ID.test(candidate.jobId)||!/^[a-f0-9]{40}$/.test(candidate.sha)||!Number.isSafeInteger(candidate.updatedAt))throw Error('Invalid failed host retention candidate');
+      const workspace=buildWorkspace(config,candidate.jobId);privateDirectory(root,workspace.root);
+      if(!fs.existsSync(workspace.manifest))continue;
+      const stat=fs.lstatSync(workspace.manifest);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>65536)throw Error('Protected failed host manifest required');
+      const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+      if(!manifest.hostOutputPlan||manifest.hostOwnedOutputs?.version!==2)continue;
+      const prior=path.join(config.stateDirectory,'automatic-retention',candidate.jobId+'-host-intermediates.json');
+      if(fs.existsSync(prior)){const st=fs.lstatSync(prior);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536||(st.mode&0o077)||(process.getuid&&st.uid!==process.getuid()))throw Error('Protected prior host retention intent required');continue;}
+      if(++inspected>4)break;
+      if(manifest.version!==2||manifest.jobId!==candidate.jobId||manifest.source!==candidate.sha)throw Error('Failed host canonical/native owner mismatch');
+      try{rows.push(...await require('./pipeline-host-retention.cjs').retireFailedIntermediates(config,manifest,()=>authorize(candidate),assertIdle));}
+      catch{assertIdle();rows.push({jobId:candidate.jobId,action:'preserved',reason:'failed-host-native-custody-unconfirmed'});}
+    }
+    return rows;
+  } finally {unlock();}
+}
+module.exports = { collectArtifacts, saveManifest, pinRelease, retireClosedFailedHostArtifacts };
 if (require.main === module) {
   try {
     const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
