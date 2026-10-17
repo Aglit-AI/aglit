@@ -81,6 +81,7 @@ function providerIdentity(input, allowExited = false) {
 }
 function registryIdentity(input, allowExited = false) {
   const filename = path.join(userData, 'runtime/active-provider-invocations', input.sessionId + '.json');
+  requireDirectory(path.dirname(filename));
   let record;
   try { record = JSON.parse(readOwned(filename, 65536)); }
   catch (error) { if (allowExited && error.code === 'ENOENT') return; throw error; }
