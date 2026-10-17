@@ -28,8 +28,12 @@ function createNativeRecovery({config,configPath,root}){
  const ingress=read(config.ingressCredentialPath,32768).toString().trim();
  const headersFor=req=>{const h={'x-aglit-pipeline-ingress':ingress};for(const key of ['cookie','authorization','x-aglit-csrf-token','x-csrf-token','x-aglit-csrf'])if(typeof req.headers[key]==='string')h[key]=req.headers[key];return h;};
  async function cloud(headers,pathname,options={}){
-  const response=await fetch(upstream+pathname,{...options,headers:{...headers,...options.headers},redirect:'error',signal:AbortSignal.timeout(15000)});
-  if(!response.ok)throw Error('Authenticated Pipeline authority unavailable');
+  // Pipeline intentionally rejects every non-Pipeline path after its router.
+  // Resolve the same session's real user through the canonical user origin.
+  const target=pathname==='/api/users/me'?'https://console.aglit.ai/api/users/me':upstream+pathname;
+  const routedHeaders={...headers,...options.headers};if(pathname==='/api/users/me')delete routedHeaders['x-aglit-pipeline-ingress'];
+  let response;try{response=await fetch(target,{...options,headers:routedHeaders,redirect:'error',signal:AbortSignal.timeout(15000)});}catch{const error=Error('Authenticated authority transport unavailable');error.nativeRecoveryStatus=503;error.nativeRecoveryReason='authority-unavailable';throw error;}
+  if(!response.ok){const error=Error('Authenticated Pipeline authority unavailable');error.nativeRecoveryStatus=response.status===401?401:response.status===403?403:503;error.nativeRecoveryReason=response.status===401?'login-required':response.status===403?'operator-denied':'authority-unavailable';throw error;}
   const text=await response.text();if(text.length>2000000)throw Error('Pipeline authority response exceeds bound');return JSON.parse(text);
  }
  async function authority(headers){
@@ -37,7 +41,7 @@ function createNativeRecovery({config,configPath,root}){
   // particular /api/pipeline rejects impersonation and non-operator sources.
   const snapshot=await cloud(headers,'/api/pipeline');
   const profile=await cloud(headers,'/api/users/me');const actor=profile.user;
-  if(typeof actor?.id!=='string'||!actor.id||typeof actor.email!=='string'||!operators.includes(actor.email.trim().toLowerCase()))throw Error('Verified Pipeline principal required');
+  if(typeof actor?.id!=='string'||!actor.id||typeof actor.email!=='string'||!operators.includes(actor.email.trim().toLowerCase())){const error=Error('Verified Pipeline principal required');error.nativeRecoveryStatus=403;error.nativeRecoveryReason='authority-invalid';throw error;}
   return{snapshot,actor:{userId:actor.id,email:actor.email.trim().toLowerCase()}};
  }
  function policy(snapshot,job){
