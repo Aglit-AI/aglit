@@ -183,15 +183,15 @@ def main():
             missing.difference_update(covered)
         if not missing:
             break
-    if len(coverage) > 16 or sum(row['packIdentity'][2] for row in coverage) > 16 * 1024**3:
-        raise ValueError('Bounded preservation verification exceeded')
+    if len(coverage) > 256 or sum(row['packIdentity'][2] for row in coverage) > 16 * 1024**3:
+        raise ValueError('Bounded preservation verification exceeded: ' + str(len(coverage)) + ' packs')
     state = source_state(source)
     missing_sizes = git(source, 'cat-file', '--batch-check=%(objectname) %(objectsize)',
                         data=b''.join(o.hex().encode() + b'\n' for o in sorted(missing))).splitlines() if missing else []
     if len(missing_sizes) != len(missing) or any(len(line.split()) != 2 or not line.split()[1].isdigit() for line in missing_sizes):
         raise ValueError('Missing-object write bound unavailable')
     logical_bytes = sum(int(line.split()[1]) for line in missing_sizes)
-    plan = {'version': 1, 'source': str(source), 'expectedHead': a.expected_head,
+    plan = {'version': 1, 'collectorSha256': digest(Path(__file__).read_bytes()), 'source': str(source), 'expectedHead': a.expected_head,
             'sourceOwnerSha256': digest(marker.read_bytes()), 'sourceState': state,
             'originalPacks': originals, 'alternate': alternate_bytes.decode() if alternate_bytes else None,
             'packedObjectCount': len(objects), 'objectsSha256': digest(b''.join(sorted(objects))),
@@ -243,7 +243,7 @@ def main():
         staging.mkdir(mode=0o700)
         if staging.stat().st_dev != canonical.stat().st_dev:
             raise ValueError('Preservation requires the same native filesystem')
-        sha = git(source, 'pack-objects', '--threads=1', '--window=0', str(staging / 'pack'), data=data, timeout=300).decode().strip()
+        sha = git(source, 'pack-objects', '--threads=1', '--no-reuse-delta', '--window=0', str(staging / 'pack'), data=data, timeout=300).decode().strip()
         if not re.fullmatch(r'[a-f0-9]{40}', sha):
             raise ValueError('Original missing-object pack was not sealed')
         staged_index = staging / ('pack-' + sha + '.idx')
