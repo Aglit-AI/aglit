@@ -19,13 +19,9 @@ function lanePaths(config, job) {
   // Keep pending-install custody away from older runners that do not invalidate
   // the new evidence file before they start writing dependencies.
   const abi = `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`;
-  let dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v3' : '';
+  const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v4' : '';
   let preservedHostSource;
-  if (job.deploymentTarget === 'host-controller') {
-    const legacySource = path.join(root, target, abi + '-dependencies-v2', 'sources', job.sha, 'source');
-    let exists=false;try { fs.lstatSync(legacySource); exists=true; } catch (error) { if(error.code!=='ENOENT')throw error; }
-    if(exists){preservedHostSource=legacySourceIdentity(config,legacySource,job.sha);dependencyProtocol='-dependencies-v2';}
-  }
+
   const lane = path.join(root, target, abi + dependencyProtocol);
   // Keep the resource lock shared while preserving every older revision's
   // source index and preparation bytes, including uncertain publications.
@@ -184,7 +180,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
       pnpm_config_cache_dir: path.join(paths.root, 'shared', 'package-metadata'),
       NX_CACHE_DIRECTORY: path.join(paths.cache, 'nx'), NX_WORKSPACE_DATA_DIRECTORY: path.join(paths.cache, 'nx-workspace'),
       NODE_COMPILE_CACHE: path.join(paths.cache, 'node'), NX_SKIP_NX_CACHE: 'false' };
-    return { ...paths, env, close };
+    return { ...paths, env, close, runnerDependencyRoot:config.runnerDependencyRoot||config.repo };
   } catch (e) { close(); throw e; }
 }
 async function installDependencies({ lane, job, run, log = console.log, runtime = false, deployment = false, authorize, stopped }) {
@@ -200,10 +196,8 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Hoisted installs materialize unrelated workspace importers even when filtered.
   // The thin host compiler resolves its own pinned packages inside this lane.
   const nodeLinker = packageName === 'host-app' ? 'isolated' : undefined;
-  // Native pnpm install otherwise also installs the desktop root importer.
-  // Make host workspace selection explicit and reject a missing host package.
-  const workspaceSelection = packageName === 'host-app'
-    ? ['--recursive', '--no-include-workspace-root', '--fail-if-no-match'] : [];
+  const hostDependencies = packageName === 'host-app'
+    ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot) : null;
   const pm = nativePackageManager('pnpm');
   const managerVersion = execFileSync(pm.executable, [...pm.args, '--version'], { cwd: lane.source, env: { ...process.env, ...lane.env, CI: 'true' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000, maxBuffer: 4096 }).trim();
   const declaredManager = JSON.parse(fs.readFileSync(path.join(lane.source, 'package.json'), 'utf8')).packageManager;
@@ -211,13 +205,13 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     const pin = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.exec(declaredManager);
     if (!pin || managerVersion !== pin[1]) throw Error('Pipeline package manager differs from the frozen repository pin');
   }
-  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion, ...(nodeLinker ? { nodeLinker, workspaceSelection } : {}) }));
+  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion, ...(hostDependencies ? { nodeLinker, hostDependencyProtocol:hostDependencies.protocol, projection:hostDependencies.fingerprint } : {}) }));
   const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'];
   for (const entry of fs.readdirSync(path.join(lane.source, 'packages'), { withFileTypes: true })) if (entry.isDirectory()) files.push('packages/' + entry.name + '/package.json');
   for (const file of files.sort()) if (fs.existsSync(path.join(lane.source, file))) hash.update(file).update(fs.readFileSync(path.join(lane.source, file)));
   const fingerprint = hash.digest('hex'), receipt = path.join(path.dirname(lane.source), 'dependencies.json');
   let previous; try { previous = JSON.parse(fs.readFileSync(receipt, 'utf8')); } catch {}
-  const modules = path.join(lane.source, 'node_modules/.modules.yaml');
+  const modules = hostDependencies?.modules ?? path.join(lane.source, 'node_modules/.modules.yaml');
   const modulesPresent = fs.existsSync(modules);
   let layoutMatches = !nodeLinker;
   if (nodeLinker && modulesPresent) {
@@ -234,12 +228,13 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     }
   }
   if (previous?.fingerprint === fingerprint && modulesPresent && layoutMatches) {
+    hostDependencies?.verify();hostDependencies?.verifyLink();
     log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: true, elapsedMs: Date.now() - started } })); return;
   }
   // Older runners recognize only dependencies.json and must never mistake a
   // completed-but-unadmitted install for a cache hit during listener handoff.
   const durableInstall = job.deploymentTarget === 'host-controller';
-  if (durableInstall && (![`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v3`,`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-dependencies-v2`].includes(path.basename(lane.lane)) || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
+  if (durableInstall && (path.basename(lane.lane)!==`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v4` || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
   const pendingReceipt = path.join(path.dirname(lane.source), 'dependencies-pending-capacity.json');
   let pending, pendingStat;
   if (durableInstall) try { pendingStat = fs.lstatSync(pendingReceipt); } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -262,6 +257,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   try {
     await assertCapacity(lane.store);
     if (pendingCapacity) {
+      hostDependencies?.verify();hostDependencies?.verifyLink();
       // Supported idle pruning can restore capacity without rebuilding its store.
       // The full budget has just passed under the normal shared store lock.
       admitDependencies();
@@ -269,7 +265,9 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     }
     fs.rmSync(receipt, { force: true });
     if (durableInstall) fs.rmSync(pendingReceipt, { force: true });
-    await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', ...workspaceSelection, '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...filters.flatMap(filter => ['--filter', filter])], { cwd: lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    hostDependencies?.prepare();
+    await run(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    hostDependencies?.verify();hostDependencies?.link();
     // Record only successful native-child completion here. The normal cache
     // receipt is still withheld until the following full capacity gate passes.
     if (durableInstall) saveDependencies(pendingReceipt, { kind: 'aglit-pipeline-dependencies-pending-capacity-v1', version: 1, fingerprint, source: job.sha, completedAt: Date.now() });
