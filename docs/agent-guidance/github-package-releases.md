@@ -32,12 +32,13 @@ Windows targets require valid Authenticode signatures. The host's Windows output
 also includes a ZIP so the native installer can be compared to its update payload.
 Unrelated managed rollout and signing policies retain their existing behavior.
 
-Host downloads use ordinary `v<version>` releases and the existing latest pointer.
-Desktop VM runtime releases use `desktop-v<version>` and do not change that pointer.
-Both retain `Aglit AI`, bundle identifier `ai.aglit.desktop`, standard installer
-filenames, and the established updater manifest formats. Host customer filenames
-are normalized only while copying admitted bytes into isolated release staging.
-This avoids rebuilding the host when only the VM runtime changes.
+Desktop VM runtime releases retain ordinary `v<version>` tags and the existing
+latest pointer. Host releases use `host-v<version>` and never change that pointer,
+so the legacy desktop updater cannot accidentally install a host controller into
+a VM. Host discovery/download routing must select the host tag explicitly before
+customer publication is enabled. Both retain `Aglit AI`, bundle identifier
+`ai.aglit.desktop`, their existing installer filenames and updater manifest formats.
+This avoids rebuilding/notarizing the host when only the VM runtime changes.
 
 ## Privacy and promotion
 

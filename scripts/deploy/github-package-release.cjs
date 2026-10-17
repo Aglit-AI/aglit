@@ -20,10 +20,10 @@ function repository(packageName, platform) {
 }
 function releaseTag(packageName,version) {
   need(['desktop-app','host-app'].includes(packageName) && /^\d+\.\d+\.\d+$/.test(version),'package-version');
-  return packageName === 'host-app' ? `v${version}` : `desktop-v${version}`;
+  return packageName === 'host-app' ? `host-v${version}` : `v${version}`;
 }
-function assetNames(version, platform) {
-  const stem = `Aglit.AI-${version}-${platform === 'mac' ? 'mac-arm64' : 'win-x64'}`;
+function assetNames(version, platform, packageName = 'desktop-app') {
+  const stem = `${packageName === 'host-app' ? 'Aglit.Customer' : 'Aglit.AI'}-${version}-${platform === 'mac' ? 'mac-arm64' : packageName === 'host-app' ? 'windows-x64' : 'win-x64'}`;
   return platform === 'mac' ? [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] : [stem + '.exe', stem + '.exe.blockmap', stem + '.zip'];
 }
 function updater(receipt) {
@@ -50,7 +50,7 @@ function inspect(directory, packageName, platform, version, source) {
   const python = process.platform === 'win32' ? 'python' : 'python3';
   const output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source], { env, timeout: 1800000 });
   const receipt = JSON.parse(output);
-  need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform)), 'closed-inspection-receipt');
+  need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
 }
 function immutableFile(file) {
@@ -95,9 +95,9 @@ async function stage(packageName, platform, options) {
   const buildRelative = path.relative(root,buildTiming);
   const timingFile = buildRelative.startsWith('release'+path.sep+'github-build-') && fs.existsSync(buildTiming) ? buildTiming : path.join(workspace,'timings.jsonl');
   process.env.AGLIT_GITHUB_RELEASE_TIMINGS=timingFile;
-  const names = assetNames(version,platform);
+  const names = assetNames(version,platform,packageName);
   for (const name of names) {
-    const inputName = packageName === 'host-app' ? name.replace('Aglit.AI-','Aglit.Customer-').replace('-win-x64','-windows-x64') : name;
+    const inputName = name;
     const input = path.join(directory,inputName);immutableFile(input);
     fs.copyFileSync(input,path.join(stageRoot,name),fs.constants.COPYFILE_EXCL);
   }
@@ -124,7 +124,7 @@ async function promote(packageName, platform, options) {
   const repo = repository(packageName,platform);privateRepository(repo);
   const release = JSON.parse(gh(['release','view',candidate,'--repo',repo,'--json','databaseId,isDraft,assets']));
   const updateName = platform === 'mac' ? 'latest-mac.yml' : 'latest.yml';
-  const names = [...assetNames(version,platform),updateName,'github-release.json'];
+  const names = [...assetNames(version,platform,packageName),updateName,'github-release.json'];
   need(release.isDraft === true && JSON.stringify(release.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()), 'candidate-inventory');
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(),'aglit-github-release-'));
   try {
@@ -141,7 +141,7 @@ async function promote(packageName, platform, options) {
     need(!existing.error && existing.status === 1 && /^HTTP\/\S+\s+404\b/m.test(existing.stdout), 'version-already-exists-or-unverifiable');
     if (options['--mode'] === 'verify') { console.log('Verified installer, ZIP, privacy, source and updater.');return; }
     need(options['--mode'] === 'publish','mode');
-    gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}`,'--notes',`${packageName} installer and updater assets. Source: ${source}.`,'--draft=false',`--latest=${packageName==='host-app'}`]);
+    gh(['release','edit',candidate,'--repo',repo,'--tag',releaseTag(packageName,version),'--title',`${packageName} v${version}`,'--notes',`${packageName} installer and updater assets. Source: ${source}.`,'--draft=false',`--latest=${packageName==='desktop-app'}`]);
     const published = JSON.parse(gh(['release','view',releaseTag(packageName,version),'--repo',repo,'--json','isDraft,assets,url']));
     need(published.isDraft === false && JSON.stringify(published.assets.map(a=>a.name).sort()) === JSON.stringify([...names].sort()),'publication-unverified');
     console.log(JSON.stringify({published:true,url:published.url,package:packageName,platform,version}));

@@ -310,8 +310,10 @@ def inspect_windows(installer, zipped):
         extract_7z(program, archive, root / 'app')
         need(directory_inventory(root / 'app') == zipped, 'installer-zip-payload-mismatch')
 
-def asset_names(version, platform):
-    stem = f'Aglit.AI-{version}-' + ('mac-arm64' if platform == 'mac' else 'win-x64')
+def asset_names(version, platform, package):
+    brand = 'Aglit.Customer' if package == 'host-app' else 'Aglit.AI'
+    suffix = 'mac-arm64' if platform == 'mac' else 'windows-x64' if package == 'host-app' else 'win-x64'
+    stem = f'{brand}-{version}-{suffix}'
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
@@ -320,7 +322,7 @@ def main():
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
-    names = asset_names(version, platform)
+    names = asset_names(version, platform, package)
     zip_path = root / next(name for name in names if name.endswith('.zip'))
     spec = importlib.util.spec_from_file_location('shared_zip', pathlib.Path(__file__).with_name('inspect-shared-release-zip.py'))
     shared = importlib.util.module_from_spec(spec)
