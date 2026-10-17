@@ -1,16 +1,19 @@
 'use strict';
 // Source observations never claim a release or acquire/release a build lease.
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
-function createSourceObserver({config,buildPlatform,api}){
+function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
+ if(mobileSourceSha!==undefined&&!/^[a-f0-9]{40}$/.test(mobileSourceSha))throw Error('Exact mobile source revision required');
  let pairedSourceSha,pairedSourceCapability=false,iosReviewSourceCapability=false,iosCompileOnlyCapability=false;
  const reportSource=async()=>{
    const raw=execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/commits?sha=master&per_page=20'],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000});
    const verifiedCommits=JSON.parse(raw);
    const commits=verifiedCommits.map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
-   if(buildPlatform==='mac'&&pairedSourceSha!==commits[0].sha){
+   const mobileSource=mobileSourceSha?commits.find(c=>c.sha===mobileSourceSha):commits[0];
+   if(!mobileSource)throw Error('Selected mobile source is outside the verified master history');
+   if(buildPlatform==='mac'&&pairedSourceSha!==mobileSource.sha){
     // Admit this capability only from the exact selected source, not the runner version.
-    const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+commits[0].sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
-    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');iosCompileOnlyCapability=adapter.includes("authorization?.compileOnly")&&sourceFile("scripts/deploy/pipeline-local-ios.cjs").includes("Compilation-only Pipeline authorization required")&&ios.includes("Compilation-only Pipeline jobs cannot sign or upload");pairedSourceSha=commits[0].sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;iosCompileOnlyCapability=false;pairedSourceSha=undefined;}
+    const sourceFile=file=>{const value=JSON.parse(execFileSync(config.githubExecutable||'gh',['api','repos/Aglit-AI/monorepo/contents/'+file+'?ref='+mobileSource.sha],{cwd:config.repo,encoding:'utf8',timeout:20000,maxBuffer:1000000}));if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Unverified mobile source capability');return Buffer.from(value.content,'base64').toString('utf8');};
+    try{const adapter=sourceFile('scripts/deploy/pipeline-resource-release.cjs'),ios=sourceFile('packages/mobile-app/scripts/deploy-ios.js');pairedSourceCapability=adapter.includes('authorization?.pairedMobileRelease')&&ios.includes('App Store target is not authorized for this Pipeline release')&&sourceFile('packages/mobile-app/scripts/deploy-android.js').includes('Paired Android targets are not authorized');iosReviewSourceCapability=adapter.includes('authorization?.submitForReview')&&ios.includes('ensureManualAppStoreRelease')&&ios.includes('authorization?.submitForReview');iosCompileOnlyCapability=adapter.includes("authorization?.compileOnly")&&sourceFile("scripts/deploy/pipeline-local-ios.cjs").includes("Compilation-only Pipeline authorization required")&&ios.includes("Compilation-only Pipeline jobs cannot sign or upload");pairedSourceSha=mobileSource.sha;}catch{pairedSourceCapability=false;iosReviewSourceCapability=false;iosCompileOnlyCapability=false;pairedSourceSha=undefined;}
    }
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
@@ -18,9 +21,9 @@ function createSourceObserver({config,buildPlatform,api}){
    const observed=await api({action:'source',source});
    const enriched={...source,checkedAt:Date.now(),commits};let publish=false;
    if(buildPlatform==='mac'&&observed.pairedMobileReleaseSupported===true){
-    commits[0].pairedMobileRelease=pairedSourceCapability;
-    if(observed.iosReviewSubmissionSupported===true)commits[0].iosReviewSubmission=iosReviewSourceCapability;
-    if(observed.iosCompileOnlySupported===true)commits[0].iosCompileOnly=iosCompileOnlyCapability;
+    mobileSource.pairedMobileRelease=pairedSourceCapability;
+    if(observed.iosReviewSubmissionSupported===true)mobileSource.iosReviewSubmission=iosReviewSourceCapability;
+    if(observed.iosCompileOnlySupported===true)mobileSource.iosCompileOnly=iosCompileOnlyCapability;
     publish=true;
    }
    if(observed.hostProducerSummarySupported===true){
@@ -59,14 +62,15 @@ function createSourceObserver({config,buildPlatform,api}){
      await api({action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated});
     }
    }
-   return {headSha:source.headSha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&iosCompileOnlyCapability};
+   return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&iosReviewSourceCapability,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&iosCompileOnlyCapability};
   };
  return reportSource;
 }
 module.exports={createSourceObserver};
 if(require.main===module){
  (async()=>{
-  if(process.argv.length!==2||process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Mac source observer required');
+  const args=process.argv.slice(2);
+  if(!(args.length===0||args.length===2&&args[0]==='--verify-mobile-source'&&/^[a-f0-9]{40}$/.test(args[1]))||process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Mac source observer and exact optional mobile revision required');
   const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
   if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.buildCredentialPath)||!path.isAbsolute(config.ingressCredentialPath))throw Error('Existing source observer configuration required');
   const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim(),ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
@@ -74,7 +78,7 @@ if(require.main===module){
    const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Source observation denied');return response.json();
   };
-  const observed=await createSourceObserver({config,buildPlatform:'mac',api})();
+  const observed=await createSourceObserver({config,buildPlatform:'mac',api,mobileSourceSha:args[1]})();
   console.log(JSON.stringify({...observed,buildLeaseChanged:false}));
  })().catch(()=>{console.error('Source observation unavailable; release gates unchanged');process.exitCode=1;});
 }

@@ -80,3 +80,10 @@ Provenance, source-owner and lifecycle records are reread before reporting. Any
 artifact, changed source, extra file or active/unknown process retains quarantine.
 Publication remains unknown; the check never adopts, retries or certifies a Play
 upload. A new release still requires the normal policies and immutable source.
+
+The native source observer can verify `--verify-mobile-source <exact SHA>` for a
+revision still present in GitHub's current bounded master history. It fetches that
+revision's actual mobile adapters and reports only its verified capabilities;
+the observed master head stays unchanged. This allows a retained frozen release
+to be retried without forcing a new source/dependency generation. It does not
+claim a job, bypass policies or borrow another revision's release capabilities.
