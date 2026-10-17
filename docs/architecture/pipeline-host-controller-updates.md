@@ -6,6 +6,22 @@ canary and promote. Omission preserves existing guest desktop behavior. A host
 release cannot be deployed through an implicit guest command, and guest releases
 cannot be promoted as host installers.
 
+The `host-app` package uses the same Source → Staging → Production layout,
+transition editor, registered device cohorts, workflows and execution history as
+the other Pipeline packages. Its build component is fixed to `host-controller`;
+the `desktop-app` package is fixed to `guest-desktop`. Candidates, latest
+deployments, workflow children, QA release selection and history follow that
+package target, including the bounded host rollout history. A host page never
+offers guest generation rollback as host recovery. Both packages still use the
+same authoritative desktop transition policies.
+
+Host continuous deployment controls and all registered devices' migration
+acceptance remain a supplemental section below the shared stages. Enrollment is
+not migration evidence. A newer unresolved host rollout invalidates historical
+acceptance; the original installer receipt and its bound native control outcome
+are still required. Guest health and capacity in device details describe the
+retained VM, separately from host installation.
+
 The shared customer installer is the only admitted host package. The native build
 adapter admits an existing producer output and seals its immutable source commit,
 installer SHA-256, platform and installed version in `build.hostControllerInstallers`.
