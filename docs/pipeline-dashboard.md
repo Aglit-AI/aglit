@@ -14,6 +14,14 @@ Refreshes run serially. Calls made during an in-flight refresh produce one follo
 
 This is presentation and read scheduling only. Existing command, policy revision, CSRF, workflow approval and promotion checks remain authoritative. A cleanup request receipt does not establish successful cleanup; the device's completion result is required.
 
+The authenticated GitHub change report reconciles previously unsupported packages
+against the current release-adapter mapping. A newly supported package leaves the
+unsupported list and marks its resources for delivery at the observed source, even
+when master has not advanced. Unknown packages and source areas remain blocked;
+existing release outcomes and publication evidence are preserved. Repeating that
+report does not dispatch another release or restart a native rollout. Adapter
+coverage alone does not establish verified continuous deployment.
+
 ## Validation and inventory cadence
 
 Inspect the authenticated dashboard at desktop and narrow widths, including capacity
