@@ -53,11 +53,15 @@ objects, including unreachable objects. This is separate from checkout deletion.
 Under the same source's canonical nonwaiting heavy wrapper, invoke
 `pipeline-share-git-objects.cjs --plan --source <exact-lane-source>
 --expected-head <40-character-SHA>`. Review the saved private plan before the
-matching `--apply` call. It requires idle lanes and the shared-store lease.
+matching `--apply` call. It requires the selected lane to be idle, the canonical
+heavy lease and the shared-store lease; other lanes and their locks stay untouched.
 Private plans, intents and receipts live outside Git at
 `/private/var/tmp/aglit-pipeline-maintenance-<uid>/shared-git-migration`.
 A changed plan, unknown ownership, kept pack, active reference, native warning,
 missing index, insufficient preservation headroom or interrupted intent defers.
+Original owned tooling clones also qualify when they have no native references;
+configured listener sources remain protected. An input-only model compiler root
+can share Git history while its source, dependencies and frozen HEAD stay intact.
 
 The migration verifies canonical packs natively, pins them against collection,
 and seals a separate pack for every unique original object. That pack is verified

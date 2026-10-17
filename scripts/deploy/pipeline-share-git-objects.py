@@ -144,10 +144,13 @@ def custody(config, source):
     identity(store, True)
     if json.loads(store.read_text())['pid'] != parent:
         raise ValueError('Original shared-store lease changed')
-    # Repeat the supported idle-lane guard before every mutation.
-    helper = Path(__file__).with_name('pipeline-package-store.cjs')
-    run([os.environ.get('AGLIT_GIT_MIGRATION_NODE', 'node'), '-e',
-         'require(process.argv[1]).assertIdleLanes(process.argv[2])', str(helper), str(root)])
+    # Other lanes' unresolved locks do not authorize changes to them and do not
+    # prevent preservation of this independent source. Keep its own lease idle.
+    if source.parent.parent != root / 'release-tooling':
+        lane = (source.parent.parent.parent if source.parent.parent.name == 'sources'
+                else source.parent.parent if source.parent.name == 'reusable-v1' else source.parent)
+        if os.path.lexists(lane / '.build-lock'):
+            raise ValueError('Selected lane is occupied or uncertain')
     native_idle(source)
 
 
@@ -187,7 +190,7 @@ def main():
     if alternate_bytes not in (None, (str(common / 'objects') + '\n').encode()):
         raise ValueError('Unknown original alternate is protected')
     files = sorted(private.glob('pack-*'))
-    if not files or len(files) > 256 or any(not re.fullmatch(r'pack-[a-f0-9]{40}\.(pack|idx|rev|mtimes|promisor)', f.name) for f in files):
+    if not files or len(files) > 4096 or any(not re.fullmatch(r'pack-[a-f0-9]{40}\.(pack|idx|rev|mtimes|promisor)', f.name) for f in files):
         raise ValueError('Unknown or kept private packs are protected')
     originals = {f.name: identity(f) for f in files}
     indexes = [f for f in files if f.suffix == '.idx']
