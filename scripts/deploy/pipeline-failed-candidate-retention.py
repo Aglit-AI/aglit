@@ -319,7 +319,10 @@ def manual_main(args):
                 for target in selection["targets"]:
                     require_legacy_guard(state, "idle-manual-worktree-dependency-retention")
                     scoped_manual_references(source)
-                    path = Path(target["path"]); st = path.lstat()
+                    directory(source)
+                    path = Path(target["path"])
+                    directory(path)
+                    st = path.lstat()
                     require(not path.is_symlink() and st.st_dev == target["dev"] and st.st_ino == target["ino"]
                             and st.st_mtime_ns == target["mtimeNs"] and st.st_ctime_ns == target["ctimeNs"],
                             "manual-dependency-root-changed-after-intent")
