@@ -1,3 +1,4 @@
+import { latestCdJob } from './pipeline-cd-job-query';
 import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
 import {parseModelProxyStatus} from './pipeline-model-proxy';
 import {PipelineDesktopCd,DesktopCdConflict,changesDesktopDelivery} from './pipeline-desktop-cd';
@@ -657,7 +658,7 @@ export class PipelineState {
       if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!source.resourceAdapters?.includes(resourceId)||(!isMobileCdResource(resourceId)&&source.headSha!==sha)||!source.commits?.some(c=>c.sha===sha))continue;
       if(resourceId==='google-play'&&(!this.policies.read('mobile','canary').deployEnabled||!source.commits.some(c=>c.sha===sha&&(c as {pairedMobileRelease?:boolean}).pairedMobileRelease===true)))continue;
       const rootRequestId='cd-'+resourceId+'-'+sha;
-      const previousRow=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE request_id=? OR substr(request_id,1,?)=? ORDER BY created_at DESC LIMIT 1",rootRequestId,rootRequestId.length+7,rootRequestId+'-retry-')][0];
+      const previousRow=latestCdJob(this.ctx.storage.sql,rootRequestId);
       const previous=previousRow?JSON.parse(previousRow.data) as PipelineJob:undefined;
       if(previous&&!mobileCdRetryAllowed(previous))continue;
       const requestId=previous?rootRequestId+'-retry-'+previous.id:rootRequestId;
@@ -683,7 +684,7 @@ export class PipelineState {
     const projected=cdResourceIds.map(resourceId=>{
       const desired=targets.find(t=>t.resource_id===resourceId),{policy}=this.cdPolicy(resourceId);
       const requestId=desired?'cd-'+resourceId+'-'+desired.desired_sha:'';
-      const job=desired&&[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE request_id=? OR substr(request_id,1,?)=? ORDER BY created_at DESC LIMIT 1",requestId,requestId.length+7,requestId+'-retry-')][0];
+      const job=desired&&latestCdJob(this.ctx.storage.sql,requestId);
       const release=job?JSON.parse(job.data) as PipelineJob:undefined;
       const configured=policy.deployEnabled&&policy.autoDeployEnabled&&policy.steps.length===0&&source?.resourceAdapters?.includes(resourceId)===true;
       const priorUncertain=desired&&!release&&[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='uncertain' AND json_extract(data,'$.resourceId')=? ORDER BY created_at DESC LIMIT 1",resourceId)][0];
