@@ -462,7 +462,7 @@ export class PipelineState {
   private cdCursor(){return [...this.ctx.storage.sql.exec<{head_sha:string;unsupported:string}>('SELECT head_sha,unsupported FROM cd_cursor WHERE id=1')][0];}
   private cdTargets(){return [...this.ctx.storage.sql.exec<{resource_id:CdResourceId;desired_sha:string;reported_at:number}>('SELECT resource_id,desired_sha,reported_at FROM cd_targets')];}
   private cdPolicy(resourceId:CdResourceId){
-    const target:Record<CdResourceId,['mobile'|'public-api'|'web','canary'|'production]>={
+    const target:Record<CdResourceId,['mobile'|'public-api'|'web','canary'|'production']>={
       'public-worker':['public-api','production'],testflight:['mobile','canary'],'google-play':['mobile','production'],website:['web','production'],'web-app':['web','production']};
     const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
   }
@@ -475,11 +475,10 @@ export class PipelineState {
       // A policy switch grants no authority to bypass release windows or QA.
       if(!policy.deployEnabled||!policy.autoDeployEnabled||policy.steps.length||!source.resourceAdapters?.includes(resourceId)||source.headSha!==sha||!source.commits?.some(c=>c.sha===sha))continue;
       if(resourceId==='google-play'&&(!this.policies.read('mobile','canary').deployEnabled||!source.commits.some(c=>c.sha===sha&&(c as {pairedMobileRelease?:boolean}).pairedMobileRelease===true)))continue;
-      if(this.active().some(j=>j.action==='resource-release'&&j.resourceId===resourceId))continue;
       const requestId='cd-'+resourceId+'-'+sha;
       if([...this.ctx.storage.sql.exec('SELECT 1 FROM jobs WHERE request_id=? LIMIT 1',requestId)].length)continue;
-      // A previous uncertain publication keeps ownership until an operator reconciles it.
-      if([...this.ctx.storage.sql.exec('SELECT 1 FROM jobs WHERE state=? AND json_extract(data,\'$.resourceId\')=? LIMIT 1','uncertain',resourceId)].length)continue;
+      // Use canonical atomic admission for ownership and fresh quarantine proof.
+      // Preserve uncertain jobs; CD never reconciles them or bypasses workflow gates.
       const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{})};
       try{this.command(command,'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
     }
