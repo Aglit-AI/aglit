@@ -16,7 +16,10 @@ function lanePaths(config, job) {
   if (!target) throw Error('Unknown Pipeline build target');
   if (!/^[a-f0-9]{40}$/.test(job.sha)) throw Error('Invalid Pipeline source revision');
   const root = pipelineRoot(config);
-  const lane = path.join(root, target, `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`);
+  // Keep pending-install custody away from older runners that do not invalidate
+  // the new evidence file before they start writing dependencies.
+  const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-dependencies-v2' : '';
+  const lane = path.join(root, target, `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}${dependencyProtocol}`);
   // Keep the resource lock shared while preserving every older revision's
   // source index and preparation bytes, including uncertain publications.
   const revision = path.join(lane, 'sources', job.sha);
@@ -197,14 +200,45 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   if (previous?.fingerprint === fingerprint && modulesPresent && layoutMatches) {
     log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: true, elapsedMs: Date.now() - started } })); return;
   }
+  // Older runners recognize only dependencies.json and must never mistake a
+  // completed-but-unadmitted install for a cache hit during listener handoff.
+  const durableInstall = job.deploymentTarget === 'host-controller';
+  if (durableInstall && (path.basename(lane.lane) !== `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-dependencies-v2` || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
+  const pendingReceipt = path.join(path.dirname(lane.source), 'dependencies-pending-capacity.json');
+  let pending, pendingStat;
+  if (durableInstall) try { pendingStat = fs.lstatSync(pendingReceipt); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  if (pendingStat) {
+    const stat = pendingStat;
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size > 65536 || (stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid()) throw Error('Protected pending dependency evidence required');
+    pending = JSON.parse(fs.readFileSync(pendingReceipt, 'utf8'));
+    if (!pending || Object.keys(pending).sort().join(',') !== 'completedAt,fingerprint,kind,source,version' || pending.kind !== 'aglit-pipeline-dependencies-pending-capacity-v1' || pending.version !== 1 || !/^[a-f0-9]{64}$/.test(pending.fingerprint) || !/^[a-f0-9]{40}$/.test(pending.source) || !Number.isSafeInteger(pending.completedAt) || pending.completedAt < 1) throw Error('Unknown pending dependency evidence preserved');
+  }
+  const pendingCapacity = pending?.fingerprint === fingerprint && pending.source === job.sha && modulesPresent && layoutMatches;
+  const saveDependencies = (file, value) => {
+    const temporary = file + '.' + process.pid + '.tmp';
+    fs.writeFileSync(temporary, JSON.stringify(value), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, file);
+  };
+  const admitDependencies = () => {
+    saveDependencies(receipt, { version: 1, fingerprint, source: job.sha, completedAt: Date.now() });
+    if (durableInstall) fs.rmSync(pendingReceipt, { force: true });
+  };
   const close = await acquireStore({ store: lane.store, jobId: job.id, authorize, stopped });
   try {
     await assertCapacity(lane.store);
+    if (pendingCapacity) {
+      // Supported idle pruning can restore capacity without rebuilding its store.
+      // The full budget has just passed under the normal shared store lock.
+      admitDependencies();
+      log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: true, capacityRevalidated: true, elapsedMs: Date.now() - started } })); return;
+    }
     fs.rmSync(receipt, { force: true });
+    if (durableInstall) fs.rmSync(pendingReceipt, { force: true });
     await run(process.execPath, ['scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...filters.flatMap(filter => ['--filter', filter])], { cwd: lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    // Record only successful native-child completion here. The normal cache
+    // receipt is still withheld until the following full capacity gate passes.
+    if (durableInstall) saveDependencies(pendingReceipt, { kind: 'aglit-pipeline-dependencies-pending-capacity-v1', version: 1, fingerprint, source: job.sha, completedAt: Date.now() });
     await assertCapacity(lane.store);
-    const temporary = receipt + '.' + process.pid + '.tmp';
-    fs.writeFileSync(temporary, JSON.stringify({ version: 1, fingerprint, source: job.sha, completedAt: Date.now() }), { flag: 'wx', mode: 0o600 }); fs.renameSync(temporary, receipt);
+    admitDependencies();
   } finally { close(); }
   log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: false, elapsedMs: Date.now() - started } }));
 }
