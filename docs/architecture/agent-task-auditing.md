@@ -52,3 +52,45 @@ sequenceDiagram
     Review-->>Tasks: Verified original goal and artifact hashes
     Tasks-->>Caller: Response-only bounded evidence with original request hashes
 ```
+
+`p1_employee list` also returns the response-only `delegationCapability` from the
+current authenticated code-owned source-device squad. It includes the native
+process generation/PID, original calling agent/chat, registered source identity,
+public-key fingerprints and a digest of the sorted canonical roster. Reporting
+lines are presentation metadata; the existing same-team task policy permits
+peer creation and control subject to enrolled keys, exact task scope and runtime
+approvals. This receipt does not grant access or broaden that policy.
+
+A valid enrolled source with no other squad member reports `no-peer`. Empty,
+ambiguous or malformed rosters, any missing/invalid enrollment, and unavailable
+native generation identity report `blocked`; they never become proof that no
+peer exists. When an otherwise valid roster has missing keys, its other correctly enrolled peers remain visible in the blocked capability.
+No private keys are read. Returned identities contain public-key fingerprints rather than raw public keys.
+
+For a real normal `create` attempt targeting an employee outside a verified
+singleton squad, the backend can return an audited error with a closed
+`delegationDenial` before calling the existing employee dispatcher. Its admission
+is `no-task-or-run-admitted`, bound to the exact execution, caller/chat, requested
+employee, current capability and request digest. Unknown or invalid inputs reject
+before this projection and cannot produce qualifying denial evidence. A list,
+a role label, an unsupported flag or a skipped create is not denial proof.
+Positive delegation continues through the existing signed encrypted employee
+request and canonical task/run receipt; it must be proved independently.
+
+Both digests use SHA256 of JSON after normal JSON serialization (including its
+omission of undefined values), recursive lexical object-key sorting and another
+JSON serialization. Arrays retain their order. `requestSha256` hashes
+`{toolName:'p1_employee',arguments:<exact native validated arguments>}`, including
+common execution metadata present in the native audit. `capabilitySha256` hashes
+every capability field except `observedAt` and `capabilitySha256`; roster members
+and eligible peers are sorted lexically by employee ID. No caller-supplied role,
+expected digest or capability flag is accepted.
+
+```mermaid
+flowchart LR
+    Create[Normal employee create] --> Schema[Generated input validation]
+    Schema --> Roster[Read authenticated canonical squad and enrolled keys]
+    Roster --> Peer[Existing signed peer dispatch and native approvals]
+    Roster --> Singleton[Valid enrolled singleton and unassigned target]
+    Singleton --> Denial[Audited denial before task or run admission]
+```

@@ -1,0 +1,69 @@
+$defs:
+  P1EmployeeDelegationSource:
+    type: object
+    additionalProperties: false
+    required: [employeeId, agentId, deviceId, publicKeyFingerprint]
+    properties:
+      employeeId: { type: string, minLength: 1, maxLength: 256 }
+      agentId: { type: string, minLength: 1, maxLength: 256 }
+      deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+      publicKeyFingerprint: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$' }
+  P1EmployeeDelegationPeer:
+    type: object
+    additionalProperties: false
+    required: [employeeId, agentId, deviceId, publicKeyFingerprint]
+    properties:
+      employeeId: { type: string, minLength: 1, maxLength: 256 }
+      agentId: { type: string, minLength: 1, maxLength: 256 }
+      deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+      publicKeyFingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+  P1EmployeeDelegationCapability:
+    type: object
+    additionalProperties: false
+    required: [kind, state, reason, observedAt, teamId, agentId, sessionId, source, generationId, generationPid, rosterCount, rosterSha256, eligiblePeers, capabilitySha256]
+    description: Response-only current native capability from the authenticated code-owned squad and enrolled public keys. A no-peer result requires one valid enrolled source and no other member; malformed or incomplete enrollment is blocked. Reporting lines do not grant or restrict existing team operations.
+    properties:
+      kind: { type: string, const: aglit-employee-delegation-capability-v1 }
+      state: { type: string, enum: [available, no-peer, blocked] }
+      reason:
+        type: string
+        enum: [none, no-enrolled-same-team-peer, context-unavailable, roster-unavailable, roster-invalid, enrollment-unavailable, generation-unavailable]
+      observedAt: { type: integer, minimum: 1 }
+      teamId: { type: [string, 'null'], minLength: 1, maxLength: 256 }
+      agentId: { type: [string, 'null'], minLength: 1, maxLength: 256 }
+      sessionId: { type: [string, 'null'], minLength: 1, maxLength: 256 }
+      source:
+        oneOf:
+          - $ref: '#/$defs/P1EmployeeDelegationSource'
+          - { type: 'null' }
+      generationId: { type: [string, 'null'], pattern: '^[A-Za-z0-9._-]{1,128}$' }
+      generationPid: { type: integer, minimum: 1 }
+      rosterCount: { type: integer, minimum: 0, maximum: 1000 }
+      rosterSha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$' }
+      eligiblePeers:
+        type: array
+        maxItems: 999
+        items: { $ref: '#/$defs/P1EmployeeDelegationPeer' }
+      capabilitySha256:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+        description: SHA256 of recursively key-sorted JSON for every capability field except observedAt and capabilitySha256. No raw public keys or private identity material are exposed.
+  P1EmployeeDelegationDenial:
+    type: object
+    additionalProperties: false
+    required: [kind, reason, observedAt, executionId, agentId, sessionId, targetEmployeeId, requestSha256, admission, capability]
+    description: Actual normal create attempt rejected before delegated task dispatch or any task/run admission. Never an unsupported flag, caller-authored role claim, or skipped check.
+    properties:
+      kind: { type: string, const: aglit-employee-delegation-denial-v1 }
+      reason: { type: string, const: no-enrolled-same-team-peer }
+      observedAt: { type: integer, minimum: 1 }
+      executionId: { type: string, minLength: 1, maxLength: 256 }
+      agentId: { type: string, minLength: 1, maxLength: 256 }
+      sessionId: { type: string, minLength: 1, maxLength: 256 }
+      targetEmployeeId: { type: string, minLength: 1, maxLength: 256 }
+      requestSha256:
+        type: string
+        pattern: '^[a-f0-9]{64}$'
+        description: SHA256 of recursively key-sorted JSON {toolName:'p1_employee',arguments:<exact native validated arguments>}, including common execution metadata when present. JSON serialization omits undefined values just as the native audit does.
+      admission: { type: string, const: no-task-or-run-admitted }
+      capability: { $ref: '#/$defs/P1EmployeeDelegationCapability' }
