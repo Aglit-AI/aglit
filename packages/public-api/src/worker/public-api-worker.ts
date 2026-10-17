@@ -1,5 +1,5 @@
 import { requestKvMiddleware } from './request-kv';
-import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
+import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import type { PipelineEnv } from './pipeline-state';
 import {
   RemoteAuthenticationUnavailableError,
@@ -565,7 +565,6 @@ app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
   if (isPipelineRequest(url,c.req.path)) {
     if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
-    if (url.hostname === 'pipeline.aglit.ai' && url.pathname === '/') return c.redirect('/pipeline', 302);
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
     // Reuse the existing homepage session handoff; it validates source origin,
     // persisted session and CSRF before setting host-only cookies. Data stays operator-only.
@@ -580,7 +579,7 @@ app.use('*', async (c, next) => {
       if (denial) { c.res=denial; return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && url.pathname === '/pipeline' && c.req.method === 'GET') return c.redirect('/pipeline/login',302);
+    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return c.redirect('/pipeline/login'+(url.pathname!=='/pipeline'&&url.pathname!=='/'?'#'+encodeURIComponent(url.pathname.replace(/^\/|\/$/g,'')):''),302);
     return result;
   }
 
