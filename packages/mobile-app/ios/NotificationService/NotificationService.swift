@@ -56,6 +56,8 @@ class NotificationService: UNNotificationServiceExtension {
     var contentHandler: ((UNNotificationContent) -> Void)?
     var bestAttemptContent: UNMutableNotificationContent?
     private let deliveryLock = NSLock()
+    private var requestIdentifier = ""
+    private var verifiedPresentation: (account: String, generation: String, encrypted: [String: Any])?
 
     private func unavailableContent() -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
@@ -79,30 +81,42 @@ class NotificationService: UNNotificationServiceExtension {
         // Deliver immediately, and let only one callback consume the handler.
         deliveryLock.lock()
         let handler = contentHandler
+        let verified = verifiedPresentation
         contentHandler = nil
         deliveryLock.unlock()
         guard let handler = handler else { return }
         NSLog("[NotificationService] Delivering %lu attachment(s)", content.attachments.count)
-        if let account = content.userInfo["_aglitVerifiedAccountHash"] as? String,
-           !notificationAccountIsCurrent(account) {
+        guard !content.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let verified,
+              let auth = verified.encrypted["authentication"] as? [String: Any],
+              let expires = auth["expiresAt"] as? NSNumber,
+              expires.int64Value > Int64(Date().timeIntervalSince1970 * 1000),
+              notificationAccountIsCurrent(verified.account, generation: verified.generation),
+              let presented = content.mutableCopy() as? UNMutableNotificationContent else {
+            recordStage("delivered_unavailable")
+            handler(unavailableContent())
+            return
+        }
+        // Recheck immediately before handing content to the OS. The app also
+        // checks this generation at its actual foreground presentation.
+        guard notificationAccountIsCurrent(verified.account, generation: verified.generation) else {
             recordStage("account_changed")
             handler(unavailableContent())
-        } else {
-            if content.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                recordStage("delivered_unavailable")
-                handler(unavailableContent())
-            } else {
-                recordStage("delivered_content")
-                handler(content)
-            }
+            return
         }
+        recordStage("delivered_content")
+        handler(presented)
     }
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         os_log("NotificationService didReceive called", log: logger, type: .info)
         recordStage("started")
 
+        deliveryLock.lock()
         self.contentHandler = contentHandler
+        requestIdentifier = request.identifier
+        verifiedPresentation = nil
+        deliveryLock.unlock()
         bestAttemptContent = (request.content.mutableCopy() as? UNMutableNotificationContent)
 
         guard let bestAttemptContent = bestAttemptContent else {
@@ -267,8 +281,8 @@ class NotificationService: UNNotificationServiceExtension {
         return state == Data([0])
     }
 
-    private func notificationAccountIsCurrent(_ account: String) -> Bool {
-        guard notificationTrustIsEnabled() else { return false }
+    private func currentPresentationTrust() -> (account: String, generation: String)? {
+        guard notificationTrustIsEnabled() else { return nil }
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "ai.aglit.mobile.notificationTrust",
             kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
@@ -276,8 +290,60 @@ class NotificationService: UNNotificationServiceExtension {
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let data = result as? Data,
-              let trust = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
-        return trust["activeAccountHash"] as? String == account
+              let trust = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = trust["activeAccountHash"] as? String, !account.isEmpty,
+              let generation = trust["generation"] as? String, UUID(uuidString: generation) != nil else { return nil }
+        return (account, generation)
+    }
+
+    private func notificationAccountIsCurrent(_ account: String, generation: String) -> Bool {
+        guard let trust = currentPresentationTrust() else { return false }
+        return trust.account == account && trust.generation == generation
+    }
+
+    private func createPresentationReceipt(_ verified: (account: String, generation: String, encrypted: [String: Any])) -> Bool {
+        guard !requestIdentifier.isEmpty,
+              let auth = verified.encrypted["authentication"] as? [String: Any],
+              let signedExpires = auth["expiresAt"] as? NSNumber,
+              let envelope = try? JSONSerialization.data(withJSONObject: verified.encrypted, options: [.sortedKeys]) else { return false }
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let expires = min(signedExpires.int64Value, now + 60_000)
+        guard expires > now else { return false }
+        let service = "ai.aglit.mobile.notificationPresentation"
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccessGroup as String: resolveKeychainAccessGroup()]
+        var list = base
+        list[kSecReturnAttributes as String] = true
+        list[kSecReturnData as String] = true
+        list[kSecMatchLimit as String] = kSecMatchLimitAll
+        var rows: AnyObject?
+        let status = SecItemCopyMatching(list as CFDictionary, &rows)
+        guard status == errSecSuccess || status == errSecItemNotFound else { return false }
+        // Receipts are short lived and contain only proof bindings, never text.
+        // Do not evict any unexpired receipt to admit another notification.
+        for row in (rows as? [[String: Any]] ?? []) {
+            guard let id = row[kSecAttrAccount as String] as? String,
+                  let data = row[kSecValueData as String] as? Data, data.count <= 4096,
+                  let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let expiry = receipt["expiresAt"] as? NSNumber else { return false }
+            if expiry.int64Value <= now {
+                var delete = base
+                delete[kSecAttrAccount as String] = id
+                let deleted = SecItemDelete(delete as CFDictionary)
+                guard deleted == errSecSuccess || deleted == errSecItemNotFound else { return false }
+            }
+        }
+        let hash = SHA256.hash(data: envelope).map { String(format: "%02x", $0) }.joined()
+        let binding = ["aglit-foreground-v1", verified.account, verified.generation, requestIdentifier, hash].joined(separator: "\n")
+        let receiptId = SHA256.hash(data: Data(binding.utf8)).map { String(format: "%02x", $0) }.joined()
+        let receipt: [String: Any] = ["account": verified.account, "generation": verified.generation,
+            "requestId": requestIdentifier, "envelopeHash": hash, "expiresAt": expires]
+        guard let data = try? JSONSerialization.data(withJSONObject: receipt) else { return false }
+        var add = base
+        add[kSecAttrAccount as String] = receiptId
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecValueData as String] = data
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
 
     private func verifyNotificationSender(_ encrypted: [String: Any], recordReplay: Bool) -> Bool {
@@ -437,7 +503,9 @@ class NotificationService: UNNotificationServiceExtension {
             return nil
         }
 
-        guard verifyNotificationSender(encryptedPayload, recordReplay: true) else {
+        guard let trust = currentPresentationTrust(),
+              (encryptedPayload["authentication"] as? [String: Any])?["recipientAccountHash"] as? String == trust.account,
+              verifyNotificationSender(encryptedPayload, recordReplay: true) else {
             os_log("Notification sender/account verification failed", log: logger, type: .error)
             return nil
         }
@@ -450,7 +518,17 @@ class NotificationService: UNNotificationServiceExtension {
 
         do {
             if var json = try JSONSerialization.jsonObject(with: decryptedData) as? [String: Any] {
-                json["_aglitVerifiedAccountHash"] = (encryptedPayload["authentication"] as? [String: Any])?["recipientAccountHash"]
+                guard notificationAccountIsCurrent(trust.account, generation: trust.generation) else { return nil }
+                let verified = (account: trust.account, generation: trust.generation, encrypted: encryptedPayload)
+                // Mint native provenance before optional image downloads. Expo can
+                // deliver original userInfo; it must not need a claimed outer token.
+                guard createPresentationReceipt(verified) else { return nil }
+                deliveryLock.lock()
+                verifiedPresentation = verified
+                deliveryLock.unlock()
+                json.removeValue(forKey: "_aglitNativePresentationReceipt")
+                json.removeValue(forKey: "_aglitForegroundPresentationToken")
+                json["_aglitVerifiedAccountHash"] = trust.account
                 json["encryptedPayload"] = encryptedPayload
                 os_log("Decryption successful", log: logger, type: .info)
                 return json
