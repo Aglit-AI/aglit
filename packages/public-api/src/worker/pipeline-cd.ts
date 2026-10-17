@@ -12,6 +12,8 @@ const packageResources: Record<string, readonly CdResourceId[]> = {
   'host-setup-shared': [],
   'model-proxy-service': ['model-proxy'],
   'public-api': ['public-worker'],
+  // Pipeline's hosted app shares the public Worker and its verified publication.
+  'pipeline': ['public-worker'],
   'public-api-client': ['public-worker', 'testflight', 'google-play', 'website', 'web-app'],
   'mobile-app': ['testflight', 'google-play'],
   'web-app': ['website', 'web-app'],
@@ -25,7 +27,7 @@ export function changedCdResources(paths: readonly string[]): { resources: CdRes
   const unsupportedPackages = new Set<string>();
   for (const path of paths) {
     // Upload tooling and erased public API interfaces do not change installed apps.
-    if(/^packages\/mobile-app\/scripts\/(?:deploy-ios\.js|asc-status\.js)$/.test(path)){unsupportedPackages.add('pipeline');continue;}
+    if(/^packages\/mobile-app\/scripts\/(?:deploy-ios\.js|asc-status\.js)$/.test(path)){resources.add('public-worker');continue;}
     if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(path)){resources.add('public-worker');continue;}
     const packageName = /^packages\/([a-z][a-z0-9-]*)\//.exec(path)?.[1];
     if (packageName) {
@@ -36,6 +38,8 @@ export function changedCdResources(paths: readonly string[]): { resources: CdRes
     }
     if (/^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|nx\.json)$/.test(path)) {
       for (const resource of cdResourceIds) resources.add(resource);
+    } else if (/^scripts\/deploy\/(?:pipeline-|install-pipeline-|with-heavy-deploy-lease\.)/.test(path)) {
+      resources.add('public-worker');
     } else if (/^(scripts\/|apps\/|infra\/)/.test(path)) {
       unsupportedPackages.add(path.split('/')[0]);
     }
