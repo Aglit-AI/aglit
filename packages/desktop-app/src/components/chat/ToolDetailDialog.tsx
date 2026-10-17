@@ -19,7 +19,7 @@ import {
   useToolPresentationStore,
 } from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
-import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
+import { ToolExecutionPreviewFocusProvider, ToolPreviewImage } from './tool-previews/preview-focus';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import {
   FormattedToolRequestAndResponse,
@@ -740,6 +740,8 @@ function ToolDetailDialogComponent({
     : null;
 
   const dialogContent = (
+    <ToolExecutionPreviewFocusProvider execution={responseExecution ?? detailExecution ?? execution}
+      sessionId={derivedSessionId} enabled={!isApprovalMode} onFocused={onClose}>
     <div
       className={`fixed inset-0 z-[100015] ${
         allowBackgroundInteraction ? 'pointer-events-none' : ''
@@ -799,7 +801,7 @@ function ToolDetailDialogComponent({
             <div className="flex h-full min-h-0 flex-col">
               {isApprovalMode && approvalImageSrc ? (
                 <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
-                  <ExpandableSecureImage
+                  <ToolPreviewImage
                     src={approvalImageSrc}
                     alt="Approval context"
                     dialogTitle="Approval context"
@@ -835,7 +837,7 @@ function ToolDetailDialogComponent({
                           />
                         ) : viewMode === 'stream' && beforeFrameSrc ? (
                           <div className="relative w-full">
-                            <ExpandableSecureImage
+                            <ToolPreviewImage
                               src={beforeFrameSrc}
                               alt={t('common.toolDetail.stream.before')}
                               dialogTitle={t('common.toolDetail.stream.before')}
@@ -857,6 +859,7 @@ function ToolDetailDialogComponent({
                             execution={detailExecution}
                             showResponse={false}
                             sessionId={derivedSessionId}
+                            onPreviewFocused={onClose}
                             showApprovalFallback={isApprovalMode}
                           />
                         ) : detailHasArguments ? (
@@ -896,7 +899,7 @@ function ToolDetailDialogComponent({
                           />
                         ) : viewMode === 'stream' && afterFrameSrc ? (
                           <div className="relative w-full">
-                            <ExpandableSecureImage
+                            <ToolPreviewImage
                               src={afterFrameSrc}
                               alt={t('common.toolDetail.stream.after')}
                               dialogTitle={t('common.toolDetail.stream.after')}
@@ -913,6 +916,7 @@ function ToolDetailDialogComponent({
                             execution={responseExecution}
                             showResponse={true}
                             sessionId={derivedSessionId}
+                            onPreviewFocused={onClose}
                           />
                         ) : (
                           <ResultContent
@@ -932,6 +936,7 @@ function ToolDetailDialogComponent({
         </div>
       </div>
     </div>
+    </ToolExecutionPreviewFocusProvider>
   );
 
   if (renderInline) {

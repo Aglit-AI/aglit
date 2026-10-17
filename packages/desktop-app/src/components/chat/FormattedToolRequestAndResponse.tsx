@@ -50,10 +50,7 @@ import {
   useIsTimelineToolPreview,
   useTimelineToolPreview,
 } from './tool-previews/TimelineToolPreviewContext';
-import {
-  ToolPreviewFocusProvider,
-  resolveToolPreviewFocusTarget,
-} from './tool-previews/preview-focus';
+import { ToolExecutionPreviewFocusProvider } from './tool-previews/preview-focus';
 import {
   readableToolSummary,
   resolveToolResponsePreviewSummary,
@@ -258,6 +255,7 @@ interface FormattedToolRequestAndResponseProps {
   showApprovalFallback?: boolean;
   /** Chat timeline already presents tool identity and reason outside the artifact. */
   showHeader?: boolean;
+  onPreviewFocused?: () => void;
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
@@ -2652,26 +2650,12 @@ export const FormattedToolRequestAndResponse = memo(
       [props.execution, resolvePresentation]
     );
     const previewMeta = resolveToolPreviewMetadata(props.execution);
-    const args =
-      props.execution.arguments && typeof props.execution.arguments === 'object'
-        ? (props.execution.arguments as Record<string, unknown>)
-        : undefined;
     const showRequest = props.showRequest === true;
     const showResponse = props.showResponse !== false;
     const hasResponseData = props.execution.result != null || props.execution.isError === true;
     const hasBackendProof = Boolean(
       showResponse && extractScreenshotUrl(props.execution.result, previewMeta)
     );
-    const target = hasBackendProof
-      ? resolveToolPreviewFocusTarget({ args, metadata: previewMeta })
-      : null;
-    const executionMetadata =
-      props.execution.metadata && typeof props.execution.metadata === 'object'
-        ? (props.execution.metadata as Record<string, unknown>)
-        : undefined;
-    const agentId = toTrimmedString(executionMetadata?.agentId) ?? undefined;
-    const executionSessionId =
-      props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
     const previewContent =
       // A timeline card advances from request to response; it never stacks both.
       showRequest && showResponse ? (
@@ -2688,10 +2672,11 @@ export const FormattedToolRequestAndResponse = memo(
       );
 
     return (
-      <ToolPreviewFocusProvider
-        target={target}
-        agentId={agentId}
-        sessionId={executionSessionId ?? undefined}
+      <ToolExecutionPreviewFocusProvider
+        execution={props.execution}
+        sessionId={props.sessionId}
+        enabled={hasBackendProof}
+        onFocused={props.onPreviewFocused}
       >
         <ToolPreviewPresentationProvider presentation={presentation}>
           <div
@@ -2714,7 +2699,7 @@ export const FormattedToolRequestAndResponse = memo(
             </ToolPreviewBodyProvider>
           </div>
         </ToolPreviewPresentationProvider>
-      </ToolPreviewFocusProvider>
+      </ToolExecutionPreviewFocusProvider>
     );
   }
 );

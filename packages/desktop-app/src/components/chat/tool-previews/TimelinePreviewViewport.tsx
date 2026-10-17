@@ -4,9 +4,10 @@ import type { ToolExecutionRecord } from '@aglit-ai/types';
 
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { TIMELINE_TOOL_PREVIEW_MAX_HEIGHT_PX } from './TimelineToolPreviewContext';
+import { ToolExecutionPreviewFocusProvider, useToolPreviewFocus } from './preview-focus';
 
 /** One stable, non-interactive thumbnail with a keyboard-accessible detail action. */
-export function TimelinePreviewViewport({
+function TimelinePreviewViewportContent({
   children,
   execution,
   sessionId,
@@ -20,6 +21,7 @@ export function TimelinePreviewViewport({
   className?: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const focusSavedTarget = useToolPreviewFocus();
   const contentRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -82,15 +84,23 @@ export function TimelinePreviewViewport({
         </div>
         <button
           type="button"
-          aria-label="Open larger tool preview"
+          aria-label={focusSavedTarget ? "Focus saved target" : "Open larger tool preview"}
           aria-haspopup="dialog"
           className="absolute inset-0 cursor-zoom-in rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
           onClick={event => {
             event.stopPropagation();
-            if (onOpen) onOpen(execution);
+            if (focusSavedTarget) focusSavedTarget();
+            else if (onOpen) onOpen(execution);
             else setIsOpen(true);
           }}
         />
+        {focusSavedTarget ? (
+          <button type="button" className="absolute bottom-2 right-2 rounded bg-black/75 px-2 py-1 text-[10px] text-white"
+            aria-label="Open saved tool audit" onClick={event => {
+              event.stopPropagation();
+              if (onOpen) onOpen(execution); else setIsOpen(true);
+            }}>Audit</button>
+        ) : null}
       </div>
       {isOpen && (
         <ToolDetailDialog
@@ -100,5 +110,15 @@ export function TimelinePreviewViewport({
         />
       )}
     </>
+  );
+}
+
+/** Primary thumbnail activation and saved audit have separate controls. */
+export function TimelinePreviewViewport(props: Parameters<typeof TimelinePreviewViewportContent>[0]) {
+  return (
+    <ToolExecutionPreviewFocusProvider execution={props.execution} sessionId={props.sessionId}
+      enabled={props.execution.result != null && props.execution.metadata?.isExecuting !== true}>
+      <TimelinePreviewViewportContent {...props} />
+    </ToolExecutionPreviewFocusProvider>
   );
 }

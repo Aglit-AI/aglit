@@ -130,6 +130,8 @@ export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost
 export interface ExpandableSecureImageProps extends SecureImageProps {
   dialogTitle?: string;
   containerClassName?: string;
+  /** Primary action for a saved native target; the separate audit control opens the image. */
+  onActivate?: () => void;
 }
 
 export const ExpandableSecureImage = memo(function ExpandableSecureImage({
@@ -138,21 +140,23 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
   dialogTitle,
   className,
   containerClassName,
+  onActivate,
   ...props
 }: ExpandableSecureImageProps) {
   const title = dialogTitle || alt || 'Image';
 
-  return (
+  const image = (
     <button
       type="button"
       data-prevent-assistant-dialog
-      className={`group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
+      className={`group relative block max-w-full ${onActivate ? 'cursor-pointer' : 'cursor-zoom-in'} overflow-hidden rounded-lg text-left ${containerClassName ?? ''}`}
       onClick={event => {
         event.preventDefault();
         event.stopPropagation();
-        openExpandableMediaDialog({ src, kind: 'image', title });
+        if (onActivate) onActivate();
+        else openExpandableMediaDialog({ src, kind: 'image', title });
       }}
-      aria-label={`Open ${title} in full screen`}
+      aria-label={onActivate ? `Focus saved target: ${title}` : `Open ${title} in full screen`}
     >
       <SecureImage
         src={src}
@@ -165,6 +169,25 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
         <Maximize2 size={15} />
       </span>
     </button>
+  );
+  if (!onActivate) return image;
+  return (
+    <span className="relative block h-full w-full [&>button:first-child]:h-full [&>button:first-child]:w-full">
+      {image}
+      <button
+        type="button"
+        data-prevent-assistant-dialog
+        className="absolute bottom-2 right-2 rounded bg-black/75 px-2 py-1 text-[10px] text-white"
+        onClick={event => {
+          event.preventDefault();
+          event.stopPropagation();
+          openExpandableMediaDialog({ src, kind: 'image', title });
+        }}
+        aria-label={`View saved image: ${title}`}
+      >
+        View saved image
+      </button>
+    </span>
   );
 });
 

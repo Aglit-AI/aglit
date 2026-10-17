@@ -1,3 +1,4 @@
+import { ToolPreviewScopeContext } from '../tool-previews/ToolPreviewScopeContext';
 import {
   Fragment,
   type ReactNode,
@@ -2438,6 +2439,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     filteredExamplePhrases ?? voiceSessionState?.textTimelineExamplePhrases ?? [];
   const analyticsSessionId = effectiveAnalyticsContext?.sessionId ?? session.id ?? sessionId;
   const analyticsAgentId = effectiveAnalyticsContext?.agentId ?? session.agentId ?? agentId;
+  const toolPreviewScope = useMemo(() => {
+    const scopedSessionId = session.id ?? sessionId;
+    return scopedSessionId ? { agentId: session.agentId ?? agentId, sessionId: scopedSessionId, deviceId } : null;
+  }, [session.id, session.agentId, sessionId, agentId, deviceId]);
 
   const trackTimelineEvent = useCallback(
     (eventName: string, params?: Record<string, unknown>) => {
@@ -4374,6 +4379,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ) : null;
 
   return (
+    <ToolPreviewScopeContext.Provider value={toolPreviewScope}>
     <Fragment>
       <div
         ref={attachScrollContainer}
@@ -4494,5 +4500,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         />
       )}
     </Fragment>
+    </ToolPreviewScopeContext.Provider>
   );
 });
