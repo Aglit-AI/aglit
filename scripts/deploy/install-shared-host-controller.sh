@@ -84,6 +84,7 @@ mount="$stage/image"; /bin/mkdir -m 700 "$mount"
 mounted=0; moved=0; installed=0
 finish(){ status=$?; trap - EXIT HUP INT TERM; if [ "$mounted" = 1 ]; then /usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || :; fi; if [ "$status" -ne 0 ] && [ "$moved" = 1 ] && [ ! -e "$target" ]; then /bin/mv "$stage/previous.app" "$target" || :; fi; exit "$status"; }
 trap finish EXIT HUP INT TERM
+requirement='anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
 admit(){
  app=$1
  [ -d "$app" ] && [ ! -L "$app" ] || fail 'Shared host application required'
@@ -154,7 +155,6 @@ if [ "$verifyOnly" = 1 ]; then admit "$target"; preserve; emit; exit 0; fi
 /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$installer" >/dev/null
 mounted=1
 candidate="$mount/Aglit AI.app"
-requirement='anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
 
 admit "$candidate"
 /usr/bin/ditto "$candidate" "$stage/candidate.app"
