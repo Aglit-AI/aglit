@@ -243,6 +243,28 @@ def removal_intent(repo, path, entry, record):
     return str(target)
 
 
+def removal_receipt(repo, path, intent):
+    original = json.loads(Path(intent).read_text())
+    if path.exists() or any(item['worktree'] == str(path) for item in worktrees(repo)):
+        raise RuntimeError('Native worktree removal remains incomplete')
+    volume = os.statvfs(repo)
+    value = {'state': 'completed', 'path': str(path), 'head': original['head'],
+             'intent': intent, 'freeBytesBefore': original['freeBytesBefore'],
+             'freeBytesAfter': volume.f_bavail * volume.f_frsize, 'observedAt': time.time()}
+    value['netFreeBytes'] = value['freeBytesAfter'] - value['freeBytesBefore']
+    receipt = intent + '.receipt.json'
+    with open(receipt, 'x', opener=lambda file, flags: os.open(file, flags | os.O_NOFOLLOW, 0o600)) as out:
+        json.dump(value, out, sort_keys=True)
+        out.flush()
+        os.fsync(out.fileno())
+    directory = os.open(Path(receipt).parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return receipt
+
+
 def acquire_state(path, repo):
     """Cursor changes scheduling only; every deletion still needs fresh guards."""
     if path.is_symlink() or not path.parent.is_dir():
@@ -378,6 +400,7 @@ def main():
                         if removed.returncode:
                             record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
                         else:
+                            record['removalReceipt'] = removal_receipt(repo, path, record['removalIntent'])
                             record["action"] = "removed"
                             removed_count += 1
                             # Keep branch refs as recovery pointers; never delete remote refs.
