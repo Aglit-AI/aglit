@@ -72,3 +72,11 @@ and no publication settlement or receipt. The adapter marks publication pending
 before dependency installation; that intent alone never proves an upload. Existing source-owner,
 frozen Git, native identity and empty output checks still apply. The record is
 preserved; recognizing it does not authorize candidate reuse or publication.
+
+Stopped Android attempts expose a read-only preparation check. It releases only a
+finished original failure with acknowledged completion, absent owner and children,
+exact frozen Git and native identity, a bound idle Android lane and empty outputs.
+Provenance, source-owner and lifecycle records are reread before reporting. Any
+artifact, changed source, extra file or active/unknown process retains quarantine.
+Publication remains unknown; the check never adopts, retries or certifies a Play
+upload. A new release still requires the normal policies and immutable source.

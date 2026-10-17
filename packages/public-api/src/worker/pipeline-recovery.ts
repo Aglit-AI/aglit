@@ -11,9 +11,9 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
       !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'||resourceTarget?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
   if(resourceTarget){
     const r=value.resource;
-    if(['public-worker','website','web-app'].includes(target.resourceId??'')){
+    if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       strictObject(r,['resourceId','sha','preparationState','publicationState','retainedPreparation']);
-      if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid public Worker reconciliation');
+      if(r.resourceId!==target.resourceId||r.sha!==target.sha||!['absent','source-only','present','unknown'].includes(String(r.preparationState))||r.publicationState!=='unknown'||results.length)throw Error('Invalid unconfirmed resource reconciliation');
       if(r.retainedPreparation!==undefined){
         const p=r.retainedPreparation;strictObject(p,['manifestSha256','artifactCount','totalBytes']);
         if(target.resourceId!=='public-worker'||r.preparationState!=='present'||typeof p.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(p.manifestSha256)||!Number.isSafeInteger(p.artifactCount)||Number(p.artifactCount)<0||Number(p.artifactCount)>64||!Number.isSafeInteger(p.totalBytes)||Number(p.totalBytes)<0||Number(p.totalBytes)>268435456)throw Error('Invalid retained web preparation receipt');
@@ -46,7 +46,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
 
 export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliation, results: PipelineInventory[]): NonNullable<Reconciliation['outcome']> {
   if(target.action==='resource-release'){
-    if(['public-worker','website','web-app'].includes(target.resourceId??'')){
+    if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       // Release only the stopped attempt's ownership. Never infer what was published.
       if(receipt.runnerState==='active')return 'active';
       if(receipt.runnerState==='idle'&&receipt.resource?.retainedPreparation)return 'failed';

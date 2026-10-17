@@ -4248,7 +4248,7 @@ components:
           additionalProperties: false
           required: [resourceId, sha, preparationState]
           properties:
-            resourceId: { type: string, enum: [testflight, public-worker, website, web-app] }
+            resourceId: { type: string, enum: [testflight, google-play, public-worker, website, web-app] }
             sha: { type: string, pattern: '^[a-f0-9]{40}$' }
             version: { type: string, pattern: '^\d+\.\d+\.\d+$' }
             build: { type: string, pattern: '^\d+$' }
@@ -4278,7 +4278,7 @@ components:
                 manifestSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
                 artifactCount: { type: integer, minimum: 0, maximum: 64 }
                 totalBytes: { type: integer, minimum: 0, maximum: 268435456 }
-            publicationState: { type: string, const: unknown, description: Public Worker recovery never infers prior publication success. }
+            publicationState: { type: string, const: unknown, description: Recovery of stopped web and Android preparation never infers prior publication success. }
         devices:
           type: array
           maxItems: 20
