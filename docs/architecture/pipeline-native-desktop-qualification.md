@@ -1,0 +1,11 @@
+# Native desktop CD qualification
+
+Mac desktop CD uses the canonical authenticated native build and command connections. GitHub Actions credentials do not qualify it. Windows remains unqualified until its native desktop producer has a separately reviewed proof.
+
+The Worker advertises version 1 qualification support on a socket wake. A compatible native connection probes only from the normal post-bootstrap wait loop, after both original private listener handoffs verify. It checks the unchanged configuration, protected Ed25519 runtime release key, installed Aglit Developer ID signing identity, Xcode clang, and full archive/managed-shell producer files. It sends the strict OpenAPI qualification frame with public source/process identity and digests; private paths, keys, tokens and certificate material stay native.
+
+The frame also carries its original private per-kind handoff ticket, checked against the backend stage before admission and discarded from socket metadata. Each socket is authenticated using its existing separate build/command credential plus ingress credential. The Worker binds its proof to the original verified canonical Mac handoff, including source, PID, process birth and original stage plan digest. Both live sockets must name the same handoff/source/configuration digest. A disconnected, stale, mismatched, unsupported or revoked connection cannot qualify. The first post-bootstrap wake enables a 60-second refresh timer that continues during long running jobs. Proofs refresh on that timer and expire after 150 seconds; missing prerequisites leave host operations available while desktop CD stays blocked.
+
+Desktop CD managed-shell jobs enter the existing native build queue even when a legacy GitHub workflow token exists. Existing full archive signing, candidate sealing, admission, canary acceptance, policies and production transitions remain authoritative. Qualification is readiness evidence, not a successful build or migration receipt.
+
+Roll out the Worker contract first, then update both listeners through the existing normal Pipeline listener workflow. Old Workers advertise no capability, so the new connection sends no unsupported proof frame. No additional credentials, GitHub runners or native service schedules are provisioned.
