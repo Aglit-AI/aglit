@@ -878,7 +878,7 @@ async function execute(job){
   const retainIdleCandidates=async()=>{
    if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;
    lastRetentionAt=Date.now();
-   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
+   await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
   };
   const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
   let sourceTimer,retentionTimer,featureTimer,storeWakeTimer;
