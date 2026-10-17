@@ -521,7 +521,7 @@ async function execute(job){
  },15000);
  const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
- const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
+ const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');return await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
   if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
   await authorize();
