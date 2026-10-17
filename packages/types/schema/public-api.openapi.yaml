@@ -4340,11 +4340,13 @@ components:
           required: [action]
           properties:
             action: { type: string, const: retention-candidates }
+            scope: { type: string, const: host-intermediates, description: Closed failed host build scratch only; never dependencies or sealed releases. }
         - type: object
           additionalProperties: false
           required: [action, jobId, expectedUpdatedAt]
           properties:
             action: { type: string, const: retention-authorize }
+            scope: { type: string, const: host-intermediates }
             jobId: { type: string, format: uuid }
             expectedUpdatedAt: { type: integer }
         - type: object

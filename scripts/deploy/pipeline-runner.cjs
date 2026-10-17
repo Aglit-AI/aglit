@@ -593,6 +593,9 @@ async function execute(job){
     pipelineLane=await acquireLane({config,job:{...job,resourceId:'host-app'},run,authorize,outputs:workspace.outputs});
     const source=pipelineLane.source;
     if(admission)admission.assertSource(job,source);
+    // Record absence and exact per-job paths before any compiler/packager runs.
+    // A later closed failure may capture only this original native ownership.
+    {const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));saveManifest(workspace,{...manifest,hostOutputPlan:require('./pipeline-host-retention.cjs').planOutputs(config,job,source)});}
     if(!job.sourceBranch){
      await run('git',['fetch','--no-tags','--no-auto-maintenance','origin','master'],{cwd:source,capture:true});
      await run('git',['merge-base','--is-ancestor',job.sha,'FETCH_HEAD'],{cwd:source,capture:true});
@@ -791,7 +794,12 @@ async function execute(job){
   if(activeBuild){
    const workspace=activeBuild;activeBuild=undefined;
    const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
-   saveManifest(workspace,{...manifest,finished:true,...(manifest.state==='admitted'?{}:{state:'failed'})});
+   const finalized={...manifest,finished:true,...(manifest.state==='admitted'?{}:{state:'failed'})};
+   if(hostBuild&&manifest.state!=='admitted'&&!lostLease&&failedHostAcknowledged&&hostNativeCustody?.uncertain===false&&hostNativeCustody.closures.size===0&&manifest.hostOutputPlan){
+    try{finalized.hostOwnedOutputs=require('./pipeline-host-retention.cjs').capturePlannedOutputs(config,manifest);finalized.hostOutputsClosedAt=Date.now();}
+    catch{finalized.hostOutputRetentionFailure='generated-output-custody-unconfirmed';}
+   }
+   saveManifest(workspace,finalized);
    if(hostBuild){const finished=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));finishedHostManifest=finished.jobId===job.id&&finished.source===job.sha&&finished.ownerPid===process.pid&&finished.state==='failed'&&finished.finished===true&&Array.isArray(finished.children)&&finished.children.length===0;}
    // Keep retention out of the listener's event loop after the job lease ends.
    try{await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath],{allowStopping:true,timeout:120000});}catch{logger.error('Artifact retention deferred; next startup/admission retries it');}

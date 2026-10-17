@@ -1,6 +1,6 @@
 'use strict';
-// Only successful host jobs with an exact immutable sealed receipt may retire
-// their recorded generated intermediates. Unknown/failed/active output is kept.
+// Generated intermediates require sealed success or an early ownership plan,
+// native closure and fresh canonical failed-job retention authority.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {pipelineRoot}=require('./pipeline-build-lane.cjs');
 const {parseHostControllerUpdate}=require('./pipeline-host-controller-update.cjs');
@@ -25,6 +25,33 @@ function recordOutputs(config,job,source){
   paths.push({path:target,dev:s.dev,ino:s.ino});
  }
  return {version:1,sourceRoot:source,paths};
+}
+function planOutputs(config,job,source){
+ if(!ID.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Exact host build output owner required');
+ sourceOwner(config,source,job.sha);
+ const paths=[path.join(source,'packages/host-app/.build/customer-controller-'+job.id),path.join(source,'release/customer-'+job.id)];
+ for(const target of paths){for(let parent=path.dirname(target);parent!==source;parent=path.dirname(parent)){if(fs.existsSync(parent)&&(fs.lstatSync(parent).isSymbolicLink()||fs.realpathSync(parent)!==parent))throw Error('Canonical host output parents required');}try{fs.lstatSync(target);throw Error('Original host output already exists; preserve without adoption');}catch(error){if(error.code!=='ENOENT')throw error;}}
+ return {version:1,jobId:job.id,source:job.sha,sourceRoot:source,createdAt:Date.now(),paths};
+}
+function capturePlannedOutputs(config,manifest){
+ const p=manifest.hostOutputPlan;
+ if(!p||Object.keys(p).sort().join(',')!=='createdAt,jobId,paths,source,sourceRoot,version'||p.version!==1||p.jobId!==manifest.jobId||p.source!==manifest.source||!Number.isSafeInteger(manifest.createdAt)||manifest.createdAt<1||!Number.isSafeInteger(p.createdAt)||p.createdAt<manifest.createdAt||p.createdAt>Date.now())throw Error('Original early host output plan required');
+ const expected=[path.join(p.sourceRoot,'packages/host-app/.build/customer-controller-'+manifest.jobId),path.join(p.sourceRoot,'release/customer-'+manifest.jobId)];
+ if(JSON.stringify(p.paths)!==JSON.stringify(expected))throw Error('Original host output plan paths changed');
+ const owned=recordOutputs(config,{id:manifest.jobId,sha:manifest.source},p.sourceRoot);
+ return {...owned,version:2,paths:owned.paths.map(item=>({...item,treeSha256:generatedTreeDigest(item.path)}))};
+}
+function generatedTreeDigest(root){
+ const base=fs.lstatSync(root),hash=crypto.createHash('sha256');let count=0,total=0;
+ if(!base.isDirectory()||base.isSymbolicLink()||fs.realpathSync(root)!==root)throw Error('Canonical generated host tree required');
+ const visit=file=>{const s=fs.lstatSync(file),relative=path.relative(root,file);
+  if(++count>40000||s.dev!==base.dev||process.getuid&&s.uid!==process.getuid()||path.basename(file)==='.git')throw Error('Bounded original generated tree required');
+  const identity=[relative,s.dev,s.ino,s.uid,s.mode,s.nlink];
+  if(s.isSymbolicLink()){const link=fs.readlinkSync(file),resolved=path.relative(root,path.resolve(path.dirname(file),link));if(path.isAbsolute(link)||resolved.startsWith('..')||path.isAbsolute(resolved))throw Error('Generated host link escapes its output');hash.update(JSON.stringify([...identity,'link',link]));}
+  else if(s.isDirectory()){hash.update(JSON.stringify([...identity,'directory']));for(const name of fs.readdirSync(file).sort())visit(path.join(file,name));}
+  else if(s.isFile()){total+=s.size;if(total>16*1024**3)throw Error('Generated host bytes exceed bound');hash.update(JSON.stringify([...identity,'file',s.size,fileDigest(file)]));}
+  else throw Error('Unknown generated host file');
+ };visit(root);return hash.digest('hex');
 }
 function retireIntermediates(config,manifest){
  const rows=[];if((manifest.children??[]).some(pid=>{try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}}))return [{jobId:manifest.jobId,action:'preserved',reason:'host-child-still-live'}];if(manifest.buildMode!=='host-controller'||manifest.state!=='admitted'||manifest.finished!==true||!manifest.hostOwnedOutputs)return rows;
@@ -57,6 +84,57 @@ function retireIntermediates(config,manifest){
  }catch(error){rows.push({jobId:manifest.jobId,action:'preserved',reason:'host-output-ownership-unverified'});}
  return rows;
 }
+async function retireFailedIntermediates(config,manifest,authorize,assertIdle){
+ // Historical failures without an early absent-path plan are never adopted.
+ if(!manifest.hostOutputPlan||!manifest.hostOwnedOutputs||manifest.hostOwnedOutputs.version!==2)return [];
+ const live=pid=>{if(!Number.isSafeInteger(pid)||pid<1)return true;try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
+ if(manifest.buildMode!=='host-controller'||manifest.state!=='failed'||manifest.finished!==true||manifest.receiptDigest!==undefined||manifest.admittedAt!==undefined||live(manifest.ownerPid)||!Array.isArray(manifest.children)||manifest.children.length!==0)throw Error('Closed failed native host owner required');
+ if(!ID.test(manifest.jobId)||!/^[a-f0-9]{40}$/.test(manifest.source)||!Number.isSafeInteger(manifest.hostOutputsClosedAt)||manifest.hostOutputsClosedAt<manifest.hostOutputPlan.createdAt||manifest.hostOutputsClosedAt>Date.now())throw Error('Original host native closure required');
+ const {artifactRoot,buildWorkspace}=require('./pipeline-build-workspace.cjs'),root=artifactRoot(config),workspace=buildWorkspace(config,manifest.jobId);
+ const original=metadata(workspace.manifest),owned=manifest.hostOwnedOutputs;
+ if(sha(original)!==sha(JSON.stringify(manifest)+'\n')||manifest.outputs!==workspace.outputs||Object.keys(owned).sort().join(',')!=='paths,sourceRoot,version'||!Array.isArray(owned.paths)||owned.paths.length>2)throw Error('Exact original failed host manifest required');
+ const assertUnused=()=>{
+  const cp=require('node:child_process'),args=cp.execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8',timeout:5000,maxBuffer:4*1024*1024});
+  if(owned.paths.some(item=>args.includes(item.path)))throw Error('Failed output still referenced by a native process');
+  for(const item of owned.paths){if(!fs.existsSync(item.path))continue;const result=cp.spawnSync('/usr/sbin/lsof',['-nP','-t','+D',item.path],{encoding:'utf8',timeout:20000,maxBuffer:65536});if(result.error||! [0,1].includes(result.status)||result.stdout.trim()||result.stderr.trim())throw Error('Failed output open-file inventory unconfirmed');}
+ };
+ const verify=(checkTrees=true)=>{
+  assertIdle();assertUnused();if(sha(metadata(workspace.manifest))!==sha(original)||live(manifest.ownerPid))throw Error('Failed host custody changed');
+  sourceOwner(config,owned.sourceRoot,manifest.source);
+  const head=require('node:child_process').execFileSync('git',['-C',owned.sourceRoot,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,maxBuffer:4096}).trim();if(head!==manifest.source)throw Error('Failed source revision changed');
+  const captured=checkTrees?capturePlannedOutputs(config,manifest):owned;if(JSON.stringify(captured)!==JSON.stringify(owned))throw Error('Failed generated outputs changed');
+  for(const dir of ['candidates','admitted-releases','uses']){
+   const base=path.join(root,dir);if(!fs.existsSync(base))continue;const st=fs.lstatSync(base);if(!st.isDirectory()||st.isSymbolicLink()||fs.readdirSync(base).length>512)throw Error('Unknown artifact pin inventory');
+   for(const name of fs.readdirSync(base)){
+    if(name===manifest.jobId||name===manifest.jobId+'.json')throw Error('Failed host artifact is pinned');
+    if(dir==='uses'){const value=JSON.parse(metadata(path.join(base,name)));if(value.releaseId===manifest.jobId)throw Error('Failed host release use retained');}
+   }
+  }
+  const sealed=path.join(config.stateDirectory,'host-controller-releases');if(fs.existsSync(sealed)){
+   const st=fs.lstatSync(sealed),names=fs.readdirSync(sealed);if(!st.isDirectory()||st.isSymbolicLink()||names.length>256)throw Error('Unknown sealed host pins');
+   for(const name of names){if(name===manifest.jobId||name===manifest.jobId+'.json')throw Error('Failed host sealed bytes retained');if(name.endsWith('.json')){const binding=parseHostControllerUpdate(JSON.parse(metadata(path.join(sealed,name))));if(binding.sourceCommit===manifest.source||binding.releaseId===manifest.jobId)throw Error('Failed host source has sealed admission');}}
+  }
+  const baseline=config.runtimeRelease?.baselineRoot;if(typeof baseline==='string'&&(baseline.includes(manifest.jobId)||owned.paths.some(item=>baseline===item.path||baseline.startsWith(item.path+path.sep))))throw Error('Failed host baseline is pinned');
+ };
+ const auditRoot=path.join(config.stateDirectory,'automatic-retention');fs.mkdirSync(auditRoot,{recursive:true,mode:0o700});if(fs.realpathSync(auditRoot)!==auditRoot)throw Error('Canonical retention audit required');
+ const receipt=path.join(auditRoot,manifest.jobId+'-host-intermediates.json');if(fs.existsSync(receipt))return [{jobId:manifest.jobId,action:'preserved',reason:'prior-host-retirement-intent'}];
+ verify();
+ const owner=await authorize();verify();
+ const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
+ const check=value=>{if(value.scope!=='host-intermediates'||value.jobId!==manifest.jobId||value.sha!==manifest.source||value.status!=='failed'||value.action!=='build'||value.authority!=='authenticated-pipeline-runner'||value.evidence!==endpoint+'#'+manifest.jobId||!Number.isFinite(value.observedAt)||Math.abs(Date.now()/1000-value.observedAt)>60)throw Error('Fresh failed host authority required');};check(owner);
+ const evidence={version:1,jobId:manifest.jobId,source:manifest.source,manifestSha256:sha(original),owner,paths:owned.paths,state:'intent',removed:[],createdAt:Date.now()};
+ fs.writeFileSync(receipt,JSON.stringify(evidence)+'\n',{flag:'wx',mode:0o600});
+ const persist=()=>{const tmp=receipt+'.'+process.pid+'.tmp';fs.writeFileSync(tmp,JSON.stringify(evidence)+'\n',{flag:'wx',mode:0o600});fs.renameSync(tmp,receipt);};
+ try{
+  for(const item of owned.paths){
+   check(await authorize());verify(false);
+   const st=fs.lstatSync(item.path);if(!st.isDirectory()||st.isSymbolicLink()||st.dev!==item.dev||st.ino!==item.ino||generatedTreeDigest(item.path)!==item.treeSha256)throw Error('Failed output custody changed');
+   fs.rmSync(item.path,{recursive:true});evidence.removed.push(item.path);persist();
+  }
+  evidence.state='verified';evidence.completedAt=Date.now();persist();
+ }catch(error){evidence.state='interrupted';evidence.error=error.message;persist();throw error;}
+ return evidence.removed.map(file=>({jobId:manifest.jobId,path:file,action:'removed-closed-failed-host-intermediate'}));
+}
 function assertSealedCapacity(directory,additionalBytes){
  if(!fs.existsSync(directory))return;
  const s=fs.lstatSync(directory);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Canonical sealed host store required');
@@ -74,4 +152,4 @@ function assertSealedCapacity(directory,additionalBytes){
  // releases are never deleted to make room; retirement needs authoritative pins.
  if(count>=8||total+additionalBytes>128*1024**3)throw Error('Sealed host retention budget reached; retire only an authoritatively inactive release');
 }
-module.exports={recordOutputs,retireIntermediates,assertSealedCapacity};
+module.exports={recordOutputs,planOutputs,capturePlannedOutputs,generatedTreeDigest,sourceOwner,retireFailedIntermediates,retireIntermediates,assertSealedCapacity};

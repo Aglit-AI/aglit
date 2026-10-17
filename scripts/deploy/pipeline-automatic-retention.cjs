@@ -39,6 +39,18 @@ async function api(body){
   const version=spawnSync(pm.executable,[...pm.args,'--version'],{cwd:sourceRoot,env,encoding:'utf8',timeout:120000,maxBuffer:4096});
   if(version.error||version.status!==0||typeof pin!=='string'||pin.split('+')[0]!=='pnpm@'+version.stdout.trim())throw Error('Capacity recovery requires the frozen package-manager pin');
  }
+ if(!recoverCapacity){
+  assertRecoveryLease();
+  const policy=require('./pipeline-package-store.cjs');
+  const {jobs}=await api({action:'retention-candidates',scope:'host-intermediates'});
+  if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid failed host retention candidates');
+  const close=await policy.acquireStore({store,jobId:'idle-failed-host-retention',wait:false});
+  try{
+   const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
+   const rows=await require('./pipeline-artifact-retention.cjs').retireClosedFailedHostArtifacts(config,jobs,job=>api({action:'retention-authorize',scope:'host-intermediates',jobId:job.jobId,expectedUpdatedAt:job.updatedAt}),assertIdle);
+   if(rows.length)console.log(JSON.stringify({failedHostIntermediateRetention:rows}));
+  }finally{close();}
+ }
  if(fs.existsSync(store))await require('./pipeline-package-store.cjs').retireStore({store,pm,capacityRecovery:recoverCapacity,run:async(executable,args,options)=>{
   if(recoverCapacity)assertRecoveryLease();
   const result=spawnSync(executable,args,{cwd:sourceRoot,env,encoding:'utf8',timeout:options.timeout,maxBuffer:256000});
