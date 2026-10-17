@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private Android source custody admission",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "kind",
+    "sourceRoot",
+    "originalJobId",
+    "admittingJobId",
+    "originalSource",
+    "admittingSource",
+    "lifecycleSha256",
+    "provenanceSha256",
+    "ownerSha256",
+    "admittingLeaseSha256",
+    "completionUpdatedAt",
+    "admittedAt"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "kind": {
+      "const": "aglit-android-source-admission-v1"
+    },
+    "sourceRoot": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096
+    },
+    "originalJobId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "admittingJobId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "originalSource": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "admittingSource": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "lifecycleSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "provenanceSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "ownerSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "admittingLeaseSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "completionUpdatedAt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "admittedAt": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}
