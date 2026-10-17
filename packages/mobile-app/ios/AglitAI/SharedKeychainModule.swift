@@ -11,6 +11,7 @@ import Security
 import CryptoKit
 import os.log
 import React
+import UserNotifications
 
 @objc(SharedKeychainModule)
 class SharedKeychainModule: NSObject {
@@ -38,14 +39,92 @@ class SharedKeychainModule: NSObject {
         return NativeNotificationVerifier().verifiedPayload(encrypted, recordReplay: recordReplay)
     }
 
-    @objc
-    func verifyForegroundNotification(_ userInfo: NSDictionary, resolver: @escaping RCTPromiseResolveBlock,
-                                      rejecter: @escaping RCTPromiseRejectBlock) {
-        // The foreground JS handler can receive the unmodified APNs alert. It may
-        // display content only after the same signed proof and replay gate as the
-        // service extension have succeeded.
-        resolver(Self.verifiedNotificationPayload(userInfo as? [AnyHashable: Any] ?? [:],
-                                                 recordReplay: true))
+    // This authority never returns decrypted notification content to JavaScript.
+    // It runs on the same queue as trust/key mutation and the actual native view.
+    static func foregroundPayload(_ request: UNNotificationRequest) ->
+        (payload: [String: Any], account: String, generation: String, expiresAt: Int64)? {
+        guard Thread.isMainThread, request.trigger is UNPushNotificationTrigger,
+              request.content.userInfo["_aglitForegroundPresentationToken"] == nil,
+              let trust = foregroundTrust(),
+              let encrypted = encryptedNotificationPayload(request.content.userInfo),
+              let auth = encrypted["authentication"] as? [String: Any],
+              auth["recipientAccountHash"] as? String == trust.account else { return nil }
+        guard let digest = notificationEnvelopeDigest(encrypted),
+              let signedExpires = auth["expiresAt"] as? NSNumber else { return nil }
+        let binding = ["aglit-foreground-v1", trust.account, trust.generation, request.identifier, digest].joined(separator: "\n")
+        let receiptId = SHA256.hash(data: Data(binding.utf8)).map { String(format: "%02x", $0) }.joined()
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "ai.aglit.mobile.notificationPresentation",
+            kSecAttrAccount as String: receiptId,
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup()]
+        var read = query
+        read[kSecReturnData as String] = true
+        read[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: AnyObject?
+        let status = SecItemCopyMatching(read as CFDictionary, &result)
+        var receiptQuery: [String: Any]?
+        if status == errSecSuccess {
+            guard let data = result as? Data, data.count <= 4096,
+                  let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  Set(receipt.keys) == Set(["account", "generation", "requestId", "envelopeHash", "expiresAt"]),
+                  receipt["account"] as? String == trust.account,
+                  receipt["generation"] as? String == trust.generation,
+                  receipt["requestId"] as? String == request.identifier,
+                  receipt["envelopeHash"] as? String == digest,
+                  let expires = receipt["expiresAt"] as? NSNumber,
+                  expires.int64Value > Int64(Date().timeIntervalSince1970 * 1000),
+                  expires.int64Value <= signedExpires.int64Value else { return nil }
+            receiptQuery = query
+        } else if status != errSecItemNotFound { return nil }
+        // A native extension receipt proves its earlier atomic replay admission.
+        // Raw APNs must pass that admission here. Both paths reverify the signed
+        // sender, recipient key, account, expiry and decrypted envelope now.
+        guard let payload = NativeNotificationVerifier().verifiedPayload(
+            encrypted, recordReplay: receiptQuery == nil),
+              foregroundTrustMatches(trust.account, generation: trust.generation) else { return nil }
+        if let query = receiptQuery, SecItemDelete(query as CFDictionary) != errSecSuccess { return nil }
+        return (payload, trust.account, trust.generation, signedExpires.int64Value)
+    }
+
+    static func foregroundActionPayload(_ request: UNNotificationRequest, account: String,
+                                        generation: String) -> [String: Any]? {
+        guard foregroundTrustMatches(account, generation: generation),
+              let encrypted = encryptedNotificationPayload(request.content.userInfo),
+              (encrypted["authentication"] as? [String: Any])?["recipientAccountHash"] as? String == account,
+              let payload = NativeNotificationVerifier().verifiedPayload(encrypted, recordReplay: false),
+              foregroundTrustMatches(account, generation: generation) else { return nil }
+        return payload
+    }
+
+    static func foregroundTrustMatches(_ account: String, generation: String) -> Bool {
+        guard Thread.isMainThread, let trust = foregroundTrust() else { return false }
+        return trust.account == account && trust.generation == generation
+    }
+
+    private static func foregroundTrust() -> (account: String, generation: String)? {
+        guard notificationTrustIsEnabled() else { return nil }
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: notificationTrustService,
+            kSecAttrAccessGroup as String: resolveKeychainAccessGroup(),
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let trust = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let account = trust["activeAccountHash"] as? String, !account.isEmpty,
+              let generation = trust["generation"] as? String, UUID(uuidString: generation) != nil else { return nil }
+        return (account, generation)
+    }
+
+    private static func notificationEnvelopeDigest(_ encrypted: [String: Any]) -> String? {
+        guard let data = try? JSONSerialization.data(withJSONObject: encrypted, options: [.sortedKeys]) else { return nil }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func encryptedNotificationPayload(_ userInfo: [AnyHashable: Any]) -> [String: Any]? {
+        if let encrypted = userInfo["encryptedPayload"] as? [String: Any] { return encrypted }
+        guard let text = userInfo["encryptedPayload"] as? String, let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
     @objc
@@ -112,6 +191,11 @@ class SharedKeychainModule: NSObject {
     @objc
     func setNotificationTrust(_ userEmail: String, deviceId: String, managedPublicKeyPem: String,
                               resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.setNotificationTrust(userEmail, deviceId: deviceId, managedPublicKeyPem: managedPublicKeyPem, resolver: resolver, rejecter: rejecter) }
+            return
+        }
+        AglitForegroundNotificationPresenter.shared.revoke()
         guard Self.notificationDenyMarker(true) else {
             rejecter("KEYCHAIN_ERROR", "Cannot persist notification deny marker", nil); return
         }
@@ -135,7 +219,7 @@ class SharedKeychainModule: NSObject {
             anchors = previous["anchors"] as? [String: String] ?? [:]
         }
         anchors[deviceId] = managedPublicKeyPem
-        guard let data = try? JSONSerialization.data(withJSONObject: ["activeAccountHash": accountHash, "anchors": anchors]) else {
+        guard let data = try? JSONSerialization.data(withJSONObject: ["activeAccountHash": accountHash, "generation": UUID().uuidString, "anchors": anchors]) else {
             rejecter("INVALID_TRUST", "Notification trust cannot be encoded", nil); return
         }
         let updated = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
@@ -159,6 +243,11 @@ class SharedKeychainModule: NSObject {
 
     @objc
     func clearNotificationTrust(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.clearNotificationTrust(resolver, rejecter: rejecter) }
+            return
+        }
+        AglitForegroundNotificationPresenter.shared.revoke()
         guard Self.notificationDenyMarker(true) else {
             rejecter("KEYCHAIN_ERROR", "Cannot persist notification deny marker", nil); return
         }
@@ -173,6 +262,11 @@ class SharedKeychainModule: NSObject {
     /// Store the encryption private key in the shared keychain
     @objc
     func storeEncryptionKey(_ privateKeyBase64: String, resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.storeEncryptionKey(privateKeyBase64, resolver: resolver, rejecter: rejecter) }
+            return
+        }
+        AglitForegroundNotificationPresenter.shared.revoke()
         guard let data = privateKeyBase64.data(using: .utf8) else {
             rejecter("INVALID_DATA", "Failed to encode private key", nil)
             return
@@ -238,6 +332,11 @@ class SharedKeychainModule: NSObject {
     /// Delete the encryption private key from the shared keychain
     @objc
     func deleteEncryptionKey(_ resolver: @escaping RCTPromiseResolveBlock, rejecter: @escaping RCTPromiseRejectBlock) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.deleteEncryptionKey(resolver, rejecter: rejecter) }
+            return
+        }
+        AglitForegroundNotificationPresenter.shared.revoke()
         let accessGroup = SharedKeychainModule.resolveKeychainAccessGroup()
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
