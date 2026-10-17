@@ -375,6 +375,11 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
         : isBrowserLikeStream(stream)
           ? 'browser'
           : 'app';
+      // Native streams bind an exact saved target. Distinct targets may share a URL,
+      // window, or legacy tab label; only repeated snapshots of this stream collapse.
+      if (stream.captureTransport === 'native-screenshot-frames' && stream.streamId) {
+        return `${streamFamily}:native:${stream.streamId}`;
+      }
       // A browser tab keeps the same identity while it navigates. Prefer its stable tab id over
       // URL so loading, intermediate, and final snapshots collapse into one thumbnail instead of
       // accumulating a new stream card for every navigation state.
