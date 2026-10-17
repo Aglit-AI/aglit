@@ -6,6 +6,9 @@ This operates on source worktrees only, never managed app generations or user da
 """
 
 import argparse
+import bisect
+import fcntl
+import stat
 import json
 import math
 import os
@@ -28,7 +31,7 @@ def git(repo, *args, timeout=5, check=True):
 
 
 def worktrees(repo):
-    result = git(repo, "worktree", "list", "--porcelain", "-z", timeout=10)
+    result = git(repo, "worktree", "list", "--porcelain", "-z", timeout=30)
     entry = {}
     for field in result.stdout.split("\0"):
         if not field:
@@ -104,12 +107,12 @@ def native_inventory(argv, stage, timeout):
 
 def runtime_references():
     ps = native_inventory(["/bin/ps", "-axo", "args="], "native-ps", 3)
-    # A complete real launchd inventory took 13.3s on Agle. Give it a bounded
-    # 20s window; partial/error inventories still defer every deletion.
-    lsof = native_inventory(["/usr/sbin/lsof", "-nP", "-Fpn"], "native-lsof", 20)
+    # Large interactive hosts need a bounded window for a complete inventory.
+    # Partial/error inventories still defer every deletion.
+    lsof = native_inventory(["/usr/sbin/lsof", "-nP", "-Fpn"], "native-lsof", 45)
     if lsof.stderr.strip():
         raise ReferenceInventoryUnavailable({"stage": "native-lsof",
-            "category": "incomplete-output", "timeoutSeconds": 20})
+            "category": "incomplete-output", "timeoutSeconds": 45})
     return ps.stdout + "\n" + lsof.stdout
 
 
@@ -191,6 +194,54 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
     return record
 
 
+def rotate_entries(entries, after):
+    ordered = sorted(entries, key=lambda item: item["worktree"])
+    offset = bisect.bisect_right([item["worktree"] for item in ordered], after)
+    return ordered[offset:] + ordered[:offset]
+
+
+def acquire_state(path, repo):
+    """Cursor changes scheduling only; every deletion still needs fresh guards."""
+    if path.is_symlink() or not path.parent.is_dir():
+        raise RuntimeError("Unsafe maintenance state")
+    parent = path.parent.stat()
+    if parent.st_uid != os.getuid() or parent.st_mode & 0o022:
+        raise RuntimeError("Maintenance state requires an owner-writable directory")
+    fd = os.open(str(path) + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    lock = os.fdopen(fd, "r+")
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1:
+        lock.close()
+        raise RuntimeError("Unsafe maintenance lock")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        raise RuntimeError("Maintenance already running") from None
+    after = ""
+    if path.exists():
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 16384 or info.st_uid != os.getuid():
+            lock.close()
+            raise RuntimeError("Unsafe maintenance cursor")
+        data = json.loads(path.read_text())
+        if data.get("repo") != str(repo) or not isinstance(data.get("after"), str):
+            lock.close()
+            raise RuntimeError("Invalid maintenance cursor")
+        after = data["after"]
+    return lock, after
+
+
+def save_cursor(path, repo, after):
+    temporary = path.with_name(path.name + "." + str(os.getpid()) + ".tmp")
+    with temporary.open("x") as output:
+        os.chmod(temporary, 0o600)
+        json.dump({"repo": str(repo), "after": after, "observedAt": time.time()}, output)
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(temporary, path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
@@ -203,8 +254,11 @@ def main():
     parser.add_argument("--max-removals", type=int, default=2)
     parser.add_argument("--budget-seconds", type=float, default=30)
     parser.add_argument("--install-launch-agent", action="store_true")
+    parser.add_argument("--state-file", type=Path, help="Apply-only persistent fair-scan cursor and exclusive lock")
     args = parser.parse_args()
     repo = args.repo.absolute()
+    if args.state_file and not args.apply:
+        parser.error("--state-file requires --apply")
     if not repo.is_dir() or repo.is_symlink() or repo.resolve() != repo:
         parser.error("repository must be an existing, non-symlinked directory")
     if not math.isfinite(args.min_age_hours) or args.min_age_hours < 0:
@@ -220,73 +274,91 @@ def main():
         install_launch_agent(repo, allowed_roots)
         return
     # Enumerate all registrations before any mutation. Unknown rows are retained.
-    entries = list(worktrees(repo))
-    deadline = time.monotonic() + args.budget_seconds
-    blocker = None
-    blocker_detail = None
-    if args.fetch:
-        try:
-            git(repo, "fetch", "--quiet", "origin", "refs/heads/master:refs/remotes/origin/master", timeout=15)
-        except (RuntimeError, subprocess.TimeoutExpired) as error:
-            blocker = "master-fetch-failed"
-            blocker_detail = deferred_detail("git-fetch", error, 15)
+    state_lock, after = (acquire_state(args.state_file, repo) if args.state_file else (None, ""))
     try:
-        refs = "" if blocker else runtime_references()
-    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-        refs = ""
-        blocker = "native-reference-inventory-unavailable"
-        blocker_detail = (error.detail if isinstance(error, ReferenceInventoryUnavailable)
-                          else {"stage": "native-inventory", "category": "unavailable"})
-    records = []
-    removed_count = 0
-    for entry in entries:
-        path = Path(entry["worktree"])
-        reason = blocker
-        if time.monotonic() >= deadline:
-            reason = reason or "inspection-budget-exhausted"
-        if removed_count >= args.max_removals:
-            reason = reason or "per-run-removal-limit"
-        if reason:
-            record = {"path": str(path), "action": "keep", "reason": reason}
-            if blocker_detail:
-                record["deferredDetail"] = blocker_detail
-        else:
-            record = inspect(repo, path, entry, allowed_roots=allowed_roots,
-                             min_age_seconds=0, refs=refs)
-        if args.apply and record["action"] == "would-remove":
-            # Re-read registration, Git state and native references immediately
-            # before non-force removal. A new lock, branch, commit or user file wins.
+        try:
+            entries = rotate_entries(list(worktrees(repo)), after)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            print(json.dumps({"registrationComplete": False, "removed": 0,
+                              "deferredDetail": deferred_detail("git-worktree-list", error, 30)}))
+            return
+        blocker = None
+        blocker_detail = None
+        if args.fetch:
             try:
-                current = next((item for item in worktrees(repo) if item["worktree"] == str(path)), None)
-                if current != entry or time.monotonic() >= deadline:
-                    latest = {"path": str(path), "action": "keep", "reason": "registration-changed-or-budget-exhausted"}
-                else:
-                    latest = inspect(repo, path, current, allowed_roots=allowed_roots,
-                                     min_age_seconds=0,
-                                     refs=runtime_references())
-                if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
-                    removed = git(repo, "worktree", "remove", "--", str(path), timeout=30, check=False)
-                    if removed.returncode:
-                        record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
+                git(repo, "fetch", "--quiet", "origin", "refs/heads/master:refs/remotes/origin/master", timeout=15)
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                blocker = "master-fetch-failed"
+                blocker_detail = deferred_detail("git-fetch", error, 15)
+        try:
+            refs = "" if blocker else runtime_references()
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            refs = ""
+            blocker = "native-reference-inventory-unavailable"
+            blocker_detail = (error.detail if isinstance(error, ReferenceInventoryUnavailable)
+                              else {"stage": "native-inventory", "category": "unavailable"})
+        # The shared fetch/native preflight must not consume the entire scan budget.
+        deadline = time.monotonic() + args.budget_seconds
+        records = []
+        removed_count = 0
+        inspected_count = 0
+        for entry in entries:
+            path = Path(entry["worktree"])
+            reason = blocker
+            if time.monotonic() >= deadline:
+                reason = reason or "inspection-budget-exhausted"
+            if removed_count >= args.max_removals:
+                reason = reason or "per-run-removal-limit"
+            if reason:
+                record = {"path": str(path), "action": "keep", "reason": reason}
+                if blocker_detail:
+                    record["deferredDetail"] = blocker_detail
+            else:
+                record = inspect(repo, path, entry, allowed_roots=allowed_roots,
+                                 min_age_seconds=0, refs=refs)
+            if args.apply and record["action"] == "would-remove":
+                # Re-read registration, Git state and native references immediately
+                # before non-force removal. A new lock, branch, commit or user file wins.
+                try:
+                    current = next((item for item in worktrees(repo) if item["worktree"] == str(path)), None)
+                    if current != entry or time.monotonic() >= deadline:
+                        latest = {"path": str(path), "action": "keep", "reason": "registration-changed-or-budget-exhausted"}
                     else:
-                        record["action"] = "removed"
-                        removed_count += 1
-                        # Keep branch refs as recovery pointers; never delete remote refs.
-                else:
-                    record = latest
-                    if record["action"] == "would-remove":
-                        record.update(action="keep", reason="head-changed")
-            except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
-                record.update(action="keep", reason="removal-deferred", detail=str(error)[:240])
-                if isinstance(error, ReferenceInventoryUnavailable):
-                    record["deferredDetail"] = error.detail
-        records.append(record)
-        print(json.dumps(record, sort_keys=True), flush=True)
-    # Never prune unrelated missing registrations or delete recovery branch refs.
-    print(json.dumps({"observedAt": time.time(), "registeredCount": len(entries),
-                      "representedCount": len(records),
-                      "summary": {key: sum(item["action"] == key for item in records)
-                                  for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
+                        latest = inspect(repo, path, current, allowed_roots=allowed_roots,
+                                         min_age_seconds=0,
+                                         refs=runtime_references())
+                    if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
+                        removed = git(repo, "worktree", "remove", "--", str(path), timeout=30, check=False)
+                        if removed.returncode:
+                            record.update(action="keep", reason="git-remove-failed", detail=removed.stderr.strip()[:240])
+                        else:
+                            record["action"] = "removed"
+                            removed_count += 1
+                            # Keep branch refs as recovery pointers; never delete remote refs.
+                    else:
+                        record = latest
+                        if record["action"] == "would-remove":
+                            record.update(action="keep", reason="head-changed")
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                    record.update(action="keep", reason="removal-deferred", detail=str(error)[:240])
+                    if isinstance(error, ReferenceInventoryUnavailable):
+                        record["deferredDetail"] = error.detail
+            if not reason:
+                inspected_count += 1
+                after = str(path)
+                if args.state_file:
+                    save_cursor(args.state_file, repo, after)
+            records.append(record)
+            print(json.dumps(record, sort_keys=True), flush=True)
+        # Never prune unrelated missing registrations or delete recovery branch refs.
+        print(json.dumps({"observedAt": time.time(), "registeredCount": len(entries),
+                          "representedCount": len(records), "registrationComplete": True,
+                          "inspectedCount": inspected_count, "nextAfter": after,
+                          "summary": {key: sum(item["action"] == key for item in records)
+                                      for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
+    finally:
+        if state_lock:
+            state_lock.close()
 
 
 def install_launch_agent(repo, allowed_roots):
@@ -301,7 +373,9 @@ def install_launch_agent(repo, allowed_roots):
     program_args = [sys.executable, str(Path(__file__).resolve()), "--repo", str(repo)]
     for root in allowed_roots:
         program_args.extend(("--allowed-root", str(root)))
-    program_args.extend(("--apply", "--fetch", "--max-removals", "2"))
+    program_args.extend(("--apply", "--fetch", "--max-removals", "8",
+                         "--budget-seconds", "90", "--state-file",
+                         str(log_dir / "prune-merged-worktrees.cursor.json")))
     config = {
         "Label": label,
         "ProgramArguments": program_args,
@@ -311,7 +385,7 @@ def install_launch_agent(repo, allowed_roots):
             "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         },
         "RunAtLoad": True,
-        "StartInterval": 3600,
+        "StartInterval": 300,
         "StandardOutPath": str(log_dir / "prune-merged-worktrees.log"),
         "StandardErrorPath": str(log_dir / "prune-merged-worktrees.err"),
         # Background I/O throttling can make Git/lsof miss the safety deadlines
@@ -326,7 +400,7 @@ def install_launch_agent(repo, allowed_roots):
     domain = f"gui/{os.getuid()}"
     run(["launchctl", "bootout", domain, str(plist)], check=False)
     run(["launchctl", "bootstrap", domain, str(plist)])
-    print(json.dumps({"launchAgent": str(plist), "intervalSeconds": 3600,
+    print(json.dumps({"launchAgent": str(plist), "intervalSeconds": 300,
                       "minAgeHours": 0}))
 
 
