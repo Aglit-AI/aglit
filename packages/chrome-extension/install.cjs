@@ -104,7 +104,7 @@ function main() {
         try { Object.assign(settings, read(path.join(chromeRoot, profile, name)).extensions?.settings || {}); } catch {}
       }
       const codexIds = ['hehggadaopoacecdllhhajmbjkdcmajg', 'odlomjlbamekndcpllcnffbgeohgkmjh'];
-      const missingFileAccess = codexIds.filter(id => settings[id] && settings[id].allow_file_access !== true);
+      const missingFileAccess = codexIds.filter(id => settings[id] && settings[id].newAllowFileAccess !== true);
       const url = `chrome-extension://${prepared.extensionId}/managed-update.html?id=${prepared.extensionId}&version=${encodeURIComponent(prepared.version)}`;
       const executable = process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
         : process.platform === 'win32' ? path.join(process.env.PROGRAMFILES || 'C:\\Program Files', 'Google/Chrome/Application/chrome.exe') : '/usr/bin/google-chrome';
