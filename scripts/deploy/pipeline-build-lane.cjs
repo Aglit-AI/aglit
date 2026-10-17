@@ -18,12 +18,19 @@ function lanePaths(config, job) {
   const root = pipelineRoot(config);
   // Keep pending-install custody away from older runners that do not invalidate
   // the new evidence file before they start writing dependencies.
-  const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v3' : '';
-  const lane = path.join(root, target, `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}${dependencyProtocol}`);
+  const abi = `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`;
+  let dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v3' : '';
+  let preservedHostSource;
+  if (job.deploymentTarget === 'host-controller') {
+    const legacySource = path.join(root, target, abi + '-dependencies-v2', 'sources', job.sha, 'source');
+    let exists=false;try { fs.lstatSync(legacySource); exists=true; } catch (error) { if(error.code!=='ENOENT')throw error; }
+    if(exists){preservedHostSource=legacySourceIdentity(config,legacySource,job.sha);dependencyProtocol='-dependencies-v2';}
+  }
+  const lane = path.join(root, target, abi + dependencyProtocol);
   // Keep the resource lock shared while preserving every older revision's
   // source index and preparation bytes, including uncertain publications.
   const revision = path.join(lane, 'sources', job.sha);
-  return { root, lane, source: path.join(revision, 'source'), cache: path.join(revision, 'cache'), store: path.join(root, 'shared', 'package-store') };
+  return { root, lane, preservedHostSource, source: path.join(revision, 'source'), cache: path.join(revision, 'cache'), store: path.join(root, 'shared', 'package-store') };
 }
 function directory(dir) {
   for (let p = dir; ; p = path.dirname(p)) {
@@ -35,13 +42,24 @@ function directory(dir) {
 function git(repo, args, env = process.env) {
   return execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 4 * 1024 * 1024 }).trim();
 }
-async function checkout(config, source, sha, run, { hostApp = false } = {}) {
+function legacySourceIdentity(config, source, sha) {
+  const stamp = stat => [stat.dev,stat.ino,stat.uid,stat.mode].join(':');
+  const sourceStat=fs.lstatSync(source), gitStat=fs.lstatSync(path.join(source,'.git'));
+  if(!sourceStat.isDirectory()||sourceStat.isSymbolicLink()||!gitStat.isDirectory()||gitStat.isSymbolicLink()||fs.realpathSync(source)!==source||process.getuid&&(sourceStat.uid!==process.getuid()||gitStat.uid!==process.getuid()))throw Error('Original legacy host source required');
+  const file=path.join(path.dirname(source),'source-owner.json'),st=fs.lstatSync(file);
+  if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>16384||st.mode&0o077||process.getuid&&st.uid!==process.getuid()||fs.realpathSync(file)!==file)throw Error('Protected legacy host owner required');
+  const owner=JSON.parse(fs.readFileSync(file));
+  if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
+  return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
+}
+async function checkout(config, source, sha, run, { hostApp = false, preservedHostSource } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
   const commonDirectory = fs.realpathSync(git(config.repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']));
   directory(path.dirname(source));
   const fresh = !fs.existsSync(source);
+  if(preservedHostSource&&(fresh||JSON.stringify(legacySourceIdentity(config,source,sha))!==JSON.stringify(preservedHostSource)))throw Error('Legacy host source changed before locked admission');
   if (fresh) {
     // A regular local clone owns its index/config; no Git worktree registration.
     // Git ignores local/shared clone optimization for a shallow source and
@@ -112,7 +130,14 @@ async function checkout(config, source, sha, run, { hostApp = false } = {}) {
     '/packages/desktop-app/scripts/gcp-sign-windows.js',
   ] : ['/packages/'];
   const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), ...packageSources, '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
-  execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
+  if(preservedHostSource){
+    // A v2 lane keeps its original full package profile and index. Only a new
+    // v3 source may acquire the narrower package closure.
+    if(JSON.stringify(legacySourceIdentity(config,source,sha))!==JSON.stringify(preservedHostSource))throw Error('Original legacy host custody changed');
+    const legacyPatterns=[...profile.rootFiles.map(p=>'/'+p),...profile.workspaceManifests.map(p=>'/'+p),'/packages/','/scripts/','/patches/','/skills/aglit-computer-cleanup/','/assets/icons/icon.icns','/assets/icons/icon.ico',...profile.alwaysExcludes.map(p=>'!'+p),...profile.mediaExcludes.map(p=>'!/'+p+'/')].join('\n')+'\n';
+    const sparse=path.join(source,'.git/info/sparse-checkout'),st=fs.lstatSync(sparse);
+    if(!st.isFile()||st.isSymbolicLink()||st.size>65536||fs.realpathSync(sparse)!==sparse||fs.readFileSync(sparse,'utf8')!==legacyPatterns||git(source,['config','--bool','core.sparseCheckout'])!=='true'||git(source,['config','--bool','core.sparseCheckoutCone'])!=='false')throw Error('Original legacy host sparse profile changed');
+  }else execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
   await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
@@ -150,7 +175,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   const close = () => { if (closed) return; closed = true; fs.unlinkSync(owner); fs.rmdirSync(lock); };
   try {
     assertFreeSpace(paths.store);
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller' });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', preservedHostSource: paths.preservedHostSource });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // Resolve the frozen repository pin without changing Corepack global defaults.
@@ -210,7 +235,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Older runners recognize only dependencies.json and must never mistake a
   // completed-but-unadmitted install for a cache hit during listener handoff.
   const durableInstall = job.deploymentTarget === 'host-controller';
-  if (durableInstall && (path.basename(lane.lane) !== `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v3` || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
+  if (durableInstall && (![`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v3`,`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-dependencies-v2`].includes(path.basename(lane.lane)) || lane.source !== path.join(lane.lane, 'sources', job.sha, 'source'))) throw Error('Isolated pending-install protocol lane required');
   const pendingReceipt = path.join(path.dirname(lane.source), 'dependencies-pending-capacity.json');
   let pending, pendingStat;
   if (durableInstall) try { pendingStat = fs.lstatSync(pendingReceipt); } catch (error) { if (error.code !== 'ENOENT') throw error; }
