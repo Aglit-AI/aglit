@@ -49,7 +49,7 @@ def worktrees(repo):
         yield entry
 
 
-def disposable_ignored(path):
+def disposable_ignored(path, root=None):
     """Recognize rebuildable outputs; protect secrets, homes and unknown files."""
     parts = Path(path.rstrip("/")).parts
     if not parts:
@@ -60,6 +60,21 @@ def disposable_ignored(path):
         return False
     if parts[1:4] == ("desktop-app", "api", "node_modules"):
         return True
+    # Contract generation is reproducible source output, not a serving compiler
+    # generation or signed bundle. The blanket desktop guard below hid these.
+    if parts[1] == "desktop-app" and (parts[2:4] == ("src", "generated") or
+                                     parts[2:5] == ("api", "src", "generated")):
+        return True
+    if parts == ("packages", "public-api", "remote-access-dist", ".metadata_never_index"):
+        if root is None:
+            return False
+        try:
+            marker = (root / path).lstat()
+            return (stat.S_ISREG(marker.st_mode) and marker.st_uid == os.getuid()
+                    and marker.st_size == 0 and not marker.st_mode & 0o022
+                    and not getattr(marker, "st_flags", 0))
+        except OSError:
+            return False
     # Desktop caches/compiler generations can hold runtime pins or signed output.
     if parts[1] == "desktop-app" and parts[2] != "node_modules":
         return False
@@ -180,7 +195,7 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
             return record
         ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", timeout=5).stdout.split("\0")
         ignored = [name for name in ignored if name]
-        protected = [name for name in ignored if not disposable_ignored(name)]
+        protected = [name for name in ignored if not disposable_ignored(name, path)]
         if protected:
             record["reason"] = "protected-ignored-content"
             record["sample"] = protected[:5]
