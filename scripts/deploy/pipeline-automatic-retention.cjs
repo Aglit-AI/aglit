@@ -24,7 +24,7 @@ const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim();
 const ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 async function api(body){
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
- if(!response.ok)throw Error('Retention authorization unavailable ('+response.status+')');
+ if(!response.ok){const error=Error('Retention authorization unavailable ('+response.status+')');error.status=response.status;throw error;}
  return response.json();
 }
 (async()=>{
@@ -42,14 +42,23 @@ async function api(body){
  if(!recoverCapacity){
   assertRecoveryLease();
   const policy=require('./pipeline-package-store.cjs');
-  const {jobs}=await api({action:'retention-candidates',scope:'host-intermediates'});
+  let jobs;
+  try{({jobs}=await api({action:'retention-candidates',scope:'host-intermediates'}));}
+  catch(error){
+   // Older authenticated Workers explicitly reject this optional protocol.
+   // No legacy authority is substituted for these new output paths.
+   if(![400,404].includes(error.status))throw error;
+   jobs=[];console.log(JSON.stringify({failedHostIntermediateRetention:[{action:'deferred',reason:'host-retention-protocol-unavailable',status:error.status}]}));
+  }
   if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid failed host retention candidates');
+  if(jobs.length){
   const close=await policy.acquireStore({store,jobId:'idle-failed-host-retention',wait:false});
   try{
    const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
    const rows=await require('./pipeline-artifact-retention.cjs').retireClosedFailedHostArtifacts(config,jobs,job=>api({action:'retention-authorize',scope:'host-intermediates',jobId:job.jobId,expectedUpdatedAt:job.updatedAt}),assertIdle);
    if(rows.length)console.log(JSON.stringify({failedHostIntermediateRetention:rows}));
   }finally{close();}
+  }
  }
  if(fs.existsSync(store))await require('./pipeline-package-store.cjs').retireStore({store,pm,capacityRecovery:recoverCapacity,run:async(executable,args,options)=>{
   if(recoverCapacity)assertRecoveryLease();
