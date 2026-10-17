@@ -35,9 +35,11 @@ environment values, tokens, signing material or raw error content.
 ## Public API preparation
 
 Explicit `--managed-rollout --managed-public-api-only` preparation installs the
-Public API and Pipeline workspace dependency closures. It does not calculate
-Chrome extension history, install the desktop closure, or add a desktop rebuild
-flag, read desktop bundle metadata, or resolve/prune desktop release storage.
+Public API, Pipeline and shared-renderer dependency closures. The renderer is
+built from the desktop package, so its build dependencies remain present while
+`--ignore-scripts` prevents native/Electron install lifecycle execution. This
+mode does not calculate Chrome extension history, add a desktop rebuild flag,
+read desktop bundle metadata, or resolve/prune desktop release storage.
 Desktop preparation still verifies complete extension history before
 installing dependencies; desktop packaging and resource receipt checks remain
 mandatory.

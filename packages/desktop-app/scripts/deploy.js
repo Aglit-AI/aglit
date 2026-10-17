@@ -11161,7 +11161,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             'install',
             '--prefer-offline',
             '--frozen-lockfile',
-            ...(publicApiOnly ? [] : ['--filter', '@aglit-ai/desktop-app...']),
+            // Public API publication builds the shared renderer from this package,
+            // but must not run its native/Electron install lifecycle.
+            ...(publicApiOnly ? ['--ignore-scripts'] : []),
+            '--filter',
+            '@aglit-ai/desktop-app...',
             '--filter',
             '@aglit-ai/public-api...',
             // These default exporters are build prerequisites rather than desktop runtime
