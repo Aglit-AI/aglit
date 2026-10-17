@@ -76,6 +76,19 @@ native ownership, mapping, release-pin or approval checks.
 
 ## Build accumulation prevention
 
+Storage fixes must cover the existing pool and the installed writers together.
+A new target/ABI, source SHA, dependency protocol or artifact root must not create
+an unbounded replacement pool while leaving the previous pool outside retention.
+Unknown publication custody blocks a bounded source slot; it is not permission
+to allocate another permanent source/cache per commit. Retain a migration ledger
+for legacy roots and stores, including explicit protection and actual free-byte
+readback. A merged patch, a successful empty cleanup pass, an empty candidate
+page or a low-space admission guard alone is not completed disk recovery.
+Verify every installed listener/helper revision, a real retention invocation and
+the requested free-space target. Failed or occupied retention attempts must not
+consume the successful cleanup cadence.
+
+
 Pipeline builds use one real artifact root, resolved by
 `scripts/deploy/pipeline-build-workspace.cjs`: `artifactDirectory`, the legacy explicit
 `buildDirectory`, or `<stateDirectory>/artifacts`. It contains `jobs/<job>/outputs`,
