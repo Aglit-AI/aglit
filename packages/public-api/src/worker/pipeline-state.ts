@@ -1,3 +1,4 @@
+import {PipelineDesktopCd,DesktopCdConflict,changesDesktopDelivery} from './pipeline-desktop-cd';
 import {PipelineHostCd,HostCdConflict,changesHostDelivery,parseHostCdControl} from './pipeline-host-cd';
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {parseHostProducerAdmission,verifyHostProducerAdmission} from './pipeline-host-producer-admission';
@@ -64,6 +65,7 @@ function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, che
 export class PipelineState {
   private policies:PipelinePolicies;
   private hostCd:PipelineHostCd;
+  private desktopCd:PipelineDesktopCd;
   private runnerSockets:PipelineRunnerSockets;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
@@ -98,6 +100,14 @@ export class PipelineState {
       enqueue:(command,actor)=>{try{return this.command(command,actor,true).job;}catch(error){if(error instanceof Conflict)throw new HostCdConflict(error.message);throw error;}},
       promotionBlocker:(release,devices)=>this.policies.read('desktop','production').deployEnabled?this.hostPromotionBlocking(release,devices):'Production deployments are disabled',
       acceptanceBlocker:(deployment,release,device)=>this.hostDeploymentBlocking(deployment,release,device),
+    });
+    this.desktopCd=new PipelineDesktopCd(ctx,{
+      read:id=>this.read(id),save:job=>this.save(job),policy:channel=>this.policies.read('desktop',channel),
+      // The reviewed GitHub workflow is Mac-only. A Windows host recipe or
+      // legacy installation cannot qualify a native Windows desktop builder.
+      builder:platform=>platform==='mac'&&Boolean(env.PIPELINE_GITHUB_TOKEN&&env.PIPELINE_BUILD_TOKEN&&env.PIPELINE_RUNNER_TOKEN),
+      enqueue:command=>{try{return this.command(command,'pipeline-cd',true).job;}catch(error){if(error instanceof Conflict)throw new DesktopCdConflict(error.message);throw error;}},
+      acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
     });
     // Maintain the pending-cleanup projection with every writer, including
     // overlapping older Worker generations. No catalogue hydration per poll.
@@ -213,19 +223,45 @@ export class PipelineState {
       return 'Post-install sanity bound to the original host deployment required: '+deviceId;
     return null;
   }
+  private cdBlocking(job:PipelineJob):string|null{return this.hostCd.blocking(job)??this.desktopCd.blocking(job);}
+  private requestGuestAcceptance(job:PipelineJob,release:PipelineJob,deviceId:string,refreshExisting=false){
+    const current=job.featureAcceptance?.[deviceId];
+    if(current&&!refreshExisting)return;
+    const next=current?{...current,requested:true,revision:current.revision+1,updatedAt:Date.now()}:acceptanceProjection({...createAcceptance(job,deviceId,release),requested:true});
+    job.featureAcceptance={...job.featureAcceptance,[deviceId]:next};this.save(job);
+    this.ctx.storage.sql.exec('INSERT OR IGNORE INTO feature_waiters VALUES (?,?,?)',job.id,deviceId,job.createdAt);
+  }
+  private desktopDeploymentBlocking(deployment:PipelineJob,release:PipelineJob,deviceId:string):string|null {
+    const target=pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===deviceId),result=deployment.results?.[deviceId],installedAt=deployment.desktopCdInstalledAt;
+    if(deployment.state!=='succeeded'||deployment.deploymentTarget!=='guest-desktop'||!deployment.desktopCdRolloutId||deployment.releaseId!==release.id||deployment.sha!==release.sha||!release.build?.receiptDigest||deployment.receiptDigest!==release.build.receiptDigest||!target||!installedAt||!result?.activeGenerationId||!result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha))return 'Exact completed native guest installation required: '+deviceId;
+    const latest=[...this.ctx.storage.sql.exec<{job_id:string}>('SELECT job_id FROM desktop_cd_deployment_devices WHERE device_id=? ORDER BY created_at DESC,job_id DESC LIMIT 1',deviceId)][0];
+    if(latest?.job_id!==deployment.id)return 'A newer original-device desktop rollout needs its own acceptance: '+deviceId;
+    const sanityRow=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.postDeployForJobId')=? AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) ORDER BY created_at DESC LIMIT 1",deployment.id,deviceId)][0];
+    const sanity=sanityRow?JSON.parse(sanityRow.data) as PipelineJob:undefined,healthy=sanity?.results?.[deviceId];
+    if(!sanity||sanity.action!=='sanity'||sanity.state!=='succeeded'||sanity.createdAt<installedAt||sanity.channel!==(deployment.action==='canary'?'canary':'production')||healthy?.activeGenerationId!==result.activeGenerationId||!healthy.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===release.sha)||healthy.health?.state!=='healthy'||healthy.health.activeGenerationId!==result.activeGenerationId)return 'Post-install sanity bound to this desktop deployment required: '+deviceId;
+    const inventory=this.inventory(deviceId),now=Date.now();
+    if(!inventory||inventory.observedAt>now||now-inventory.observedAt>120000||inventory.activeGenerationId!==result.activeGenerationId||inventory.health?.state!=='healthy')return 'Fresh original guest inventory and matching native health required: '+deviceId;
+    this.requestGuestAcceptance(deployment,release,deviceId);
+    const check=deployment.featureAcceptance![deviceId];
+    if(check.deploymentId!==deployment.id||check.releaseId!==release.id||check.releaseReceiptDigest!==release.build.receiptDigest||check.deviceId!==deviceId||check.physicalHost!==target.host||check.sourceCommit!==release.sha||check.generationId!==result.activeGenerationId||!check.packageSha256)return 'Native feature evidence must match the original sealed desktop installation: '+deviceId;
+    if(check.ownershipHeld||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',deviceId,deviceId,now)].length)return 'Original desktop feature worker remains active: '+deviceId;
+    for(const [name,gate]of Object.entries(check.gates))if(gate.state!=='verified')return 'Guest '+name+' acceptance '+gate.state+': '+deviceId;
+    return null;
+  }
   private workflowBlocking(job:PipelineJob):string|null {
-    const hostCdBlocked=this.hostCd.blocking(job);if(hostCdBlocked)return hostCdBlocked;
+    const hostCdBlocked=this.cdBlocking(job);if(hostCdBlocked)return hostCdBlocked;
     if(job.postDeployForJobId){
       const parent=this.read(job.postDeployForJobId);
-      if(parent){const blocked=this.hostCd.blocking(parent);if(blocked)return blocked;}
+      if(parent){const blocked=this.cdBlocking(parent);if(blocked)return blocked;}
       if(job.action!=='sanity'||!parent||!['canary','promote'].includes(parent.action)||
-         parent.state!=='succeeded'||parent.deploymentTarget!=='host-controller'||
+         parent.state!=='succeeded'||
          job.channel!==(parent.action==='canary'?'canary':'production')||
          !job.deviceIds.length||job.deviceIds.some(id=>!parent.deviceIds.includes(id)||
-           !parent.hostControllerReceipts?.[id]||job.createdAt<parent.hostControllerReceipts[id].checkedAt))
-        return 'Original completed host deployment is unavailable for post-install sanity';
+           (parent.deploymentTarget==='host-controller'?!parent.hostControllerReceipts?.[id]||job.createdAt<parent.hostControllerReceipts[id].checkedAt:
+            !parent.desktopCdRolloutId||!parent.desktopCdInstalledAt||job.createdAt<parent.desktopCdInstalledAt)))
+        return 'Original completed deployment is unavailable for post-install sanity';
     }
-    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(parent){const blocked=this.hostCd.blocking(parent);if(blocked)return blocked;}if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
+    if(job.workflowForDeploy){const parent=this.read(job.workflowForDeploy);if(parent){const blocked=this.cdBlocking(parent);if(blocked)return blocked;}if(!parent||parent.state!=='queued')return 'Deployment is no longer waiting for this workflow';const channel=parent.action==='canary'?'canary':'production';if(!this.policies.read('desktop',channel).deployEnabled)return 'Deploys disabled for this transition';return null;}
     // Check before workflow bypasses, and only before the original runner lease
     // admits dispatch. Time alone must not interrupt a serial native installation.
     if(job.action==='promote'&&job.deploymentTarget==='host-controller'&&job.state==='queued'){
@@ -578,8 +614,8 @@ export class PipelineState {
     const [flowId,channel]=target[resourceId];return {flowId,channel,policy:this.policies.read(flowId,channel)};
   }
   private async scheduleCd():Promise<void>{
-    if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN)await this.hostCd.schedule(await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source'));
     const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
+    if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN){await this.hostCd.schedule(source);for(const job of this.desktopCd.schedule(source))if(job.state==='dispatching')this.ctx.waitUntil(this.dispatchBuild(job));}
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
     for(const target of this.cdTargets()){
       const resourceId=target.resource_id,sha=target.desired_sha;
@@ -599,12 +635,15 @@ export class PipelineState {
     }
   }
   private cdStatus(source?:{headSha?:string;checkedAt:number;resourceAdapters?:string[]}){
-    const cursor=this.cdCursor(),targets=this.cdTargets(),unsupported=cursor?(JSON.parse(cursor.unsupported) as string[]).filter(name=>!['host-app','host-setup-shared'].includes(name)):[];
+    const cursor=this.cdCursor(),targets=this.cdTargets(),unsupported=cursor?(JSON.parse(cursor.unsupported) as string[]).filter(name=>!['host-app','host-setup-shared','desktop-app'].includes(name)):[];
     const reasons:string[]=[];
     if(!cursor)reasons.push('No verified GitHub change baseline');
     if(!source||Date.now()-source.checkedAt>180000||source.headSha!==cursor?.head_sha)reasons.push('The verified package change report is behind the current master head');
     if(unsupported.length)reasons.push('Packages or source areas without release adapters: '+unsupported.join(', '));
-    reasons.push('Guest desktop releases and public downloads are not connected to automatic deployment');
+    reasons.push('Public desktop downloads are not connected to automatic deployment');
+    const desktop=this.desktopCd.status();
+    for(const platform of desktop.platforms){const rollout=desktop.rollouts.find(r=>r.platform===platform.platform);if(platform.reason)reasons.push(platform.reason);else if(!rollout||rollout.source!==desktop.desiredSource||rollout.channel!=='production'||rollout.state!=='verified')reasons.push(platform.platform+' guest desktop has no verified automatic production rollout for its latest change');}
+    if(this.policies.read('desktop','canary').steps.length||this.policies.read('desktop','production').steps.length)reasons.push('Guest desktop automatic releases retain manual QA or release-window gates');
     reasons.push('App Store and Google Play production publication still require external review or manual release');
     const projected=cdResourceIds.map(resourceId=>{
       const desired=targets.find(t=>t.resource_id===resourceId),{policy}=this.cdPolicy(resourceId);
@@ -654,7 +693,7 @@ export class PipelineState {
         const resourceSource=await this.ctx.storage.get<{headSha:string;checkedAt:number;resourceAdapters?:string[]}>('github-source');
         const connected=resourceSource&&(await this.runnerSockets.hasBuildRunner()||Date.now()-resourceSource.checkedAt<=180000)?resourceSource.resourceAdapters??[]:[];
         const flows=pipelineFlows.map(flow=>({...flow,resources:flow.resources.map(resource=>({...resource,integration:resource.integration==='resource-runner'&&!connected.includes(resource.id)?'pending' as const:resource.integration}))}));
-        return Response.json({ flows, policies:this.policies.all(), cd:this.cdStatus(resourceSource), hostCd:this.hostCd.status(), teams: pipelineTargets(), jobs, hostRolloutJobs, observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
+        return Response.json({ flows, policies:this.policies.all(), cd:this.cdStatus(resourceSource), hostCd:this.hostCd.status(), desktopCd:this.desktopCd.status(), teams: pipelineTargets(), jobs, hostRolloutJobs, desktopRolloutJobs:this.desktopCd.rolloutJobs().map(projectJob), observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
       if(operation==='source') {
         const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
@@ -741,9 +780,7 @@ export class PipelineState {
           if((current?.revision??0)!==control.expectedRevision)throw new Conflict('Feature workflow changed; refresh original outcome');
           const activeLease=[...this.ctx.storage.sql.exec<{expires_at:number}>('SELECT expires_at FROM feature_leases WHERE job_id=? AND device_id=?',job.id,control.deviceId)][0];
           if(activeLease&&activeLease.expires_at>Date.now())throw new Conflict('Original feature worker still owns this outcome');
-          const next=current?{...current,requested:true,revision:current.revision+1,updatedAt:Date.now()}:acceptanceProjection({...createAcceptance(job,control.deviceId,release),requested:true});
-          job.featureAcceptance={...job.featureAcceptance,[control.deviceId]:next};this.save(job);
-          this.ctx.storage.sql.exec('INSERT OR IGNORE INTO feature_waiters VALUES (?,?,?)',job.id,control.deviceId,job.createdAt);
+          this.requestGuestAcceptance(job,release,control.deviceId,true);
           const result={job};this.ctx.storage.sql.exec('INSERT INTO workflow_decisions VALUES (?,?,?,?)',control.requestId,JSON.stringify(control),actor!,JSON.stringify(result));return result;
         });
         await this.runnerSockets.notify(new Set(['commands']));return Response.json(result);
@@ -834,7 +871,7 @@ export class PipelineState {
           return Response.json({job});
         });
         const updated=this.policies.update(control,control.action==='complete-step'?this.read(control.releaseId):undefined,actor!);
-        if(control.action==='configure'){await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();}
+        if(control.action==='configure'){if(control.flowId==='desktop'&&control.autoDeployEnabled){const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');if(source&&source.checkedAt<=Date.now()&&Date.now()-source.checkedAt<=180000)this.desktopCd.report(source.headSha,true);}await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();}
         return Response.json(updated);
       }
       if (operation === 'command') {
@@ -887,7 +924,7 @@ export class PipelineState {
           if((cursor?.head_sha??null)!==report.baseSha)throw new Conflict('GitHub change cursor moved; compare again');
           if(report.baseSha===report.headSha)return {observed:true,resources:[]};
           const changes=changedCdResources(report.paths);
-          if(report.baseSha!==null)this.hostCd.report(report.headSha,changesHostDelivery(report.paths));
+          if(report.baseSha!==null){this.hostCd.report(report.headSha,changesHostDelivery(report.paths));this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths));}
           const unsupported=[...new Set([...(cursor?JSON.parse(cursor.unsupported) as string[]:[]),...changes.unsupportedPackages])].sort();
           this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
           if(report.baseSha!==null){
@@ -1060,19 +1097,19 @@ export class PipelineState {
             job = this.read(body.jobId);
             if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
-            const hostCdBlocked=this.hostCd.blocking(job);if(hostCdBlocked)throw new Conflict(hostCdBlocked);
+            const hostCdBlocked=this.cdBlocking(job);if(hostCdBlocked)throw new Conflict(hostCdBlocked);
             if(Boolean(job.listenerUpdateOnly)!==listenerClaim||listenerClaim&&(job.listenerUpdate?.version!==2||job.sha!==body.listenerSource))throw new Conflict('Original one-shot listener updater required');
           }else{
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
             job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
-              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.hostCd.blocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
+              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }
           }
-        } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)&&!this.hostCd.blocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
+        } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)&&!this.cdBlocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         this.assertContinuationParent(job);
         if(job.listenerUpdateOnly&&this.listenerBusy())return Response.json({job:null});
@@ -1201,6 +1238,7 @@ export class PipelineState {
       // evidence, but do not quarantine unrelated command admission forever.
       const listenerPreparationFailed=job.listenerUpdateOnly&&job.listenerUpdate?.state==='waiting-idle'&&![...this.ctx.storage.sql.exec('SELECT 1 FROM listener_handoffs WHERE job_id=? UNION ALL SELECT 1 FROM listener_stage_handoffs WHERE job_id=? LIMIT 1',job.id,job.id)].length;
       job.results = Object.fromEntries(parsed.map(r => [r.deviceId,r])); job.state = body.success ? 'succeeded' : job.action==='resource-release'&&!listenerPreparationFailed?'uncertain':'failed';
+      if(body.success&&job.desktopCdRolloutId&&job.deploymentTarget==='guest-desktop'&&['canary','promote'].includes(job.action)&&!job.desktopCdInstalledAt)Object.assign(job,{desktopCdInstalledAt:Date.now()});
       job.error = typeof body.error === 'string' ? body.error : undefined; this.save(job);
       if(body.success && ['canary','promote'].includes(job.action) && job.resetPermissions){
         const macs=pipelineTargets().flatMap(t=>t.devices).filter(d=>d.platform==='mac'&&job.deviceIds.includes(d.deviceId));
@@ -1213,10 +1251,10 @@ export class PipelineState {
             const sanity=this.command({action:'sanity',requestId:job.id+'-sanity-'+deviceId,channel,deviceId},job.actor,true).job;
             this.save({...sanity,postDeployForJobId:job.id});
           }
-        }else this.command({action:'sanity',requestId:job.id+'-sanity',channel,...(job.deviceIds.length===1?{deviceId:job.deviceIds[0]}:{})},job.actor,true);
+        }else{const sanity=this.command({action:'sanity',requestId:job.id+'-sanity',channel,...(job.deviceIds.length===1?{deviceId:job.deviceIds[0]}:{})},job.actor,true).job;if(job.desktopCdRolloutId)this.save({...sanity,postDeployForJobId:job.id});}
       }
       return Response.json({ job });
       });
-    } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict || error instanceof HostCdConflict ? 409 : 400 }); }
+    } catch (error) { return Response.json({ error: error instanceof Error ? error.message : 'Pipeline unavailable' }, { status: error instanceof Conflict || error instanceof PipelinePolicyConflict || error instanceof HostCdConflict || error instanceof DesktopCdConflict ? 409 : 400 }); }
   }
 }

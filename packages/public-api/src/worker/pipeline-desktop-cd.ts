@@ -1,0 +1,137 @@
+import type {DurableObjectState} from '@cloudflare/workers-types';
+import type {components} from '@aglit-ai/types/generated/public-api-types';
+import type {PipelineCommand,PipelineJob} from './pipeline-contract';
+import {pipelineTargets} from './pipeline-targets';
+
+type Platform='mac'|'win';
+type Policy=components['schemas']['PipelinePolicy'];
+type Projection=components['schemas']['PipelineDesktopCdRollout'];
+type Binding={deviceId:string;host:string;channel:'canary'|'production'};
+type Rollout=Projection & {bindings:Binding[]};
+type Hooks={
+ read:(id:string)=>PipelineJob|undefined;
+ save:(job:PipelineJob)=>void;
+ enqueue:(command:PipelineCommand)=>PipelineJob;
+ policy:(channel:'canary'|'production')=>Policy;
+ builder:(platform:Platform)=>boolean;
+ acceptance:(deployment:PipelineJob,release:PipelineJob,deviceId:string)=>string|null;
+};
+export class DesktopCdConflict extends Error {}
+export function changesDesktopDelivery(paths:readonly string[]):boolean{
+ return paths.some(p=>!p.includes('/')||/^(packages|scripts|patches)\//.test(p)||p.startsWith('assets/icons/'));
+}
+/** Uses canonical native candidate and device commands; it never creates runtime-only baselines. */
+export class PipelineDesktopCd{
+ constructor(private ctx:DurableObjectState,private hooks:Hooks){
+  ctx.storage.transactionSync(()=>{
+  ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS desktop_cd_desired(id INTEGER PRIMARY KEY CHECK(id=1),source TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS desktop_cd_rollouts(platform TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS desktop_cd_history(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS desktop_cd_sequence(platform TEXT PRIMARY KEY,value INTEGER NOT NULL CHECK(value>0));
+   CREATE TABLE IF NOT EXISTS desktop_cd_waiting(platform TEXT PRIMARY KEY,reason TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS desktop_cd_migrations(id TEXT PRIMARY KEY);
+   CREATE TABLE IF NOT EXISTS desktop_cd_deployment_devices(job_id TEXT NOT NULL,device_id TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(job_id,device_id));
+   CREATE INDEX IF NOT EXISTS desktop_cd_device_latest ON desktop_cd_deployment_devices(device_id,created_at DESC,job_id DESC);
+   CREATE TRIGGER IF NOT EXISTS desktop_cd_devices_insert AFTER INSERT ON jobs
+   WHEN json_extract(NEW.data,'$.action') IN ('canary','promote') AND COALESCE(json_extract(NEW.data,'$.deploymentTarget'),'guest-desktop')='guest-desktop' AND NEW.state!='cancelled'
+   BEGIN INSERT OR REPLACE INTO desktop_cd_deployment_devices SELECT NEW.id,value,NEW.created_at FROM json_each(NEW.data,'$.deviceIds'); END;
+   CREATE TRIGGER IF NOT EXISTS desktop_cd_devices_update AFTER UPDATE ON jobs
+   WHEN json_extract(OLD.data,'$.action') IN ('canary','promote') OR json_extract(NEW.data,'$.action') IN ('canary','promote')
+   BEGIN
+    DELETE FROM desktop_cd_deployment_devices WHERE job_id=NEW.id;
+    INSERT OR REPLACE INTO desktop_cd_deployment_devices SELECT NEW.id,value,NEW.created_at FROM json_each(NEW.data,'$.deviceIds')
+     WHERE json_extract(NEW.data,'$.action') IN ('canary','promote') AND COALESCE(json_extract(NEW.data,'$.deploymentTarget'),'guest-desktop')='guest-desktop' AND NEW.state!='cancelled';
+   END;
+   CREATE TRIGGER IF NOT EXISTS desktop_cd_devices_delete AFTER DELETE ON jobs
+   BEGIN DELETE FROM desktop_cd_deployment_devices WHERE job_id=OLD.id; END;`);
+  if(![...ctx.storage.sql.exec("SELECT id FROM desktop_cd_migrations WHERE id='deployment-devices-v1'")].length){
+   ctx.storage.sql.exec(`INSERT OR IGNORE INTO desktop_cd_deployment_devices SELECT jobs.id,device.value,jobs.created_at FROM jobs,json_each(jobs.data,'$.deviceIds') AS device
+    WHERE json_extract(jobs.data,'$.action') IN ('canary','promote') AND COALESCE(json_extract(jobs.data,'$.deploymentTarget'),'guest-desktop')='guest-desktop' AND jobs.state!='cancelled'`);
+   ctx.storage.sql.exec("INSERT INTO desktop_cd_migrations VALUES ('deployment-devices-v1')");
+  }
+  });
+ }
+ desired():string|null{return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM desktop_cd_desired WHERE id=1')][0]?.source??null;}
+ private rollout(platform:Platform):Rollout|undefined{const row=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM desktop_cd_rollouts WHERE platform=?',platform)][0];return row?JSON.parse(row.data):undefined;}
+ private bindings(platform:Platform,channel:'canary'|'production'):Binding[]{
+  return pipelineTargets().filter(t=>t.channel==='canary'||channel==='production').flatMap(t=>t.devices.filter(d=>d.platform===platform).map(d=>{
+   if(!d.host||t.channel!=='canary'&&t.channel!=='production')throw new DesktopCdConflict('Original physical host and channel are unavailable');return {deviceId:d.deviceId,host:d.host,channel:t.channel as Binding['channel']};
+  })).sort((a,b)=>a.deviceId.localeCompare(b.deviceId));
+ }
+ private store(r:Rollout){r.updatedAt=Date.now();this.ctx.storage.sql.exec('INSERT INTO desktop_cd_rollouts VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET data=excluded.data',r.platform,JSON.stringify(r));}
+ report(source:string,changed:boolean){
+  const desired=this.desired(),pending=desired!==null&&(['mac','win'] as const).some(p=>{const r=this.rollout(p);return !r||r.source!==desired||r.state!=='verified';});
+  if(changed||pending)this.ctx.storage.sql.exec('INSERT INTO desktop_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source',source);
+ }
+ private policyEnabled(channel:'canary'|'production'){const p=this.hooks.policy(channel);return p.deployEnabled&&p.autoDeployEnabled===true;}
+ private canRetry(r:Rollout,source:string,channel:'canary'|'production'){
+  const canary=this.hooks.policy('canary'),production=this.hooks.policy('production');
+  return r.source!==source||r.channel!==channel||r.state==='failed'&&(canary.revision>r.canaryPolicyRevision||production.revision>r.productionPolicyRevision);
+ }
+ blocking(job:PipelineJob):string|null{
+  if(!job.desktopCdRolloutId)return null;
+  const r=(['mac','win'] as const).map(p=>this.rollout(p)).find(r=>r?.id===job.desktopCdRolloutId);
+  if(!r||![r.buildJobId,...r.canaryJobIds,...r.productionJobIds].includes(job.id))return 'Original desktop CD rollout binding is unavailable';
+  if(!this.policyEnabled('canary')||r.channel==='production'&&!this.policyEnabled('production'))return 'Guest desktop continuous deployment is disabled for its original scope';
+  if(!this.hooks.builder(r.platform))return 'The original native desktop builder is not qualified';
+  if(JSON.stringify(this.bindings(r.platform,r.channel))!==JSON.stringify(r.bindings))return 'Original desktop device or physical host bindings changed';
+  return null;
+ }
+ status():components['schemas']['PipelineDesktopCdStatus']{
+  const canaryEnabled=this.policyEnabled('canary'),productionEnabled=this.policyEnabled('production');
+  const platforms=(['mac','win'] as const).map(platform=>({platform,canaryEnabled,productionEnabled,builder:this.hooks.builder(platform)?'github-mac' as const:'unqualified' as const,
+   reason:[...this.ctx.storage.sql.exec<{reason:string}>('SELECT reason FROM desktop_cd_waiting WHERE platform=?',platform)][0]?.reason||(!this.hooks.builder(platform)?platform==='win'?'Native Windows desktop builder qualification is missing. No Windows build is dispatched.':'The canonical Mac build and command connection is not configured.':!canaryEnabled?'Guest desktop Staging automatic deployment is disabled.':!productionEnabled?'Guest desktop Production automatic deployment is disabled.':'')}));
+  const rollouts=(['mac','win'] as const).flatMap(platform=>{const r=this.rollout(platform);if(!r)return [];const {bindings,...projection}=r;return [projection];});
+  return {desiredSource:this.desired(),platforms,rollouts};
+ }
+ rolloutJobs():PipelineJob[]{
+  const ids=(['mac','win'] as const).flatMap(platform=>{const r=this.rollout(platform);return r?[r.buildJobId,...r.canaryJobIds,...r.productionJobIds]:[];}).filter(Boolean);
+  if(!ids.length)return [];
+  const placeholders=ids.map(()=>'?').join(',');
+  return [...this.ctx.storage.sql.exec<{data:string}>(`SELECT data FROM jobs WHERE id IN (${placeholders}) OR json_extract(data,'$.workflowForDeploy') IN (${placeholders}) OR json_extract(data,'$.postDeployForJobId') IN (${placeholders}) ORDER BY created_at DESC LIMIT 160`,...ids,...ids,...ids)].map(row=>JSON.parse(row.data));
+ }
+ private enqueue(r:Rollout,command:PipelineCommand):PipelineJob{const job=this.hooks.enqueue(command);this.hooks.save({...job,desktopCdRolloutId:r.id});return job;}
+ schedule(source:components['schemas']['PipelineSource']|undefined):PipelineJob[]{
+  const dispatch:PipelineJob[]=[];
+  for(const platform of ['mac','win'] as const){
+   if(!this.policyEnabled('canary'))continue;
+   const prior=this.rollout(platform);
+   if(prior&&!['verified','failed'].includes(prior.state)){this.advance(platform);continue;}
+   const desired=this.desired(),channel=this.policyEnabled('production')?'production':'canary';
+   if(!this.hooks.builder(platform)||!desired||!source||source.headSha!==desired||source.checkedAt>Date.now()||Date.now()-source.checkedAt>180000||!source.commits.some(c=>c.sha===desired)||prior&&!this.canRetry(prior,desired,channel))continue;
+   try{const admitted=this.ctx.storage.transactionSync(()=>{
+    const current=this.rollout(platform),bindings=this.bindings(platform,channel),canary=bindings.filter(b=>b.channel==='canary');
+    if(this.desired()!==desired||!this.policyEnabled('canary')||current&&!['verified','failed'].includes(current.state)||current&&!this.canRetry(current,desired,channel)||!canary.length)return;
+    const generation=[...this.ctx.storage.sql.exec<{value:number}>('INSERT INTO desktop_cd_sequence VALUES (?,1) ON CONFLICT(platform) DO UPDATE SET value=value+1 RETURNING value',platform)][0].value;
+    const r:Rollout={id:'dcd-'+platform+'-'+generation+'-'+desired,platform,channel,source:desired,canaryPolicyRevision:this.hooks.policy('canary').revision,productionPolicyRevision:this.hooks.policy('production').revision,bindings,buildJobId:'',canaryJobIds:[],productionJobIds:[],state:'building',createdAt:Date.now(),updatedAt:Date.now()};
+    const job=this.enqueue(r,{action:'build',requestId:r.id+'-build',sha:desired,deviceId:canary[0].deviceId,platform,buildMode:'managed-shell',deploymentTarget:'guest-desktop'});
+    r.buildJobId=job.id;if(current)this.ctx.storage.sql.exec('INSERT INTO desktop_cd_history VALUES (?,?)',current.id,JSON.stringify(current));this.store(r);this.ctx.storage.sql.exec('DELETE FROM desktop_cd_waiting WHERE platform=?',platform);return job;
+   });if(admitted)dispatch.push(admitted);}catch(error){if(!(error instanceof DesktopCdConflict))throw error;this.ctx.storage.sql.exec('INSERT INTO desktop_cd_waiting VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET reason=excluded.reason',platform,error.message.slice(0,400));}
+  }
+  return dispatch;
+ }
+ private advance(platform:Platform){this.ctx.storage.transactionSync(()=>{
+  const r=this.rollout(platform);if(!r||['verified','failed'].includes(r.state))return;
+  const release=this.hooks.read(r.buildJobId),blocked=release?this.blocking(release):'Original native desktop build is unavailable';
+  const stop=(reason:string,state:Rollout['state']='blocked')=>{r.state=state;r.reason=reason.slice(0,400);this.store(r);};
+  if(blocked){stop(blocked);return;}
+  if(!release||['failed','cancelled','uncertain'].includes(release.state)){stop('Preserve original native build outcome: '+(release?.state??'missing'),release&&['failed','cancelled'].includes(release.state)?'failed':'blocked');return;}
+  if(release.state!=='succeeded'){r.state='building';delete r.reason;this.store(r);return;}
+  if(release.sha!==r.source||release.deploymentTarget!=='guest-desktop'||release.buildMode!=='managed-shell'||!release.build?.receiptDigest||release.build.modes[platform]!=='full'||Object.keys(release.build.modes).length!==1){stop('The sealed native desktop candidate differs from this original rollout');return;}
+  try{
+   for(const channel of ['canary','production'] as const){
+    if(channel==='production'&&r.channel!=='production')break;
+    const jobs=channel==='canary'?r.canaryJobIds:r.productionJobIds;
+    for(const binding of r.bindings.filter(b=>b.channel===channel)){
+     let deployment=jobs.map(id=>this.hooks.read(id)).find(j=>j?.deviceIds.includes(binding.deviceId));
+     if(!deployment){deployment=this.enqueue(r,{action:channel==='canary'?'canary':'promote',requestId:r.id+'-'+channel+'-'+binding.deviceId,releaseId:release.id,deviceId:binding.deviceId,resetPermissions:false,deploymentTarget:'guest-desktop'});jobs.push(deployment.id);this.store(r);}
+     if(['failed','cancelled','uncertain'].includes(deployment.state)){stop('Preserve original '+deployment.action+' '+deployment.id+': '+deployment.state);return;}
+     if(deployment.state!=='succeeded'){r.state=channel==='canary'?'canary':'promoting';delete r.reason;this.store(r);return;}
+     const gate=this.hooks.acceptance(deployment,release,binding.deviceId);
+     if(gate){stop(gate,channel==='canary'?'acceptance':'production-acceptance');return;}
+    }
+   }
+   r.state='verified';delete r.reason;this.store(r);
+  }catch(error){if(!(error instanceof DesktopCdConflict))throw error;stop(error.message);}
+ });}
+}
