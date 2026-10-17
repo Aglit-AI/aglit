@@ -131,3 +131,26 @@ qualifies a Windows guest builder. Its future capability must come from a separa
 closed, authenticated native observation before that route can be enabled. The
 Pipeline CD summary retains this blocker and public-download/store publication
 limitations rather than claiming Full CD from a policy toggle.
+
+Automatic iOS publication is an explicit immutable review intent. CD selects it
+only for an exact verified source and enabled automatic production with no gates.
+Production and staging remain checked at admission and before provider mutations.
+The native uploader verifies the exact build and AFTER_APPROVAL provider mode
+before submitting review; Apple approval remains external. Manual review jobs
+keep MANUAL publication. An explicitly authorized standalone submission can use
+`--submit-only --submit-for-review --automatic-publication` for an already uploaded
+build; it never rebuilds or uploads that build.
+
+Upload/status tooling and erased public API interface changes do not change an
+installed app. They update deployment tooling or the public Worker without
+advancing mobile CD. Native/app/shared/client runtime inputs still advance mobile
+targets. This prevents republishing a reserved native build number for a tooling
+change; a subsequent app release includes the latest reviewed upload adapter.
+
+Launchd's background I/O scheduling reproduced Git inspection timeouts and slow
+capacity scans. The enrolled build and read-only inspector use ProcessType
+Interactive while preserving native CPU nice priorities and worker caps. A scoped
+one-shot background/interactive comparison verified idle ownership without
+changing proof rules. Apply listener profile changes while idle; an already owned
+release can remove background I/O throttling from its birth-bound process tree
+without changing CPU nice priorities or touching unrelated tasks.

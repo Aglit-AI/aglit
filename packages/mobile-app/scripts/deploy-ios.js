@@ -2707,15 +2707,11 @@ async function validateTestFlightConfig(params) {
 }
 
 async function ensureManualAppStoreRelease(token, versionId, buildId) {
-  await authorizePipelineRelease();
-  await ascRequest(token, `/appStoreVersions/${versionId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ data: { type: 'appStoreVersions', id: versionId, attributes: { releaseType: 'MANUAL' } } }),
+  return require('../../../scripts/deploy/ios-app-store-publication.cjs').ensurePublication({
+    request: (route, init) => ascRequest(token, route, init), authorize: authorizePipelineRelease,
+    versionId, buildId, requested: process.argv.includes('--automatic-publication'),
+    pipeline: Boolean(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID),
   });
-  const observed = await ascRequest(token, `/appStoreVersions/${versionId}?fields[appStoreVersions]=releaseType,build&include=build`);
-  if (observed.data?.attributes?.releaseType !== 'MANUAL' || observed.data?.relationships?.build?.data?.id !== buildId) {
-    throw new Error('Manual App Store release and exact selected build were not verified; no review submitted');
-  }
 }
 
 async function submitAppStoreVersionForReview(params) {
@@ -2779,11 +2775,12 @@ async function submitAppStoreVersionForReview(params) {
 
   await attachBuildToVersion(token, appStoreVersion.id, processedBuild.id);
   const authorization=await authorizePipelineRelease();
-  if(authorization?.submitForReview===true)await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
+  let releaseType;
+  if(authorization?.submitForReview===true||process.argv.includes('--automatic-publication'))releaseType=await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
   await updateAppStoreReleaseNotes(token, appStoreVersion.id);
   await updateAppReviewNotes(ascRequest, token, appStoreVersion.id);
 
-  if(authorization?.submitForReview===true)await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
+  if(authorization?.submitForReview===true||process.argv.includes('--automatic-publication'))releaseType=await ensureManualAppStoreRelease(token, appStoreVersion.id, processedBuild.id);
 
   if (existingTargetSubmission) {
     log('Resuming existing App Store review submission...');
@@ -2803,7 +2800,7 @@ async function submitAppStoreVersionForReview(params) {
     success(
       `Resumed App Store review submission (submission=${existingTargetSubmission.id}, state=${resumedState})`
     );
-    return { submissionId: existingTargetSubmission.id, state: resumedState, resumed: true, buildId: processedBuild.id, ...(authorization?.submitForReview?{releaseType:'MANUAL'}:{}) };
+    return { submissionId: existingTargetSubmission.id, state: resumedState, resumed: true, buildId: processedBuild.id, ...(releaseType?{releaseType}:{}) };
   }
 
   log('Creating App Store review submission...');
@@ -2859,7 +2856,7 @@ async function submitAppStoreVersionForReview(params) {
 
   const state = submitted?.data?.attributes?.state || 'unknown';
   success(`iOS app submitted for App Review (submission=${submissionId}, state=${state})`);
-  return { submissionId, state, buildId: processedBuild.id, ...(authorization?.submitForReview?{releaseType:'MANUAL'}:{}) };
+  return { submissionId, state, buildId: processedBuild.id, ...(releaseType?{releaseType}:{}) };
 }
 
 async function clearSupersededPendingReleases(params) {
@@ -3158,6 +3155,7 @@ Options:
   --upload-only      - Upload from an explicitly selected output directory
   --output-dir <path> - Durable archive/export directory (AGLIT_IOS_OUTPUT_DIR)
   --submit-only      - Submit current version/build without rebuilding or uploading
+  --automatic-publication - Publish after Apple approval; requires review submission
   --clear-superseded-releases - Clear only superseded pending App Store releases
   --skip-version-bump - Rebuild/upload the current version/build without bumping metadata
   --submit-for-review - Submit uploaded build for App Review (default)
@@ -3231,6 +3229,7 @@ async function main() {
   const skipClean = !shouldCleanIosBuild(args);
   const submitForReviewRequested = resolveSubmitForReview(args);
   const submitForReview = !buildOnly && submitForReviewRequested;
+  if(args.includes('--automatic-publication')&&!submitForReview)throw new Error('Automatic publication requires App Store review submission');
   if(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID&&submitForReview){
     const authorization=await authorizePipelineRelease();
     if(authorization?.pairedMobileRelease!==true&&authorization?.submitForReview!==true)throw new Error('App Store target is not authorized for this Pipeline release');

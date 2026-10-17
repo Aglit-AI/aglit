@@ -23,6 +23,9 @@ export function changedCdResources(paths: readonly string[]): { resources: CdRes
   const resources = new Set<CdResourceId>();
   const unsupportedPackages = new Set<string>();
   for (const path of paths) {
+    // Upload tooling and erased public API interfaces do not change installed apps.
+    if(/^packages\/mobile-app\/scripts\/(?:deploy-ios\.js|asc-status\.js)$/.test(path)){unsupportedPackages.add('pipeline');continue;}
+    if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(path)){resources.add('public-worker');continue;}
     const packageName = /^packages\/([a-z][a-z0-9-]*)\//.exec(path)?.[1];
     if (packageName) {
       const owned = packageResources[packageName];
@@ -46,12 +49,12 @@ export function isMobileCdResource(resourceId: string): boolean {
   return resourceId === 'testflight' || resourceId === 'google-play';
 }
 
-type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosCompileOnly?:boolean};
+type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosAutomaticPublication?:boolean;iosCompileOnly?:boolean};
 export function retainMobileCapabilities<T extends MobileCapability>(commits:T[], prior:readonly MobileCapability[]):T[] {
   return commits.map(commit => {
     const previous=prior.find(value=>value.sha===commit.sha),next={...commit};
     // An omitted optional field is no new observation. Explicit false revokes it.
-    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosCompileOnly'] as const)
+    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosAutomaticPublication','iosCompileOnly'] as const)
       if(next[key]===undefined && previous?.[key]!==undefined)next[key]=previous[key];
     return next;
   });

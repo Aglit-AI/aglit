@@ -8,9 +8,9 @@ const packageName = (name: string) => name.slice(name.lastIndexOf('/') + 1);
 /** Resource ownership is distinct from device cohorts; pending adapters never grant deploy authority. */
 export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   { id:'mobile', name:packageName(mobilePackage), packages:[{packageName:mobilePackage}], resources:[
-    {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'One signed upload → verified TestFlight distribution → App Store review with manual publication; staging gates apply.'},
+    {id:'testflight',name:'TestFlight build',stage:'canary',provider:'App Store Connect',integration:'resource-runner',note:'Automatic releases submit for review and publish after Apple approval. This manual action keeps publication manual; staging gates apply.'},
     {id:'android-internal',name:'Android internal build',stage:'canary',provider:'Google Play',integration:'shared-release',note:'Internal testing uses the same signed bundle and release job as Google Play production.'},
-    {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'Review uses the staging release’s signed build. Apple approval waits for manual publication; the production transition remains separate.'},
+    {id:'app-store',name:'App Store',stage:'production',provider:'App Store Connect',integration:'shared-release',note:'Review uses staging’s signed build. Automatic releases publish after Apple approval; manual releases wait for publication.'},
     {id:'google-play',name:'Google Play',stage:'production',provider:'Google Play',integration:'resource-runner',note:'One signed bundle → internal and production tracks in one Play edit; both release gates apply.'},
   ]},
   {id:'public-api',name:packageName(publicApiPackage),packages:[{packageName:publicApiPackage}],resources:[
