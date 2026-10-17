@@ -97,7 +97,8 @@
         "recent-chats",
         "aide-hello",
         "aide-work",
-        "proxy-response"
+        "proxy-response",
+        "delegation-check"
       ],
       "properties": {
         "terminal-open": {
@@ -344,6 +345,33 @@
           }
         },
         "proxy-response": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "executionId",
+            "phase",
+            "attemptedAt"
+          ],
+          "properties": {
+            "executionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "phase": {
+              "type": "string",
+              "enum": [
+                "prepared",
+                "attempted",
+                "observed"
+              ]
+            },
+            "attemptedAt": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "delegation-check": {
           "type": "object",
           "additionalProperties": false,
           "required": [

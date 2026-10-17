@@ -1,10 +1,11 @@
+import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
 import {parseModelProxyStatus} from './pipeline-model-proxy';
 import {PipelineDesktopCd,DesktopCdConflict,changesDesktopDelivery} from './pipeline-desktop-cd';
 import {PipelineHostCd,HostCdConflict,changesHostDelivery,parseHostCdControl} from './pipeline-host-cd';
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {parseHostProducerAdmission,verifyHostProducerAdmission} from './pipeline-host-producer-admission';
 import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostDeploymentBlocker} from './pipeline-host-acceptance';
-import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps, extendAcceptancePlan } from './pipeline-feature-acceptance';
+import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, parseFeatureObservation, featureSteps, extendAcceptancePlan } from './pipeline-feature-acceptance';
 import {parseGuestUiReview,reviewGuestUi} from './pipeline-feature-visual-proof';
 import {PipelineFeatureHostProof} from './pipeline-feature-host-proof';
 import {featureWorkGoal} from './pipeline-feature-product-evidence';
@@ -849,6 +850,7 @@ export class PipelineState {
         if(typeof input.deploymentId!=='string'||!idPattern.test(input.deploymentId)||typeof input.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(input.deviceId)||!Number.isSafeInteger(input.expectedRevision))throw Error('Closed original feature owner required');
         const binding=action==='feature-observe'?this.read(input.deploymentId as string)?.featureAcceptance?.[input.deviceId as string]:undefined;
         const workGoalSha256=binding?Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(featureWorkGoal(binding.deploymentId,binding.deviceId,binding.sourceCommit))))).map(value=>value.toString(16).padStart(2,'0')).join(''):null;
+        const delegationVerified=binding?await verifyDelegationEvidence(binding,parseFeatureObservation(input.observation)):false;
         return this.ctx.storage.transactionSync(()=>{
           const job=this.read(input.deploymentId as string),current=job?.featureAcceptance?.[input.deviceId as string];
           if(!job||job.state!=='succeeded'||!['canary','promote'].includes(job.action)||!current||!current.requested||current.revision!==input.expectedRevision)throw new Conflict('Feature workflow revision changed');
@@ -881,7 +883,7 @@ export class PipelineState {
             this.ctx.storage.sql.exec('INSERT INTO feature_holds VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET job_id=excluded.job_id',current.deviceId,job.id);
             this.ctx.storage.sql.exec('UPDATE feature_leases SET expires_at=? WHERE job_id=? AND device_id=?',Date.now()+300000,job.id,current.deviceId);
           }else{
-            next=this.featureHostProof.apply(acceptanceProjection(applyFeatureObservation({...current,lease:owner.lease,leaseExpiresAt:owner.expires_at},input.observation,Date.now(),workGoalSha256)),job,this.inventory(current.deviceId));
+            next=this.featureHostProof.apply(acceptanceProjection(applyFeatureObservation({...current,lease:owner.lease,leaseExpiresAt:owner.expires_at},input.observation,Date.now(),workGoalSha256,delegationVerified)),job,this.inventory(current.deviceId));
             if(next.ownershipHeld)this.ctx.storage.sql.exec('UPDATE feature_leases SET expires_at=? WHERE job_id=? AND device_id=?',Date.now()+300000,job.id,current.deviceId);
             else{this.ctx.storage.sql.exec('DELETE FROM feature_leases WHERE job_id=? AND device_id=?',job.id,current.deviceId);this.ctx.storage.sql.exec('DELETE FROM feature_holds WHERE device_id=? AND job_id=?',current.deviceId,job.id);}
             if(featureSteps.some(step=>next.steps[step].phase==='attempted'&&Date.now()-next.steps[step].attemptedAt>300000)&&next.gates['audited-terminal'].reason==='record-missing'||featureSteps.every(step=>next.steps[step].phase==='observed')||next.gates['audited-terminal'].reason==='scope-paused'&&!next.ownershipHeld||next.gates['audited-terminal'].reason==='scope-unavailable'&&!next.ownershipHeld)this.ctx.storage.sql.exec('DELETE FROM feature_waiters WHERE job_id=? AND device_id=?',job.id,current.deviceId);
