@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 
 import { deriveECDHPublicKeyBase64 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
 import * as Notifications from 'expo-notifications';
@@ -8,6 +8,7 @@ import * as SecureStore from 'expo-secure-store';
 import {
   type PushRegistration,
   type RegisteredMobileNotificationRecipient,
+  logPushDiagnostic,
   registerDeviceWithBackend as registerDeviceWithBackendWithContext,
   registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
 } from '../notifications/mobilePushRegistration';
@@ -221,15 +222,49 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
       return;
     }
     const subscription = Notifications.addNotificationReceivedListener(notification => {
+      const content = notification.request.content;
       console.log('[PushNotifications] Notification received', {
         requestId: notification.request.identifier,
-        title: notification.request.content.title,
-        hasImageUrl: typeof notification.request.content.data?.imageUrl === 'string',
-        type: notification.request.content.data?.type ?? null,
+        title: content.title,
+        hasImageUrl: typeof content.data?.imageUrl === 'string',
+        type: content.data?.type ?? null,
       });
+      if (Platform.OS === 'ios' && content.data?.encryptedPayload) {
+        void logPushDiagnostic({ apiBaseUrl, appVersion }, 'foreground_delivery', {
+          presentation: content.body === 'Open Aglit to view this notification.'
+            ? 'outer_fallback' : content.body?.trim() ? 'content' : 'empty',
+          extensionMarker: typeof content.data._aglitVerifiedAccountHash === 'string',
+        });
+      }
     });
     return () => subscription.remove();
-  }, []);
+  }, [apiBaseUrl, appVersion]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' || !hasSession) return;
+    const native = NativeModules.SharedKeychainModule as
+      | { drainNotificationServiceStages(): Promise<string[]> }
+      | undefined;
+    const drain = async () => {
+      try {
+        const stages = await native?.drainNotificationServiceStages();
+        const safe = stages?.filter(stage =>
+          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|delivered_empty|delivered_content|expired)$/.test(stage)
+        ).slice(-64);
+        if (safe?.length) {
+          void logPushDiagnostic({ apiBaseUrl, appVersion }, 'notification_service_outcomes',
+            { stages: safe });
+        }
+      } catch {
+        // Diagnostics never affect notification registration or presentation.
+      }
+    };
+    void drain();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void drain();
+    });
+    return () => subscription.remove();
+  }, [apiBaseUrl, appVersion, hasSession]);
 
   return {
     registeredRecipient,

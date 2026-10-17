@@ -57,6 +57,16 @@ class NotificationService: UNNotificationServiceExtension {
     var bestAttemptContent: UNMutableNotificationContent?
     private let deliveryLock = NSLock()
 
+    private func recordStage(_ stage: String) {
+        // Persist only a bounded outcome code and time for diagnosis on the
+        // recipient phone. Never persist notification text or ciphertext here.
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else { return }
+        var entries = defaults.stringArray(forKey: "notification-service-stages-v1") ?? []
+        entries.append("\(Int64(Date().timeIntervalSince1970 * 1000)):\(stage)")
+        defaults.set(Array(entries.suffix(64)), forKey: "notification-service-stages-v1")
+        defaults.synchronize()
+    }
+
     private func deliver(_ content: UNNotificationContent) {
         // A download callback can finish just before the extension is torn down.
         // Deliver immediately, and let only one callback consume the handler.
@@ -68,12 +78,17 @@ class NotificationService: UNNotificationServiceExtension {
         NSLog("[NotificationService] Delivering %lu attachment(s)", content.attachments.count)
         if let account = content.userInfo["_aglitVerifiedAccountHash"] as? String,
            !notificationAccountIsCurrent(account) {
+            recordStage("account_changed")
             handler(UNMutableNotificationContent())
-        } else { handler(content) }
+        } else {
+            recordStage(content.body.isEmpty ? "delivered_empty" : "delivered_content")
+            handler(content)
+        }
     }
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         os_log("NotificationService didReceive called", log: logger, type: .info)
+        recordStage("started")
 
         self.contentHandler = contentHandler
         bestAttemptContent = (request.content.mutableCopy() as? UNMutableNotificationContent)
@@ -97,9 +112,11 @@ class NotificationService: UNNotificationServiceExtension {
         bestAttemptContent.attachments = []
         bestAttemptContent.userInfo = [:]
         guard let decryptedData = decryptPayload(from: request.content.userInfo) else {
+            recordStage("verification_or_decryption_failed")
             deliver(bestAttemptContent)
             return
         }
+        recordStage("verified")
         if let title = decryptedData["title"] as? String { bestAttemptContent.title = title }
         if let body = notificationBody(from: decryptedData) { bestAttemptContent.body = body }
         if let category = decryptedData["category"] as? String { bestAttemptContent.categoryIdentifier = category }
@@ -134,6 +151,7 @@ class NotificationService: UNNotificationServiceExtension {
 
     override func serviceExtensionTimeWillExpire() {
         // Called just before the extension will be terminated by the system.
+        recordStage("expired")
         if let bestAttemptContent = bestAttemptContent {
             deliver(bestAttemptContent)
         }

@@ -1,5 +1,38 @@
 # Aglit guidance
 
+## Encrypted iOS notification presentation
+
+Private APNs alerts carry a generic outer body and a signed encrypted payload.
+The notification service extension verifies the sender, recipient, active account,
+key fingerprint, expiry and replay proof before decrypting and replacing the
+visible body. It records bounded stage and time codes in the app group; on the
+next app activation the native app sends those codes through the existing push
+diagnostic route. The codes contain no notification text, ciphertext or keys.
+
+When iOS delivers the unmodified alert while the app is foregrounded, the Expo
+handler suppresses that outer alert. Native verification uses the same replay
+gate before the app schedules a local notification with decrypted text. Its
+one-use in-memory token prevents a repeated local presentation. A failed proof,
+decryption or empty body must not display the outer alert as content.
+
+```mermaid
+sequenceDiagram
+  participant Sender as Verified desktop sender
+  participant APNs as APNs
+  participant Extension as iOS service extension
+  participant App as Foreground app
+  Sender->>APNs: Generic alert and signed ciphertext
+  alt Background delivery
+    APNs->>Extension: Deliver private push
+    Extension->>Extension: Verify, replay gate, decrypt
+    Extension-->>APNs: Verified notification content
+  else Foreground delivery of raw alert
+    APNs->>App: Deliver private push
+    App->>App: Hide raw alert; native verify and replay gate
+    App->>App: Show one local alert with verified text
+  end
+```
+
 ## Remote bootstrap navigation
 
 Bootstrap results belong to the complete device/view/chat target. Clear old errors

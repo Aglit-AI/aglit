@@ -35,4 +35,11 @@ RCT_EXTERN_METHOD(setNotificationKeyFingerprint:(NSString *)publicKeyBase64
                   resolver:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)
 
+RCT_EXTERN_METHOD(verifyForegroundNotification:(NSDictionary *)userInfo
+                  resolver:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
+RCT_EXTERN_METHOD(drainNotificationServiceStages:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
 @end
