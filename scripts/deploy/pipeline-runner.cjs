@@ -27,7 +27,8 @@ const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
 let activeBuild,activeResource,pipelineCache,pipelineLane,hostNativeCustody;
-const { acquireLane, installDependencies } = require('./pipeline-build-lane.cjs');
+const { acquireLane, installDependencies, pipelineRoot } = require('./pipeline-build-lane.cjs');
+const { storeOccupied } = require('./pipeline-package-store.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
  const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));
@@ -867,7 +868,7 @@ async function execute(job){
    await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
   };
   const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
-  let sourceTimer,retentionTimer,featureTimer;
+  let sourceTimer,retentionTimer,featureTimer,storeWakeTimer;
   let runnerBusy=false;const buildWorkers=new Set();
   if(!listeningBuilds&&!watching&&runnerConnection)featureTimer=setInterval(()=>runnerConnection.wake(),30000);
   if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},3600000);}
@@ -877,9 +878,20 @@ async function execute(job){
    if(stopping)break;
    try{
     let claimed;do{
+    if(listeningBuilds){
+     // Admit one native build worker at a time. Later requests retain their
+     // queued state and no lease while its dependency/store work can be busy.
+     if(buildWorkers.size)break;
+     const store=path.join(pipelineRoot(config),'shared','package-store');
+     if(storeOccupied(store)){
+      logger.log(JSON.stringify({pipelineBuildAdmission:{state:'queued',reason:'shared-package-store-occupied'}}));
+      if(!storeWakeTimer)storeWakeTimer=setTimeout(()=>{storeWakeTimer=undefined;runnerConnection?.wake();},5000);
+      break;
+     }
+    }
     const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);
     if(job&&listeningBuilds&&['build','resource-release'].includes(job.action)){
-     const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job)}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>buildWorkers.delete(worker));
+     const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job)}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
      buildWorkers.add(worker);
     }else if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}
     else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
@@ -888,6 +900,6 @@ async function execute(job){
    if(!listeningBuilds&&!stopping){runnerBusy=true;try{await observeFeatureAcceptance();await observeHostAcceptance();}catch{logger.error('Feature workflow inspection unavailable; original attempts preserved');}finally{runnerBusy=false;}}
    if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
+  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);clearTimeout(storeWakeTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
  }finally{runnerConnection?.close();try{closeTooling();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});
