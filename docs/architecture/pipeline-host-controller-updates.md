@@ -78,6 +78,17 @@ The new rollout preserves the failed attempt in history. Repeated observations
 do not retry it, verified releases are not rebuilt by this action, and active or
 uncertain rollouts and failed deployments keep their original recovery gates.
 
+Listener-only updates prepare the canonical `release-tooling/runner-<sha>/source`
+successor directly. They no longer create a duplicate full source checkout under
+the resource job UUID. Reusing a successor requires its original source owner,
+exact clean commit and read-only ancestry against the durable integration
+checkout's `origin/master`; missing evidence stops preparation. Existing source
+files, indexes and Git refs remain unchanged. Fresh preparation registers the
+existing tooling lifecycle and retains its process pin until acknowledged job
+success or a verified native handoff. Failed or interrupted preparation remains
+pinned. Historical source clones without lifecycle evidence remain protected;
+this prevention change does not grant cleanup authority for them.
+
 The source schema is `packages/types/schema/public-api.openapi.yaml`. Existing
 schema generation materializes ignored API types during builds; no new endpoint,
 manual generated client contract or independent permission surface is introduced.
