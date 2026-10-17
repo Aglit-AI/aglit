@@ -131,10 +131,14 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
    if(regular(path.join(config.stateDirectory,lockName),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original command listener lock owner changed');
    if(sourceIdentity(config,sourceRoot,source)!==sourceTree||hash(regular(newScript,{privateFile:false}).bytes)!==plan.newScriptSha256)throw Error('Prepared listener source changed');
   };
+  const priorPath=old.plist.EnvironmentVariables?.PATH;
+  if(typeof priorPath!=='string'||!priorPath||priorPath.length>8192||/[\r\n]/.test(priorPath))throw Error('Original native listener PATH required');
+  // Preserve existing tool selection; add the native macOS administration tools.
+  const nativePath=[...new Set([...priorPath.split(':'),'/usr/sbin','/sbin'])].join(':');
   await authorizePipelineListenerPreparation();assertUnchanged();
   await pipelineListenerOperation({action:'listener-attempt',listenerKind:kind,planDigest,ticket:handoff.ticket});
   writeHandoff(file,{...handoff,phase:'attempted'});assertUnchanged();
-  const next={...old.plist,ProgramArguments:[plan.nodeExecutable,newScript,...mode],EnvironmentVariables:{...old.plist.EnvironmentVariables,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
+  const next={...old.plist,ProgramArguments:[plan.nodeExecutable,newScript,...mode],EnvironmentVariables:{...old.plist.EnvironmentVariables,PATH:nativePath,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
   const bytes=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(next))+'\n');
   fs.writeFileSync(path.join(directory,jobId+'-'+kind+'-original.plist'),old.original.bytes,{flag:'wx',mode:0o600});
   const temporary=path.join(directory,jobId+'-'+kind+'-next.plist');fs.writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});

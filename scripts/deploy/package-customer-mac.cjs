@@ -38,13 +38,18 @@ function validate(schema, value) {
 }
 
 function command(program, args, timeout = 120000) {
+  const started = Date.now();
   const result = spawnSync(program, args, {
     encoding: "utf8",
     timeout,
     maxBuffer: 1024 * 1024,
   });
   if (result.error || result.status !== 0)
-    throw new Error(program + " failed (command-rejected)");
+    throw new Error(program + " failed (" + JSON.stringify({
+      status: result.status, signal: result.signal,
+      code: ['ENOENT','EACCES','ETIMEDOUT','ENOBUFS'].includes(result.error?.code) ? result.error.code : result.error ? 'subprocess-error' : null,
+      elapsedMs: Date.now() - started,
+    }) + ")");
   return result.stdout.trim();
 }
 
@@ -153,7 +158,7 @@ async function packageCustomerMac(options) {
     !hasHardenedCodeDirectory(display.stderr)
   )
     throw new Error("Developer ID and hardened runtime required");
-  command("spctl", ["--assess", "--type", "execute", "--verbose=2", app]);
+  command("/usr/sbin/spctl", ["--assess", "--type", "execute", "--verbose=2", app]);
   command("xcrun", ["stapler", "validate", app]);
   if (options["verify-only"])
     return {
@@ -188,7 +193,7 @@ async function packageCustomerMac(options) {
     const stagedApp = path.join(staging, "Aglit AI.app");
     command("ditto", [app, stagedApp], 600000);
     command("codesign", ["--verify", "--deep", "--strict", stagedApp]);
-    command("spctl", ["--assess", "--type", "execute", stagedApp]);
+    command("/usr/sbin/spctl", ["--assess", "--type", "execute", stagedApp]);
     command("xcrun", ["stapler", "validate", stagedApp]);
     fs.symlinkSync("/Applications", path.join(staging, "Applications"));
     command(
@@ -226,7 +231,7 @@ async function packageCustomerMac(options) {
     );
     command("xcrun", ["stapler", "staple", dmg]);
     command("xcrun", ["stapler", "validate", dmg]);
-    command("spctl", [
+    command("/usr/sbin/spctl", [
       "--assess",
       "--type",
       "open",
