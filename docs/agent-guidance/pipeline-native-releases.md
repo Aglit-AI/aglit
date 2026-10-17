@@ -87,3 +87,16 @@ revision's actual mobile adapters and reports only its verified capabilities;
 the observed master head stays unchanged. This allows a retained frozen release
 to be retried without forcing a new source/dependency generation. It does not
 claim a job, bypass policies or borrow another revision's release capabilities.
+
+Mobile automatic targets remain pinned across unrelated master changes. A real
+mobile dependency/source change advances the target normally. Scheduling an older
+pin still requires its exact SHA in fresh verified master history and the adapter
+capability observed for that SHA; omitted optional capability fields retain only
+the same commit's prior observation, while explicit false revokes it.
+
+After operator reconciliation proves an automatic attempt stopped idle with
+absent/source-only preparation and no Apple build (or no Android publication
+claim), CD may create a distinct retry job. Original failures and inspections
+remain immutable. Active, uncertain, retained artifacts and verified publication
+never trigger this retry. Each retry needs its own failure inspection before
+another attempt; ordinary native admission, policy and quarantine gates apply.
