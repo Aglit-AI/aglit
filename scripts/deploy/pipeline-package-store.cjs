@@ -102,12 +102,12 @@ function assertFreeSpace(store) {
   return freeBytes;
 }
 async function assertCapacity(store) {
-  // Windows continues to use its existing native artifact admission gate until
-  // allocated-byte accounting is available; never silently claim a measured cap.
-  if (process.platform === 'win32') return;
-  const value = await capacity(store);
-  console.log(JSON.stringify({ pipelineStorage: value }));
-  if (!value.admitted) throw Error('Pipeline storage budget exceeded; retire verified obsolete data before a new dependency install');
+  // Job admission is a fresh native free-space query. Recursive root/store
+  // allocation belongs to idle retention and must not delay a leased build.
+  const value = { version: 1, observedAt: Date.now(), freeBytes: assertFreeSpace(store),
+    minimumFreeBytes: MINIMUM_FREE_BYTES, admitted: true, allocationAccounting: 'idle-retention' };
+  console.log(JSON.stringify({ pipelineStorageAdmission: value }));
+  return value;
 }
 async function retireStore({ store, run, pm, capacityRecovery = false }) {
   if (typeof capacityRecovery !== 'boolean') throw Error('Invalid Pipeline capacity recovery mode');

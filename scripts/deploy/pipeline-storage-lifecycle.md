@@ -35,16 +35,22 @@ Host pending-install evidence remains inside the isolated `host-source-v4` lane.
 Its writable source must match the canonical lane resolved from the job's frozen
 reuse policy: reviewed reusable sources use `reusable-v1/source`; older frozen
 sources retain their original `sources/<sha>/source` path. Pending evidence is still
-invalidated before writes and admitted only after the full capacity check passes.
+invalidated before writes and admitted only after the fresh free-space check passes.
 
-On macOS, cold dependency installs measure allocated bytes before and after installation:
-100 GiB for the complete persistent root, 20 GiB for its package store and a minimum
-25 GB (25,000,000,000 bytes) of filesystem free space. These are admission limits, not filesystem quotas:
-a single in-flight operation can exceed them, and protected old data can prevent future
-cold installs. Existing artifact admission floors continue to apply. Every lane checkout and dependency hit checks the 25 GB filesystem reserve
-with a constant-time native filesystem query. Warm dependency hits avoid recursive
-allocation measurements, but cannot bypass that free-space reserve. Windows retains its existing artifact admission
-checks; persistent-root allocation limits require a native Windows accounting adapter.
+Dependency installation checks fresh native filesystem free space before and after
+writes, including pending-install admission. Every lane checkout and dependency hit
+also checks the 25 GB (25,000,000,000 bytes) reserve. Leased builds never run recursive
+root/store allocation scans. Job telemetry uses `pipelineStorageAdmission` and identifies
+allocation accounting as `idle-retention`; it does not claim measured allocation quotas.
+Exclusive lane/store custody, dependency fingerprints, signed artifact admission and
+the running disk-pressure watch remain enforced.
+
+On macOS, the existing idle retention policy still measures the complete persistent
+root against 100 GiB and its package store against 20 GiB, alongside the 25 GB free-space
+reserve. These are idle accounting/retention limits, not filesystem quotas or per-job
+admission checks. Protected old data can prevent reclamation. Windows retains its
+native artifact admission checks; persistent-root allocation accounting requires a
+native Windows adapter.
 
 Before claiming a build or resource release, the native listener checks both the
 persistent and artifact volumes for at least 25 GB free (or a stronger configured
@@ -72,7 +78,8 @@ It requires the source-pinned package manager, idle lanes and the shared store
 lock, then remeasures capacity. Only a current admission failure permits another
 supported prune; healthy capacity is a no-op. This mode stops after the store
 operation and does not retire snapshots or job candidates. The prior receipt
-remains unchanged when no prune is needed. No admission limit is bypassed.
+remains unchanged when no prune is needed. Idle allocation limits and the build
+free-space reserve remain unchanged.
 
 Runner snapshots in `release-tooling/runner-<sha>/source` register private lifecycle
 receipts and per-process runtime pins. Clean listener shutdown records completion and
@@ -145,7 +152,8 @@ authorizes source deletion. Native inventory or cloning failures preserve the
 file; there is no full-copy or hard-link fallback. Review the ledger and actual
 filesystem free-space change before counting recovery.
 
-On macOS the allocation child clears only its own Darwin background role before
+On macOS the idle allocation child clears only its own Darwin background role before
 executing `du`, retaining the inherited CPU nice priority. Each query remains
-bounded to five minutes; incomplete accounting still refuses admission. The
-100 GiB root, 20 GiB store and 25 GB free-space limits remain unchanged.
+bounded to five minutes; incomplete accounting defers idle retention. The
+100 GiB root and 20 GiB store remain idle policy limits, and leased job admission
+continues to enforce the fresh 25 GB free-space reserve without recursive scans.
