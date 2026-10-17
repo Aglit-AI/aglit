@@ -25,18 +25,12 @@ retains everything and emits a structured failure.
 
 ## Verification
 
-Run only the focused checks, serially on the managed VM:
-
-```sh
-node --test --test-concurrency=1 scripts/deploy/pipeline-source-reuse.test.cjs scripts/deploy/pipeline-disk-budget.test.cjs
-python3 scripts/deploy/prune-merged-worktrees.test.py
-```
-
-The source-reuse test switches a real fixture repository between two commits and
-verifies that source, dependency material and cache paths stay fixed, authored
-edits survive, resource path provenance stays bound, and unknown publication
-custody prevents reuse. Disk tests exercise low-space admission, both storage
-volumes, stronger operator floors, running pressure and unavailable accounting.
+Use bounded syntax checks and actual native observations, following AGENTS.md.
+Inspect both configured storage volumes with pipeline-disk-budget.cjs, verify
+the installed listener source and PID, and inspect the bounded build log for
+queued admission below 64 GiB. Reuse remains blocked while a prior source owner
+has unsettled publication custody; retain that owner rather than allocate another
+source. Never fill the real system disk to exercise the running reserve.
 
 ## October 17 investigation
 
