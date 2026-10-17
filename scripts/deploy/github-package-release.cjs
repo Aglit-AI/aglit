@@ -48,7 +48,15 @@ function inspect(directory, packageName, platform, version, source) {
   // The inspector and its native subprocesses receive no GitHub/signing tokens.
   const env = Object.fromEntries(['PATH', 'SystemRoot', 'ProgramFiles', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL'].filter(k => process.env[k] !== undefined).map(k => [k, process.env[k]]));
   const python = process.platform === 'win32' ? 'python' : 'python3';
-  const output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source], { env, timeout: 1800000 });
+  let output;
+  try {
+    output = command(python, [path.join(__dirname, 'scan-github-release.py'), directory, packageName, platform, version, source], { env, timeout: 1800000 });
+  } catch (error) {
+    // Only the local inspector owns these categories. Never echo a category
+    // parsed from GitHub, native tool, or other remote subprocess diagnostics.
+    const category = /^GitHub release rejected: ([a-z-]{1,64})\s*$/.exec(error?.stderr?.toString() ?? '')?.[1];
+    throw Error(category ?? 'inspection-incomplete');
+  }
   const receipt = JSON.parse(output);
   need(receipt.kind === 'aglit-github-release-v1' && receipt.package === packageName && receipt.platform === platform && receipt.sourceCommit === source && receipt.version === version && JSON.stringify(receipt.assets.map(a => a.name)) === JSON.stringify(assetNames(version, platform, packageName)), 'closed-inspection-receipt');
   return receipt;
@@ -154,5 +162,5 @@ async function main(argv) {
   else if (['verify','publish'].includes(mode)) await promote(packageName,platform,options);
   else throw Error('mode');
 }
-if(require.main===module) main(process.argv.slice(2)).catch(error=>{const category=/^[a-z-]{1,64}$/.test(error?.message??'')?error.message:/^GitHub release rejected: ([a-z-]{1,64})\s*$/m.exec(error?.stderr?.toString()??'')?.[1];if(category)console.error('Release check: '+category);console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the candidate and inspect the private build result.');process.exitCode=1;});
+if(require.main===module) main(process.argv.slice(2)).catch(error=>{const category=/^[a-z-]{1,64}$/.test(error?.message??'')?error.message:null;if(category)console.error('Release check: '+category);console.error('GitHub package release stopped. No unchecked assets may be uploaded or promoted; preserve the candidate and inspect the private build result.');process.exitCode=1;});
 module.exports={repository,releaseTag,assetNames,updater,parse,inspect};

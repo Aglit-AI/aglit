@@ -493,6 +493,43 @@ const buildR2MetadataFromRaw = (
   };
 };
 
+/** The closed installer schemas contain scalar fields and one publisher object. */
+const validInstallerFields = (value: unknown, rule: Record<string, unknown>): boolean => {
+  if ('const' in rule && value !== rule.const) return false;
+  if (rule.type === 'boolean') return typeof value === 'boolean';
+  if (rule.type === 'integer') {
+    return typeof value === 'number' && Number.isSafeInteger(value) &&
+      (typeof rule.minimum !== 'number' || value >= rule.minimum);
+  }
+  if (rule.type === 'string') {
+    return typeof value === 'string' &&
+      (typeof rule.minLength !== 'number' || value.length >= rule.minLength) &&
+      (typeof rule.maxLength !== 'number' || value.length <= rule.maxLength) &&
+      (typeof rule.pattern !== 'string' || new RegExp(rule.pattern).test(value));
+  }
+  if (rule.type === 'object') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const fields = value as Record<string, unknown>;
+    const properties = rule.properties as Record<string, Record<string, unknown>>;
+    const required = rule.required as string[];
+    return required.every(name => Object.hasOwn(fields, name)) &&
+      Object.keys(fields).every(name => Object.hasOwn(properties, name) &&
+        validInstallerFields(fields[name], properties[name]));
+  }
+  return 'const' in rule;
+};
+
+const validCustomerInstallerManifest = (value: unknown, windows: boolean): value is Record<string, unknown> => {
+  const schema = windows ? customerWindowsInstallerSchema : customerInstallerSchema;
+  if (!validInstallerFields(value, schema)) return false;
+  const fields = value as Record<string, unknown>;
+  // Windows signatures require the schema's closed publisher binding. Unsigned
+  // legacy releases cannot claim a publisher; Mac has no publisher field.
+  return !windows || (fields.signed === true
+    ? Object.hasOwn(fields, 'publisher')
+    : !Object.hasOwn(fields, 'publisher'));
+};
+
 /** Validate untrusted customer release files against the publisher-owned contract. */
 const hasValidCustomerInstaller = async (
   env: DesktopReleaseWorkerEnv,
@@ -501,7 +538,6 @@ const hasValidCustomerInstaller = async (
   if (!['mac', 'win'].includes(metadata.platform) || !metadata.tagName ||
       !/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(metadata.tagName)) return false;
   const windows = metadata.platform === 'win';
-  const schema = windows ? customerWindowsInstallerSchema : customerInstallerSchema;
   const manifestName = windows ? 'customer-installer-windows.json' : 'customer-installer.json';
   const manifestAssets = metadata.assets.filter(asset => asset.name === manifestName);
   if (manifestAssets.length !== 1) return false;
@@ -510,18 +546,7 @@ const hasValidCustomerInstaller = async (
     buildR2Key(prefix, 'versions', metadata.tagName, 'assets', manifestName));
   if (!manifestObject) return false;
   const value = await readR2Json<Record<string, unknown>>(manifestObject);
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.keys(value).some(name => !Object.hasOwn(schema.properties, name)) ||
-      schema.required.some(name => !Object.hasOwn(value, name))) return false;
-  for (const [name, rule] of Object.entries(schema.properties)) {
-    const actual = value[name];
-    if ('const' in rule && actual !== rule.const) return false;
-    if ('type' in rule && rule.type === 'string' &&
-        (typeof actual !== 'string' || ('pattern' in rule && !new RegExp(rule.pattern).test(actual)))) return false;
-    if ('type' in rule && rule.type === 'integer' &&
-        (!Number.isSafeInteger(actual) || typeof actual !== 'number' ||
-          ('minimum' in rule && actual < rule.minimum))) return false;
-  }
+  if (!validCustomerInstallerManifest(value, windows)) return false;
   if (metadata.tagName !== `v${value.version}` ||
       value.fileName !== `Aglit.Customer-${value.version}-${windows ? 'windows-x64.exe' : 'mac-arm64.dmg'}` ||
       metadata.assetName !== value.fileName) return false;
@@ -1015,7 +1040,6 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
   const base = '/api/downloads/customer/' + (windows ? 'windows' : 'mac');
   const releasePrefix = 'desktop/customer-releases/' + target;
   const manifestName = windows ? 'customer-installer-windows.json' : 'customer-installer.json';
-  const schema = windows ? customerWindowsInstallerSchema : customerInstallerSchema;
   const contentType = windows ? 'application/vnd.microsoft.portable-executable' : 'application/x-apple-diskimage';
   const envForCustomer = (env: DesktopReleaseWorkerEnv): DesktopReleaseWorkerEnv => ({
     ...env,
@@ -1033,21 +1057,11 @@ export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopRe
     if (!object) return null;
     const manifest = await readR2Json<Record<string, unknown>>(object);
     // Recheck the snapshot rather than accepting a replaced manifest after admission.
-    if (!manifest || manifest.version !== metadata.tagName!.slice(1) ||
+    if (!validCustomerInstallerManifest(manifest, windows) || manifest.version !== metadata.tagName!.slice(1) ||
         manifest.fileName !== metadata.assetName || manifest.size !== metadata.assetSizeBytes ||
         typeof manifest.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(manifest.sha256) ||
         manifest.kind !== 'aglit-customer-installer' || manifest.platform !== (windows ? 'windows' : 'mac') ||
-        manifest.arch !== (windows ? 'x64' : 'arm64') || manifest.signed !== !windows || manifest.notarized !== !windows ||
-        Object.keys(manifest).length !== schema.required.length ||
-        Object.keys(manifest).some(key => !Object.hasOwn(schema.properties, key))) return null;
-    for (const [name, rule] of Object.entries(schema.properties)) {
-      const value = manifest[name];
-      if ('const' in rule && value !== rule.const) return null;
-      if ('type' in rule && rule.type === 'string' &&
-          (typeof value !== 'string' || ('pattern' in rule && !new RegExp(rule.pattern).test(value)))) return null;
-      if ('type' in rule && rule.type === 'integer' &&
-          (!Number.isSafeInteger(value) || typeof value !== 'number' || ('minimum' in rule && value < rule.minimum))) return null;
-    }
+        manifest.arch !== (windows ? 'x64' : 'arm64')) return null;
     return { env, metadata, manifest };
   };
   app.get(base, async c => {
