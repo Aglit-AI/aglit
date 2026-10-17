@@ -32,7 +32,8 @@
         "sourceTree",
         "newScript",
         "newScriptSha256",
-        "preparedAt"
+        "preparedAt",
+        "listenerKind"
       ],
       "properties": {
         "version": {
@@ -175,6 +176,12 @@
         "preparedAt": {
           "type": "integer",
           "minimum": 0
+        },
+        "listenerKind": {
+          "enum": [
+            "build",
+            "commands"
+          ]
         }
       }
     },

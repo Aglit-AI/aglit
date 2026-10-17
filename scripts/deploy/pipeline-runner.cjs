@@ -22,7 +22,7 @@ if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=
 if(config.runnerDependencyRoot!==undefined&&!path.isAbsolute(config.runnerDependencyRoot))throw Error('Invalid runner dependency root');
 if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
 const artifacts=artifactRoot(config);
-const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds','execute-build'].includes(process.argv[2])?'build':'commands';
+const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds','execute-build','update-listeners'].includes(process.argv[2])?'build':'commands';
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
@@ -35,14 +35,15 @@ function recordChild(pid,add){
  saveManifest(activeBuild,manifest);
 }
 function releaseState(releaseId){return fs.existsSync(path.join(artifacts,'candidates',releaseId))?artifacts:config.stateDirectory;}
+const updatingListeners=process.argv[2]==='update-listeners';
 const executingBuild=process.argv[2]==='execute-build';
-const buildMode=['build','listen-builds','execute-build'].includes(process.argv[2]);
+const buildMode=['build','listen-builds','execute-build','update-listeners'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 const watching=process.argv[2]==='watch';
 const inspecting=process.argv[2]==='inspect';
 const credentialPath=buildMode?config.buildCredentialPath:config.commandCredentialPath;
-const token=inspecting?'':(buildMode?process.env.PIPELINE_BUILD_TOKEN:process.env.PIPELINE_RUNNER_TOKEN)||(credentialPath&&fs.readFileSync(credentialPath,'utf8').trim());
+const token=inspecting?'':(!updatingListeners&&(buildMode?process.env.PIPELINE_BUILD_TOKEN:process.env.PIPELINE_RUNNER_TOKEN))||(credentialPath&&fs.readFileSync(credentialPath,'utf8').trim());
 if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
@@ -756,6 +757,17 @@ async function execute(job){
 }
 (async()=>{
  if(inspecting){logger.log(JSON.stringify(await deviceInventory(process.argv[3])));return;}
+ // Explicit original-profile bootstrap only: invoke the frozen selected runner
+ // with `update-listeners <exact UI job UUID>` after separately authorized native
+ // execution. This mode creates no daemon, credentials, config or build lane.
+ if(updatingListeners){
+  const jobId=process.argv[3];if(process.argv.length!==4||buildPlatform!=='mac'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||''))throw Error('Exact original listener job required');
+  const updaterSource=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:path.resolve(__dirname,'../..'),config,configPath});
+  const {job}=await api({action:'claim-build',jobId,platform:'mac',listenerCapability:'guarded-listeners-v2',listenerSource:updaterSource});
+  if(!job||job.id!==jobId||job.sha!==updaterSource||!job.listenerUpdateOnly||job.listenerUpdate?.version!==2)throw Error('Original one-shot listener admission unconfirmed');
+  await execute(job);return;
+ }
+
  // Each claimed build gets its own process, lease heartbeats and mutable build
  // state. Lane locks serialize only jobs sharing the same source/output lane.
  if(executingBuild){
@@ -779,7 +791,7 @@ async function execute(job){
    runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.runnerDependencyRoot||config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
   }
   if(watching){await watchDevices();return;}
-  if(!buildMode)await require('./pipeline-listener-update.cjs').acknowledgeListenerStartup({config,configPath,api});
+  if(!buildMode||listeningBuilds)await require('./pipeline-listener-update.cjs').acknowledgeListenerStartup({config,configPath,api,kind:listeningBuilds?'build':'commands'});
   let lastRetentionAt=0;
   const retainIdleCandidates=async()=>{
    if(process.platform!=='darwin'||Date.now()-lastRetentionAt<3600000)return;

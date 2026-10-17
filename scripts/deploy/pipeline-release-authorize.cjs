@@ -30,7 +30,7 @@ async function pipelineListenerOperation(operation){
  const value=JSON.parse(fs.readFileSync(file,'utf8'));
  if(Object.keys(value).some(k=>!['jobId','lease','configPath'].includes(k))||value.jobId!==process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||typeof value.lease!=='string'||!value.lease||typeof value.configPath!=='string')throw Error('Original listener authorization changed');
  const config=JSON.parse(fs.readFileSync(value.configPath,'utf8'));
- if(!['listener-prepare','listener-attempt','listener-status'].includes(operation.action)||Object.keys(operation).some(k=>!['action','planDigest','oldPid','ticket'].includes(k)))throw Error('Unknown listener operation');
+ if(!['listener-prepare','listener-attempt','listener-status'].includes(operation.action)||Object.keys(operation).some(k=>!['action','planDigest','oldPid','ticket','listenerKind'].includes(k)))throw Error('Unknown listener operation');
  const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+fs.readFileSync(config.buildCredentialPath,'utf8').trim(),'x-aglit-pipeline-ingress':fs.readFileSync(config.ingressCredentialPath,'utf8').trim(),'Content-Type':'application/json'},body:JSON.stringify({...operation,jobId:value.jobId,lease:value.lease}),redirect:'error',signal:AbortSignal.timeout(20000)});
  if(!response.ok)throw Error('Original listener operation denied or uncertain');return response.json();
 }

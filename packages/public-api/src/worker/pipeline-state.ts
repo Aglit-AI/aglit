@@ -61,6 +61,7 @@ export class PipelineState {
       CREATE INDEX IF NOT EXISTS feature_waiters_cursor ON feature_waiters(created_at,job_id,device_id);
       CREATE TABLE IF NOT EXISTS feature_poll_cursor (id INTEGER PRIMARY KEY CHECK(id=1), created_at INTEGER NOT NULL, job_id TEXT NOT NULL, device_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS listener_handoffs (job_id TEXT PRIMARY KEY, ticket TEXT NOT NULL, plan_digest TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS listener_stage_handoffs (job_id TEXT NOT NULL, kind TEXT NOT NULL, ticket TEXT NOT NULL, plan_digest TEXT NOT NULL, PRIMARY KEY(job_id,kind));
       CREATE TABLE IF NOT EXISTS feature_holds (device_id TEXT PRIMARY KEY, job_id TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS feature_leases (job_id TEXT NOT NULL, device_id TEXT NOT NULL, lease TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(job_id,device_id));
       CREATE TABLE IF NOT EXISTS workflow_decisions (request_id TEXT PRIMARY KEY, inputs TEXT NOT NULL, actor TEXT NOT NULL, result TEXT NOT NULL);`);
@@ -208,11 +209,12 @@ export class PipelineState {
   private listenerFence():boolean {
     // Historical no-ticket preparation failures never hide a later admitted
     // handoff. This authoritative existence check has no result-page cutoff.
-    if([...this.ctx.storage.sql.exec("SELECT 1 FROM jobs LEFT JOIN listener_handoffs ON listener_handoffs.job_id=jobs.id WHERE json_extract(jobs.data,'$.listenerUpdateOnly')=1 AND jobs.state NOT IN ('queued','cancelled') AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND (jobs.state IN ('running','dispatching') OR COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='waiting-idle' OR listener_handoffs.job_id IS NOT NULL) LIMIT 1")].length)return true;
+    if([...this.ctx.storage.sql.exec("SELECT 1 FROM jobs LEFT JOIN listener_handoffs ON listener_handoffs.job_id=jobs.id LEFT JOIN listener_stage_handoffs ON listener_stage_handoffs.job_id=jobs.id WHERE json_extract(jobs.data,'$.listenerUpdateOnly')=1 AND jobs.state NOT IN ('queued','cancelled') AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND (jobs.state IN ('running','dispatching') OR COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='waiting-idle' OR listener_handoffs.job_id IS NOT NULL OR listener_stage_handoffs.job_id IS NOT NULL) LIMIT 1")].length)return true;
     return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='queued' AND json_extract(data,'$.listenerUpdateOnly')=1 AND COALESCE(json_extract(data,'$.listenerUpdate.state'),'unknown')!='verified'")].some(row=>!this.policies.blocking(JSON.parse(row.data) as PipelineJob));
   }
   private listenerBusy():string|null {
     if(this.active().some(j=>['running','dispatching','uncertain'].includes(j.state)&&!['build','resource-release'].includes(j.action)&&!(j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release')))return 'original-command-busy';
+    if(this.active().some(j=>!j.listenerUpdateOnly&&['running','dispatching'].includes(j.state)&&['build','resource-release'].includes(j.action)))return 'original-command-busy';
     if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds LIMIT 1')].length||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE expires_at>? LIMIT 1',Date.now())].length)return 'original-feature-busy';
     return null;
   }
@@ -251,7 +253,8 @@ export class PipelineState {
         const id=crypto.randomUUID();
         const job:PipelineJob & {command:PipelineCommand}={...command,command,...(resourceResume?{resourceResume}:{}),id,actor,releaseId:id,deviceIds:[],createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         if(command.listenerUpdateOnly&&[...this.ctx.storage.sql.exec("SELECT 1 FROM listener_handoffs JOIN jobs ON jobs.id=listener_handoffs.job_id WHERE COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' LIMIT 1")].length)throw new Conflict('Original prepared listener handoff remains unresolved');
-        if(command.listenerUpdateOnly)job.listenerUpdate={state:'waiting-idle',source:command.sha,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net',revision:0,requestedAt:Date.now(),updatedAt:Date.now(),oldPid:null,newPid:null,reason:'none'};
+        if(command.listenerUpdateOnly&&[...this.ctx.storage.sql.exec("SELECT 1 FROM listener_stage_handoffs JOIN jobs ON jobs.id=listener_stage_handoffs.job_id WHERE COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' LIMIT 1")].length)throw new Conflict('Original prepared listener stages remain unresolved');
+        if(command.listenerUpdateOnly)job.listenerUpdate={version:2,buildOldPid:null,buildNewPid:null,buildBirthDigest:null,newBirthDigest:null,state:'waiting-idle',source:command.sha,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net',revision:0,requestedAt:Date.now(),updatedAt:Date.now(),oldPid:null,newPid:null,reason:'none'};
         this.save(job);return {job,created:true};
       }
       if(command.action==='cancel'){
@@ -658,40 +661,42 @@ export class PipelineState {
           evidence:'https://pipeline.aglit.ai/api/pipeline/runner#'+job.id,authority:'authenticated-pipeline-runner'});
       }
       if(['listener-prepare','listener-attempt','listener-status','listener-ready'].includes(String((body as {action?:string})?.action))){
-        const input=body as Record<string,unknown>,action=input.action;
-        strictObject(input,action==='listener-prepare'?['action','jobId','lease','planDigest','oldPid']:action==='listener-ready'?['action','jobId','ticket','planDigest','source','pid','birthDigest']:['action','jobId','lease','ticket','planDigest']);
-        if(typeof input.jobId!=='string'||!idPattern.test(input.jobId)||typeof input.planDigest!=='string'||!/^[a-f0-9]{64}$/.test(input.planDigest))throw Error('Original listener plan required');
+        const input=body as Record<string,unknown>,action=input.action,kind=input.listenerKind;
+        strictObject(input,action==='listener-prepare'?['action','jobId','lease','planDigest','oldPid','listenerKind']:action==='listener-ready'?['action','jobId','ticket','planDigest','source','pid','birthDigest','listenerKind']:['action','jobId','lease','ticket','planDigest','listenerKind']);
+        if(!['build','commands'].includes(String(kind))||typeof input.jobId!=='string'||!idPattern.test(input.jobId)||typeof input.planDigest!=='string'||!/^[a-f0-9]{64}$/.test(input.planDigest))throw Error('Original listener plan required');
         return this.ctx.storage.transactionSync(()=>{
           const job=this.read(input.jobId as string),update=job?.listenerUpdate;
-          if(!job||job.action!=='resource-release'||job.resourceId!=='public-worker'||!job.listenerUpdateOnly||!update)throw new Conflict('Original listener-only workflow required');
-          const handoff=[...this.ctx.storage.sql.exec<{ticket:string;plan_digest:string}>('SELECT ticket,plan_digest FROM listener_handoffs WHERE job_id=?',job.id)][0];
+          if(!job||job.action!=='resource-release'||job.resourceId!=='public-worker'||!job.listenerUpdateOnly||update?.version!==2)throw new Conflict('Original versioned listener-only workflow required');
+          const build=kind==='build',staging=build?'staging-build':'staging',attempted=build?'handoff-build':'handoff',ready=build?'build-ready':'verified';
+          const handoff=[...this.ctx.storage.sql.exec<{ticket:string;plan_digest:string}>('SELECT ticket,plan_digest FROM listener_stage_handoffs WHERE job_id=? AND kind=?',job.id,kind)][0];
           if(action==='listener-ready'){
-            if(operation!=='runner'||!handoff||input.ticket!==handoff.ticket||input.planDigest!==handoff.plan_digest||input.source!==job.sha||!Number.isSafeInteger(input.pid)||Number(input.pid)<1||input.pid===update.oldPid||typeof input.birthDigest!=='string'||!/^[a-f0-9]{64}$/.test(input.birthDigest))throw new Conflict('Authenticated original successor receipt required');
-            if(update.state==='verified')return Response.json({listenerUpdate:update});
-            if(update.state!=='handoff')throw new Conflict('Original native handoff was not attempted');
-            update.state='verified';update.newPid=Number(input.pid);update.reason='none';update.revision++;update.updatedAt=Date.now();this.save(job);
+            if(operation!==(build?'build-runner':'runner')||!handoff||input.ticket!==handoff.ticket||input.planDigest!==handoff.plan_digest||input.source!==job.sha||!Number.isSafeInteger(input.pid)||Number(input.pid)<1||input.pid===(build?update.buildOldPid:update.oldPid)||typeof input.birthDigest!=='string'||!/^[a-f0-9]{64}$/.test(input.birthDigest))throw new Conflict('Authenticated original successor receipt required');
+            if(update.state===ready){if(input.pid!==(build?update.buildNewPid:update.newPid)||input.birthDigest!==(build?update.buildBirthDigest:update.newBirthDigest))throw new Conflict('Original successor identity changed');return Response.json({listenerUpdate:update});}
+            if(update.state!==attempted)throw new Conflict('Original native handoff was not attempted');
+            update.state=ready;if(build){update.buildNewPid=Number(input.pid);update.buildBirthDigest=String(input.birthDigest);}else{update.newPid=Number(input.pid);update.newBirthDigest=String(input.birthDigest);}update.reason='none';update.revision++;update.updatedAt=Date.now();this.save(job);
             return Response.json({listenerUpdate:update});
           }
           if(operation!=='build-runner'||job.state!=='running'||job.lease!==input.lease||(job.leaseExpiresAt??0)<Date.now())throw new Conflict('Original native resource lease required');
           if(action!=='listener-status'&&this.policies.blocking(job))throw new Conflict('Original listener workflow is paused or awaiting approval');
           if(action==='listener-prepare'){
-            if([...this.ctx.storage.sql.exec("SELECT 1 FROM listener_handoffs JOIN jobs ON jobs.id=listener_handoffs.job_id WHERE jobs.id!=? AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' LIMIT 1",job.id)].length)throw new Conflict('Another original listener handoff owns this outcome');
-            if(!Number.isSafeInteger(input.oldPid)||Number(input.oldPid)<1||update.state!=='waiting-idle'||handoff)throw new Conflict('Listener preparation already has an owner');
+            if(!Number.isSafeInteger(input.oldPid)||Number(input.oldPid)<1||update.state!==(build?'waiting-idle':'build-ready')||handoff)throw new Conflict('Listener stage already has an owner or predecessor is unverified');
+            if([...this.ctx.storage.sql.exec("SELECT 1 FROM listener_handoffs JOIN jobs ON jobs.id=listener_handoffs.job_id WHERE listener_handoffs.job_id!=? AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' UNION ALL SELECT 1 FROM listener_stage_handoffs JOIN jobs ON jobs.id=listener_stage_handoffs.job_id WHERE listener_stage_handoffs.job_id!=? AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' LIMIT 1",job.id,job.id)].length)throw new Conflict('Another original handoff remains unresolved');
             const busy=this.listenerBusy();if(busy)throw new Conflict(busy);
-            const ticket=crypto.randomUUID();this.ctx.storage.sql.exec('INSERT INTO listener_handoffs VALUES (?,?,?)',job.id,ticket,input.planDigest);
-            update.state='staging';update.oldPid=Number(input.oldPid);update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({ticket,listenerUpdate:update});
+            const ticket=crypto.randomUUID();this.ctx.storage.sql.exec('INSERT INTO listener_stage_handoffs VALUES (?,?,?,?)',job.id,kind,ticket,input.planDigest);
+            update.state=staging;if(build)update.buildOldPid=Number(input.oldPid);else update.oldPid=Number(input.oldPid);update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({ticket,listenerUpdate:update});
           }
           if(!handoff||input.ticket!==handoff.ticket||input.planDigest!==handoff.plan_digest)throw new Conflict('Original private handoff changed');
           if(action==='listener-status')return Response.json({listenerUpdate:update});
-          if(update.state!=='staging')throw new Conflict('Native handoff already attempted; inspect original outcome');
+          if(update.state!==staging)throw new Conflict('Native handoff already attempted; inspect original outcome');
           const busy=this.listenerBusy();if(busy)throw new Conflict(busy);
-          update.state='handoff';update.reason='native-outcome-unconfirmed';update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({listenerUpdate:update});
+          update.state=attempted;update.reason='native-outcome-unconfirmed';update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({listenerUpdate:update});
         });
       }
-      strictObject(body, ['action', 'jobId', 'platform', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
+      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
       if(body.action==='claim-resource-inspection'){
         strictObject(body,['action','platform']);
         if(operation!=='build-runner'||body.platform!=='mac')throw new Conflict('Resource inspection requires the native Mac build credential');
+        if(this.listenerFence())return Response.json({job:null});
         this.expireRunnerLeases();
         const job=this.active().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&j.state==='queued');
         if(!job)return Response.json({job:null});
@@ -701,8 +706,11 @@ export class PipelineState {
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
-        strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId', 'platform']);
+        strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId', 'platform','listenerCapability','listenerSource']);
         if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
+        const listenerClaim=body.listenerCapability==='guarded-listeners-v2';
+        if(body.listenerCapability!==undefined&&(!listenerClaim||body.action!=='claim-build'||typeof body.jobId!=='string'||body.platform!=='mac'||typeof body.listenerSource!=='string'||!/^[a-f0-9]{40}$/.test(body.listenerSource)))throw Error('Exact original listener updater capability required');
+        if(body.listenerSource!==undefined&&!listenerClaim)throw Error('Listener source requires exact updater capability');
         const nativePlatform=body.platform??'mac';
         const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&candidate.reconciliationTargetAction==='resource-release';
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
@@ -710,16 +718,18 @@ export class PipelineState {
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         this.expireRunnerLeases();
         let job: PipelineJob | undefined;
+        if(body.action==='claim-build'&&this.listenerFence()&&!listenerClaim)return Response.json({job:null});
         if (body.action === 'claim-build') {
           if(body.jobId!==undefined){
             if (typeof body.jobId !== 'string' || !idPattern.test(body.jobId)) throw new Error('Invalid build job');
             job = this.read(body.jobId);
             if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
+            if(Boolean(job.listenerUpdateOnly)!==listenerClaim||listenerClaim&&(job.listenerUpdate?.version!==2||job.sha!==body.listenerSource))throw new Conflict('Original one-shot listener updater required');
           }else{
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
-            job=this.active().find(j=>j.action==='resource-release'&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
+            job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
               if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
               // GitHub-owned desktop builds still require an exact ID. Return
@@ -849,7 +859,7 @@ export class PipelineState {
       // A current authenticated listener-only preparation that never obtained
       // a handoff ticket cannot have changed the installed selector. Keep its
       // evidence, but do not quarantine unrelated command admission forever.
-      const listenerPreparationFailed=job.listenerUpdateOnly&&job.listenerUpdate?.state==='waiting-idle'&&![...this.ctx.storage.sql.exec('SELECT 1 FROM listener_handoffs WHERE job_id=? LIMIT 1',job.id)].length;
+      const listenerPreparationFailed=job.listenerUpdateOnly&&job.listenerUpdate?.state==='waiting-idle'&&![...this.ctx.storage.sql.exec('SELECT 1 FROM listener_handoffs WHERE job_id=? UNION ALL SELECT 1 FROM listener_stage_handoffs WHERE job_id=? LIMIT 1',job.id,job.id)].length;
       job.results = Object.fromEntries(parsed.map(r => [r.deviceId,r])); job.state = body.success ? 'succeeded' : job.action==='resource-release'&&!listenerPreparationFailed?'uncertain':'failed';
       job.error = typeof body.error === 'string' ? body.error : undefined; this.save(job);
       if(body.success && ['canary','promote'].includes(job.action) && job.resetPermissions){

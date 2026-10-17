@@ -90,7 +90,7 @@ function iosArtifactMetadata(file){
   const listener=require('./pipeline-listener-update.cjs');let listenerReceipt;
   try{listenerReceipt=await listener.updateListener({root,output,jobId,source:sha,authorization:preparation});}
   catch(error){console.error('AGLIT_PIPELINE_LISTENER_FAILURE='+listener.classifyListenerFailure(String(error.message)));throw error;}
-  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify({version:1,jobId,sha,resourceId:resource,operation:'listener-update',createdAt:Date.now(),evidence:'Original command listener loaded reviewed source '+sha+' (PID '+listenerReceipt.newPid+'); no Worker publication performed',artifacts:[],listenerReceipt})+'\n',{flag:'wx',mode:0o600});return;
+  fs.writeFileSync(path.join(output,'resource-receipt.json'),JSON.stringify({version:1,jobId,sha,resourceId:resource,operation:'listener-update',createdAt:Date.now(),evidence:'Original build and command listeners loaded reviewed source '+sha+'; no Worker publication performed',artifacts:[],listenerReceipt})+'\n',{flag:'wx',mode:0o600});return;
  }
  if(await require('./pipeline-selected-source-cache.cjs').runCachedResource({resource,output,sha,jobId}))return;
  const authorization=await authorizePipelineRelease();
