@@ -38,6 +38,7 @@ pipelineApp.get('/pipeline', c => {
   return c.html(pipelineShell(nonce));
 });
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
+pipelineApp.get('/api/pipeline/native-recovery-capabilities',c=>state(c,'recovery-capabilities'));
 pipelineApp.get('/api/pipeline/commits', async c => {
   // Native source observations include exact adapter capabilities; a direct
   // GitHub listing alone cannot authorize store actions.

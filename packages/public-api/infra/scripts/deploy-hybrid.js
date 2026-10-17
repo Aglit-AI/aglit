@@ -15,6 +15,7 @@ const fs = require('fs');
 const { snapshotRemoteUi, verifyRemoteUi } = require('./verify-remote-ui.cjs');
 const {workerBinding,writePublication}=require('../../../../scripts/deploy/pipeline-public-worker-publication.cjs');
 const publicationFile=process.env.AGLIT_PIPELINE_PUBLICATION_PROOF;
+const recoveryFile=process.env.AGLIT_PIPELINE_NATIVE_RECOVERY_PROOF;
 const publicationStartedAt=Date.now(),nativePublications=[];
 
 const WRANGLER_COMMAND = 'pnpm';
@@ -124,7 +125,8 @@ function runCommand(command, args, options = {}) {
 async function runWrangler(args, options = {}) {
   await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizePipelineRelease();
   const config=args[args.indexOf('--config')+1];
-  const publicationBinding=publicationFile&&args[0]==='deploy'?workerBinding(path.resolve(__dirname,'../../../..'),config):undefined;
+  if(recoveryFile)await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizeNativeRecovery();
+  const publicationBinding=(publicationFile||recoveryFile)&&args[0]==='deploy'?workerBinding(path.resolve(__dirname,'../../../..'),config):undefined;
   return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], {...options,publicationBinding});
 }
 
@@ -198,6 +200,7 @@ async function uploadAPNsSecrets() {
 }
 
 async function main() {
+  if(recoveryFile&&(!path.isAbsolute(recoveryFile)||publicationFile||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY!=='1'))throw Error('Separate native main-Worker repair proof required');
   if(publicationFile&&(!path.isAbsolute(publicationFile)||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY==='1'))throw Error('Complete original Pipeline publication proof required');
   const uiSnapshot = snapshotRemoteUi(path.resolve(__dirname, '../../remote-access-dist'));
   const heavyDeployReleaseSignal = String(
@@ -227,6 +230,10 @@ async function main() {
 
   if (process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY === '1') {
     await verifyRemoteUi(uiSnapshot);
+    if(recoveryFile){
+      const authorization=await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizeNativeRecovery();
+      require('../../../../scripts/deploy/pipeline-native-recovery-publication.cjs').writeProof({version:1,kind:'aglit-native-pipeline-recovery-publication-v1',jobId:authorization.jobId,source:authorization.sourceSha,resourceId:'public-worker',startedAt:publicationStartedAt,verifiedAt:Date.now(),workers:nativePublications,uiAssets:uiSnapshot},{root:path.resolve(__dirname,'../../../..'),file:recoveryFile});
+    }
     console.log('Skipping unchanged notification and subdomain proxy workers.');
     console.log('\n' + '='.repeat(60));
     console.log('DEPLOYMENT COMPLETE');

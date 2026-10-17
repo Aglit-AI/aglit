@@ -155,7 +155,14 @@ function inspect(config,job){
  }
  let preparationState='absent',unsignedReceipt,persistentSourceOnly=false;
  try{
-  if(fs.existsSync(path.join(workspace.outputs,'native'))){
+  const nativeOutput=path.join(workspace.outputs,'native');
+  let hasNativeArchive=false;
+  if(fs.existsSync(nativeOutput)){
+   const nativeStat=fs.lstatSync(nativeOutput);
+   if(!nativeStat.isDirectory()||nativeStat.isSymbolicLink()||fs.realpathSync(nativeOutput)!==nativeOutput)throw Error('Unsafe native output');
+   hasNativeArchive=fs.readdirSync(nativeOutput).length>0;
+  }
+  if(hasNativeArchive){
    const admitted=require('./pipeline-local-archive.cjs').inspectLocalArchive(config,{targetJobId:job.targetJobId,source:job.sha,version,build});
    if([...new Set(roots)].some(root=>root!==workspace.root&&fs.existsSync(root)))throw Error('Another retained candidate prevents local resume');
    roots.push(admitted.sourceRoot);
