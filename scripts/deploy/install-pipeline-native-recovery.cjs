@@ -22,7 +22,7 @@ if(args[0]==='--checkpoint'){
 }
 const existingStore=fs.existsSync(path.join(config.stateDirectory,'native-recovery'))?openStore(config):null;
 function nativeIdle(store=existingStore){
- if(checkpoint){if(!store)throw Error('Original native checkpoint unavailable');require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint,config,configPath,root,store,source});}
+ if(checkpoint){if(!store)throw Error('Original native checkpoint unavailable');require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint,config,configPath,root,store,source,sourceOnlyInstallation:true});}
  if(store?.list().some(job=>!['verified','failed'].includes(job.state)&&job.id!==checkpoint?.predecessorJobId&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,job))||checkpoint&&store.list().some(job=>job.publicationContinuation?.predecessorJobId===checkpoint.predecessorJobId))throw Error('Original native repair owns work; preserve its exact record');
 }
 nativeIdle();
@@ -55,7 +55,7 @@ let heldFence,installationAttempted=false,installationConfirmed=false;
  const readyDeadline=Date.now()+8000;
  while(Date.now()<readyDeadline){try{const text=native('/bin/launchctl',['print','gui/'+process.getuid()+'/'+label]),pid=Number(text.match(/^\s*pid = (\d+)\s*$/m)?.[1]);if(pid>0&&pid!==old.pid&&native('/bin/ps',['-p',String(pid),'-o','command=']).includes(next.ProgramArguments[1])&&native('/usr/sbin/lsof',['-a','-p',String(pid),'-iTCP:18766','-sTCP:LISTEN','-Fn']).includes('18766')){installed={pid,birthDigest:hash(native('/bin/ps',['-p',String(pid),'-o','lstart=']))};break;}}catch{}await new Promise(resolve=>setTimeout(resolve,200));}
  if(!installed||hash(read(selector))!==expectedHash||hash(read(configPath))!==configDigest||credentials.some((d,i)=>d!==hash(read(config[['commandCredentialPath','buildCredentialPath','ingressCredentialPath'][i]],32768))))throw Error('Original proxy installation unconfirmed; no release attempted');
- const receipt={...plan,applied:true,newPid:installed.pid,newBirthDigest:installed.birthDigest,installedAt:Date.now(),state:'installed-source-only'};
+ const receipt={...plan,applied:true,newPid:installed.pid,newBirthDigest:installed.birthDigest,installedAt:Date.now(),state:'installed-source-only',authority:'local-source-selector-custody-only; no publication or listener authority'};
  fs.writeFileSync(intent+'.receipt.json',JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});console.log(JSON.stringify(receipt));
  installationConfirmed=true;
 })().catch(()=>{console.error('Original proxy installation blocked or uncertain; preserve exact intent and inspect without replay. No publication requested.');process.exitCode=1;}).finally(()=>{

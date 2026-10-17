@@ -6,7 +6,7 @@ const {read,hash}=require('./pipeline-native-recovery-store.cjs');
 const {validate}=require('./pipeline-native-recovery-contract.cjs');
 const schema=require('../../packages/types/schema/pipeline-native-recovery-checkpoint.schema.json');
 function parentContinuation(c){return {parentJobId:c.listenerJobId,parentUpdatedAt:c.listenerUpdatedAt,parentSource:c.listenerSource,parentBuildPid:c.listenerBuildPid,parentBuildBirthDigest:c.listenerBuildBirthDigest,parentBuildPlanDigest:c.listenerBuildPlanDigest,continuedAt:1};}
-function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snapshot,actor,targetJobId}){
+function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snapshot,actor,targetJobId,sourceOnlyInstallation=false}){
  validate(c,schema);
  const bytes=read(store.jobFile(c.predecessorJobId)),old=store.get(c.predecessorJobId),e=old.workerExecution;
  if(hash(bytes)!==c.predecessorDigest||old.revision!==c.predecessorRevision||old.state!=='uncertain'||old.publication||old.listenerJobId||old.listenerExecution||old.publicationContinuation||old.source===source||!e||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||!Number.isInteger(e.exitCode)||e.exitCode===0||e.signal)throw Error('Exact closed uncertain native publication checkpoint required');
@@ -17,10 +17,11 @@ function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snap
  if(git(['rev-parse',old.source+'^{tree}'])!==old.sourceTree)throw Error('Historical publication source changed');
  git(['merge-base','--is-ancestor',old.source,source]);
  require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root,config,configPath});
- require('./pipeline-listener-update.cjs').verifyContinuation({source,authorization:{configurationPath:configPath,listenerContinuation:parentContinuation(c)}},config);
  if(snapshot){const p=snapshot.jobs?.find(j=>j.id===c.listenerJobId),u=p?.listenerUpdate;
   if(!p||hash(JSON.stringify(p))!==c.listenerDigest||p.updatedAt!==c.listenerUpdatedAt||p.state!=='uncertain'||p.sha!==c.listenerSource||p.listenerUpdateOnly!==true||u?.version!==2||u.state!=='build-ready'||u.revision!==3||u.buildNewPid!==c.listenerBuildPid||u.buildBirthDigest!==c.listenerBuildBirthDigest||u.oldPid!==null||u.newPid!==null||snapshot.jobs.some(j=>j.listenerContinuation?.parentJobId===p.id))throw Error('Canonical partial listener checkpoint changed');
  }
+ if(!snapshot&&!sourceOnlyInstallation)throw Error('Fresh authenticated canonical listener checkpoint required');
+ require('./pipeline-listener-update.cjs').verifyContinuation({source,sourceOnlyInstallation,authorization:{configurationPath:configPath,listenerContinuation:parentContinuation(c),continuationParentVerified:!!snapshot}},config);
  return old;
 }
 function resolvedPredecessor(store,old){
