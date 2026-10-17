@@ -22,7 +22,6 @@ function parse(value){
   if(typeof input.path!=='string'||!path.isAbsolute(input.path)||path.resolve(input.path)!==input.path||/[\r\n]/.test(input.path)||typeof input.sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256))throw Error('Pinned canonical public host producer input required');
  }
  if(value.platform==='mac'&&(typeof value.publisherIdentity!=='string'||!/^Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)$/.test(value.publisherIdentity)||typeof value.notaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.notaryProfile)))throw Error('Existing publisher and Keychain profile required');
- if(value.platform==='win'&&value.buildFlavor==='managed-existing-vm'&&!value.windowsPublisher)throw Error('Signed managed Windows host artifact required');
  if(value.platform==='win'&&Object.hasOwn(value,'windowsPublisher'))parseWindowsPublisher(value.windowsPublisher);
  return value;
 }
@@ -54,8 +53,11 @@ async function admitInputs(producer){
  const restore=producer.inputs.AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST;
  if(restore){const value=require('./package-customer-mac.cjs').validate(require('./customer-controller-restore.schema.json'),JSON.parse(read(restore.path,16384)));sibling(restore.path,'customer-restore-image',value.sha256,value.bytes);}
 }
-async function produce({producer,job,source,workspace,run,authorize,log}){
- parse(producer);await admitInputs(producer);await authorize();
+async function produce({producer,job,source,workspace,run,authorize,log,allowUnsignedWindows=false}){
+ parse(producer);
+ // The protected runner passes this policy separately; producer metadata cannot opt in.
+ if(typeof allowUnsignedWindows!=='boolean'||producer.platform==='win'&&!producer.windowsPublisher&&allowUnsignedWindows!==true)throw Error('Existing explicit unsigned Windows policy required');
+ await admitInputs(producer);await authorize();
  const git=args=>require('node:child_process').execFileSync('git',['-C',source,...args],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000}).trim();
  if(git(['rev-parse','HEAD'])!==job.sha||git(['status','--porcelain','--untracked-files=no']))throw Error('Clean exact host source required before cache admission');
  if([...new Set([...inputs.mac,...inputs.win,'AGLIT_CUSTOMER_GUEST_RELEASE_TRUST'])].some(key=>process.env[key]&&!Object.hasOwn(producer.inputs,key)))throw Error('Unbound inherited host resource input denied');
@@ -73,7 +75,7 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const entry=Object.fromEntries(Object.entries(entrySchema.properties).map(([key,rule])=>[key,key==='sourceCommit'?job.sha:key==='version'?version:rule.const]));
  require('./package-customer-mac.cjs').validate(entrySchema,entry);
  const entryPath=path.join(workspace.root,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
- const env={NODE_ENV:'production',AGLIT_LOW_RESOURCE_SERIALIZE:'1',AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT:'0',AGLIT_LOW_RESOURCE_NICE:'19',AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,...Object.fromEntries(Object.entries(producer.inputs).map(([key,value])=>[key,value.path]))};
+ const env={NODE_ENV:'production',AGLIT_LOW_RESOURCE_SERIALIZE:'1',AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT:'0',AGLIT_LOW_RESOURCE_NICE:'19',AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:output,AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED:managed&&producer.platform==='win'&&!producer.windowsPublisher&&allowUnsignedWindows===true?'1':'0',...Object.fromEntries(Object.entries(producer.inputs).map(([key,value])=>[key,value.path]))};
  // The ordinary builder itself rejects signing bypasses inherited by a runner.
  if(producer.platform==='mac'){env.CSC_NAME=producer.publisherIdentity.slice('Developer ID Application: '.length);env.APPLE_NOTARY_PROFILE=producer.notaryProfile;}
  else if(producer.windowsPublisher){env.CSC_IDENTITY_AUTO_DISCOVERY='false';env.AGLIT_CUSTOMER_WINDOWS_SIGNED='1';env.AGLIT_FORCE_WIN_SIGN='1';env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT=producer.windowsPublisher.subject;env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT=producer.windowsPublisher.certificateThumbprint;}

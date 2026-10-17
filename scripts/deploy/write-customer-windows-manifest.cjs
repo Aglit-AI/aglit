@@ -5,9 +5,11 @@ const {createHash}=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {parseWindowsPublisher,parseWindowsInstallerManifest,admitWindowsSignature}=require('./customer-windows-signature.cjs');
 /** Metadata for the actual native NSIS candidate only. No publish or ZIP admission. */
-async function writeCustomerWindowsInstallerManifest({output,sourceCommit,version,publisher,appExecutable,buildFlavor}){
+async function writeCustomerWindowsInstallerManifest({output,sourceCommit,version,publisher,appExecutable,buildFlavor,allowUnsignedWindows=false}){
  if(process.platform!=='win32'||process.arch!=='x64'||!path.isAbsolute(output)||! /^[a-f0-9]{40}$/.test(sourceCommit)||! /^\d+\.\d+\.\d+$/.test(version))throw new Error('Native frozen Windows candidate required');
- const managed=buildFlavor==='managed-existing-vm';if(buildFlavor!==undefined&&!managed||managed&&!publisher)throw Error('Signed explicit existing-VM flavor required');
+ const managed=buildFlavor==='managed-existing-vm',hasPublisher=publisher!==undefined;
+ if(typeof allowUnsignedWindows!=='boolean'||buildFlavor!==undefined&&!managed||managed&&!hasPublisher&&allowUnsignedWindows!==true||allowUnsignedWindows&&(!managed||hasPublisher))throw Error('Explicit existing-VM signing policy required');
+ if(hasPublisher)parseWindowsPublisher(publisher);
  const root=path.resolve(__dirname,'../..');
  if(execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',timeout:10000}).trim()!==sourceCommit||execFileSync('git',['-C',root,'status','--porcelain','--untracked-files=no'],{encoding:'utf8',timeout:10000}).trim())throw new Error('Clean frozen Windows source required');
  if(publisher){parseWindowsPublisher(publisher);if(!appExecutable)throw Error('Actual signed host executable required');admitWindowsSignature(appExecutable,publisher);}

@@ -16,10 +16,14 @@ foreach($file in @($Installer,$Manifest)){$item=Get-Item -LiteralPath $file -For
 if((Get-Item -LiteralPath $Manifest).Length -gt 16384){throw 'Bounded installer manifest required'}
 $m=Get-Content -LiteralPath $Manifest -Raw|ConvertFrom-Json
 $managed=$m.kind -ceq 'aglit-managed-host-installer';$stem=if($managed){'Aglit.Managed-'}else{'Aglit.Customer-'}
-if($managed -and (!$m.signed -or !$ExpectedDeviceId -or !$ExpectedPublicKeyFingerprint -or $AllowUnsignedWindows)){throw 'Managed artifact requires signed publisher and original enrollment'}
 $manifestKeys='arch,fileName,kind,notarized,platform,sha256,signed,size,sourceCommit,version'
 if($m.signed -isnot [bool]){throw 'Explicit Windows manifest signing mode required'}
+if($managed){
+ if(!$ExpectedDeviceId -or !$ExpectedPublicKeyFingerprint){throw 'Managed artifact requires original enrollment'}
+ if(!$m.signed -and !$AllowUnsignedWindows){throw 'Explicit internal unsigned Windows policy required'}
+}
 if($m.signed){
+ if($AllowUnsignedWindows){throw 'Signed Windows release cannot select unsigned policy'}
  $manifestKeys='arch,fileName,kind,notarized,platform,publisher,sha256,signed,size,sourceCommit,version'
  if(!$m.publisher -or (@($m.publisher.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'certificateThumbprint,subject' -or $m.publisher.subject -isnot [string] -or $m.publisher.subject.Length -gt 1024 -or $m.publisher.subject -cmatch '[\r\n\x00]' -or $m.publisher.subject -cnotmatch '(?:^|,\s*)CN=Aglit AI(?:,|$)' -or $m.publisher.certificateThumbprint -isnot [string] -or $m.publisher.certificateThumbprint -cnotmatch '^[A-F0-9]{40}$' -or $ExpectedPublisherSubject -cne $m.publisher.subject -or $ExpectedPublisherCertificateThumbprint -cne $m.publisher.certificateThumbprint){throw 'Exact protected Windows publisher pin required'}
 }else{if(!$AllowUnsignedWindows -or $ExpectedPublisherSubject -or $ExpectedPublisherCertificateThumbprint){throw 'Signed Windows release cannot downgrade; existing unsigned policy required'}}
@@ -52,7 +56,7 @@ if(Test-Path -LiteralPath $enrollment){
  $vmId=$vm.Id;$vmState=$vm.State
 }
 function Read-InstalledHostController {
-# Signed mode requires our exact publisher on the installed app. Explicit legacy
+# Signed mode requires our exact publisher on the installed app. Explicit internal
 # unsigned admission covers the NSIS installer only; Electron may retain its vendor signature.
 $installedExecutable=Join-Path $target 'Aglit AI.exe'
 $installedFile=Get-Item -LiteralPath $installedExecutable -Force

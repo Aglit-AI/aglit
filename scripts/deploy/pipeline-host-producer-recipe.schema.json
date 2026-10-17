@@ -81,7 +81,8 @@
           "type": "string",
           "pattern": "^[A-F0-9]{40}$"
         }
-      }
+      },
+      "description": "Optional only when the protected runner explicitly allows unsigned Windows releases; a supplied publisher always requires exact signed admission."
     },
     "buildFlavor": {
       "const": "managed-existing-vm"
@@ -233,9 +234,6 @@
         }
       },
       "then": {
-        "required": [
-          "windowsPublisher"
-        ],
         "properties": {
           "publisherIdentity": false,
           "notaryProfile": false

@@ -10,6 +10,10 @@ const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deplo
 if(process.platform!=='win32'||process.arch!=='x64'||process.env.NODE_ENV!=='production')throw Error('Native Windows controller build required');
 const signed=process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED==='1';
 if(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED&&!['0','1'].includes(process.env.AGLIT_CUSTOMER_WINDOWS_SIGNED))throw Error('Explicit Windows signing mode required');
+const unsignedManagedPolicy=process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED;
+if(unsignedManagedPolicy!==undefined&&!['0','1'].includes(unsignedManagedPolicy))throw Error('Explicit internal Windows unsigned policy required');
+const allowUnsignedManaged=unsignedManagedPolicy==='1';
+if(signed&&allowUnsignedManaged)throw Error('Signed Windows release cannot select unsigned policy');
 const publisher=signed?parseWindowsPublisher({subject:process.env.AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT,certificateThumbprint:process.env.AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT}):undefined;
 const signingNames=['CSC_LINK','WIN_CSC_LINK','CSC_KEY_PASSWORD','WIN_CSC_KEY_PASSWORD','GCP_KMS_KEY_URI','GCP_SIGNING_CERT_PATH','WIN_CERT_SUBJECT','WIN_CERT_SHA1','WIN_CERTIFICATE_SUBJECT','WIN_CERTIFICATE_SHA1','AGLIT_WIN_CERT_SUBJECT','AGLIT_WIN_CERT_SHA1'];
 if(['AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE'].some(name=>Boolean(process.env[name])))throw Error('Isolated Windows controller packaging required');
@@ -28,7 +32,7 @@ if(signed){
 }
 const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value).toLowerCase()!==value.toLowerCase())throw Error('Absolute reviewed Windows controller input required: '+name);return value;};
 const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entryValue=JSON.parse(entryBytes),managed=Object.hasOwn(entryValue,'buildFlavor'),entry=validate(managed?require('../../scripts/deploy/managed-controller-entry.schema.json'):entrySchema,entryValue);
-if(managed&&!signed)throw Error('Managed existing-VM artifact requires exact native signer');
+if(managed&&!signed&&!allowUnsignedManaged||!managed&&allowUnsignedManaged)throw Error('Managed existing-VM artifact requires exact native signer or explicit internal policy');
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Windows controller source/version mismatch');
 if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
@@ -60,5 +64,5 @@ module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaul
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
  beforePack:async()=>verifyInputs(),afterPack:async context=>{if(context.electronPlatformName!=='win32'||context.arch!==1)throw Error('Windows x64 controller target required');verifyInputs();verifyCopied(path.join(context.appOutDir,'resources'));},
  afterSign:async context=>{if(signed){const file=path.join(context.appOutDir,'Aglit AI.exe');admitWindowsSignature(file,publisher);signedAppExecutable=file;}},
- afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm'}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
+ afterAllArtifactBuild:async()=>{verifyInputs();if(signed&&!signedAppExecutable)throw Error('Actual host signature proof required before installer manifest');return [await require('../../scripts/deploy/write-customer-windows-manifest.cjs').writeCustomerWindowsInstallerManifest({output,sourceCommit:entry.sourceCommit,version:entry.version,publisher,...(managed?{buildFlavor:'managed-existing-vm',allowUnsignedWindows:allowUnsignedManaged}:{}),...(signed?{appExecutable:signedAppExecutable}:{})})];},
  extraResources:publicResources.map(([to,from])=>({from,to}))};
