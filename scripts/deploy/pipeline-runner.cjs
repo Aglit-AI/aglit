@@ -520,7 +520,7 @@ async function execute(job){
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
  const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
-  if(['build','resource-release'].includes(job.action))closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});
+  if(['build','resource-release'].includes(job.action)&&!job.listenerUpdateOnly)closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
   if(['build','resource-release'].includes(job.action)){
