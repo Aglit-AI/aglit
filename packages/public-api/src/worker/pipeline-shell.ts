@@ -83,6 +83,17 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         resource.storeState==='present'&&['present','unknown'].includes(resource.preparationState)||
         resource.storeState==='absent'&&resource.preparationState==='present');
   };
+  const quarantinedWebPublication=(job:Job,sha:string,jobs:Job[])=>{
+    const check=jobs.find(j=>j.action==='reconcile'&&j.targetJobId===job.id);
+    const proof=check?.reconciliation,resource=proof?.resource;
+    return job.action==='resource-release'&&job.resourceId==='public-worker'&&
+      job.state==='uncertain'&&job.sha!==sha&&!job.resourceReceipt&&
+      check?.state==='succeeded'&&proof?.targetJobId===job.id&&
+      proof.expectedUpdatedAt===job.updatedAt&&proof.outcome==='unknown'&&
+      proof.runnerState==='idle'&&fresh(proof.checkedAt)&&
+      resource?.resourceId==='public-worker'&&resource.sha===job.sha&&
+      resource.publicationState==='unknown'&&['present','unknown'].includes(resource.preparationState);
+  };
   async function refreshOnce(forceCommits:boolean){
     syncState.textContent='Updating…';syncState.dataset.state='loading';
     let data:Snapshot;let source:Source|null;
@@ -164,7 +175,7 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
               const resume=button('Resume signing and upload',async()=>command({action:'resource-release',flowId:'mobile',resourceId:'testflight',channel:'canary',sha:select.value,submitForReview:true,resumeFromJobId:latest.id,expectedUpdatedAt:latest.updatedAt}));
               resume.disabled=!source?.commits.find(c=>c.sha===select.value)?.iosReviewSubmission||!policy.deployEnabled||!source?.commits.length;append(card,resume,element('small','Uses the verified retained native archive; no native recompilation.'));
             }
-            const update=()=>{if(cacheCheck)cacheCheck.disabled=!policy.deployEnabled||!source?.commits.find(c=>c.sha===select.value)?.iosCompileOnly||data.jobs.some(j=>j.action==='resource-release'&&j.resourceId===resource.id&&['queued','running','dispatching','uncertain'].includes(j.state));release.disabled=latest?.reconciliation?.resource?.preparationState==='unsigned'||!source?.commits.length||!policy.deployEnabled||resource.id==='testflight'&&!source?.commits.find(c=>c.sha===select.value)?.iosReviewSubmission||resource.id==='google-play'&&!source?.commits.find(c=>c.sha===select.value)?.pairedMobileRelease||resource.id==='google-play'&&!data.policies?.find(p=>p.flowId==='mobile'&&p.channel===(channel==='canary'?'production':'canary'))?.deployEnabled||data.jobs.some(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.resourceId===resource.id&&['queued','running','dispatching','uncertain'].includes(j.state)&&!(resource.id==='testflight'&&quarantinedTestFlightUpload(j,select.value,data.jobs)));;if(listenerUpdate)listenerUpdate.disabled=!source?.commits.length||!policy.deployEnabled||data.jobs.some(j=>j.listenerUpdateOnly&&['queued','running','dispatching','uncertain'].includes(j.state));};select.addEventListener('change',update);update();append(card,release,element('small',resource.note));
+            const update=()=>{if(cacheCheck)cacheCheck.disabled=!policy.deployEnabled||!source?.commits.find(c=>c.sha===select.value)?.iosCompileOnly||data.jobs.some(j=>j.action==='resource-release'&&j.resourceId===resource.id&&['queued','running','dispatching','uncertain'].includes(j.state));release.disabled=latest?.reconciliation?.resource?.preparationState==='unsigned'||!source?.commits.length||!policy.deployEnabled||resource.id==='testflight'&&!source?.commits.find(c=>c.sha===select.value)?.iosReviewSubmission||resource.id==='google-play'&&!source?.commits.find(c=>c.sha===select.value)?.pairedMobileRelease||resource.id==='google-play'&&!data.policies?.find(p=>p.flowId==='mobile'&&p.channel===(channel==='canary'?'production':'canary'))?.deployEnabled||data.jobs.some(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.resourceId===resource.id&&['queued','running','dispatching','uncertain'].includes(j.state)&&!(resource.id==='testflight'&&quarantinedTestFlightUpload(j,select.value,data.jobs))&&!(resource.id==='public-worker'&&quarantinedWebPublication(j,select.value,data.jobs)));;if(listenerUpdate)listenerUpdate.disabled=!source?.commits.length||!policy.deployEnabled||data.jobs.some(j=>j.listenerUpdateOnly&&['queued','running','dispatching','uncertain'].includes(j.state));};select.addEventListener('change',update);update();append(card,release,element('small',resource.note));
           }
           if(resource.integration==='desktop-runner'){
             const team=data.teams.find(t=>t.channel===channel)!;
