@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private signed managed existing-VM Mac installer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "version",
+    "platform",
+    "arch",
+    "sourceCommit",
+    "fileName",
+    "sha256",
+    "size",
+    "signed",
+    "notarized"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-managed-host-installer"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "platform": {
+      "const": "mac"
+    },
+    "arch": {
+      "const": "arm64"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "fileName": {
+      "type": "string",
+      "pattern": "^Aglit\\.Managed-\\d+\\.\\d+\\.\\d+-mac-arm64\\.dmg$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "signed": {
+      "const": true
+    },
+    "notarized": {
+      "const": true
+    }
+  }
+}

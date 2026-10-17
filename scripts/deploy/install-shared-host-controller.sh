@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install the ordinary customer DMG locally. No VM/bootstrap/remote-access operation.
+# Install an admitted signed host DMG locally. No VM/bootstrap/remote-access operation.
 set +x
 set +a
 set -eu
@@ -27,10 +27,12 @@ case "$manifest" in /*) ;; *) fail 'Absolute manifest required';; esac
 keys=$(/usr/bin/plutil -convert xml1 -o - "$manifest" | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
 [ "$keys" = 'arch,fileName,kind,notarized,platform,sha256,signed,size,sourceCommit,version,' ] || fail 'Closed customer installer manifest required'
 readkey(){ /usr/bin/plutil -extract "$1" raw -o - "$manifest"; }
-[ "$(readkey kind)" = aglit-customer-installer ] && [ "$(readkey platform)" = mac ] && [ "$(readkey arch)" = arm64 ] && [ "$(readkey signed)" = true ] && [ "$(readkey notarized)" = true ] || fail 'Notarized shared customer installer required'
+flavor=customer-full; stem=Aglit.Customer
+case "$(readkey kind)" in aglit-customer-installer) ;; aglit-managed-host-installer) flavor=managed-existing-vm; stem=Aglit.Managed; [ -n "$expectedDevice" ] && [ -n "$expectedKey" ] || fail 'Managed artifact requires exact original enrollment';; *) fail 'Unknown host installer flavor';; esac
+ [ "$(readkey platform)" = mac ] && [ "$(readkey arch)" = arm64 ] && [ "$(readkey signed)" = true ] && [ "$(readkey notarized)" = true ] || fail 'Notarized shared customer installer required'
 version=$(readkey version)
 printf '%s' "$version" | /usr/bin/grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || fail 'Pinned version required'
-[ "$(readkey sourceCommit)" = "$source" ] && [ "$(readkey sha256)" = "$expected" ] && [ "$(readkey fileName)" = "Aglit.Customer-$version-mac-arm64.dmg" ] && [ "$(/usr/bin/basename "$installer")" = "$(readkey fileName)" ] || fail 'Installer identity mismatch'
+[ "$(readkey sourceCommit)" = "$source" ] && [ "$(readkey sha256)" = "$expected" ] && [ "$(readkey fileName)" = "$stem-$version-mac-arm64.dmg" ] && [ "$(/usr/bin/basename "$installer")" = "$(readkey fileName)" ] || fail 'Installer identity mismatch'
 [ "$(/usr/bin/stat -f %z "$installer")" = "$(readkey size)" ] || fail 'Installer size mismatch'
 hash(){ /usr/bin/shasum -a 256 "$1" | /usr/bin/awk '{print $1}'; }
 if [ "$verifyOnly" = 0 ]; then [ "$(hash "$installer")" = "$expected" ] || fail 'Installer checksum mismatch'; fi
@@ -90,6 +92,7 @@ admit(){
  /usr/bin/grep -F 'source=Notarized Developer ID' "$stage/gatekeeper.txt" >/dev/null || fail 'Notarized Developer ID required'
  entry="$app/Contents/Resources/customer-host-entry.json"
  [ "$(/usr/bin/plutil -extract kind raw -o - "$entry")" = aglit-customer-controller-entry-v1 ] && [ "$(/usr/bin/plutil -extract sourceCommit raw -o - "$entry")" = "$source" ] && [ "$(/usr/bin/plutil -extract version raw -o - "$entry")" = "$version" ] || fail 'Actual thin controller source mismatch'
+ if [ "$flavor" = managed-existing-vm ]; then [ "$(/usr/bin/plutil -extract buildFlavor raw -o - "$entry")" = managed-existing-vm ] || fail 'Managed artifact entry flavor mismatch'; else ! /usr/bin/plutil -extract buildFlavor raw -o - "$entry" >/dev/null 2>&1 || fail 'Customer artifact entry flavor mismatch'; fi
  [ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" = "$version" ] || fail 'Installed bundle version mismatch'
 }
 preserve(){ if [ -n "$enrollmentHash" ]; then [ "$(hash "$enrollment")" = "$enrollmentHash" ] && [ "$(CDPATH= cd -P "$aliasDirectory" && /bin/pwd -P)" = "$vmDirectory" ] && [ "$(hash "$vmConfig")" = "$vmHash" ] || fail 'Original enrollment/VM changed; review retained installation'; fi; }

@@ -1,7 +1,9 @@
 # Shared host controller installation and Pipeline updates
 
-The native adapters install the ordinary customer artifact, not a separate managed
-package. They never publish, build, set up a VM, stop a guest, import accounts, or
+The native adapters install admitted signed host artifacts. The ordinary customer
+flavor retains full fresh-VM resources; the explicit managed-existing-vm flavor
+requires existing native enrollment and cannot be a public customer download.
+Adapters never publish, build, set up a VM, stop a guest, import accounts, or
 change enrollment. Missing installer bytes or failed admission is a blocker.
 
 On an Apple silicon Mac, no Node, Python or Command Line Tools are needed:
@@ -125,3 +127,24 @@ After host installation Pipeline independently observes that the original guest
 supervisor, active generation, source and runtime PID remain unchanged, retains
 that preserving evidence privately, and leaves ordinary guest inventory/QA
 ownership untouched. Installed host source is never reported as guest source.
+
+## Existing enrolled VM artifact
+
+Pipeline may explicitly select protected `buildFlavor: "managed-existing-vm"`
+on a host producer or preproduced update binding. Its `inputs` is empty: it
+builds the same host controller and VM control capabilities without fresh-VM
+factory, restore or baseline resources. Mac retains Developer ID signing,
+notarization and Gatekeeper admission; Windows requires an actual pinned signer,
+never the legacy unsigned policy. The signed installed entry carries this flavor
+and refuses to start without the existing administrator-enrolled original VM.
+It neither creates a new VM nor changes enrollment or guest runtime.
+
+These private artifacts use `aglit-managed-host-installer` and `Aglit.Managed-`
+filenames. The sealed Pipeline release binds the flavor, source and original
+targets; native installation requires matching enrollment and signed entry.
+Ordinary customer download manifests continue to require
+`aglit-customer-installer` and `Aglit.Customer-`, so this flavor cannot substitute
+for a public customer release. Omitted flavor retains the full qualified factory
+path. Missing factory qualification remains a blocker for fresh customer setup.
+A successful build or installation still requires actual original VM control
+acceptance; it does not prove frames, clicks, typing or native prompts.

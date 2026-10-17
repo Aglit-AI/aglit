@@ -1,6 +1,6 @@
 'use strict';
-// Pipeline invokes the ordinary customer compiler/builders. No alternate installer
-// or inferred qualification receipt, and no installation/publication here.
+// Pipeline uses the native host compiler/signing pipeline with an explicit artifact flavor.
+// No inferred factory qualification receipt or installation/publication here.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {createRequire}=require('node:module');
 const schema=require('./pipeline-host-producer.schema.json');
@@ -13,14 +13,16 @@ const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function closed(value,keys){if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==keys.slice().sort().join(','))throw Error('Unknown or missing host producer inputs');}
 function parse(value){
  if(!value||!inputs[value.platform])throw Error('Native host producer platform required');
- closed(value,[...schema.required,...(value.platform==='mac'?['publisherIdentity','notaryProfile']:Object.hasOwn(value,'windowsPublisher')?['windowsPublisher']:[])]);
+ closed(value,[...schema.required,...(Object.hasOwn(value,'buildFlavor')?['buildFlavor']:[]),...(value.platform==='mac'?['publisherIdentity','notaryProfile']:Object.hasOwn(value,'windowsPublisher')?['windowsPublisher']:[])]);
  if(value.kind!==schema.properties.kind.const||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||!Array.isArray(value.deviceIds)||!value.deviceIds.length||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Explicit host producer source/targets required');
- closed(value.inputs,inputs[value.platform]);
+ if(Object.hasOwn(value,'buildFlavor')&&value.buildFlavor!=='managed-existing-vm')throw Error('Unknown managed host build flavor');
+ closed(value.inputs,value.buildFlavor==='managed-existing-vm'?[]:inputs[value.platform]);
  for(const input of Object.values(value.inputs)){
   closed(input,['path','sha256']);
   if(typeof input.path!=='string'||!path.isAbsolute(input.path)||path.resolve(input.path)!==input.path||/[\r\n]/.test(input.path)||typeof input.sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256))throw Error('Pinned canonical public host producer input required');
  }
  if(value.platform==='mac'&&(typeof value.publisherIdentity!=='string'||!/^Developer ID Application: [^\r\n]+ \([A-Z0-9]{10}\)$/.test(value.publisherIdentity)||typeof value.notaryProfile!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value.notaryProfile)))throw Error('Existing publisher and Keychain profile required');
+ if(value.platform==='win'&&value.buildFlavor==='managed-existing-vm'&&!value.windowsPublisher)throw Error('Signed managed Windows host artifact required');
  if(value.platform==='win'&&Object.hasOwn(value,'windowsPublisher'))parseWindowsPublisher(value.windowsPublisher);
  return value;
 }
@@ -47,8 +49,9 @@ async function admitInputs(producer){
 async function produce({producer,job,source,workspace,run,authorize,log}){
  parse(producer);await admitInputs(producer);await authorize();
  if(producer.sourceCommit!==job.sha||producer.platform!==(process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null))throw Error('Native frozen host producer required');
- const startedAt=Date.now(),controller=path.join(source,'packages/desktop-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
- const entrySchema=require('./customer-controller-entry.schema.json'),version=JSON.parse(fs.readFileSync(path.join(source,'packages/desktop-app/package.json'))).version;
+ const startedAt=Date.now(),controller=path.join(source,'packages/host-app/.build/customer-controller-'+job.id),output=path.join(source,'release/customer-'+job.id);
+ const managed=producer.buildFlavor==='managed-existing-vm';
+ const entrySchema=require(managed?'./managed-controller-entry.schema.json':'./customer-controller-entry.schema.json'),version=JSON.parse(fs.readFileSync(path.join(source,'packages/host-app/package.json'))).version;
  const entry=Object.fromEntries(Object.entries(entrySchema.properties).map(([key,rule])=>[key,key==='sourceCommit'?job.sha:key==='version'?version:rule.const]));
  require('./package-customer-mac.cjs').validate(entrySchema,entry);
  const entryPath=path.join(workspace.root,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
@@ -61,7 +64,7 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
   await authorize();
   await run(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-host-'+job.id,'--wait-ms','7200000','--',process.execPath,'scripts/dev/low-resource-run.js','--',process.execPath,...args],{cwd:source,env});
  };
- await queued(['packages/desktop-app/scripts/build-host-app.cjs',controller]);
+ await queued(['packages/host-app/scripts/build.cjs',controller]);
  const compiledAt=Date.now();await admitInputs(producer);
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');
@@ -75,6 +78,6 @@ async function produce({producer,job,source,workspace,run,authorize,log}){
  const manifestPath=path.join(directory,producer.platform==='mac'?'customer-installer.json':'customer-installer-windows.json'),bytes=fs.readFileSync(manifestPath),manifest=JSON.parse(bytes);
  if(typeof manifest.fileName!=='string'||path.basename(manifest.fileName)!==manifest.fileName||manifest.sourceCommit!==job.sha)throw Error('Ordinary host producer output differs from job');
  log(JSON.stringify({hostProducerTiming:{jobId:job.id,startedAt,compiledAt,packagedAt,finishedAt:Date.now(),installerBytes:manifest.size}}));
- return {kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName),...(producer.windowsPublisher?{windowsPublisher:producer.windowsPublisher}:{})}}};
+ return {kind:'aglit-pipeline-host-controller-update-v1',releaseId:job.id,sourceCommit:job.sha,deviceIds:producer.deviceIds,...(managed?{buildFlavor:'managed-existing-vm'}:{}),installers:{[producer.platform]:{manifestPath,manifestSha256:hash(bytes),installerPath:path.join(directory,manifest.fileName),...(producer.windowsPublisher?{windowsPublisher:producer.windowsPublisher}:{})}}};
 }
 module.exports={parse,select,admitInputs,produce};

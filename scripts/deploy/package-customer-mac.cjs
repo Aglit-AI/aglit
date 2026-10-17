@@ -102,7 +102,8 @@ async function packageCustomerMac(options) {
     "Contents/Resources/customer-host-entry.json",
   );
   const entryValue = JSON.parse(fs.readFileSync(entryPath, "utf8"));
-  const entry = validate(entryValue?.kind === 'aglit-customer-controller-entry-v1' ? controllerEntrySchema : entrySchema, entryValue);
+  const managed = Object.hasOwn(entryValue ?? {}, 'buildFlavor');
+  const entry = validate(managed ? require('./managed-controller-entry.schema.json') : entryValue?.kind === 'aglit-customer-controller-entry-v1' ? controllerEntrySchema : entrySchema, entryValue);
   if (
     entry.sourceCommit !== options.source ||
     entry.version !== options.version
@@ -119,10 +120,13 @@ async function packageCustomerMac(options) {
     path.join(app, 'Contents/Resources/app.asar'), controller, controllerRequire('@electron/asar'));
   const factoryParsers = require(controller ? path.join(controller.app, 'controller/factory-admission.cjs') : path.join(repoRoot,
     'packages/desktop-app/dist-electron/desktop-app/electron/customer-mac-factory-package-admission.js'));
-  const factoryBundle = admitCustomerMacFactoryBundle(
+  const factoryBundle = managed ? null : admitCustomerMacFactoryBundle(
     process.env.AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST, entry.sourceCommit, factoryParsers,
   );
-  factoryBundle.verifyCopied(path.join(app,'Contents/Resources'));
+  if(managed){
+    const resources=path.join(app,'Contents/Resources');
+    for(const leaf of ['customer-mac-factory.json','customer-tart-channel','customer-mac-vnc-client','customer-guest-desktop-observer','customer-tart-lifetime','customer-restore-image','customer-guest-baseline.json','customer-fleet-public-keys.json','customer-guest-release-trust.json'])if(fs.existsSync(path.join(resources,leaf)))throw Error('Managed existing-VM artifact contains fresh setup resources');
+  }else factoryBundle.verifyCopied(path.join(app,'Contents/Resources'));
   const plist = path.join(app, "Contents/Info.plist");
   const bundleId = command("/usr/libexec/PlistBuddy", [
     "-c",
@@ -177,7 +181,7 @@ async function packageCustomerMac(options) {
     throw new Error("Installed builder blockmap API unavailable");
   fs.mkdirSync(output, { recursive: true });
   const staging = fs.mkdtempSync(path.join(output, ".dmg-stage-"));
-  const stem = "Aglit.Customer-" + entry.version + "-mac-arm64";
+  const stem = (managed ? "Aglit.Managed-" : "Aglit.Customer-") + entry.version + "-mac-arm64";
   const dmg = path.join(output, stem + ".dmg");
   const zip = path.join(output, stem + ".zip");
   try {
@@ -237,8 +241,8 @@ async function packageCustomerMac(options) {
       600000,
     );
     await buildBlockMap(zip, "gzip", zip + ".blockmap");
-    const manifest = validate(manifestSchema, {
-      kind: "aglit-customer-installer",
+    const manifest = validate(managed ? require("./managed-host-installer-manifest.schema.json") : manifestSchema, {
+      kind: managed ? "aglit-managed-host-installer" : "aglit-customer-installer",
       version: entry.version,
       platform: "mac",
       arch: "arm64",

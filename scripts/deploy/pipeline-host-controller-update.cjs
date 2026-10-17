@@ -1,5 +1,5 @@
 'use strict';
-// Runner-local explicit release mode. Uses the shared customer installer, never a managed package.
+// Runner-local explicit release mode. Sealed flavor selects customer-full or enrolled-VM-only signed artifacts.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const schema=require('./pipeline-host-controller-update.schema.json');
 const {parseWindowsPublisher,parseWindowsInstallerManifest,admitWindowsSignature}=require('./customer-windows-signature.cjs');
@@ -11,7 +11,7 @@ const absolute=file=>{if(typeof file!=='string'||!path.isAbsolute(file)||path.re
 const stamp=st=>[st.dev,st.ino,st.nlink,st.size,st.mode,st.mtimeMs,st.ctimeMs].join(':');
 function privateBytes(file,maximum){absolute(file);const st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size<1||st.size>maximum||fs.realpathSync(file)!==file)throw Error('Canonical bounded installer metadata required');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{const bytes=fs.readFileSync(fd);if(stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Installer metadata changed');return bytes;}finally{fs.closeSync(fd);}}
 function parseHostControllerUpdate(value){
- closed(value,schema.required);if(value.kind!==schema.properties.kind.const||!new RegExp(schema.properties.releaseId.pattern).test(value.releaseId)||!new RegExp(schema.properties.sourceCommit.pattern).test(value.sourceCommit)||!Array.isArray(value.deviceIds)||value.deviceIds.length<1||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Invalid explicit host installer release identity');
+ closed(value,[...schema.required,...(Object.hasOwn(value,'buildFlavor')?['buildFlavor']:[])]);if(Object.hasOwn(value,'buildFlavor')&&value.buildFlavor!=='managed-existing-vm')throw Error('Unknown managed host release flavor');if(value.kind!==schema.properties.kind.const||!new RegExp(schema.properties.releaseId.pattern).test(value.releaseId)||!new RegExp(schema.properties.sourceCommit.pattern).test(value.sourceCommit)||!Array.isArray(value.deviceIds)||value.deviceIds.length<1||value.deviceIds.length>32||new Set(value.deviceIds).size!==value.deviceIds.length||value.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)))throw Error('Invalid explicit host installer release identity');
  if(!value.installers||typeof value.installers!=='object'||Array.isArray(value.installers)||Object.keys(value.installers).length<1||Object.keys(value.installers).some(platform=>!['mac','win'].includes(platform)))throw Error('Explicit host installer platforms required');
  for(const [platform,installer] of Object.entries(value.installers)){closed(installer,[...schema.$defs.installer.required,...(Object.hasOwn(installer,'windowsPublisher')?['windowsPublisher']:[])]);if(Object.hasOwn(installer,'windowsPublisher')){if(platform!=='win')throw Error('Windows publisher is restricted to Windows installers');parseWindowsPublisher(installer.windowsPublisher);}absolute(installer.manifestPath);absolute(installer.installerPath);if(typeof installer.manifestSha256!=='string'||!/^[a-f0-9]{64}$/.test(installer.manifestSha256))throw Error('Pinned shared installer manifest required');}
  return value;
@@ -38,7 +38,9 @@ function selectHostControllerUpdate(config,job,registered,stateDirectory){
 async function admitHostControllerInstaller(binding,platform,allowUnsignedWindows){
  const selected=binding.installers[platform];if(!selected)throw Error('Shared host installer is missing for target platform');
  const manifestBytes=privateBytes(selected.manifestPath,16384);if(sha(manifestBytes)!==selected.manifestSha256)throw Error('Shared host installer manifest changed');
- const manifest=platform==='mac'?validate(macSchema,JSON.parse(manifestBytes)):parseWindowsInstallerManifest(JSON.parse(manifestBytes));
+ const managed=binding.buildFlavor==='managed-existing-vm';
+ const manifest=platform==='mac'?validate(managed?require('./managed-host-installer-manifest.schema.json'):macSchema,JSON.parse(manifestBytes)):parseWindowsInstallerManifest(JSON.parse(manifestBytes),managed);
+ if(managed&&manifest.signed!==true)throw Error('Signed existing-VM host artifact required');
  if(platform==='win'){if(manifest.signed){if(!selected.windowsPublisher||manifest.publisher.subject!==selected.windowsPublisher.subject||manifest.publisher.certificateThumbprint!==selected.windowsPublisher.certificateThumbprint)throw Error('Windows artifact publisher differs from protected release binding');}else if(selected.windowsPublisher||allowUnsignedWindows!==true)throw Error('Signed Windows release cannot downgrade to unsigned');}
  if(manifest.sourceCommit!==binding.sourceCommit||manifest.fileName!==path.basename(selected.installerPath))throw Error('Shared host installer source or unsigned policy mismatch');
  const file=selected.installerPath,st=fs.lstatSync(file);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size!==manifest.size||st.size>(platform==='mac'?32:8)*1024**3||fs.realpathSync(file)!==file)throw Error('Exact shared customer installer required');

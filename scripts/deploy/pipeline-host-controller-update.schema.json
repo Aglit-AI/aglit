@@ -4,6 +4,7 @@
  "type":"object","additionalProperties":false,
  "required":["kind","releaseId","sourceCommit","deviceIds","installers"],
  "properties":{
+  "buildFlavor":{"const":"managed-existing-vm"},
   "kind":{"const":"aglit-pipeline-host-controller-update-v1"},
   "releaseId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"},
   "sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},

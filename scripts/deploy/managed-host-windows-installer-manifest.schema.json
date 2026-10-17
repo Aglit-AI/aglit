@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private signed managed existing-VM Windows installer",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "version",
+    "platform",
+    "arch",
+    "sourceCommit",
+    "fileName",
+    "sha256",
+    "size",
+    "signed",
+    "notarized"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-managed-host-installer"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "platform": {
+      "const": "windows"
+    },
+    "arch": {
+      "const": "x64"
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "fileName": {
+      "type": "string",
+      "pattern": "^Aglit\\.Managed-\\d+\\.\\d+\\.\\d+-windows-x64\\.exe$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "signed": {
+      "const": true
+    },
+    "publisher": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "subject",
+        "certificateThumbprint"
+      ],
+      "properties": {
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "pattern": "^(?=.*(?:^|,\\s*)CN=Aglit AI(?:,|$))[^\\r\\n\\u0000]+$"
+        },
+        "certificateThumbprint": {
+          "type": "string",
+          "pattern": "^[A-F0-9]{40}$"
+        }
+      }
+    },
+    "notarized": {
+      "const": false
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "signed": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "publisher"
+        ]
+      },
+      "else": {
+        "properties": {
+          "publisher": false
+        }
+      }
+    }
+  ]
+}
