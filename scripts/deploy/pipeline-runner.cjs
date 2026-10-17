@@ -146,7 +146,7 @@ async function deviceInventory(id,job){
  const safeGuestErrors=['Original SDK transport unavailable','Original SDK endpoint unavailable','Original SDK authentication denied','Original serving generation changed','Device identity mismatch','Explicit bounded original source fixture required','Canonical bounded search fixture required','Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
  const proofCollection=['feature-check','host-feature-check'].includes(input.action);
  const collector=input.action==='host-feature-check'?require('./pipeline-host-guest-evidence.cjs').collectHostGuestEvidence:input.action==='feature-check'?collectFeatureAcceptance:control;
- const script=proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')).then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const script=proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')'+(input.action==='feature-check'?',('+require('./pipeline-feature-proxy.cjs').probeProxyEvidence.toString()+')':'')+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
@@ -280,7 +280,7 @@ const ownedFeatureChecks=new Map();
 async function observeFeatureAcceptance(){
  const {checks}=await api({action:'feature-pending'});
  if(!Array.isArray(checks)||checks.length>20)throw Error('Invalid pending feature workflow list');
- const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close'];
+ const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response'];
  for(const proposed of checks.slice(0,4)){
   if(stopping)break;
   const device=devices[proposed.deviceId];
@@ -296,8 +296,10 @@ async function observeFeatureAcceptance(){
    const unresolved=inspect.records?.some(r=>r.approvalPending||r.state==='pending');
    const missingAttempt=steps.some(step=>check.steps[step].phase!=='prepared'&&inspect.records?.find(r=>r.executionId===check.steps[step].executionId)?.state==='absent');
    const step=!unresolved&&!missingAttempt&&inspect.scopeState==='ready'?steps.find(step=>check.steps[step].phase==='prepared'):undefined;
+   const admittedStep=step&&!inspect.blockedSteps?.includes(step)?step:undefined;
    let observation=inspect;
-   if(step){
+   if(admittedStep){
+    const step=admittedStep;
     const admitted=await api({action:'feature-attempt',deploymentId:check.deploymentId,deviceId:check.deviceId,lease:check.lease,expectedRevision:check.revision,step});check=admitted.check;
     observation=await deviceInventory(check.deviceId,{action:'feature-check',check,step,packageSha256:receipt.sha256});
    }
