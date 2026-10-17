@@ -11,7 +11,6 @@ import {
   type LinkedTaskRunContinuitySnapshot,
 } from './deployment-continuity';
 import {
-  getActiveProviderInvocations,
   getSessionEventOwners,
   type SessionEventOwner,
 } from '../chat/chat-orchestrator-service';
@@ -146,6 +145,7 @@ const eventDigest = (value: unknown): { digest: string; type: string } | null =>
 
 async function readEvents(
   url: string,
+  stream: string,
   token: string,
   signal: AbortSignal,
   receive: (event: unknown) => Promise<void>
@@ -159,7 +159,10 @@ async function readEvents(
     !response.body ||
     !response.headers.get('content-type')?.includes('text/event-stream')
   ) {
-    throw new Error('candidate_event_stream_rejected');
+    await response.body?.cancel().catch(() => {});
+    // Persist only the code-owned stream label and HTTP status, never response
+    // bodies, native events, SDK credentials, or session-bearing request URLs.
+    throw new Error(`candidate_event_stream_rejected:${stream}:http_${response.status}`);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -192,16 +195,11 @@ async function readEvents(
 
 async function verifyOwner(
   owner: SessionEventOwner,
+  session: SessionEventOwner['sessions'][number],
   candidatePort: number,
   token: string,
   signal: AbortSignal
 ): Promise<Record<string, unknown>> {
-  const active = getActiveProviderInvocations();
-  const session = [...owner.sessions].sort((a, b) => {
-    const activity = (id: string) =>
-      active.find(entry => entry.sessionId === id)?.lastActivity ?? 0;
-    return activity(b.sessionId) - activity(a.sessionId);
-  })[0];
   if (!session || !alive(session.providerPid) || !alive(owner.pid))
     throw new Error('candidate_provider_owner_exited');
   const linkedTaskRunBefore = await readLinkedTaskRunSnapshot(session.agentId, session.sessionId);
@@ -290,12 +288,14 @@ async function verifyOwner(
           { sessionId: session.sessionId },
           { baseUrl, query: { agentId: session.agentId } }
         ),
+        `${label}:session`,
         token,
         control.signal,
         receive(`${label}:session`, false)
       ),
       readEvents(
         buildRuntimeApiUrl(RuntimeApiEndpoint.ACTIVE_CHATS_STREAM, {}, { baseUrl }),
+        `${label}:global`,
         token,
         control.signal,
         receive(`${label}:global`, true)
@@ -387,7 +387,11 @@ async function validateCandidateEventOwners(generationId: string): Promise<void>
     const control = new AbortController();
     const timer = setTimeout(() => control.abort(), DEADLINE_MS);
     timer.unref();
-    void Promise.all(owners.map(owner => verifyOwner(owner, candidatePort, token, control.signal)))
+    // One successful employee chat cannot certify another retained system chat
+    // on the same runtime. Preserve four-stream proof for every original session.
+    void Promise.all(owners.flatMap(owner => owner.sessions.map(session =>
+      verifyOwner(owner, session, candidatePort, token, control.signal)
+    )))
       .then(proofs => {
         recordProof(generationId, { status: 'passed', proofs });
         readiness = 'passed';
@@ -398,7 +402,7 @@ async function validateCandidateEventOwners(generationId: string): Promise<void>
       .catch((error: unknown) => {
         readiness = 'failed';
         const reason =
-          error instanceof Error && /^candidate_[a-z_]+$/.test(error.message)
+          error instanceof Error && /^(?:candidate_[a-z_]+|candidate_event_stream_rejected:(?:candidate|owner):(?:session|global):http_[1-5][0-9]{2})$/.test(error.message)
             ? error.message
             : control.signal.aborted
               ? 'candidate_event_continuity_timed_out'
