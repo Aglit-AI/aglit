@@ -24,6 +24,9 @@ export function changedCdResources(paths: readonly string[]): { resources: CdRes
   const resources = new Set<CdResourceId>();
   const unsupportedPackages = new Set<string>();
   for (const path of paths) {
+    // Upload tooling and erased public API interfaces do not change installed apps.
+    if(/^packages\/mobile-app\/scripts\/(?:deploy-ios\.js|asc-status\.js)$/.test(path)){unsupportedPackages.add('pipeline');continue;}
+    if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(path)){resources.add('public-worker');continue;}
     const packageName = /^packages\/([a-z][a-z0-9-]*)\//.exec(path)?.[1];
     if (packageName) {
       const owned = packageResources[packageName];
@@ -45,6 +48,14 @@ export const carryPendingCdTargetsSql = "UPDATE cd_targets SET desired_sha=?,rep
 
 export function isMobileCdResource(resourceId: string): boolean {
   return resourceId === 'testflight' || resourceId === 'google-play';
+}
+
+/** Retain a previously verified pin only across a witnessed forward master history. */
+export function retainPinnedMobileSources<T extends {sha:string}>(commits:T[],prior:readonly T[],pins:readonly string[],priorHead?:string):T[]{
+  if(!priorHead||!commits.some(c=>c.sha===priorHead))return commits;
+  const missing=[...new Set(pins)].filter(sha=>!commits.some(c=>c.sha===sha)).map(sha=>prior.find(c=>c.sha===sha)).filter((c):c is T=>Boolean(c));
+  if(missing.length>2)throw Error('Mobile source pin bound exceeded');
+  return [...commits.slice(0,20-missing.length),...missing];
 }
 
 type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosCompileOnly?:boolean};
