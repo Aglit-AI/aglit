@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglit.ai/schemas/customer-mac-shared-admin-qualification-input-v1.json",
+  "description": "Build-only signed factory material for actual native qualification. This is not a qualified customer catalog and contains no qualification claims, URLs, credentials, caller ownership or readiness flags.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "tartVersion",
+    "factorySourceCommit",
+    "workerProtocolSchemaSha256",
+    "archive",
+    "image",
+    "manifest",
+    "transportHelperSha256",
+    "desktopPayload",
+    "lifetimeHelper",
+    "credentialPolicy"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-mac-shared-admin-qualification-input-v1"
+    },
+    "tartVersion": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/tartVersion"
+    },
+    "factorySourceCommit": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/factorySourceCommit"
+    },
+    "workerProtocolSchemaSha256": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/workerProtocolSchemaSha256"
+    },
+    "archive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "bytes"
+      ],
+      "properties": {
+        "sha256": {
+          "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/archive/properties/sha256"
+        },
+        "bytes": {
+          "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/archive/properties/bytes"
+        }
+      }
+    },
+    "image": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/image"
+    },
+    "manifest": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/$defs/factoryManifest"
+    },
+    "transportHelperSha256": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/transportHelperSha256"
+    },
+    "desktopPayload": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/desktopPayload"
+    },
+    "lifetimeHelper": {
+      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/lifetimeHelper"
+    },
+    "credentialPolicy": {
+      "const": "shared-admin-v1"
+    }
+  }
+}
