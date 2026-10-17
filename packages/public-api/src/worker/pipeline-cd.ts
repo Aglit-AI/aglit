@@ -1,3 +1,4 @@
+import type {PipelineJob} from './pipeline-contract';
 /**
  * Package ownership for the existing release adapters. An unmapped package
  * blocks the Full CD claim instead of silently disappearing from delivery.
@@ -36,4 +37,33 @@ export function changedCdResources(paths: readonly string[]): { resources: CdRes
     }
   }
   return { resources: [...resources], unsupportedPackages: [...unsupportedPackages].sort() };
+}
+
+/** Mobile native caches belong to their exact package revision, not unrelated heads. */
+export const carryPendingCdTargetsSql = "UPDATE cd_targets SET desired_sha=?,reported_at=? WHERE resource_id NOT IN ('testflight','google-play') AND desired_sha!=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE request_id='cd-'||cd_targets.resource_id||'-'||cd_targets.desired_sha AND state='succeeded')";
+
+export function isMobileCdResource(resourceId: string): boolean {
+  return resourceId === 'testflight' || resourceId === 'google-play';
+}
+
+type MobileCapability = {sha:string;pairedMobileRelease?:boolean;iosReviewSubmission?:boolean;iosCompileOnly?:boolean};
+export function retainMobileCapabilities<T extends MobileCapability>(commits:T[], prior:readonly MobileCapability[]):T[] {
+  return commits.map(commit => {
+    const previous=prior.find(value=>value.sha===commit.sha),next={...commit};
+    // An omitted optional field is no new observation. Explicit false revokes it.
+    for(const key of ['pairedMobileRelease','iosReviewSubmission','iosCompileOnly'] as const)
+      if(next[key]===undefined && previous?.[key]!==undefined)next[key]=previous[key];
+    return next;
+  });
+}
+
+/** A new attempt never changes the original outcome or resumes retained artifacts. */
+export function mobileCdRetryAllowed(job:PipelineJob):boolean {
+  const proof=job.reconciliation,resource=proof?.resource;
+  return job.action==='resource-release' && isMobileCdResource(job.resourceId??'') &&
+    job.actor==='pipeline-cd' && job.state==='failed' && !job.resourceReceipt &&
+    proof?.targetJobId===job.id && proof.outcome==='failed' && proof.runnerState==='idle' &&
+    resource!==undefined && resource.resourceId===job.resourceId && resource.sha===job.sha &&
+    ['absent','source-only'].includes(resource.preparationState) &&
+    (job.resourceId==='testflight'?resource.storeState==='absent'&&!resource.externalCompletion:resource.publicationState==='unknown');
 }
