@@ -54,6 +54,20 @@ function registerTooling(config, source = path.resolve(__dirname, '../..'), jobI
   };
   } finally { unlock(); }
 }
+function linkedWorktreesPin(source) {
+  // Git administration is live task state even when every checkout is clean,
+  // merged, idle, or reported prunable. Never prune registrations here.
+  const common = git(source, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (common !== path.join(source, '.git')) return true;
+  const directory = path.join(common, 'worktrees');
+  if (fs.existsSync(directory)) {
+    const stat = fs.lstatSync(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error('Unknown linked worktree administration');
+    if (fs.readdirSync(directory).length) return true;
+  }
+  const records = git(source, ['worktree', 'list', '--porcelain', '-z']).split('\0').filter(row => row.startsWith('worktree '));
+  return records.length !== 1 || records[0] !== 'worktree ' + source;
+}
 function retireTooling(config) {
   if (process.platform !== 'darwin') return;
   const root = path.join(pipelineRoot(config), 'release-tooling');
@@ -112,6 +126,7 @@ function retireTooling(config) {
     let reason;
     if (retired >= 4) reason = 'bounded retirement batch complete';
     else if (index < 2) reason = 'current and previous registered snapshot';
+    else if (linkedWorktreesPin(s.source)) reason = 'linked task worktree administration';
     else if (!Number.isSafeInteger(s.receipt.completedAt) || fs.readdirSync(s.uses).length) reason = 'active, interrupted or incomplete runtime';
     else if (pins.some(p => p === s.source || p.startsWith(s.parent + path.sep)) || references.includes(s.parent)) reason = 'runtime, selector, open-file or Git-object pin';
     else {
@@ -127,6 +142,7 @@ function retireTooling(config) {
     const unlock = lifecycleLock(s.parent);
     try {
     snapshot(config, s.source);
+    if (linkedWorktreesPin(s.source)) throw Error('Linked task worktree registered; retirement deferred');
     const status = git(s.source, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching']);
     if (!status.split('\n').filter(Boolean).every(row => row.startsWith('!! ') && /^(?:node_modules\/|packages\/[^/]+\/node_modules\/)$/.test(row.slice(3)))) throw Error('Tooling source changed; retirement deferred');
     const fresh = execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 }) + execFileSync('/usr/sbin/lsof', ['-n', '-P', '-Fn'], { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });

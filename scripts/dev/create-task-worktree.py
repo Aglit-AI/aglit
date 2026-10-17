@@ -111,6 +111,10 @@ def create(args):
     if any(excluded(p, profile, args.with_proof_media) for p in includes):
         raise ValueError("Requested path is excluded by the profile; proof media requires --with-proof-media")
     repo = Path(git(Path(args.repo).expanduser(), "rev-parse", "--show-toplevel"))
+    common = git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    common = str(Path(common).resolve(strict=True))
+    if re.search(r"/release-tooling/runner-[a-f0-9]{40}/source/\.git$", common):
+        raise ValueError("Task worktrees require a durable repository; Pipeline runner snapshots are retireable")
     destination = Path(args.path).expanduser().absolute()
     if os.path.lexists(destination):
         raise ValueError("Destination already exists; existing worktrees are never modified")
