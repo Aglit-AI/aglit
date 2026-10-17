@@ -67,7 +67,7 @@ try{
  if(!$preflight.originalGuestVerified){throw 'Original guest preflight required'}
  $phase='private-host-key';$base=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit Customer Host';PrivateDirectory $base $sid;$sshRoot=Join-Path $base 'managed-ssh';PrivateDirectory $sshRoot $sid
  $directory=Join-Path $sshRoot $p.transactionId;if(Test-Path -LiteralPath $directory){throw 'Existing transaction preserved'};PrivateDirectory $directory $sid
- $windows=(Get-CimInstance Win32_OperatingSystem).WindowsDirectory;if($windows -cnotmatch '^[A-Za-z]:\\Windows$' -or [IO.Path]::GetFullPath($windows) -cne $windows){throw 'Canonical native Windows directory required'};$keygen=Join-Path $windows 'System32\OpenSSH\ssh-keygen.exe';File $keygen 16MB
+ $windows=(Get-CimInstance Win32_OperatingSystem).WindowsDirectory;if($windows -notmatch '^[A-Za-z]:\\Windows$' -or [IO.Path]::GetFullPath($windows) -ine $windows){throw 'Canonical native Windows directory required'};$keygen=Join-Path $windows 'System32\OpenSSH\ssh-keygen.exe';File $keygen 16MB
  $temporary=Join-Path $directory 'generated-key';$null=Native $keygen ('-t ed25519 -N "" -C "aglit-host-'+$p.deviceId+'" -f "'+$temporary+'"')
  File $temporary 16384;$keyBytes=[IO.File]::ReadAllBytes($temporary);$identity=Join-Path $directory 'identity';$stream=New-AglitManagedEnrollmentFile $identity $sid.Value
  try{Write-AglitManagedEnrollmentFile $stream $identity $sid.Value $keyBytes}finally{$stream.Dispose();[Array]::Clear($keyBytes,0,$keyBytes.Length);$keyBytes=$null}
