@@ -78,6 +78,7 @@ export class PipelineState {
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
       CREATE INDEX IF NOT EXISTS jobs_workflow ON jobs(json_extract(data, '$.workflowForDeploy'));
       CREATE INDEX IF NOT EXISTS jobs_post_deploy ON jobs(json_extract(data, '$.postDeployForJobId'));
+      CREATE INDEX IF NOT EXISTS jobs_action_created ON jobs(json_extract(data, '$.action'), created_at DESC);
       CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
@@ -489,8 +490,20 @@ export class PipelineState {
           if(command.deploymentTarget==='host-controller'){
             const blocked=this.hostPromotionBlocking(release,deviceIds);if(blocked)throw new Conflict(blocked);
           }
-          const history=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 100')].map(r=>JSON.parse(r.data) as PipelineJob);
+          const desktopCdRelease=release.deploymentTarget==='guest-desktop'&&release.desktopCdRolloutId!==undefined;
+          const history=desktopCdRelease?[]:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs ORDER BY created_at DESC LIMIT 100')].map(r=>JSON.parse(r.data) as PipelineJob);
           for(const id of ids('canary').filter(compatible)){
+            if(desktopCdRelease){
+              const canary=this.desktopCd.originalCanary(release,id);
+              if(!canary)throw new Conflict('Original frozen desktop CD canary required before promotion');
+              // Feature observations update job.updatedAt. The CD acceptance
+              // path instead binds sanity to its immutable native install time
+              // and original deployment ID, outside the recent-history page.
+              const blocked=this.desktopDeploymentBlocking(canary,release,id);if(blocked)throw new Conflict(blocked);
+              const reset=[...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE json_extract(data,'$.action')='permission-reset' AND created_at>=? AND state!='cancelled' AND EXISTS (SELECT 1 FROM json_each(jobs.data,'$.deviceIds') WHERE value=?) LIMIT 1",canary.createdAt,id)];
+              if(reset.length)throw new Conflict('Rerun Squad canary after OS permissions are reapproved');
+              continue;
+            }
             const canary=history.find(j=>j.action==='canary'&&j.deviceIds.includes(id)&&(j.deploymentTarget??'guest-desktop')===(command.deploymentTarget??'guest-desktop'));
             if(command.deploymentTarget==='host-controller'){
               const receipt=canary?.hostControllerReceipts?.[id],device=teams.flatMap(team=>team.devices).find(device=>device.deviceId===id)!;

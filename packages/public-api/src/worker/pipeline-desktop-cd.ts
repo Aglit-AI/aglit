@@ -84,6 +84,12 @@ export class PipelineDesktopCd{
   const rollouts=(['mac','win'] as const).flatMap(platform=>{const r=this.rollout(platform);if(!r)return [];const {bindings,...projection}=r;return [projection];});
   return {desiredSource:this.desired(),platforms,rollouts};
  }
+ originalCanary(release:PipelineJob,deviceId:string):PipelineJob|undefined{
+  const rollout=(['mac','win'] as const).map(platform=>this.rollout(platform)).find(r=>r!==undefined&&r.id===release.desktopCdRolloutId&&r.buildJobId===release.id);
+  if(!rollout||!rollout.bindings.some(b=>b.deviceId===deviceId&&b.channel==='canary'))return undefined;
+  const matches=rollout.canaryJobIds.map(id=>this.hooks.read(id)).filter((job):job is PipelineJob=>!!job&&job.action==='canary'&&job.desktopCdRolloutId===rollout.id&&job.releaseId===release.id&&job.sha===rollout.source&&job.deviceIds.length===1&&job.deviceIds[0]===deviceId);
+  return matches.length===1?matches[0]:undefined;
+ }
  rolloutJobs():PipelineJob[]{
   const ids=(['mac','win'] as const).flatMap(platform=>{const r=this.rollout(platform);return r?[r.buildJobId,...r.canaryJobIds,...r.productionJobIds]:[];}).filter(Boolean);
   if(!ids.length)return [];
@@ -125,7 +131,7 @@ export class PipelineDesktopCd{
     for(const binding of r.bindings.filter(b=>b.channel===channel)){
      let deployment=jobs.map(id=>this.hooks.read(id)).find(j=>j?.deviceIds.includes(binding.deviceId));
      if(!deployment){deployment=this.enqueue(r,{action:channel==='canary'?'canary':'promote',requestId:r.id+'-'+channel+'-'+binding.deviceId,releaseId:release.id,deviceId:binding.deviceId,resetPermissions:false,deploymentTarget:'guest-desktop'});jobs.push(deployment.id);this.store(r);}
-     if(['failed','cancelled','uncertain'].includes(deployment.state)){stop('Preserve original '+deployment.action+' '+deployment.id+': '+deployment.state);return;}
+     if(['failed','cancelled','uncertain'].includes(deployment.state)){stop('Preserve original '+deployment.action+' '+deployment.id+': '+deployment.state,deployment.state==='uncertain'?'blocked':'failed');return;}
      if(deployment.state!=='succeeded'){r.state=channel==='canary'?'canary':'promoting';delete r.reason;this.store(r);return;}
      const gate=this.hooks.acceptance(deployment,release,binding.deviceId);
      if(gate){stop(gate,channel==='canary'?'acceptance':'production-acceptance');return;}
