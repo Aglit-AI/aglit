@@ -9,7 +9,8 @@ const common=repo=>fs.realpathSync(git(repo,['rev-parse','--path-format=absolute
 function sourceOwnerMatches(config,source,owner){
  try{
   const marker=path.join(path.dirname(source),'source-owner.json'),stat=fs.lstatSync(marker);
-  if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o077)||stat.size>32768||(process.getuid&&stat.uid!==process.getuid())||owner.version!==1)return false;
+  if(!stat.isFile()||stat.isSymbolicLink()||process.platform!=='win32'&&(stat.mode&0o077)||stat.size>32768||(process.getuid&&stat.uid!==process.getuid())||owner.version!==1)return false;
+  if(process.platform==='win32'&&JSON.stringify(JSON.parse(require('./pipeline-windows-private.cjs').heldPrivateBytes(marker,32768)))!==JSON.stringify(owner))return false;
   const repository=fs.realpathSync(config.repo),currentCommon=common(repository);
   if(owner.commonDirectory?owner.commonDirectory===currentCommon:owner.repository===repository)return true;
   if(typeof owner.repository!=='string'||!path.isAbsolute(owner.repository)||fs.realpathSync(owner.repository)!==owner.repository||typeof owner.commonDirectory!=='string'||common(owner.repository)!==owner.commonDirectory)return false;
