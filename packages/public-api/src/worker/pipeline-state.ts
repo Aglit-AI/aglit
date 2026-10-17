@@ -1,4 +1,5 @@
 import type {components} from '@aglit-ai/types/generated/public-api-types';
+import {parseHostProducerAdmission,verifyHostProducerAdmission} from './pipeline-host-producer-admission';
 import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostPromotionBlocker} from './pipeline-host-acceptance';
 import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, featureSteps } from './pipeline-feature-acceptance';
 import { PipelineRunnerSockets } from './pipeline-runner-sockets';
@@ -65,6 +66,8 @@ export class PipelineState {
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env);
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_master (id INTEGER PRIMARY KEY CHECK(id=1), head_sha TEXT NOT NULL, checked_at INTEGER NOT NULL)');
+    ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_observations (platform TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, head_sha TEXT NOT NULL, data TEXT NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS cd_cursor (id INTEGER PRIMARY KEY CHECK (id=1), head_sha TEXT NOT NULL, unsupported TEXT NOT NULL); CREATE TABLE IF NOT EXISTS cd_targets (resource_id TEXT PRIMARY KEY, desired_sha TEXT NOT NULL, reported_at INTEGER NOT NULL);');
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, created_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
@@ -266,6 +269,20 @@ export class PipelineState {
     if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds LIMIT 1')].length||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE expires_at>? LIMIT 1',Date.now())].length)return 'original-feature-busy';
     return null;
   }
+  private freezeHostProducer(command:PipelineCommand,deviceIds:string[]):Pick<PipelineJob,'hostProducerAdmission'|'hostProducerObservedAt'>{
+    if(command.action!=='build'||command.hostProducerRecipeId===undefined)return {};
+    if(command.deploymentTarget!=='host-controller'||!this.env.PIPELINE_BUILD_TOKEN)throw new Conflict('Native host recipe build credential required');
+    const target=pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===command.deviceId);
+    if(!target)throw new Conflict('Original native host target required');
+    const row=[...this.ctx.storage.sql.exec<{observed_at:number;head_sha:string;data:string}>('SELECT observed_at,head_sha,data FROM host_producer_observations WHERE platform=?',target.platform)][0];
+    const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];
+    if(!master||master.head_sha!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||!row||row.head_sha!==master.head_sha||Date.now()<row.observed_at||Date.now()-row.observed_at>120000)throw new Conflict('Fresh exact master host admission required');
+    const summary=JSON.parse(row.data) as components['schemas']['PipelineHostProducerSummary'];
+    const matches=summary.producers.filter(p=>p.admission?.recipeId===command.hostProducerRecipeId&&p.sourceCommit===command.sha&&p.platform===target.platform&&deviceIds.every(id=>p.deviceIds.includes(id)));
+    if(matches.length!==1)throw new Conflict('One explicit original-target native host admission required');
+    const admission=parseHostProducerAdmission(matches[0].admission);
+    return {hostProducerAdmission:admission,hostProducerObservedAt:row.observed_at};
+  }
   private command(command: PipelineCommand, actor: string, inTransaction = false): { job: PipelineJob; created: boolean } {
     const apply = () => {
       const existing = [...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE request_id = ?', command.requestId)][0];
@@ -338,7 +355,7 @@ export class PipelineState {
       const ids = (channel: string) => teams.find(team => team.channel === channel)!.devices.map(device => device.deviceId);
       let deviceIds = command.action === 'canary' || command.action === 'build' ? ids('canary') : command.action === 'promote' ? ids('production') : teams.flatMap(team => team.devices.map(device => device.deviceId));
       if(command.action==='build') {
-        const target=teams.find(team=>team.channel==='canary')!.devices.find(device=>device.deviceId===command.deviceId);
+        const target=(command.deploymentTarget==='host-controller'?teams.flatMap(team=>team.devices):teams.find(team=>team.channel==='canary')!.devices).find(device=>device.deviceId===command.deviceId);
         if(!target||command.platform!==undefined&&command.platform!==target.platform)throw new Conflict('Build target must match a registered Staging platform');
         deviceIds=[target.deviceId];
         if(!deviceIds.length)throw new Conflict('No configured devices for the selected build platform');
@@ -421,14 +438,16 @@ export class PipelineState {
         if (command.action !== 'build' && other.action !== 'build') throw new Conflict('A command already owns these devices; reconcile it before rollback or promotion');
       }
       if (active.length >= 20) throw new Conflict('Pipeline queue is full');
+      const hostProducer=this.freezeHostProducer(command,deviceIds);
       const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor,
-        ...('releaseId' in command?{buildMode:this.read(command.releaseId)?.buildMode}:{}),
+        ...hostProducer,
+        ...('releaseId' in command?{buildMode:this.read(command.releaseId)?.buildMode,...(this.read(command.releaseId)?.hostProducerAdmission?{hostProducerAdmission:this.read(command.releaseId)!.hostProducerAdmission,hostProducerRecipeId:this.read(command.releaseId)!.hostProducerRecipeId,hostProducerObservedAt:this.read(command.releaseId)!.hostProducerObservedAt}:{})}:{}),
         ...(runtimeBaseline ? {buildMode:'managed-runtime' as const,
           baselineReleaseId:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReleaseId:runtimeBaseline.id,
           baselineBuildMode:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineBuildMode:runtimeBaseline.buildMode==='managed-shell'?'managed-shell' as const:'native' as const,
           baselineSource:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineSource:runtimeBaseline.sha,
           baselineReceiptDigest:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReceiptDigest:runtimeBaseline.build!.receiptDigest}:{}),
-        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
+        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       this.prepareWorkflows(job);
       return { job, created:true };
@@ -818,8 +837,9 @@ export class PipelineState {
             strictObject(summary,['platform','observedAt','count','producers']);
             if(Object.keys(summary).length!==4||!['mac','win'].includes(summary.platform)||summary.observedAt!==source.checkedAt||!Number.isSafeInteger(summary.observedAt)||!Number.isSafeInteger(summary.count)||summary.count<0||summary.count>100||!Array.isArray(summary.producers)||summary.count!==summary.producers.length)throw Error('Invalid host producer observation');
             for(const producer of summary.producers){
-              strictObject(producer,['platform','sourceCommit','deviceIds','buildFlavor']);
-              if(Object.keys(producer).length!==4||producer.platform!==summary.platform||!['customer-full','managed-existing-vm'].includes(producer.buildFlavor)||typeof producer.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(producer.sourceCommit)||!Array.isArray(producer.deviceIds)||producer.deviceIds.length<1||producer.deviceIds.length>32||new Set(producer.deviceIds).size!==producer.deviceIds.length||producer.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)||!targets.some(target=>target.deviceId===id&&target.platform===producer.platform)))throw Error('Closed original host producer targets required');
+              strictObject(producer,['platform','sourceCommit','deviceIds','buildFlavor','admission']);
+              if(Object.keys(producer).length!==(producer.admission?5:4)||producer.platform!==summary.platform||!['customer-full','managed-existing-vm'].includes(producer.buildFlavor)||typeof producer.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(producer.sourceCommit)||!Array.isArray(producer.deviceIds)||producer.deviceIds.length<1||producer.deviceIds.length>32||new Set(producer.deviceIds).size!==producer.deviceIds.length||producer.deviceIds.some(id=>typeof id!=='string'||!/^[a-f0-9]{16}$/.test(id)||!targets.some(target=>target.deviceId===id&&target.platform===producer.platform)))throw Error('Closed original host producer targets required');
+              if(producer.admission){const ref=await verifyHostProducerAdmission(producer.admission);if(ref.sourceCommit!==source.headSha||ref.sourceCommit!==producer.sourceCommit||ref.platform!==producer.platform||ref.buildFlavor!==producer.buildFlavor||JSON.stringify(ref.deviceIds)!==JSON.stringify(producer.deviceIds))throw Error('Host producer summary differs from immutable admission');}
             }
           }
         }
@@ -834,8 +854,12 @@ export class PipelineState {
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });
+        this.ctx.storage.transactionSync(()=>{
+          this.ctx.storage.sql.exec('INSERT INTO host_producer_master(id,head_sha,checked_at) VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,checked_at=excluded.checked_at WHERE host_producer_master.checked_at<=excluded.checked_at',source.headSha,source.checkedAt);
+          for(const summary of source.hostProducers??[])this.ctx.storage.sql.exec('INSERT INTO host_producer_observations(platform,observed_at,head_sha,data) VALUES(?,?,?,?) ON CONFLICT(platform) DO UPDATE SET observed_at=excluded.observed_at,head_sha=excluded.head_sha,data=excluded.data WHERE host_producer_observations.observed_at<=excluded.observed_at',summary.platform,summary.observedAt,source.headSha,JSON.stringify(summary));
+        });
         await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();
-        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true});
+        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
         strictObject(body,['action','results','observations']);const values=(body as {results:unknown[]}).results;
@@ -960,7 +984,7 @@ export class PipelineState {
             // a GitHub credential only changes dispatch for desktop candidates.
             job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
-              if(!this.env.PIPELINE_GITHUB_TOKEN)job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j));
+              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }
@@ -1031,7 +1055,8 @@ export class PipelineState {
       if(body.success&&job.action==='resource-release'&&!job.resourceReceipt)throw new Conflict('Verified resource receipt required');
       if (body.build !== undefined) {
         if (job.action !== 'build') throw new Error('Only builds report artifacts');
-        strictObject(body.build, ['receiptDigest','packages','modes','hostControllerInstallers']);
+        strictObject(body.build, ['receiptDigest','packages','modes','hostControllerInstallers','hostProducerAdmissionSha256']);
+        if(job.hostProducerAdmission?body.build.hostProducerAdmissionSha256!==job.hostProducerAdmission.admissionSha256:body.build.hostProducerAdmissionSha256!==undefined)throw new Conflict('Sealed build must echo its original host admission');
         if (typeof body.build.receiptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(body.build.receiptDigest) ||
             !Array.isArray(body.build.packages) || body.build.packages.length > 100) throw new Error('Invalid build receipt');
         for (const entry of body.build.packages) {

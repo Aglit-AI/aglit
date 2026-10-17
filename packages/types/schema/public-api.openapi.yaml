@@ -3821,6 +3821,7 @@ components:
             action:
               type: string
               const: build
+            hostProducerRecipeId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$', description: Explicit native host recipe selection; backend freezes the observed admission. }
             buildMode:
               type: string
               enum: [native, managed-shell, managed-runtime]
@@ -3850,6 +3851,12 @@ components:
               type: string
               pattern: ^[a-f0-9]{40}$
           allOf:
+            - if:
+                required: [hostProducerRecipeId]
+              then:
+                required: [deploymentTarget]
+                properties:
+                  deploymentTarget: { const: host-controller }
             - if:
                 required: [deploymentTarget]
                 properties:
@@ -3987,6 +3994,7 @@ components:
         reason: { type: string, enum: [none, running, approval-required, task-failed, cancelled, disk-below-minimum, capacity-unavailable] }
         diskFreeBytes: { type: [integer, 'null'], minimum: 0 }
         minimumFreeBytes: { type: integer, const: 50000000000, description: "Cleanup target retained under its original wire name; not a deployment admission threshold." }
+    PipelineHostProducerAdmission: {"type":"object","additionalProperties":false,"required":["kind","repository","branch","sourceCommit","sourceTree","platform","deviceIds","buildFlavor","recipeId","policyRevision","recipeSha256","admissionSha256"],"properties":{"kind":{"const":"aglit-pipeline-host-producer-admission-ref-v1"},"repository":{"const":"Aglit-AI/monorepo"},"branch":{"const":"master"},"sourceCommit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"sourceTree":{"type":"string","pattern":"^[a-f0-9]{40}$"},"platform":{"enum":["mac","win"]},"deviceIds":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-f0-9]{16}$"}},"buildFlavor":{"enum":["customer-full","managed-existing-vm"]},"recipeId":{"type":"string","pattern":"^[a-z][a-z0-9-]{0,63}$"},"policyRevision":{"type":"integer","minimum":1},"recipeSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"admissionSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
     PipelineHostProducerSummary:
       type: object
       additionalProperties: false
@@ -4002,7 +4010,9 @@ components:
             type: object
             additionalProperties: false
             required: [platform, sourceCommit, deviceIds, buildFlavor]
+            description: "An optional admission binds an immutable native recipe; configuration alone does not qualify an artifact."
             properties:
+              admission: { $ref: '#/components/schemas/PipelineHostProducerAdmission' }
               platform: { type: string, enum: [mac, win] }
               sourceCommit: { type: string, pattern: '^[a-f0-9]{40}$' }
               deviceIds:
@@ -4352,6 +4362,7 @@ components:
                 - packages
                 - modes
               properties:
+                hostProducerAdmissionSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
                 hostControllerInstallers:
                   type: object
                   additionalProperties: false
@@ -4570,6 +4581,9 @@ components:
         - state
         - actor
       properties:
+        hostProducerRecipeId: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$', readOnly: true }
+        hostProducerAdmission: { allOf: [{ $ref: '#/components/schemas/PipelineHostProducerAdmission' }], readOnly: true }
+        hostProducerObservedAt: { type: integer, minimum: 0, readOnly: true }
         listenerUpdateOnly: { type: boolean }
         listenerUpdate: { $ref: '#/components/schemas/PipelineListenerUpdate' }
         hostAcceptance:
