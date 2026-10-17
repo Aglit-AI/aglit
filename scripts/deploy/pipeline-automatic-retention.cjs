@@ -65,7 +65,7 @@ async function api(body){
   const close=await policy.acquireStore({store,jobId:'idle-manual-worktree-dependency-retention',wait:false});
   try{
    assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));
-   const result=spawnSync('python3',[path.join(__dirname,'pipeline-failed-candidate-retention.py'),'--repo',config.repo,'--state-directory',config.stateDirectory,'--manual-worktree',manualWorktree,'--expected-head',manualHead,...(recoverManual?['--apply']:[])],{encoding:'utf8',timeout:240000,maxBuffer:256000});
+   const result=spawnSync('python3',[path.join(__dirname,'pipeline-failed-candidate-retention.py'),'--repo',config.repo,'--state-directory',config.stateDirectory,'--manual-worktree',manualWorktree,'--expected-head',manualHead,...(recoverManual?['--apply']:[])],{encoding:'utf8',timeout:1200000,maxBuffer:256000});
    process.stdout.write(result.stdout||'');if(result.stderr)process.stderr.write(result.stderr.slice(-2000));
    if(result.error||result.status!==0)throw Error('Manual generated-dependency retirement deferred; no fallback');
   }finally{close();}
