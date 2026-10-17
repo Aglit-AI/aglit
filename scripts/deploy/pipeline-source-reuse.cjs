@@ -72,7 +72,10 @@ async function assertSourceReusable(config, source, jobId, admission) {
     if (!fs.existsSync(file)) continue;
     const value = read(file);
     if (value.sourceRoot === source && !sourceReusable(value)) {
-      try{await assertDistinctWorkerSourceReusable(config,source,file,value,admission);}
+      try{
+       if(value.resourceId==='google-play')await require('./pipeline-android-source-reuse.cjs').assertClosedAndroidSourceReusable(config,source,file,value,admission);
+       else await assertDistinctWorkerSourceReusable(config,source,file,value,admission);
+      }
       catch{throw Error('Pipeline source retained for an unsettled publication; reconcile its original job before reusing this lane');}
     }
   }
