@@ -1,0 +1,11 @@
+# Reusing a stopped Worker compiler source
+
+A normal distinct-source public Worker release may advance its reusable checkout after backend reconciliation has closed the previous attempt, while that attempt's local lifecycle still records pending or unknown publication. Reusing compiler source never establishes publication success, deletes artifacts, or changes the old lifecycle or backend outcome.
+
+The exceptional reuse path requires the current claimed public-worker job to be running with its own lease and exact exclusive native lane owner. Its existing authenticated authorize response must twice report authorized=true, listenerUpdateOnly=false, the exact new source, flow public-api, and resource public-worker. The new source and job must differ from the old attempt. The backend's normal release admission remains authoritative; no synthetic reconciliation assignment, new endpoint or filename-based permission is introduced.
+
+Native checks require the original schema-validated private lifecycle to be finished, acknowledged unsuccessful, with no open children and every observed child closed, no retained publication receipt or settlement, and a matching canonical source lane. The original owner and child processes must be absent. Scoped process/job-output/source-cwd checks must be empty. The current lane owner, lifecycle and source-owner bytes and checkout HEAD must remain unchanged before and after inspection.
+
+A pure retained-artifact reader independently rechecks the original source provenance, immutable Git tree and every bounded retained Worker artifact against its private manifest twice. Retained bundles remain separate from the reusable source. A missing, changed, active, foreign, same-source or ambiguous occurrence preserves the existing source quarantine. No ownership or settlement is inferred from a diagnostic file or an old observation alone.
+
+The existing reconciliation reader still performs its original lifecycle checks around the shared artifact reader. Deploy this source correction through normal listener adoption; then queue the next distinct-source Worker release through Pipeline. No additional backend publication is required to obtain its existing live authorization response.
