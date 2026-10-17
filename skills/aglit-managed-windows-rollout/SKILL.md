@@ -86,6 +86,30 @@ runtime ACL qualification must also distinguish elevated Administrators ownershi
 from the runtime user's SID; use only disposable owned fixtures to check rejection,
 handle-held rename denial and release, without weakening the live profile guard.
 
+### Existing credential handoff preflight
+
+On Windows PowerShell 5.1, assign the `ConvertFrom-Json` result before filtering a
+registry array: `$registry = $text | ConvertFrom-Json`, then
+`$deviceMatches = @($registry | Where-Object { $_.deviceId -ceq $DeviceId })`.
+A real public scope diagnostic received the entire decoded array as one pipeline
+object when filtering directly after `ConvertFrom-Json`; that failure did not
+prove the registered device was absent.
+
+Before opening a timed credential handoff, complete public-only preflight in the
+actual receiving interactive session: original host/VM/user scope and a nonsecret
+CurrentUser DPAPI roundtrip. Also prove private IPC admission for the intended
+sender's actual token without sending a credential. Same-user SSH can carry the
+NETWORK SID; matching usernames or SIDs alone do not establish pipe admission.
+Use the reviewed native handoff design; do not bypass native controls or broaden
+allowed principals to force admission.
+
+A failed helper must report a bounded, fixed public phase and exit classification,
+never raw secret-bearing payloads, exceptions or error logs. Retain and inspect
+the original attempt, owned-process exit state and any protection record before
+a corrected retry. Diagnose the failed mechanism and pass public-only preflight
+before sending the allocated credential again; missing acknowledgement is not
+permission to replay the handoff.
+
 ## Recovery checks
 
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
