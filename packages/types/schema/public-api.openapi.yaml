@@ -4630,6 +4630,10 @@ components:
         resourceResume: { $ref: '#/components/schemas/PipelineResourceResume' }
         platform: { type: string, enum: [mac, win], readOnly: true }
         workflowForDeploy: { type: string, readOnly: true }
+        postDeployForJobId:
+          type: string
+          readOnly: true
+          description: Exact completed host deployment that scheduled this post-install guest sanity check.
         workflowPolicyRevision: { type: integer, readOnly: true }
         workflowAttempt: { type: integer, minimum: 1, maximum: 10, readOnly: true }
         workflowBypasses:
