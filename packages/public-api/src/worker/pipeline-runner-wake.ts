@@ -14,7 +14,7 @@ export function pipelineWakeChannels(
     if (observedDeviceIds && !job.deviceIds.some(id => observedDeviceIds.has(id))) continue;
     if (job.action === 'build') {
       // GitHub-owned builds are claimed by their exact workflow job ID.
-      if (!githubBuilds) channels.add('builds');
+      if (!githubBuilds || job.deploymentTarget === 'host-controller' && job.hostProducerRecipeId && job.hostProducerAdmission) channels.add('builds');
     } else if (job.action === 'resource-release' ||
       job.action === 'reconcile' && job.reconciliationTargetAction === 'resource-release') {
       channels.add('builds');
