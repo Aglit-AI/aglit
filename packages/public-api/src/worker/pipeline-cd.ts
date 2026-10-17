@@ -6,6 +6,9 @@ export const cdResourceIds = ['public-worker', 'testflight', 'google-play', 'web
 export type CdResourceId = typeof cdResourceIds[number];
 
 const packageResources: Record<string, readonly CdResourceId[]> = {
+  // Host delivery has its own native recipe and acceptance state machine.
+  'host-app': [],
+  'host-setup-shared': [],
   'public-api': ['public-worker'],
   'public-api-client': ['public-worker', 'testflight', 'google-play', 'website', 'web-app'],
   'mobile-app': ['testflight', 'google-play'],

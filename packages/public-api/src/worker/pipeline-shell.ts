@@ -194,6 +194,39 @@ function browser(cleanupCompleted: typeof pipelineCleanupCompleted) {
         const panelHeading=element('div',undefined,'workflow-heading');const progress=element('span',undefined,'status');
         append(panelHeading,element('h2','Host app migration'),progress);append(panel,panelHeading);
         append(panel,element('p','Original physical hosts and VMs. Installation and verified VM control are tracked separately; enrollment and merged source do not mark a device migrated.','muted'));
+        const cdPanel=element('section',undefined,'resource');cdPanel.setAttribute('aria-label','Host continuous deployment');
+        append(cdPanel,element('h3','Host continuous deployment'),element('p','Build the latest changed source, stage on the original canary devices, then verify host and guest acceptance. Production delivery is a separate scope using the same signed installer. Native approvals remain required.','muted'));
+        if(!data.hostCd)append(cdPanel,element('p','Host CD is unavailable in the loaded Pipeline.','device-issue'));
+        else for(const platform of ['mac','win'] as const){
+          const cd=data.hostCd,policy=cd.policies.find(p=>p.platform===platform)!,rollout=cd.rollouts.find(r=>r.platform===platform),label=platform==='mac'?'macOS':'Windows';
+          const section=element('div',undefined,'resource'),heading=element('div',undefined,'resource-top');
+          const current=rollout?.source===cd.desiredSource&&rollout?.state==='verified'&&rollout.channel===policy.channel&&rollout.recipeId===policy.recipeId;
+          append(heading,element('h3',label),element('span',!policy.enabled?'Disabled':current?'Verified '+policy.channel:rollout?.state==='verified'?'Waiting for '+policy.channel+' admission':rollout?.state.replace(/-/g,' ')||'Waiting for admission','status '+(policy.enabled&&current?'good':'')));append(section,heading);
+          const recipes=element('select');recipes.setAttribute('aria-label',label+' host CD recipe');const ids=new Set<string>();
+          if(policy.recipeId)ids.add(policy.recipeId);
+          for(const summary of source?.hostProducers??[])if(summary.platform===platform&&fresh(summary.observedAt))for(const producer of summary.producers)if(producer.sourceCommit===source?.headSha&&producer.admission)ids.add(producer.admission.recipeId);
+          for(const id of ids){const option=element('option',id);option.value=id;append(recipes,option);}if(policy.recipeId)recipes.value=policy.recipeId;
+          if(!ids.size){const option=element('option','No native recipe reported');option.value='';append(recipes,option);}
+          const canary=data.teams.find(t=>t.channel==='canary')?.devices.filter(d=>d.platform===platform)??[],production=data.teams.find(t=>t.channel==='production')?.devices.filter(d=>d.platform===platform)??[];
+          append(section,element('p','Original canary: '+(canary.map(d=>d.name).join(', ')||'Not configured')+' · Production: '+(production.map(d=>d.name).join(', ')||'Not configured'),'muted'));
+          const scope=element('select');scope.setAttribute('aria-label',label+' host CD scope');
+          for(const [value,text]of [['canary','Original canary devices'],['production','Canary then production']]){const option=element('option',text);option.value=value;append(scope,option);}scope.value=policy.channel;
+          scope.disabled=policy.enabled||!!rollout&&!['verified','failed'].includes(rollout.state);recipes.disabled=scope.disabled;
+          const toggle=button((policy.enabled?'Pause ':'Enable ')+label+' host CD',async()=>control({action:'configure-host-cd',platform,channel:scope.value as 'canary'|'production',expectedRevision:policy.revision,enabled:!policy.enabled,recipeId:recipes.value}));
+          const update=()=>{toggle.disabled=!recipes.value||!policy.enabled&&(!canary.length||scope.value==='production'&&(!production.length||!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='production')?.deployEnabled));};recipes.addEventListener('change',update);scope.addEventListener('change',update);update();append(section,scope,recipes,toggle);
+          if(cd.desiredSource)append(section,element('p','Desired source · '+cd.desiredSource,'mono'));
+          if(rollout){append(section,element('p','Admitted rollout · '+rollout.channel+' · '+rollout.recipeId+' · '+rollout.source+' · '+rollout.state.replace(/-/g,' '),'mono'));if(rollout.reason)append(section,element('p',rollout.reason,'device-issue'));
+            for(const originalId of [...rollout.canaryJobIds,...rollout.productionJobIds]){
+              const original=[...data.jobs,...hostJobs].find(j=>j.id===originalId);if(!original||!['failed','cancelled'].includes(original.state))continue;
+              const replacements=hostJobs.filter(j=>j.action===original.action&&j.state==='succeeded'&&j.deploymentTarget==='host-controller'&&j.releaseId===rollout.buildJobId&&j.sha===rollout.source&&j.deviceIds.length===1&&j.deviceIds[0]===original.deviceIds[0]&&j.createdAt>=original.updatedAt&&!j.hostCdRolloutId);
+              if(!replacements.length){append(section,element('p','Recovery keeps failed deployment '+originalId+'. A later successful deployment of this same installer on the same original device needs full host, guest and post-install acceptance before it can replace the CD binding.','muted'));continue;}
+              const replacement=element('select');replacement.setAttribute('aria-label',label+' verified recovery deployment for '+originalId);for(const j of replacements){const option=element('option',j.id);option.value=j.id;append(replacement,option);}
+              append(section,replacement,button('Adopt verified recovery',async()=>control({action:'adopt-host-cd-deployment',platform,rolloutId:rollout.id,originalJobId:originalId,replacementJobId:replacement.value})));
+            }
+          }
+          const blocker=cd.blockers.find(b=>b.platform===platform);if(policy.enabled&&blocker)append(section,element('p',blocker.reason,'device-issue'));append(cdPanel,section);
+        }
+        append(panel,cdPanel);
         const producerStatus=element('p',undefined,'muted');append(panel,producerStatus);
         const target=element('select');target.setAttribute('aria-label','Host app rollout device');
         for(const device of devices){const option=element('option',device.name+' · '+(device.platform==='mac'?'macOS':'Windows'));option.value=device.deviceId;append(target,option);}restoreSelection(target);

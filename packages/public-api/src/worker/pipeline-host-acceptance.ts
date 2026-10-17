@@ -76,7 +76,8 @@ export function reviewHostOutcome(current:HostAcceptance,control:Extract<ReturnT
 
 // Admission proof is checked at enqueue and again at queued -> running. Once
 // admitted, the original runner lease and installer custody govern the rollout.
-export function hostPromotionBlocker(
+export function hostDeploymentBlocker(
+ expectedAction: 'canary'|'promote',
  canary:PipelineJob|undefined, release:PipelineJob, guest:PipelineJob|undefined,
  inventory:import('./pipeline-contract').PipelineInventory|undefined, deviceId:string,
  now=Date.now()
@@ -86,7 +87,7 @@ export function hostPromotionBlocker(
  const device=normalizeManagedDeviceRegistry(registry).find(d=>d.deviceId===deviceId&&d.rolloutEnabled);
  const artifact=release.build?.hostControllerInstallers?.[target?.platform as 'mac'|'win'];
  const installed=canary?.hostControllerReceipts?.[deviceId];
- if(!canary||canary.action!=='canary'||canary.state!=='succeeded'||canary.deploymentTarget!=='host-controller'||
+ if(!canary||canary.action!==expectedAction||canary.state!=='succeeded'||canary.deploymentTarget!=='host-controller'||
     canary.releaseId!==release.id||!canary.deviceIds.includes(deviceId)||release.action!=='build'||
     release.state!=='succeeded'||release.deploymentTarget!=='host-controller'||!release.build?.receiptDigest||
     !artifact||!installed||!check||!target?.host||!device?.deviceIdentity?.publicKeyFingerprint||
@@ -139,4 +140,8 @@ export function hostPromotionBlocker(
  // remote-entry is a separate exposure policy. Preserve recovery SSH while
  // proving native control; disabling that transport is not promotion evidence.
  return null;
+}
+
+export function hostPromotionBlocker(...args:Parameters<typeof hostDeploymentBlocker> extends [unknown,...infer Rest]?Rest:never):string|null{
+ return hostDeploymentBlocker('canary',...args);
 }
