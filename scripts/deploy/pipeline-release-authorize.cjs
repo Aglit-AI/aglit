@@ -34,4 +34,15 @@ async function pipelineListenerOperation(operation){
  const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+fs.readFileSync(config.buildCredentialPath,'utf8').trim(),'x-aglit-pipeline-ingress':fs.readFileSync(config.ingressCredentialPath,'utf8').trim(),'Content-Type':'application/json'},body:JSON.stringify({...operation,jobId:value.jobId,lease:value.lease}),redirect:'error',signal:AbortSignal.timeout(20000)});
  if(!response.ok)throw Error('Original listener operation denied or uncertain');return response.json();
 }
-module.exports={authorizePipelineRelease:()=>authorizePipelineRelease(),authorizePipelineListenerPreparation:()=>authorizePipelineRelease(true),pipelineListenerOperation};
+async function authorizeNativeRecovery(){
+ const file=process.env.AGLIT_PIPELINE_NATIVE_RECOVERY_AUTHORIZATION;if(!file)throw Error('Native Pipeline repair authorization required');
+ const {read}=require('./pipeline-native-recovery-store.cjs'),path=require('node:path');
+ const value=JSON.parse(read(file,32768));
+ if(Object.keys(value).sort().join(',')!=='configPath,jobId,kind,lease,source,sourceRoot,version'||value.version!==1||value.kind!=='native-pipeline-recovery'||!/^[a-f0-9]{64}$/.test(value.lease)||!/^[a-f0-9-]{36}$/.test(value.jobId)||!/^[a-f0-9]{40}$/.test(value.source))throw Error('Closed native Pipeline repair authorization required');
+ const config=JSON.parse(read(value.configPath));
+ if(file!==path.join(config.stateDirectory,'native-recovery',value.jobId,'authorization.json')||!path.isAbsolute(value.sourceRoot)||fs.realpathSync(value.sourceRoot)!==value.sourceRoot||config.privateOrigin!=='https://agle.tailnet.ts.net')throw Error('Original native repair profile changed');
+ const response=await fetch('http://127.0.0.1:18766/api/pipeline/native-recovery/authorize',{method:'POST',headers:{Host:'agle.tailnet.ts.net','Content-Type':'application/json','x-aglit-native-recovery':value.lease},body:JSON.stringify({jobId:value.jobId,source:value.source}),redirect:'error',signal:AbortSignal.timeout(20000)});
+ if(!response.ok)throw Error('Native Pipeline repair authorization denied');const result=await response.json();
+ if(result.authorized!==true||result.kind!=='native-pipeline-recovery'||result.jobId!==value.jobId||result.sourceSha!==value.source)throw Error('Native Pipeline repair authorization unconfirmed');return{...result,sourceRoot:value.sourceRoot};
+}
+module.exports={authorizePipelineRelease:()=>authorizePipelineRelease(),authorizePipelineListenerPreparation:()=>authorizePipelineRelease(true),pipelineListenerOperation,authorizeNativeRecovery};
