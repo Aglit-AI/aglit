@@ -2,7 +2,8 @@
 // Signed artifacts are reused only under equivalent frozen host inputs. No
 // source manifest, signed entry, installer or notary ticket is rewritten.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {execFile, spawn, spawnSync} = require('node:child_process');
+const executeFile=require('node:util').promisify(execFile);
 const {createRequire} = require('node:module');
 const schema = require('./pipeline-host-cache.schema.json');
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
@@ -24,8 +25,28 @@ function bytes(file, maximum=1048576) {
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const value=fs.readFileSync(fd);if(stamp(before)!==stamp(fs.fstatSync(fd))||stamp(before)!==stamp(fs.lstatSync(file)))throw Error('Host cache record changed');return value;}finally{fs.closeSync(fd);}
 }
-function frozen(source, commit, file) {
- return execFileSync('git',['-C',source,'show',commit+':'+file],{stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:32*1024**2});
+async function frozenBatch(source, commit, names) {
+ if(names.some(name=>/[\r\n]/.test(name)))throw Error('Canonical frozen host paths required');
+ const output=await new Promise((resolve,reject)=>{
+  const child=spawn('git',['-C',source,'cat-file','--batch'],{stdio:['pipe','pipe','ignore']});
+  const chunks=[];let size=0,settled=false;
+  const finish=(error,value)=>{if(settled)return;settled=true;clearTimeout(timer);if(error)child.kill();error?reject(error):resolve(value);};
+  const timer=setTimeout(()=>{child.kill();finish(Error('Frozen host batch timed out'));},120000);
+  child.on('error',()=>finish(Error('Frozen host batch unavailable')));
+  child.stdin.on('error',()=>finish(Error('Frozen host batch input failed')));
+  child.stdout.on('data',chunk=>{if(settled)return;size+=chunk.length;if(size>128*1024**2){child.kill();finish(Error('Frozen host closure exceeds byte bound'));}else chunks.push(chunk);});
+  child.on('close',code=>{if(settled)return;code===0?finish(null,Buffer.concat(chunks)):finish(Error('Frozen host batch failed'));});
+  child.stdin.end(names.map(name=>commit+':'+name+'\n').join(''));
+ });
+ const files=new Map();let offset=0;
+ for(const name of names){
+  const end=output.indexOf(10,offset),header=end<0?null:/^[a-f0-9]{40} blob ([0-9]+)$/.exec(output.subarray(offset,end).toString('ascii'));
+  const size=header?Number(header[1]):-1;
+  if(!Number.isSafeInteger(size)||size<0||size>32*1024**2||end+1+size>=output.length||output[end+1+size]!==10)throw Error('Exact frozen host blob required');
+  files.set(name,output.subarray(end+1,end+1+size));offset=end+size+2;
+ }
+ if(offset!==output.length)throw Error('Unexpected frozen host batch output');
+ return files;
 }
 function dependencyIdentity(lock, yaml) {
  const documents=yaml.parseAllDocuments(lock,{uniqueKeys:true});
@@ -50,20 +71,21 @@ function dependencyIdentity(lock, yaml) {
  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
  return digest(JSON.stringify(stable(selected)));
 }
-function identity({source,producer,recipeSha256}) {
+async function identity({source,producer,recipeSha256}) {
  if(recipeSha256!==undefined&&(typeof recipeSha256!=='string'||!/^[a-f0-9]{64}$/.test(recipeSha256)))throw Error('Stable frozen host recipe policy digest required');
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  // tailwind's resolved YAML peer is part of the same frozen host dependency closure.
  const yaml=createRequire(own.resolve('tailwindcss/package.json'))('yaml');
  const commit=producer.sourceCommit;
  const roots=['packages/desktop-app/scripts/gcp-sign-windows.js','packages/host-app','packages/host-setup-shared','packages/types/schema','packages/types/src','scripts/deploy','scripts/vm/mac/customer-factory-qualification','scripts/sync/sync-runtime-api.js','scripts/sync/boolean-schema-type.js','scripts/sync/write-file-if-changed.js','scripts/dev/low-resource-run.js','scripts/dev/cpu-work-capacity.js','scripts/dev/task-worktree-profile.json','assets/icons/icon.icns','assets/icons/icon.ico','package.json','pnpm-workspace.yaml','.npmrc','patches'];
- const names=execFileSync('git',['-C',source,'ls-tree','-r','--name-only',commit,'--',...roots],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:2*1024**2}).trim().split('\n').filter(Boolean).filter(name=>!name.startsWith('scripts/deploy/')||/^(?:customer-|managed-controller|managed-host|package-customer|write-customer|pipeline-host-(?:producer|cache)|with-heavy-deploy-lease|heavy-deploy-lease)/.test(path.basename(name))).filter(name=>!name.startsWith('patches/')||/app-builder-lib/.test(name)).sort();
+ const names=(await executeFile('git',['-C',source,'ls-tree','-r','--name-only',commit,'--',...roots],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:30000,maxBuffer:2*1024**2})).stdout.trim().split('\n').filter(Boolean).filter(name=>!name.startsWith('scripts/deploy/')||/^(?:customer-|managed-controller|managed-host|package-customer|write-customer|pipeline-host-(?:producer|cache)|with-heavy-deploy-lease|heavy-deploy-lease)/.test(path.basename(name))).filter(name=>!name.startsWith('patches/')||/app-builder-lib/.test(name)).sort();
  if(!names.length||names.length>4096)throw Error('Bounded frozen host source closure required');
- const files=names.map(name=>[name,digest(frozen(source,commit,name))]);
- const lock=frozen(source,commit,'pnpm-lock.yaml').toString('utf8');
- const toolchain={node:process.version,nodeSha256:digest(fs.readFileSync(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
- if(process.platform==='darwin')toolchain.osBuild=execFileSync('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096,stdio:['ignore','pipe','ignore']}).trim();
- if(process.platform==='darwin')toolchain.xcode=execFileSync('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536,stdio:['ignore','pipe','ignore']}).trim();
+ const frozen=await frozenBatch(source,commit,[...names,'pnpm-lock.yaml']);
+ const files=[];for(const name of names){files.push([name,digest(frozen.get(name))]);if(files.length%32===0)await new Promise(resolve=>setImmediate(resolve));}
+ const lock=frozen.get('pnpm-lock.yaml').toString('utf8');
+ const toolchain={node:process.version,nodeSha256:digest(await fs.promises.readFile(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
+ if(process.platform==='darwin')toolchain.osBuild=(await executeFile('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096})).stdout.trim();
+ if(process.platform==='darwin')toolchain.xcode=(await executeFile('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536})).stdout.trim();
  const value={sourceSha256:digest(JSON.stringify(recipeSha256===undefined?files:{files,recipeSha256})),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
  return {value,sha256:digest(JSON.stringify(value))};
 }
