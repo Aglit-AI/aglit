@@ -13,6 +13,8 @@ export interface CustomerWindowsGuestUiLease {
   sdkToken: Buffer;
   assertLive(): Promise<void>;
   close(): Promise<void>;
+  isLive?(): boolean;
+  onInvalidated?(listener:()=>void):()=>void;
 }
 const channelPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 type Frame = {kind:'open'|'opened'|'end'|'close'|'pause'|'resume';channel:string}|{kind:'data';channel:string;data:string};
@@ -83,7 +85,7 @@ class GuestChannels {
 }
 
 export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLease):Promise<{
-  url:string;token:string;detach():Promise<void>;
+  url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
 }> {
   await lease.assertLive();
   if(!Buffer.isBuffer(lease.sdkToken)||! /^[A-Za-z0-9._~-]{16,8190}$/.test(lease.sdkToken.toString('utf8'))) {
@@ -92,8 +94,12 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
   const capability=randomBytes(32),expiresAt=Date.now()+15*60*1000;
   const sockets=new Set<Socket>();let detachPromise:Promise<void>|undefined;
   let server:ReturnType<typeof createServer>|undefined;
+  const listeners=new Set<()=>void>();
+  let revoked=false;
+  const invalidate=()=>{if(revoked)return;revoked=true;for(const listener of listeners){try{listener();}catch{/* Presentation cannot interrupt relay closure. */}}};
+  const unsubscribe=lease.onInvalidated?.(invalidate);
   const detach=()=>detachPromise??=(async()=>{
-    clearTimeout(expiry);capability.fill(0);lease.sdkToken.fill(0);channels.destroy();
+    invalidate();unsubscribe?.();clearTimeout(expiry);capability.fill(0);lease.sdkToken.fill(0);channels.destroy();
     for(const socket of sockets)socket.destroy();
     if(server?.listening)await new Promise<void>(resolve=>server!.close(()=>resolve()));
     await lease.close();
@@ -150,6 +156,6 @@ export async function openCustomerWindowsGuestUi(lease:CustomerWindowsGuestUiLea
   try {
     await new Promise<void>((resolve,reject)=>{server!.once('error',reject);server!.listen(0,'127.0.0.1',resolve);});
     const address=server.address();if(!address||typeof address==='string')throw Error();
-    await lease.assertLive();return {url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach};
+    await lease.assertLive();return {url:`http://127.0.0.1:${address.port}`,token:capability.toString('hex'),detach,isLive:()=>!revoked&&!detachPromise&&Date.now()<expiresAt&&lease.isLive?.()===true,onInvalidated:listener=>{listeners.add(listener);return()=>{listeners.delete(listener);};}};
   }catch(error){await detach();throw error;}
 }

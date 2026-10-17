@@ -7,6 +7,9 @@ const request = (action: string, input?: unknown) => ipcRenderer.invoke('custome
 contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
   platform: process.platform,
   customerHost: Object.freeze({
+    supportsChatRead:()=>ipcRenderer.sendSync('customer-host-chat-read:supported')===true,
+    chatReadScope:()=>ipcRenderer.sendSync('customer-host-chat-read:scope'),
+    onChatReadInvalidated:(listener:()=>void)=>{const handler=()=>listener();ipcRenderer.on('customer-host-chat-read:invalidated',handler);return()=>{ipcRenderer.removeListener('customer-host-chat-read:invalidated',handler);};},
     getConnectionState: (diagnosticBinding?:CustomerHostDiagnosticBinding) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'state',...(diagnosticBinding?{diagnosticBinding}:{}) }),
     request: (request:CustomerHostRequest) => ipcRenderer.invoke('customer-host-sdk-v1', { action:'request', request }),
     openVoice: async (query:CustomerHostVoiceQuery, listener:(event:CustomerHostVoiceEvent)=>void) => {

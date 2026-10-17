@@ -1,6 +1,6 @@
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { rememberNativeWarmChatRead, nativeChatReadScope, rememberWarmChatRead, revokeWarmChatRead, warmChatReadInvalidation } from '../utils/warmChatRead';
-import {isCustomerHostGuestView,customerHostResponse} from './customer-host-transport';
+import {isCustomerHostGuestView,customerHostResponse,customerHostChatReceipt} from './customer-host-transport';
 import { decodeRemoteHttpResponse } from '@aglit-ai/crypto/remote-http-channel';
 import { verifyRemoteBootstrapIdentity, readVerifiedDeviceFingerprint } from './verified-device-identity';
 import { getRemoteUserEmail } from '../config/api-auth-storage';
@@ -1998,9 +1998,19 @@ const makeRequest = async <T>(
 ): Promise<T> => {
   throwIfRequestAborted(options?.signal);
   if(context==='desktop'&&isCustomerHostGuestView()){
-    const response=await customerHostResponse(method,path,body,{signal:options?.signal});
-    if(!response.ok)throw Object.assign(new Error('Mini computer request failed ('+response.status+')'),{status:response.status});
-    return (response.status===204?undefined:await response.json()) as T;
+    const account=useWebChatDockStore.getState().accountScopeKey,read=options?.protectedChatRead;
+    const invalidation=read?warmChatReadInvalidation(account,read.deviceId,read.sessionId):null;
+    try{
+      const response=await customerHostResponse(method,path,body,{signal:options?.signal,protectedChatRead:Boolean(read)});
+      if(!response.ok)throw Object.assign(new Error('Mini computer request failed ('+response.status+')'),{status:response.status});
+      const data=response.status===204?undefined:await response.json();throwIfRequestAborted(options?.signal);
+      if(read){const receipt=customerHostChatReceipt(response),conversation=data?.conversation as SessionConversation|undefined;
+        if(receipt&&conversation)rememberNativeWarmChatRead(account,read.deviceId,conversation,receipt,()=>
+          useWebChatDockStore.getState().accountScopeKey===account&&warmChatReadInvalidation(account,read.deviceId,read.sessionId)===invalidation);
+        else revokeWarmChatRead(account,read.deviceId,read.sessionId);
+      }
+      return data as T;
+    }catch(error){if(read)revokeWarmChatRead(account,read.deviceId,read.sessionId);throw error;}
   }
   const assertRequestScope = context === 'remote' ? captureRemoteScope() : () => {};
   ({ method, path, body } = privateAssetRequest(method, path, body));

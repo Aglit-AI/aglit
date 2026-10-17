@@ -1,6 +1,7 @@
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { isCustomerHostGuestView, customerHostTransportGeneration, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import { isCustomerHostGuestView, customerHostChatReadScope, customerHostTransportGeneration, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 import type { NativeChatReadBridge, NativeChatReadReceipt, NativeChatReadScope } from '../../shared/native-chat-read';
 import type { SessionConversation } from '@aglit-ai/types';
 import { getPublicChatAuthSessionId, getPublicChatAuthGeneration, PUBLIC_CHAT_AUTH_CHANGED_EVENT, getRemoteUserEmail, REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
@@ -10,7 +11,7 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 // The closure belongs to the exact channel that completed the protected read.
 type Receipt = { workspace: string | null; current: () => boolean };
 const receipts = new Map<string, Receipt>();
-type LocalReceipt = { receipt: NativeChatReadReceipt; workspace: string | null; current: () => boolean };
+type LocalReceipt = { receipt: NativeChatReadReceipt | CustomerHostChatReadReceipt; workspace: string | null; current: () => boolean };
 const localReceipts = new Map<string, LocalReceipt>();
 const localResponses = new WeakMap<SessionConversation, { id: string; owned: LocalReceipt }>();
 let nativeBridge: NativeChatReadBridge | undefined;
@@ -28,19 +29,24 @@ export function nativeChatReadScope(): NativeChatReadScope | null {
       Number.isSafeInteger(scope.epoch) && scope.epoch >= 0 ? scope : null;
   } catch { return null; }
 }
-const sameLocalScope = (receipt: NativeChatReadScope): boolean => {
-  const scope = nativeChatReadScope();
+export function customerChatReadScope():CustomerHostChatReadScope|null{
+  if(getRemoteRuntime().enabled||getPublicChatAuthSessionId())return null;
+  return customerHostChatReadScope();
+}
+const sameLocalScope = (receipt: NativeChatReadScope | CustomerHostChatReadScope): boolean => {
+  const scope = receipt.kind==='customer-host'?customerChatReadScope():nativeChatReadScope();
   return scope?.namespace === receipt.namespace && scope.epoch === receipt.epoch;
 };
 const localKey = (account: string | null, device: string, agent: string, session: string) =>
   JSON.stringify([account, device, agent, session]);
 export function rememberNativeWarmChatRead(
   account: string | null, device: string, conversation: SessionConversation,
-  receipt: NativeChatReadReceipt, current: () => boolean
+  receipt: NativeChatReadReceipt | CustomerHostChatReadReceipt, current: () => boolean
 ): void {
-  if (!current() || receipt.kind !== 'native-local' || !sameLocalScope(receipt) ||
+  if (!current() || !['native-local','customer-host'].includes(receipt.kind) || !sameLocalScope(receipt) ||
       receipt.deviceId !== device || receipt.sessionId !== conversation.id || receipt.agentId !== conversation.agentId ||
-      conversation.sessionContext?.deviceId !== device || conversation.sessionContext?.__aglitPlaceholderSnapshot) return;
+      conversation.sessionContext?.deviceId !== device || conversation.sessionContext?.__aglitPlaceholderSnapshot ||
+      receipt.kind==='customer-host'&&receipt.workspaceId!==(conversation.sessionContext?.workspaceId??null)) return;
   const id = localKey(account, device, conversation.agentId, conversation.id);
   const runtime = JSON.stringify(getRemoteRuntime());
   const publicGeneration = getPublicChatAuthGeneration();
