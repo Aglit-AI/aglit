@@ -37,10 +37,11 @@ async function assertDistinctWorkerSourceReusable(config,source,file,value,{job,
  const owner=read(currentOwnerFile);
  if(Object.keys(owner).sort().join(',')!=='jobId,pid,source'||owner.jobId!==job.id||owner.source!==job.sha||owner.pid!==process.pid||!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,read(sourceOwnerFile)))throw Error('Current exclusive native source owner required');
  const head=()=>execFileSync('git',['--no-optional-locks','-C',source,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,maxBuffer:4096}).trim(),originalHead=head();
+ const provenancePath=path.join(workspace.root,'source-provenance.json'),provenanceBytes=readBytes(provenancePath);
  if(!/^[a-f0-9]{40}$/.test(originalHead))throw Error('Frozen Worker source identity unavailable');
  const assertClosed=()=>{
   processAbsent(original.owner.pid);for(const child of original.observedChildren)processAbsent(child.pid);
-  if(!readBytes(file).equals(originalBytes)||!readBytes(currentOwnerFile).equals(currentOwnerBytes)||!readBytes(sourceOwnerFile).equals(sourceOwnerBytes)||head()!==originalHead)throw Error('Worker source custody changed');
+  if(!readBytes(file).equals(originalBytes)||!readBytes(currentOwnerFile).equals(currentOwnerBytes)||!readBytes(sourceOwnerFile).equals(sourceOwnerBytes)||!readBytes(provenancePath).equals(provenanceBytes)||head()!==originalHead)throw Error('Worker source custody changed');
  };
  assertClosed();
  noNativeReference('/usr/bin/pgrep',['-f',original.jobId]);
@@ -48,7 +49,18 @@ async function assertDistinctWorkerSourceReusable(config,source,file,value,{job,
  noNativeReference('/usr/sbin/lsof',['-nP','+D',workspace.outputs,'-Fpn']);
  // This pure reader proves the independent immutable snapshot, not publication
  // settlement or a fabricated reconciliation assignment.
- const readArtifacts=()=>require('./pipeline-web-retained-preparation.cjs').readRetainedWebArtifacts({root:source,output:workspace.outputs,jobId:original.jobId,sha:original.source,gitRoot:source});
+ const retainer=require('./pipeline-web-retained-preparation.cjs'),args={root:source,output:workspace.outputs,jobId:original.jobId,sha:original.source,gitRoot:source};
+ if(fs.readdirSync(workspace.outputs).length===0){
+  // An install can fail before the resource adapter retains anything. Preserve
+  // the bytes observed in this exact old checkout before the new one advances.
+  await retainer.retainClosedWebPreparation({...args,job,authorize,assertClosed:()=>{
+   assertClosed();
+   noNativeReference('/usr/bin/pgrep',['-f',original.jobId]);
+   noNativeReference('/usr/sbin/lsof',['-nP','-a','-d','cwd','-Fpn','--',source]);
+   noNativeReference('/usr/sbin/lsof',['-nP','+D',workspace.outputs,'-Fpn']);
+  }});
+ }
+ const readArtifacts=()=>retainer.readRetainedWebArtifacts(args);
  const retained=readArtifacts();if(retained.artifactCount<1)throw Error('Original retained Worker preparation required');
  assertClosed();
  if(!liveWorkerAdmission(await authorize(),job))throw Error('Worker source admission changed');
