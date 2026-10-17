@@ -32,6 +32,22 @@ Read admission timestamps for the admitted-build interval. A publication wait is
 part of publish/verify, not compiler time. Timings never include command arguments,
 environment values, tokens, signing material or raw error content.
 
+## Public API preparation
+
+Explicit `--managed-rollout --managed-public-api-only` preparation installs the
+Public API and Pipeline workspace dependency closures. It does not calculate
+Chrome extension history, install the desktop closure, or add a desktop rebuild
+flag, read desktop bundle metadata, or resolve/prune desktop release storage.
+Desktop preparation still verifies complete extension history before
+installing dependencies; desktop packaging and resource receipt checks remain
+mandatory.
+
+Committed-source cache provenance and manifests bind the dependency scope.
+Public API closures cannot seed desktop caches, and older unscoped entries are
+accepted only as desktop entries. A successful Public API publication never
+establishes desktop runtime build provenance. Publication authorization, native
+repair records, listener tickets, and approval requirements are unchanged.
+
 ## Measurements available before these cache changes
 
 These are actual Pipeline receipt intervals on Agle, not equivalent release

@@ -10280,6 +10280,7 @@ function findReusableCommittedSourceDependencies({
   committedSourceRoot,
   sourceLockfileSha256,
   excludedStageRoot,
+  dependencyScope = 'desktop',
 }) {
   if (!fs.existsSync(committedSourceRoot)) {
     return null;
@@ -10307,6 +10308,7 @@ function findReusableCommittedSourceDependencies({
       const candidateSourceRoot = manifest.sourceRoot;
       return (
         manifest.schemaVersion === COMMITTED_SOURCE_CACHE_SCHEMA_VERSION &&
+        (manifest.dependencyScope || 'desktop') === dependencyScope &&
         (manifest.status === 'completed' ||
           manifest.status === 'preparing' ||
           manifest.dependenciesStatus === 'completed') &&
@@ -10855,6 +10857,8 @@ function readCommittedDeployTooling({ repoRoot, sourceCommit }) {
 }
 
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
+  const publicApiOnly = args.includes('--managed-public-api-only');
+  const dependencyScope = publicApiOnly ? 'public-api' : 'desktop';
   const launcherCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
     normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();
@@ -10863,6 +10867,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     ['rev-parse', '--verify', `${requestedSourceCommit}^{commit}`],
     { cwd: REPO_ROOT, encoding: 'utf8' }
   ).trim();
+  // Public API publication never packages the desktop extension. Desktop builds
+  // still verify its complete history before any dependency installation.
+  const managedExtensionRevisionCount = publicApiOnly
+    ? null
+    : extensionRevisionCount(REPO_ROOT, sourceCommit);
   const sourceBranch = getCurrentBranch();
   const committedSourceRoot = path.join(DEPLOY_STATE_DIR, 'committed-source');
   const requestedBaseCommit = normalizeOptionalString(process.env.AGLIT_DEPLOY_BASE_REVISION);
@@ -10930,6 +10939,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     .update(
       JSON.stringify({
         schemaVersion: COMMITTED_SOURCE_CACHE_SCHEMA_VERSION,
+        dependencyScope,
         sourceCommit,
         sourceTree,
         sourceLockfileSha256,
@@ -11008,6 +11018,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         committedSourceRoot,
         sourceLockfileSha256,
         excludedStageRoot: stageRoot,
+        dependencyScope,
       });
       const seededDependencyTrees = seedCommittedSourceDependencies({
         sourceRoot,
@@ -11058,6 +11069,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     });
     manifest = {
       schemaVersion: COMMITTED_SOURCE_CACHE_SCHEMA_VERSION,
+      dependencyScope,
       status: 'preparing',
       dependenciesStatus:
         cacheHit || (resumableCache && manifest?.dependenciesStatus === 'completed')
@@ -11149,8 +11161,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             'install',
             '--prefer-offline',
             '--frozen-lockfile',
-            '--filter',
-            '@aglit-ai/desktop-app...',
+            ...(publicApiOnly ? [] : ['--filter', '@aglit-ai/desktop-app...']),
             '--filter',
             '@aglit-ai/public-api...',
             // These default exporters are build prerequisites rather than desktop runtime
@@ -11178,6 +11189,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
     const needsFullCommittedSourceBuild =
+      !publicApiOnly &&
       !changedFilesOverride &&
       !hasReusablePackagedBundleForSource &&
       !canUseScopedRuntimeOnlyBuild &&
@@ -11198,7 +11210,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       // an explicit request from the outer caller disables exact-artifact reuse.
       AGLIT_DEPLOY_ALLOW_PREPARED_REUSE: args.includes('--force-rebuild-managed') ? '0' : '1',
       AGLIT_DEPLOY_SOURCE_COMMIT: sourceCommit,
-      AGLIT_MANAGED_EXTENSION_REVISION_COUNT: extensionRevisionCount(REPO_ROOT, sourceCommit),
+      ...(!publicApiOnly
+        ? { AGLIT_MANAGED_EXTENSION_REVISION_COUNT: managedExtensionRevisionCount }
+        : {}),
       AGLIT_DEPLOY_SOURCE_BRANCH: sourceBranch,
       AGLIT_DEPLOY_SOURCE_MANIFEST: manifestPath,
       AGLIT_DEPLOY_SOURCE_GIT_ROOT: REPO_ROOT,
@@ -11207,6 +11221,9 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         ? { AGLIT_MANAGED_ROLLOUT_CHANGED_FILES: JSON.stringify(changedFiles) }
         : {}),
     };
+    if (publicApiOnly) {
+      delete childEnv.AGLIT_MANAGED_EXTENSION_REVISION_COUNT;
+    }
     const managedDevicesSecretsRoot = path.join(
       REPO_ROOT,
       'packages',
@@ -11629,8 +11646,10 @@ async function main() {
   }
   prepareDeployWorkspaceDirs();
 
-  const desktopReleaseStorage = resolveDesktopReleaseStorage();
-  log(`Full desktop release storage: ${desktopReleaseStorage}`);
+  if (!managedPublicApiOnly) {
+    const desktopReleaseStorage = resolveDesktopReleaseStorage();
+    log(`Full desktop release storage: ${desktopReleaseStorage}`);
+  }
 
   const requiresGitHubCliAuth =
     !isDryRun &&
@@ -11681,7 +11700,7 @@ async function main() {
         error('Managed rollout requires macOS; native Windows supports --build-only --os win.');
         process.exit(1);
       }
-      if (!isDryRun && !args.includes('--skip-startup-cleanup')) {
+      if (!managedPublicApiOnly && !isDryRun && !args.includes('--skip-startup-cleanup')) {
         pruneStaleManagedDesktopBuildCaches();
       }
     }
@@ -11690,7 +11709,9 @@ async function main() {
     let managedBundleMetadata = null;
     let precomputedReusableManagedBundle = null;
     if (managedRollout) {
-      managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
+      if (!managedPublicApiOnly) {
+        managedBundleMetadata = readManagedMacBundleMetadata(getReleaseDir());
+      }
       if (
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
         !reuseManagedFastPayload
