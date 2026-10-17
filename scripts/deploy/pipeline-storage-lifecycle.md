@@ -8,6 +8,14 @@ whether installation is needed. Authored edits and unknown publication custody
 block reuse. An unfinished or uncertain publication keeps its original preparation
 until the original job is reconciled; it never causes an unbounded second slot.
 Historical per-revision sources remain under their existing recovery/retention ownership.
+Host dependency projections identify their complete frozen input bytes rather than
+the job's commit SHA. An unchanged projection can reuse its installation across
+commits in the same locked slot. Every input is still compared with the current
+frozen Git revision. Original v2 ownership receipts remain unchanged and are
+accepted only when their exact input list matches; changed or unknown projections
+remain protected. The pending-capacity guard accepts both the original host v4
+revision path and its reusable slot, with the same capacity checks. Existing
+dependency fingerprints transition once to the content-based projection identity.
 Frozen adapters without `pipeline-source-reuse-policy.json` reuse their existing
 legacy source paths. Their pool may not grow past two entries; an already larger
 historical pool never gets another allocation. This preserves older provenance
