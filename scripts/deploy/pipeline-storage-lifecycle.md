@@ -8,6 +8,10 @@ whether installation is needed. Authored edits and unknown publication custody
 block reuse. An unfinished or uncertain publication keeps its original preparation
 until the original job is reconciled; it never causes an unbounded second slot.
 Historical per-revision sources remain under their existing recovery/retention ownership.
+Frozen adapters without `pipeline-source-reuse-policy.json` reuse their existing
+legacy source paths. Their pool may not grow past two entries; an already larger
+historical pool never gets another allocation. This preserves older provenance
+contracts while new reviewed revisions use the fixed slot.
  Deployment commands now use `deployment-tools/<ABI>/source`, locked for the
 whole command, instead of creating `release-tooling/<release>/source`. Archives,
 signed installers and admission receipts remain release-specific in the artifact root.

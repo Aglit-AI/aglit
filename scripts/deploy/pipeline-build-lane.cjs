@@ -29,6 +29,19 @@ function lanePaths(config, job) {
   const revision = path.join(lane, 'reusable-v1');
   return { root, lane, preservedHostSource, source: path.join(revision, 'source'), cache: path.join(revision, 'cache'), store: path.join(root, 'shared', 'package-store') };
 }
+function resolveLanePaths(config, job) {
+  const paths = lanePaths(config, job);
+  let policy;
+  try { policy = JSON.parse(git(config.repo, ['show', job.sha + ':scripts/deploy/pipeline-source-reuse-policy.json'])); } catch { /* Frozen sources before this protocol keep their original layout. */ }
+  if (policy && Object.keys(policy).sort().join(',') === 'layout,version' && policy.version === 1 && policy.layout === 'reusable-v1') return paths;
+  const sources = path.join(paths.lane, 'sources'), revision = path.join(sources, job.sha);
+  // Older frozen adapters cannot admit the new provenance layout. Reuse their
+  // existing source, but never grow an unbounded legacy pool while waiting for
+  // a reviewed source revision containing the reusable protocol.
+  if (!fs.existsSync(path.join(revision, 'source')) && fs.existsSync(sources) && fs.readdirSync(sources).length >= 2) throw Error('Historical Pipeline source pool is full; use a reviewed revision with the reusable source protocol');
+  return { ...paths, source: path.join(revision, 'source'), cache: path.join(revision, 'cache') };
+}
+
 function directory(dir) {
   for (let p = dir; ; p = path.dirname(p)) {
     if (fs.existsSync(p)) { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink()) throw Error('Pipeline directory must not contain links'); }
@@ -139,7 +152,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
 async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {
-  const paths = lanePaths(config, job); directory(paths.root);
+  const paths = resolveLanePaths(config, job); directory(paths.root);
   const rootStat = fs.lstatSync(paths.root);
   if (process.getuid && (rootStat.uid !== process.getuid() || (rootStat.mode & 0o077))) throw Error('Pipeline build root must be owner-private');
   // This task-owned boundary also excludes caches from enclosing home-directory
@@ -280,4 +293,4 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   } finally { close(); }
   log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: false, elapsedMs: Date.now() - started } }));
 }
-module.exports = { pipelineRoot, lanePaths, acquireLane, installDependencies, checkout };
+module.exports = { pipelineRoot, lanePaths, resolveLanePaths, acquireLane, installDependencies, checkout };

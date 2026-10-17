@@ -11,12 +11,15 @@ test('two revisions use the same target source, dependency receipt and cache', a
   git(['init']); git(['config','user.name','Storage Test']); git(['config','user.email','storage-test@example.invalid']);
   fs.mkdirSync(path.join(repo,'scripts/dev'), { recursive: true });
   fs.writeFileSync(path.join(repo,'scripts/dev/task-worktree-profile.json'), JSON.stringify({ rootFiles:['task.txt','.gitignore'], workspaceManifests:[], alwaysExcludes:[], mediaExcludes:[] }));
+  fs.mkdirSync(path.join(repo,'scripts/deploy'), { recursive: true });
+  fs.writeFileSync(path.join(repo,'scripts/deploy/pipeline-source-reuse-policy.json'), JSON.stringify({version:1,layout:'reusable-v1'}));
   fs.writeFileSync(path.join(repo,'.gitignore'), 'node_modules/\n');
   fs.writeFileSync(path.join(repo,'task.txt'), 'first'); git(['add','.']); git(['commit','-m','first']); const first = git(['rev-parse','HEAD']);
   fs.writeFileSync(path.join(repo,'task.txt'), 'second'); git(['add','.']); git(['commit','-m','second']); const second = git(['rev-parse','HEAD']);
   const config = { repo, stateDirectory:path.join(root,'state'), releasePipelineDirectory:path.join(root,'pipeline') };
   const a = lanePaths(config, {sha:first, resourceId:'testflight'}), b = lanePaths(config, {sha:second, resourceId:'testflight'});
   assert.equal(a.source,b.source); assert.equal(a.cache,b.cache);
+  assert.equal(require('./pipeline-build-lane.cjs').resolveLanePaths(config,{sha:first,resourceId:'testflight'}).source,a.source);
   assert.notEqual(a.source,lanePaths(config,{sha:first,resourceId:'google-play'}).source);
   const run = async (exe,args,options) => execFileSync(exe,args,{cwd:options.cwd,encoding:'utf8',stdio:['ignore','pipe','pipe']});
   await checkout(config,a.source,first,run);
@@ -51,4 +54,19 @@ test('unsettled original publication blocks reuse without allocating a second so
   fs.writeFileSync(jobRoot + '/resource-lifecycle.json',JSON.stringify(value),{mode:0o600});
   assert.doesNotThrow(() => assertSourceReusable(config,source,'next'));
   assert.equal(sourceReusable({...value,completionAcknowledged:false}),false);
+});
+
+test('older frozen adapters cannot grow another source once their legacy pool is full', t => {
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aglit-source-pool-test-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const config={repo:root,stateDirectory:root+'/state',releasePipelineDirectory:root+'/pipeline'};
+  const job={sha:'a'.repeat(40),resourceId:'testflight'};
+  const {resolveLanePaths}=require('./pipeline-build-lane.cjs');
+  const paths=lanePaths(config,job), sources=path.join(paths.lane,'sources');
+  fs.mkdirSync(path.join(sources,'b'.repeat(40),'source'),{recursive:true});
+  fs.mkdirSync(path.join(sources,'c'.repeat(40),'source'),{recursive:true});
+  assert.throws(()=>resolveLanePaths(config,job),/source pool is full/);
+  fs.mkdirSync(path.join(sources,job.sha,'source'),{recursive:true});
+  assert.equal(resolveLanePaths(config,job).source,path.join(sources,job.sha,'source'));
+  assert.equal(fs.readdirSync(sources).length,3);
 });
