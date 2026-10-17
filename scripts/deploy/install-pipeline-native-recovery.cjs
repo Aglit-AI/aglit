@@ -22,8 +22,9 @@ if(args[0]==='--checkpoint'){
 }
 const existingStore=fs.existsSync(path.join(config.stateDirectory,'native-recovery'))?openStore(config):null;
 function nativeIdle(store=existingStore){
- if(checkpoint){if(!store)throw Error('Original native checkpoint unavailable');require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint,config,configPath,root,store,source,sourceOnlyInstallation:true});}
- if(store?.list().some(job=>!['verified','failed'].includes(job.state)&&job.id!==checkpoint?.predecessorJobId&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,job))||checkpoint&&store.list().some(job=>job.publicationContinuation?.predecessorJobId===checkpoint.predecessorJobId))throw Error('Original native repair owns work; preserve its exact record');
+ let ancestorIds=[];
+ if(checkpoint){if(!store)throw Error('Original native checkpoint unavailable');ancestorIds=require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint,config,configPath,root,store,source,sourceOnlyInstallation:true}).ancestorIds;}
+ if(store?.list().some(job=>!['verified','failed'].includes(job.state)&&!ancestorIds.includes(job.id)&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,job))||checkpoint&&store.list().some(job=>job.publicationContinuation?.predecessorJobId===checkpoint.predecessorJobId))throw Error('Original native repair owns work; preserve its exact record');
 }
 nativeIdle();
 const credentials=['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].map(k=>hash(read(config[k],32768))),configDigest=hash(read(configPath));

@@ -5,11 +5,18 @@ const path=require('node:path'),{execFileSync}=require('node:child_process');
 const {read,hash}=require('./pipeline-native-recovery-store.cjs');
 const {validate}=require('./pipeline-native-recovery-contract.cjs');
 const schema=require('../../packages/types/schema/pipeline-native-recovery-checkpoint.schema.json');
+const listenerKeyOf=c=>JSON.stringify(['listenerJobId','listenerUpdatedAt','listenerDigest','listenerSource','listenerBuildPid','listenerBuildBirthDigest','listenerBuildPlanDigest'].map(key=>c[key]));
 function parentContinuation(c){return {parentJobId:c.listenerJobId,parentUpdatedAt:c.listenerUpdatedAt,parentSource:c.listenerSource,parentBuildPid:c.listenerBuildPid,parentBuildBirthDigest:c.listenerBuildBirthDigest,parentBuildPlanDigest:c.listenerBuildPlanDigest,continuedAt:1};}
-function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snapshot,actor,targetJobId,sourceOnlyInstallation=false}){
+function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snapshot,actor,targetJobId,sourceOnlyInstallation=false,successorJobId,visited=new Set(),expectedListenerKey}){
  validate(c,schema);
+ if(visited.size>=4||visited.has(c.predecessorJobId))throw Error('Native continuation cycle or four-link limit reached');
+ const listenerKey=listenerKeyOf(c);
+ if(expectedListenerKey!==undefined&&listenerKey!==expectedListenerKey)throw Error('Native continuation changed its original listener checkpoint');
+ visited=new Set(visited);visited.add(c.predecessorJobId);
  const bytes=read(store.jobFile(c.predecessorJobId)),old=store.get(c.predecessorJobId),e=old.workerExecution;
- if(hash(bytes)!==c.predecessorDigest||old.revision!==c.predecessorRevision||old.state!=='uncertain'||old.publication||old.listenerJobId||old.listenerExecution||old.publicationContinuation||old.source===source||!e||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||!Number.isInteger(e.exitCode)||e.exitCode===0||e.signal)throw Error('Exact closed uncertain native publication checkpoint required');
+ if(hash(bytes)!==c.predecessorDigest||old.revision!==c.predecessorRevision||old.state!=='uncertain'||old.publication||old.listenerJobId||old.listenerExecution||old.source===source||!e||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||!Number.isInteger(e.exitCode)||e.exitCode===0||e.signal)throw Error('Exact closed uncertain native publication checkpoint required');
+ const children=store.list().filter(j=>j.publicationContinuation?.predecessorJobId===old.id);
+ if(children.length>1||children.length===1&&children[0].id!==successorJobId)throw Error('Original native checkpoint already has a different successor');
  if(targetJobId!==undefined&&targetJobId!==old.targetJobId)throw Error('Original publication target changed');
  if(actor&&old.actor.userId!==actor.userId)throw Error('Original recovery operator changed');
  try{process.kill(e.pid,0);throw Error('Original native publisher still exists');}catch(error){if(error.code!=='ESRCH')throw error;}
@@ -22,11 +29,30 @@ function verifyCheckpoint({checkpoint:c,config,configPath,root,store,source,snap
  }
  if(!snapshot&&!sourceOnlyInstallation)throw Error('Fresh authenticated canonical listener checkpoint required');
  require('./pipeline-listener-update.cjs').verifyContinuation({source,sourceOnlyInstallation,authorization:{configurationPath:configPath,listenerContinuation:parentContinuation(c),continuationParentVerified:!!snapshot}},config);
- return old;
+ const prior=old.publicationContinuation?verifyCheckpoint({checkpoint:old.publicationContinuation,config,configPath,root,store,source,snapshot,actor:actor||old.actor,targetJobId:old.targetJobId,sourceOnlyInstallation,successorJobId:old.id,visited,expectedListenerKey:listenerKey}):undefined;
+ if(prior){if(prior.predecessor.source===old.source)throw Error('Native continuation cannot repeat its predecessor source');git(['merge-base','--is-ancestor',prior.predecessor.source,old.source]);}
+ return {predecessor:old,ancestorIds:[old.id,...(prior?.ancestorIds||[])]};
 }
 function resolvedPredecessor(store,old){
- const matches=store.list().filter(j=>j.publicationContinuation?.predecessorJobId===old.id);
- return old.state==='uncertain'&&matches.length===1&&matches[0].state==='verified'&&!!matches[0].publication&&matches[0].publicationContinuation.predecessorDigest===hash(read(store.jobFile(old.id)));
+ try{
+  let current=old;const visited=new Set();let listenerKey;
+  for(let links=0;links<4;links++){
+   if(visited.has(current.id)||current.state!=='uncertain'||current.publication||current.listenerJobId||current.listenerExecution) return false;
+   visited.add(current.id);
+   const e=current.workerExecution;if(!e||!Number.isInteger(e.exitCode)||e.exitCode===0||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||e.signal)return false;
+   try{process.kill(e.pid,0);return false;}catch(error){if(error.code!=='ESRCH')return false;}
+   const children=store.list().filter(j=>j.publicationContinuation?.predecessorJobId===current.id);if(children.length!==1)return false;
+   const next=children[0],c=next.publicationContinuation;validate(c,schema);
+   const key=listenerKeyOf(c);
+   if(listenerKey!==undefined&&listenerKey!==key||c.predecessorDigest!==hash(read(store.jobFile(current.id)))||c.predecessorRevision!==current.revision||next.actor.userId!==old.actor.userId||next.targetJobId!==old.targetJobId||next.source===current.source)return false;
+   listenerKey=key;
+   const git=args=>execFileSync('git',['-C',next.sourceRoot,...args],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']}).trim();
+   if(git(['rev-parse',current.source+'^{tree}'])!==current.sourceTree)return false;git(['merge-base','--is-ancestor',current.source,next.source]);
+   if(next.state==='verified'&&next.publication){const completed=next.workerExecution;if(!completed||completed.exitCode!==0||completed.signal||!Number.isSafeInteger(completed.closedAt)||completed.closedAt<completed.startedAt)return false;const proof=require('./pipeline-native-recovery-publication.cjs').readProof(path.join(store.root,next.id,'publication.json'),{root:next.sourceRoot,jobId:next.id,source:next.source});return JSON.stringify(proof)===JSON.stringify(next.publication);}
+   current=next;
+  }
+ }catch{/* Uncertain or malformed ancestry never releases ownership. */}
+ return false;
 }
 function offeredContinuations(input){
  const {store,snapshot,actor}=input,offers=[];
