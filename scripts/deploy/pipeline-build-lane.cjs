@@ -184,8 +184,14 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   if (nodeLinker && modulesPresent) {
     const stat = fs.lstatSync(modules);
     if (stat.isFile() && !stat.isSymbolicLink() && stat.size <= 4 * 1024 ** 2) {
-      const layout = fs.readFileSync(modules, 'utf8').split(/\r?\n/).filter(line => line.startsWith('nodeLinker:'));
-      layoutMatches = layout.length === 1 && layout[0] === 'nodeLinker: ' + nodeLinker;
+      const metadata = fs.readFileSync(modules, 'utf8');
+      if (metadata.trimStart().startsWith('{')) {
+        // Native pnpm writes JSON to this YAML-compatible metadata file.
+        try { layoutMatches = JSON.parse(metadata).nodeLinker === nodeLinker; } catch { layoutMatches = false; }
+      } else {
+        const layout = metadata.split(/\r?\n/).filter(line => line.startsWith('nodeLinker:'));
+        layoutMatches = layout.length === 1 && layout[0] === 'nodeLinker: ' + nodeLinker;
+      }
     }
   }
   if (previous?.fingerprint === fingerprint && modulesPresent && layoutMatches) {
