@@ -60,7 +60,7 @@ class NotificationService: UNNotificationServiceExtension {
     private func unavailableContent() -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = "Aglit AI"
-        content.body = "Notification could not be verified."
+        content.body = "Notification content unavailable."
         return content
     }
 
@@ -298,10 +298,14 @@ class NotificationService: UNNotificationServiceExtension {
               let nonce = envelope["nonce"] as? String,
               let ciphertext = envelope["ciphertext"] as? String,
               let signatureText = auth["signature"] as? String,
-              let signature = Data(base64Encoded: signatureText),
-              let privateText = getPrivateKeyFromKeychain(), let privateData = Data(base64Encoded: privateText),
+              let signature = Data(base64Encoded: signatureText) else {
+            recordStage("proof_structure_invalid")
+            return false
+        }
+        guard let privateText = getPrivateKeyFromKeychain(),
+              let privateData = Data(base64Encoded: privateText),
               let privateKey = try? importPrivateKey(from: privateData) else {
-            recordStage("proof_or_key_missing")
+            recordStage("private_key_unavailable")
             return false
         }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
@@ -324,14 +328,24 @@ class NotificationService: UNNotificationServiceExtension {
         var result: AnyObject?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
               let trustData = result as? Data,
-              let trust = try? JSONSerialization.jsonObject(with: trustData) as? [String: Any],
-              trust["activeAccountHash"] as? String == account,
-              let anchors = trust["anchors"] as? [String: String],
-              let pem = anchors[source], let keyData = rsaKeyData(pem),
+              let trust = try? JSONSerialization.jsonObject(with: trustData) as? [String: Any] else {
+            recordStage("trust_record_unavailable")
+            return false
+        }
+        guard trust["activeAccountHash"] as? String == account else {
+            recordStage("account_mismatch")
+            return false
+        }
+        guard let anchors = trust["anchors"] as? [String: String],
+              let pem = anchors[source] else {
+            recordStage("source_anchor_missing")
+            return false
+        }
+        guard let keyData = rsaKeyData(pem),
               let key = SecKeyCreateWithData(keyData as CFData,
                 [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeyClass: kSecAttrKeyClassPublic] as CFDictionary, nil)
         else {
-            recordStage("trust_anchor_missing")
+            recordStage("source_anchor_invalid")
             return false
         }
         let canonical = ["aglit-notification-v1", source, account, fingerprint,

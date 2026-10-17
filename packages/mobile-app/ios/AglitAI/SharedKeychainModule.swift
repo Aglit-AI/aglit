@@ -49,16 +49,32 @@ class SharedKeychainModule: NSObject {
     }
 
     @objc
-    func drainNotificationServiceStages(_ resolver: @escaping RCTPromiseResolveBlock,
-                                        rejecter: @escaping RCTPromiseRejectBlock) {
+    func readNotificationServiceStages(_ resolver: @escaping RCTPromiseResolveBlock,
+                                       rejecter: @escaping RCTPromiseRejectBlock) {
         guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile") else {
             resolver([]); return
         }
         defaults.synchronize()
         let key = "notification-service-stages-v1"
         let stages = defaults.stringArray(forKey: key) ?? []
-        defaults.removeObject(forKey: key)
         resolver(stages)
+    }
+
+    @objc
+    func acknowledgeNotificationServiceStages(_ stages: NSArray, resolver: @escaping RCTPromiseResolveBlock,
+                                              rejecter: @escaping RCTPromiseRejectBlock) {
+        guard let defaults = UserDefaults(suiteName: "group.ai.aglit.mobile"),
+              let received = stages as? [String], !received.isEmpty else {
+            resolver(false); return
+        }
+        defaults.synchronize()
+        let key = "notification-service-stages-v1"
+        let current = defaults.stringArray(forKey: key) ?? []
+        guard Array(current.prefix(received.count)) == received else {
+            resolver(false); return
+        }
+        defaults.set(Array(current.dropFirst(received.count)), forKey: key)
+        resolver(defaults.synchronize())
     }
 
     @objc

@@ -242,20 +242,29 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
   useEffect(() => {
     if (Platform.OS !== 'ios' || !hasSession) return;
     const native = NativeModules.SharedKeychainModule as
-      | { drainNotificationServiceStages(): Promise<string[]> }
+      | {
+          readNotificationServiceStages(): Promise<string[]>;
+          acknowledgeNotificationServiceStages(stages: string[]): Promise<boolean>;
+        }
       | undefined;
+    let inFlight = false;
     const drain = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
-        const stages = await native?.drainNotificationServiceStages();
+        const stages = await native?.readNotificationServiceStages();
         const safe = stages?.filter(stage =>
-          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|mutable_copy_failed|delivered_unavailable|delivered_content|expired|trust_disabled|proof_or_key_missing|proof_time_invalid|recipient_key_mismatch|trust_anchor_missing|signature_invalid|replay_store_failed|replay_store_invalid|replay_duplicate|payload_structure_invalid|decrypt_failed|decrypted_json_invalid)$/.test(stage)
+          /^\d{13}:(started|verified|verification_or_decryption_failed|account_changed|mutable_copy_failed|delivered_unavailable|delivered_content|expired|trust_disabled|proof_structure_invalid|private_key_unavailable|proof_time_invalid|recipient_key_mismatch|trust_record_unavailable|account_mismatch|source_anchor_missing|source_anchor_invalid|signature_invalid|replay_store_failed|replay_store_invalid|replay_duplicate|payload_structure_invalid|decrypt_failed|decrypted_json_invalid)$/.test(stage)
         ).slice(-64);
         if (safe?.length) {
-          void logPushDiagnostic({ apiBaseUrl, appVersion }, 'notification_service_outcomes',
+          const delivered = await logPushDiagnostic({ apiBaseUrl, appVersion }, 'notification_service_outcomes',
             { stages: safe });
+          if (delivered && stages) await native?.acknowledgeNotificationServiceStages(stages);
         }
       } catch {
         // Diagnostics never affect notification registration or presentation.
+      } finally {
+        inFlight = false;
       }
     };
     void drain();

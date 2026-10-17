@@ -39,7 +39,11 @@ RCT_EXTERN_METHOD(verifyForegroundNotification:(NSDictionary *)userInfo
                   resolver:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)
 
-RCT_EXTERN_METHOD(drainNotificationServiceStages:(RCTPromiseResolveBlock)resolver
+RCT_EXTERN_METHOD(readNotificationServiceStages:(RCTPromiseResolveBlock)resolver
+                  rejecter:(RCTPromiseRejectBlock)rejecter)
+
+RCT_EXTERN_METHOD(acknowledgeNotificationServiceStages:(NSArray *)stages
+                  resolver:(RCTPromiseResolveBlock)resolver
                   rejecter:(RCTPromiseRejectBlock)rejecter)
 
 @end
