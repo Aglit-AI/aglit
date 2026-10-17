@@ -68,7 +68,9 @@ async function startController() {
   let authority: CustomerGuestAuthority | undefined = managed;
   let updating = false;
   let updateCustody: Awaited<ReturnType<typeof mountCustomerHostUpdateCustody>> | undefined;
-  const controller = new LocalMacGuestController(() => {}, { resolve: options => {
+  const chatInvalidations=new Set<()=>void>();
+  const invalidateChat=()=>{for(const listener of chatInvalidations){try{listener();}catch{/* Presentation cannot interrupt native lifecycle. */}}};
+  const controller = new LocalMacGuestController(invalidateChat, { resolve: options => {
     if (!authority) throw new Error('Original native guest enrollment required'); return authority.resolve(options);
   } }, () => {
     if (!setup || !('custody' in setup)) throw new Error('Native Tart enrollment required'); return setup.custody.tartExecutable();
@@ -102,8 +104,7 @@ async function startController() {
     const current=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
     if('sid' in current&&'sid' in originalPrincipal?current.sid!==originalPrincipal.sid||current.hostBinding!==originalPrincipal.hostBinding:JSON.stringify(current)!==JSON.stringify(originalPrincipal))throw new Error('Original host owner required');
   };
-  const bridgeAudit=adopted?createCustomerHostBridgeAudit({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,assertOwner:assertHostOwner,
-    identity:async connection=>{
+  const chatIdentity=async(connection:object)=>{
       await assertHostOwner();
       if(connection!==product||!product)throw Error('Original authenticated host connection required');
       if(managed){if(controller.getStatus().state!=='ready')throw Error('Original managed viewer required');return managed.auditBinding();}
@@ -113,9 +114,10 @@ async function startController() {
       const bytes=await fs.promises.readFile(file);
       try{return{deviceId:current.enrollment.deviceId,deviceFingerprint:current.enrollment.publicKeyFingerprint,
         vmId:current.enrollment.vmId,hostBinding:current.enrollment.hostBinding,enrollmentSha256:createHash('sha256').update(bytes).digest('hex')};}finally{bytes.fill(0);}
-    }}):undefined;
-  const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,
-    connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
+    };
+  const bridgeAudit=adopted?createCustomerHostBridgeAudit({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,assertOwner:assertHostOwner,identity:chatIdentity}):undefined;
+  const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,identity:adopted?chatIdentity:undefined,
+    currentConnection:()=>product??null,connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
     state:()=>product?(process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
     let allowed=false;try{allowed=Boolean(product&&new URL(details.url).origin===productOrigin());}catch{}
@@ -147,7 +149,8 @@ async function startController() {
   const stopGuest=async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();return controller.stop();};
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating)throw new Error('Host update already preparing');
-    const active=await controller.start(options);product={url:active.url,token:active.token};
+    invalidateChat();nativeSdk.invalidateChat();
+    const active=await controller.start(options);product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{chatInvalidations.add(listener);return()=>{chatInvalidations.delete(listener);};}};
     await showPrimary();return{success:true,...active.status};
   };
   if (process.platform === 'darwin' && !managed) {
@@ -205,7 +208,7 @@ async function startController() {
         assertRuntime();
         if (updating || managedWindowsOpening || controller.getStatus().state === 'starting')
           throw new Error('Original managed viewer remains busy');
-        updating = true;
+        updating = true;nativeSdk.invalidateChat();
         try {
         // The administrative adoption capability never owns VM lifetime. Update
         // shutdown is separate from fresh setup cancellation and ordinary Quit.
