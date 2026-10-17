@@ -92,7 +92,7 @@ function beginResourceLifecycle(config,job){
 function resourceLaneMatches(source,lock,sha){
  if(!path.isAbsolute(source)||path.resolve(source)!==source||!path.isAbsolute(lock)||path.resolve(lock)!==lock||path.basename(lock)!=='.build-lock')return false;
  const lane=path.dirname(lock);
- return source===path.join(lane,'source')||/^[a-f0-9]{40}$/.test(sha)&&source===path.join(lane,'sources',sha,'source');
+ return require('./pipeline-lane-layout.cjs').laneSourceMatches(lane,source,sha);
 }
 function recordResourceLane(workspace,lane){const v=load(workspace),lock=path.join(lane.lane,'.build-lock');if(!resourceLaneMatches(lane.source,lock,v.source)||fs.realpathSync(lane.source)!==lane.source)throw Error('Invalid resource source lease');v.sourceRoot=lane.source;v.laneLock=lock;write(workspace,v);}
 function recordResourceChild(workspace,pid,add,close){

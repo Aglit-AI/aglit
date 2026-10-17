@@ -38,7 +38,7 @@ function run(executable, args, options = {}) {
     const generatedNames=execFileSync('git',['ls-files','-z','--',...paths],{cwd:lane.source}).toString().split('\0').filter(Boolean);
     const crypto=require('node:crypto');
     const files=Object.fromEntries(generatedNames.map(name=>[name,crypto.createHash('sha256').update(fs.readFileSync(path.join(lane.source,name))).digest('hex')]));
-    const native=path.join(lane.lane,'cache','generated-source-checkpoints',job.id);fs.mkdirSync(native,{recursive:true,mode:0o700});
+    const native=path.join(require('./pipeline-lane-layout.cjs').sourceCacheRoot(lane.source,job.sha),'generated-source-checkpoints',job.id);fs.mkdirSync(native,{recursive:true,mode:0o700});
     restore=require('./pipeline-ios-generated-source.cjs').preserveGeneratedSource({root:lane.source,source:job.sha,runId:job.id,native,files,generatedNames});
   }
   try{

@@ -38,14 +38,14 @@ function inspectLocalArchive(config,binding){
  // Any signing/export/upload output remains quarantined; only compilation is resumable.
  if(fs.readdirSync(workspace.root).some(n=>!['outputs','source-provenance.json','release-authorization.json'].includes(n))||fs.readdirSync(output).some(n=>!['native','build-timings.jsonl'].includes(n))||fs.readdirSync(native).some(n=>!['source-recipe.json','unpacked','compile-completed.json','generated-source-checkpoint'].includes(n))||fs.readdirSync(unpack).sort().join(',')!=='AglitAI.xcarchive,provenance.json')throw Error('Unknown local output prevents resume');
  const provenance=json(path.join(workspace.root,'source-provenance.json'),32768),sourceRoot=provenance.sourceRoot;
- const relative=typeof sourceRoot==='string'?path.relative(path.join(pipelineRoot(config),'mobile/ios'),sourceRoot).split(path.sep):[];
- if(provenance.version!==1||provenance.jobId!==targetJobId||provenance.sourceCommit!==source||relative.length!==2||relative[1]!=='source'||!/^darwin-arm64-node[1-9][0-9]*$/.test(relative[0]))throw Error('Unbound local source lane');
+ const lane=require('./pipeline-lane-layout.cjs').sourceLaneWithin(path.join(pipelineRoot(config),'mobile/ios'),sourceRoot,source,/^darwin-arm64-node[1-9][0-9]*$/);
+ if(provenance.version!==1||provenance.jobId!==targetJobId||provenance.sourceCommit!==source||!lane)throw Error('Unbound local source lane');
  directory(sourceRoot);directory(path.join(sourceRoot,'.git'));
  execFileSync('git',['diff','--quiet','HEAD'],{cwd:sourceRoot,timeout:10000});
  if(execFileSync('git',['rev-parse',source+'^{tree}'],{cwd:config.repo,encoding:'utf8',timeout:10000}).trim()!==provenance.sourceTree)throw Error('Local source tree mismatch');
  const owner=json(path.join(path.dirname(sourceRoot),'source-owner.json'),32768);
  if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,sourceRoot,owner))throw Error('Local source lane owner changed');
- const lock=path.join(path.dirname(sourceRoot),'.build-lock');
+ const lock=path.join(lane,'.build-lock');
  if(fs.existsSync(lock)){
   const active=json(path.join(lock,'owner.json'),32768);
   if(!binding.activeJobId||active.jobId!==binding.activeJobId||!Number.isSafeInteger(active.pid))throw Error('Local source lane is occupied');

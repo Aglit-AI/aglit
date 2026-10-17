@@ -10,7 +10,7 @@ function preserveGeneratedSource({root,source,runId,native,files,generatedNames=
  const git=args=>execFileSync('git',args,{cwd:root,encoding:'utf8',timeout:10000,maxBuffer:2000000}).trim();
  const regular=file=>{const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.uid!==process.getuid()||fs.realpathSync(file)!==file)throw Error('Generated source custody changed');return s;};
  const custody=()=>{
-  if(!path.isAbsolute(lane||'')||root!==path.join(lane,'source')||fs.realpathSync(root)!==root||(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||process.env.AGLIT_PIPELINE_BUILD_JOB_ID)!==runId||git(['rev-parse','HEAD'])!==source)throw Error('Generated source is outside the current Pipeline lane');
+  if(!path.isAbsolute(lane||'')||!require('./pipeline-lane-layout.cjs').laneSourceMatches(lane,root,source)||fs.realpathSync(root)!==root||(process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||process.env.AGLIT_PIPELINE_BUILD_JOB_ID)!==runId||git(['rev-parse','HEAD'])!==source)throw Error('Generated source is outside the current Pipeline lane');
   const file=path.join(lane,'.build-lock/owner.json');const stat=regular(file);if(stat.mode&0o077)throw Error('Pipeline build lock is not private');
   const owner=JSON.parse(fs.readFileSync(file,'utf8'));
   if(owner.jobId!==runId||owner.source!==source||!Number.isSafeInteger(owner.pid))throw Error('Another release owns this Pipeline lane');
