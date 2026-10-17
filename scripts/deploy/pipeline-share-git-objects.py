@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import struct
 import subprocess
@@ -14,18 +15,50 @@ import time
 ENV = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_TERMINAL_PROMPT': '0',
        'GIT_OPTIONAL_LOCKS': '0', 'GIT_NO_REPLACE_OBJECTS': '1', 'LC_ALL': 'C'}
 DEADLINE = time.monotonic() + 1200
+ACTIVE_GROUPS = set()
+
+
+def interrupted(signum, _frame):
+    for pid in list(ACTIVE_GROUPS):
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    raise SystemExit(128 + signum)
 
 
 def run(args, data=None, timeout=20, env=ENV, strict=False):
     timeout = min(timeout, DEADLINE - time.monotonic())
     if timeout <= 0:
         raise ValueError('Bounded migration budget expired; preserve the original intent')
-    r = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
-    if r.returncode or strict and r.stderr:
+    # Git's verification command owns an index-pack child. A timeout must close
+    # that exact process group too, rather than orphaning expensive verification.
+    proc = subprocess.Popen(args, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
+    ACTIVE_GROUPS.add(proc.pid)
+    try:
+        output, error = proc.communicate(input=data, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate(timeout=5)
+        raise
+    finally:
+        ACTIVE_GROUPS.discard(proc.pid)
+    if proc.returncode or strict and error:
         raise ValueError('Native Git/reference evidence unavailable: ' + args[0])
-    if len(r.stdout) > 32 * 1024 * 1024:
+    if len(output) > 32 * 1024 * 1024:
         raise ValueError('Bounded native evidence exceeded')
-    return r.stdout
+    return output
 
 
 def git(root, *args, data=None, timeout=20, env=ENV):
@@ -304,4 +337,6 @@ def main():
 
 
 if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     main()
