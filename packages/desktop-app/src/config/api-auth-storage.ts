@@ -1,3 +1,15 @@
+export const PUBLIC_CHAT_AUTH_CHANGED_EVENT = 'aglit:public-chat-auth-changed';
+let publicChatAuthGeneration = 0;
+const publicAuthValues = new Map<string, string | null>();
+export const getPublicChatAuthGeneration = () => publicChatAuthGeneration;
+const notifyPublicChatAuthChanged = (scope: string | null, value: string | null) => {
+  const key = scope ?? '';
+  if ((publicAuthValues.get(key) ?? null) === value) return;
+  publicAuthValues.set(key, value);
+  while (publicAuthValues.size > 64) publicAuthValues.delete(publicAuthValues.keys().next().value!);
+  publicChatAuthGeneration++;
+  window.dispatchEvent(new Event(PUBLIC_CHAT_AUTH_CHANGED_EVENT));
+};
 /* eslint-disable max-lines */
 import {
   isRemoteBrowserRoutePath,
@@ -503,6 +515,7 @@ export const setPublicChatAuthSessionId = (sessionId: string | null | undefined)
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
   const normalizedSessionId = normalizePublicChatAuthSessionForScope(sessionId);
   if (normalizedSessionId) {
+    notifyPublicChatAuthChanged(scopedStorageKey, normalizedSessionId);
     if (scopedStorageKey) {
       const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
         string,
@@ -625,6 +638,7 @@ export const clearPublicChatAuthSessionId = (): void => {
   }
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
+  notifyPublicChatAuthChanged(scopedStorageKey, null);
   if (scopedStorageKey) {
     const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
       string,

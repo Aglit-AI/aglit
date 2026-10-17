@@ -1,3 +1,4 @@
+import { nativeChatReadScope } from '../../../utils/warmChatRead';
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
@@ -267,9 +268,10 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled) {
+      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled || nativeChatReadScope()) {
         const runtime = getRuntimeAPI();
-        const requiresReadReceipt = runtime.getContext() === 'remote' && !publicAuthSessionId && Boolean(deviceId);
+        const requiresReadReceipt = !publicAuthSessionId && Boolean(deviceId) &&
+          (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()));
         const runtimeResult = await runtime.getChat(
           targetSessionId,
           targetAgentId,

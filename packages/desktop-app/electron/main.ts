@@ -1,3 +1,4 @@
+import { registerNativeChatReads } from './native-chat-read';
 import 'reflect-metadata';
 import { runtimeApiAuthorization } from '../api/src/middleware/local-sdk-http-authorization';
 import { admitLocalSdkVoiceUpgrade } from '../api/src/middleware/local-sdk-voice-authorization';
@@ -9218,6 +9219,15 @@ async function initializeServices() {
 
       // Register global IPC handler for all routers
       BaseRouter.registerGlobalIPCHandler();
+      const localChatSettings = container.resolve(SystemSettingsService);
+      registerNativeChatReads({
+        ipcMain,
+        ownsFrame: isOwnedLocalProductFrame,
+        routingEpoch: () => localChatSettings.getLocalChatReadEpoch(),
+        deviceId: () => remoteAccessService.getRegisteredDeviceId(),
+        subscribeRouting: listener => localChatSettings.subscribeLocalChatRouting(listener),
+        read: path => BaseRouter.handleApiRequest({ method: 'GET', path }, { isIpc: true }),
+      });
 
       try {
         const sdkHandle = startLocalSdkServer({

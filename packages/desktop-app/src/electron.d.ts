@@ -1,8 +1,10 @@
+import type { NativeChatReadBridge } from '../shared/native-chat-read';
 // Type declarations for Electron API exposed via preload script
 import type { Message as _Message } from '@aglit-ai/types';
 import type { ScreenOverlayState } from '../shared/screen-overlay';
 
 interface ElectronAPI {
+  nativeChatRead?: NativeChatReadBridge;
   platform?: string;
   invoke?: (channel: string, ...args: any[]) => Promise<any>;
   getDesktopCaptureSourceForStream?: (args: {

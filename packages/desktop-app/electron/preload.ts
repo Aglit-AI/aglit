@@ -1,3 +1,4 @@
+import type { NativeChatReadBridge } from '../shared/native-chat-read';
 import { contextBridge, ipcRenderer } from 'electron';
 
 import type { ApiAgent } from '../src/types/api';
@@ -327,6 +328,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Generic IPC invoke method for UnifiedAPIService
   invoke: invokeElectronApi,
+  nativeChatRead: Object.freeze({
+    scope: () => ipcRenderer.sendSync('native-chat-read:scope'),
+    read: (request: { path: string }) => ipcRenderer.invoke('native-chat-read:read', request),
+    onInvalidated: (listener: () => void) => {
+      const handler = () => listener();
+      ipcRenderer.on('native-chat-read:invalidated', handler);
+      return () => { ipcRenderer.removeListener('native-chat-read:invalidated', handler); };
+    },
+  } satisfies NativeChatReadBridge),
   getDesktopCaptureSourceForStream,
   setDisplayMediaTargetForStream,
 

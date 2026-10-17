@@ -1,11 +1,66 @@
+import { useWebChatDockStore } from '../stores/webChatDockStore';
+import { getRemoteRuntime } from '../config/remote-runtime';
+import { isCustomerHostGuestView, customerHostTransportGeneration, subscribeCustomerHostTransport } from '../api/customer-host-transport';
+import type { NativeChatReadBridge, NativeChatReadReceipt, NativeChatReadScope } from '../../shared/native-chat-read';
 import type { SessionConversation } from '@aglit-ai/types';
-import { getRemoteUserEmail, REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
+import { getPublicChatAuthSessionId, getPublicChatAuthGeneration, PUBLIC_CHAT_AUTH_CHANGED_EVENT, getRemoteUserEmail, REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT } from '../config/api-auth-storage';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 
 // Presentation receipts only, never persisted or accepted by an API as permission.
 // The closure belongs to the exact channel that completed the protected read.
 type Receipt = { workspace: string | null; current: () => boolean };
 const receipts = new Map<string, Receipt>();
+type LocalReceipt = { receipt: NativeChatReadReceipt; workspace: string | null; current: () => boolean };
+const localReceipts = new Map<string, LocalReceipt>();
+const localResponses = new WeakMap<SessionConversation, { id: string; owned: LocalReceipt }>();
+let nativeBridge: NativeChatReadBridge | undefined;
+export function nativeChatReadScope(): NativeChatReadScope | null {
+  try {
+    if (getRemoteRuntime().enabled || getPublicChatAuthSessionId() || isCustomerHostGuestView()) return null;
+    const bridge = typeof window !== 'undefined' ? window.electronAPI?.nativeChatRead : undefined;
+    if (!bridge) return null;
+    if (nativeBridge !== bridge) {
+      nativeBridge = bridge;
+      bridge.onInvalidated(clearWarmChatReads);
+    }
+    const scope = bridge.scope();
+    return scope?.kind === 'native-local' && typeof scope.namespace === 'string' && scope.namespace.length > 0 &&
+      Number.isSafeInteger(scope.epoch) && scope.epoch >= 0 ? scope : null;
+  } catch { return null; }
+}
+const sameLocalScope = (receipt: NativeChatReadScope): boolean => {
+  const scope = nativeChatReadScope();
+  return scope?.namespace === receipt.namespace && scope.epoch === receipt.epoch;
+};
+const localKey = (account: string | null, device: string, agent: string, session: string) =>
+  JSON.stringify([account, device, agent, session]);
+export function rememberNativeWarmChatRead(
+  account: string | null, device: string, conversation: SessionConversation,
+  receipt: NativeChatReadReceipt, current: () => boolean
+): void {
+  if (!current() || receipt.kind !== 'native-local' || !sameLocalScope(receipt) ||
+      receipt.deviceId !== device || receipt.sessionId !== conversation.id || receipt.agentId !== conversation.agentId ||
+      conversation.sessionContext?.deviceId !== device || conversation.sessionContext?.__aglitPlaceholderSnapshot) return;
+  const id = localKey(account, device, conversation.agentId, conversation.id);
+  const runtime = JSON.stringify(getRemoteRuntime());
+  const publicGeneration = getPublicChatAuthGeneration();
+  const customerGeneration = customerHostTransportGeneration();
+  const owned = { receipt, workspace: conversation.sessionContext?.workspaceId ?? null, current: () =>
+    current() && JSON.stringify(getRemoteRuntime()) === runtime &&
+    getPublicChatAuthGeneration() === publicGeneration && customerHostTransportGeneration() === customerGeneration,
+  };
+  localReceipts.delete(id);
+  localReceipts.set(id, owned);
+  localResponses.set(conversation, { id, owned });
+  blocked.delete(scopeKey(account, device, conversation.id));
+  while (localReceipts.size > 64) localReceipts.delete(localReceipts.keys().next().value!);
+  publish();
+}
+const currentLocalReceipt = (owned: LocalReceipt, conversation: SessionConversation, device: string): boolean =>
+  sameLocalScope(owned.receipt) && owned.current() &&
+  owned.receipt.deviceId === device && owned.receipt.sessionId === conversation.id && owned.receipt.agentId === conversation.agentId &&
+  owned.workspace === (conversation.sessionContext?.workspaceId ?? null) && conversation.sessionContext?.deviceId === device &&
+  !conversation.sessionContext?.__aglitPlaceholderSnapshot;
 const responseReceipts = new WeakMap<SessionConversation, { id: string; receipt: Receipt }>();
 const listeners = new Set<() => void>();
 let revision = 0;
@@ -23,13 +78,17 @@ export const subscribeWarmChatReads = (listener: () => void) => {
 export const warmChatReadRevision = () => revision;
 export const warmChatReadInvalidation = (account: string | null, device?: string | null, session?: string | null) =>
   `${invalidation}:${revoked.get(scopeKey(account, device, session)) ?? 0}`;
-export const clearWarmChatReads = () => { receipts.clear(); revoked.clear(); blocked.clear(); invalidation++; publish(); };
+export const clearWarmChatReads = () => { receipts.clear(); localReceipts.clear(); revoked.clear(); blocked.clear(); invalidation++; publish(); };
 export function revokeWarmChatRead(account: string | null, device: string, session: string) {
   const email = account?.replace(/^email:/, '').trim().toLowerCase();
   let removed = false;
   for (const [id] of receipts) {
     const [owner, target, , chat] = JSON.parse(id);
     if (owner === email && target === device && chat === session) { receipts.delete(id); removed = true; }
+  }
+  for (const [id] of localReceipts) {
+    const [owner, target, , chat] = JSON.parse(id);
+    if (owner === account && target === device && chat === session) { localReceipts.delete(id); removed = true; }
   }
   const scope = scopeKey(account, device, session);
   // Fence a concurrent late success even on a cold read. Repeated failures cannot
@@ -60,6 +119,9 @@ export function rememberWarmChatRead(
 export function captureWarmChatRead(
   account: string | null, device: string | null | undefined, conversation: SessionConversation
 ): (() => boolean) | null {
+  const local = localResponses.get(conversation);
+  if (device && local && local.id === localKey(account, device, conversation.agentId, conversation.id))
+    return () => localReceipts.get(local.id) === local.owned && currentLocalReceipt(local.owned, conversation, device);
   const email = account?.startsWith('email:') ? account.slice(6).trim().toLowerCase() : null;
   const owned = responseReceipts.get(conversation);
   if (!email || !device || !owned || owned.id !== key(email, device, conversation.agentId, conversation.id)) return null;
@@ -71,6 +133,10 @@ export function captureWarmChatRead(
 export function hasWarmChatRead(
   account: string | null, device: string | null | undefined, conversation: SessionConversation | null | undefined
 ): boolean {
+  if (device && conversation) {
+    const local = localReceipts.get(localKey(account, device, conversation.agentId, conversation.id));
+    if (local) return currentLocalReceipt(local, conversation, device);
+  }
   const email = account?.startsWith('email:') ? account.slice(6).trim().toLowerCase() : null;
   if (!email || email !== getRemoteUserEmail()?.trim().toLowerCase() || !device || !conversation ||
       conversation.sessionContext?.deviceId !== device || conversation.sessionContext?.__aglitPlaceholderSnapshot) return false;
@@ -79,8 +145,18 @@ export function hasWarmChatRead(
 }
 if (typeof window !== 'undefined') {
   window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, clearWarmChatReads);
+  window.addEventListener(PUBLIC_CHAT_AUTH_CHANGED_EVENT, clearWarmChatReads);
   window.addEventListener('storage', event => { if (!event.key || /^(aglit\.remoteSession\.|aglit\.remoteUser\.|aglit\.publicChat\.)/.test(event.key)) clearWarmChatReads(); });
 }
 useRemoteScopeStore.subscribe((state, previous) => {
-  if (state.cacheEpoch !== previous.cacheEpoch) clearWarmChatReads();
+  if (state.cacheEpoch !== previous.cacheEpoch || state.deviceId !== previous.deviceId ||
+      state.enabled !== previous.enabled || state.apiBasePath !== previous.apiBasePath ||
+      state.pageBasePath !== previous.pageBasePath || state.authReady !== previous.authReady ||
+      state.activeContext !== previous.activeContext) clearWarmChatReads();
+});
+
+subscribeCustomerHostTransport(clearWarmChatReads);
+
+useWebChatDockStore.subscribe((state, previous) => {
+  if (state.accountScopeKey !== previous.accountScopeKey) clearWarmChatReads();
 });
