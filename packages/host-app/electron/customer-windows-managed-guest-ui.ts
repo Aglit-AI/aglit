@@ -17,7 +17,7 @@ const directHelpers=new Set<string>();
 /** Native consent plus protected original-host/VM enrollment and a live signed
  * device-key challenge are all required. This never starts/stops a managed VM. */
 export async function openCustomerManagedWindowsProductUi(assertConsent:(state:CustomerManagedWindowsHyperVState)=>Promise<void>):Promise<{
- url:string;token:string;detach():Promise<void>;
+ url:string;token:string;detach():Promise<void>;isLive():boolean;onInvalidated(listener:()=>void):()=>void;
 }> {
  const before=await readCustomerManagedWindowsHyperV();
  if(!before?.enrollment.transport)throw new Error('Existing authenticated guest transport must be administratively enrolled');
@@ -79,12 +79,14 @@ try{
  }
  const child=spawn(executable,args,{env,windowsHide:true,stdio:['pipe','pipe','ignore']});child.stdin.on('error',()=>{});
  let closed=false,settled=false,exitCode:number|null=null,spawnFailed=false,closePromise:Promise<void>|undefined;
+ const invalidationListeners=new Set<()=>void>();
+ const invalidate=()=>{for(const listener of invalidationListeners){try{listener();}catch{/* Presentation cannot interrupt relay closure. */}}};
  const exited=new Promise<void>(resolve=>{
-  child.once('error',()=>{spawnFailed=true;settled=true;resolve();});child.once('close',code=>{exitCode=code;settled=true;resolve();});
+  child.once('error',()=>{spawnFailed=true;settled=true;invalidate();resolve();});child.once('close',code=>{exitCode=code;settled=true;invalidate();resolve();});
  });
  const output=new PassThrough();output.on('error',()=>{});
  const close=()=>closePromise??=(async()=>{
-  closed=true;child.stdin.end();let timer:ReturnType<typeof setTimeout>|undefined;
+  closed=true;invalidate();child.stdin.end();let timer:ReturnType<typeof setTimeout>|undefined;
   try{
    await Promise.race([exited,new Promise<never>((_resolve,reject)=>{timer=setTimeout(()=>reject(new Error('Owned managed guest relay has not settled')),12000);})]);
    if(helper&&directHelpers.has(helper)){const st=await fs.promises.lstat(helper);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||digest(await fs.promises.readFile(helper))!==createHash('sha256').update('\ufeff'+managedWindowsDirectProgram).digest('hex'))throw new Error('Owned relay helper bytes changed');await fs.promises.unlink(helper);directHelpers.delete(helper);}
@@ -116,7 +118,7 @@ try{
    const packet=Buffer.from(JSON.stringify(firstRecord)+'\n');child.stdin.write(packet,()=>packet.fill(0));
   });
   await assertLive();if(settled)throw new Error('Original managed guest transport detached');
-  const lease:CustomerWindowsGuestUiLease={input:child.stdin,output,sdkToken:token,assertLive:async()=>{
+  const lease:CustomerWindowsGuestUiLease={input:child.stdin,output,sdkToken:token,isLive:()=>!closed&&!settled,onInvalidated:listener=>{invalidationListeners.add(listener);return()=>{invalidationListeners.delete(listener);};},assertLive:async()=>{
    if(closed||settled)throw new Error('Original managed guest view detached');await assertLive();
   },close};
   return await openCustomerWindowsGuestUi(lease);

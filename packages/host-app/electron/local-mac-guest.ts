@@ -561,6 +561,9 @@ export class LocalMacGuestController {
         await this.assertActivation(generation);
         this.viewerAuthorized=true;
         assertCustomerViewerAuthorizationLive(this.activation!);
+        // A renewed native authorization lease fences presentation receipts even
+        // when the original VM remains ready and no status label changes.
+        this.onStatus(this.getStatus());
         renewAt=Date.now()+10*60*1000;
         if(this.status.state==='recovering')this.setStatus({mode:'remote',state:'ready',vmId:options.vmId});
       })().catch(() => {

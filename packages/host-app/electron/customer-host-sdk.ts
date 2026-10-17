@@ -1,4 +1,6 @@
 import {randomUUID} from 'node:crypto';
+import {createCustomerHostChatReadOwner} from './customer-host-chat-read';
+import type {CustomerHostBridgeIdentity} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
 import type {Socket} from 'node:net';
 import {parseCustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
 import type {CustomerHostControlTransport} from '../../host-setup-shared/src/contracts/customer-host-bridge-audit';
@@ -10,23 +12,41 @@ import { customerHostOperation } from '../src/managed-viewer-route-policy';
 import { CUSTOMER_HOST_CONSOLE_ORIGIN } from '../../host-setup-shared/src/contracts/customer-host-console';
 import type { CustomerHostRequest, CustomerHostStreamEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 
-export type CustomerHostProductConnection={url:string;token:string;detach?:()=>Promise<void>};
+import type {CustomerHostProductConnection} from './customer-host-product-connection';
+export type {CustomerHostProductConnection} from './customer-host-product-connection';
 const channel='customer-host-sdk-v1',events='customer-host-sdk-stream-v1';
 const visibleHeaders=(headers:http.IncomingHttpHeaders)=>Object.fromEntries(['content-type','cache-control'].flatMap(key=>typeof headers[key]==='string'?[[key,headers[key]]]:[]));
 function parse(input:unknown):CustomerHostRequest {
   if(!input||typeof input!=='object'||Array.isArray(input))throw new Error('Closed native request required');
   const value=input as Record<string,unknown>;
-  if(Object.keys(value).some(key=>!['version','operationId','pathParams','query','body','diagnosticBinding'].includes(key))||value.version!==1||typeof value.operationId!=='string'||value.operationId.length>256)throw new Error('Closed native request required');
+  if(Object.keys(value).some(key=>!['version','operationId','pathParams','query','body','diagnosticBinding','chatRead'].includes(key))||value.version!==1||typeof value.operationId!=='string'||value.operationId.length>256)throw new Error('Closed native request required');
   for(const key of ['pathParams','query']){
     const entry=value[key];if(!entry||typeof entry!=='object'||Array.isArray(entry)||Object.keys(entry).length>100)throw new Error('Closed native request parameters required');
     for(const [name,item]of Object.entries(entry))if(!name||name.length>128||/[\u0000-\u001f\u007f]/.test(name)||!(typeof item==='string'&&item.length<=16384||key==='query'&&Array.isArray(item)&&item.length<=100&&item.every(v=>typeof v==='string'&&v.length<=16384)))throw new Error('Invalid native request parameters');
   }
+  if(value.chatRead!==undefined&&(value.chatRead!==true||value.operationId!=='getChat'||value.body!==undefined||value.diagnosticBinding!==undefined))throw Error('Protected native getChat required');
   if(value.diagnosticBinding!==undefined)parseCustomerHostDiagnosticBinding(value.diagnosticBinding);
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
-export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
+export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';currentConnection:()=>CustomerHostProductConnection|null;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
   let closed=false;
+  const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
+    const window=deps.window();
+    if(closed||window.isDestroyed()||event.sender!==window.webContents||!event.senderFrame||event.senderFrame!==event.sender.mainFrame)return false;
+    try{return new URL(event.senderFrame.url).origin===CUSTOMER_HOST_CONSOLE_ORIGIN&&new URL(event.sender.getURL()).origin===CUSTOMER_HOST_CONSOLE_ORIGIN;}catch{return false;}
+  };
+  let chatConnection:CustomerHostProductConnection|null=null;
+  const chatOwner=createCustomerHostChatReadOwner({
+    current:connection=>!closed&&chatConnection===connection&&deps.currentConnection()===connection&&deps.state()==='ready',
+    identity:async connection=>{await deps.assertOwner();if(!deps.identity||await deps.connection()!==connection)throw Error('Original enrolled connection required');return deps.identity(connection);},
+    invalidated:()=>{const window=deps.window();if(!window.isDestroyed()&&!window.webContents.isDestroyed())window.webContents.send('customer-host-chat-read:invalidated');},
+  });
+  const readChatScope=(event:Electron.IpcMainEvent)=>{event.returnValue=ownsFrame(event)?chatOwner.snapshot():null;};
+  ipcMain.on('customer-host-chat-read:scope',readChatScope);
+  // Capability chooses protected request intent; a true reply never authorizes paint.
+  const supportsChatRead=(event:Electron.IpcMainEvent)=>{const connection=deps.currentConnection();event.returnValue=ownsFrame(event)&&Boolean(deps.identity&&connection?.isLive&&connection.onInvalidated);};
+  ipcMain.on('customer-host-chat-read:supported',supportsChatRead);
   const pending=new Set<http.ClientRequest>();
   const admissions=new Set<symbol>();
   type SocketEpoch={id:string;socket:Socket;connected:boolean;closed:boolean};
@@ -89,6 +109,10 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
     if(pending.size>=16)throw new Error('Native product requests busy');
     const admission=Symbol();admissions.add(admission);try{
     const prepared=await prepare(event,action.request),id=action.id as string;
+    const protectedChat=(action.request as CustomerHostRequest).chatRead===true;
+    if(protectedChat&&streaming)throw Error('Protected native getChat cannot stream');
+    let chatTicket:Awaited<ReturnType<typeof chatOwner.begin>>|undefined;
+    if(protectedChat&&deps.identity&&prepared.connection.isLive&&prepared.connection.onInvalidated){chatConnection=prepared.connection;chatTicket=await chatOwner.begin(prepared.connection);await assertSender(event);}
     const diagnostic=(action.request as CustomerHostRequest).diagnosticBinding;
     if(diagnostic&&(streaming||!deps.audit))throw Error('Audited native request required');
     const auditTicket=!streaming?await deps.audit?.begin(action.request as CustomerHostRequest,prepared.connection):undefined;
@@ -122,7 +146,13 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
             }
             else chunks.push(Buffer.from(chunk));
           });
-          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');if(!socketEpoch?.connected||previous&&(!previous.closed||previous.id===socketEpoch.id))throw Error('Actual host control transport outcome required');const observed:CustomerHostControlTransport={kind:'authenticated-product-http',connectionId:socketEpoch.id,previousConnectionId:previous?.id??null,reconnected:Boolean(previous),previousClosed:previous?.closed??false};await deps.audit!.complete(auditTicket,response.statusCode,bytes,observed);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;settled=true;resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:bytes.toString('base64')});}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(fail);}});
+          response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');if(!socketEpoch?.connected||previous&&(!previous.closed||previous.id===socketEpoch.id))throw Error('Actual host control transport outcome required');const observed:CustomerHostControlTransport={kind:'authenticated-product-http',connectionId:socketEpoch.id,previousConnectionId:previous?.id??null,reconnected:Boolean(previous),previousClosed:previous?.closed??false};await deps.audit!.complete(auditTicket,response.statusCode,bytes,observed);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;
+        let protectedResult:Awaited<ReturnType<typeof chatOwner.complete>>=null;
+        if(chatTicket){const original=action.request as CustomerHostRequest;const single=(key:string)=>{const value=original.query[key];if(value!==undefined&&typeof value!=='string')throw Error('Single protected chat scope required');return value;};
+          protectedResult=await chatOwner.complete(chatTicket,{sessionId:original.pathParams.sessionId,agentId:single('agentId'),deviceId:single('deviceId')},response.statusCode??502,bytes);await assertSender(event);
+          const current=chatOwner.snapshot();if(!current||current.epoch!==chatTicket.scope.epoch||current.namespace!==chatTicket.scope.namespace)throw Error('Original native chat scope changed');}
+        if(settled){protectedResult?.bytes.fill(0);return;}settled=true;
+        try{resolve({status:response.statusCode??502,headers:visibleHeaders(response.headers),bodyBase64:(protectedResult?.bytes??bytes).toString('base64'),...(protectedResult?{chatReadReceipt:protectedResult.receipt}:{})});}finally{protectedResult?.bytes.fill(0);}}finally{bytes.fill(0);for(const chunk of chunks)chunk.fill(0);}}).catch(fail);}});
           response.once('error',fail);
         }).catch(()=>{response.destroy();fail();});
       });
@@ -133,9 +163,9 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
       if(streaming){const timer=setInterval(()=>{void assertSender(event).then(()=>deps.connection()).then(connection=>{if(connection?.url!==prepared.connection.url||connection.token!==prepared.connection.token)throw new Error();}).catch(()=>{send({type:'error'});stop(id);});},5000);streams.set(id,{request,frame:event.senderFrame!,timer});}
       if(prepared.body!==undefined)request.write(prepared.body);request.end();
     }).finally(()=>{if(auditTicket)diagnosticInFlight--;if(previous)transportMaintenance=false;});
-    }finally{admissions.delete(admission);}
+    }catch(error){if((action.request as CustomerHostRequest)?.chatRead)chatOwner.invalidate();throw error;}finally{admissions.delete(admission);}
   });
-  const revoke=()=>{voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
+  const revoke=()=>{chatOwner.invalidate();chatConnection=null;voice.revoke();voiceOwner=undefined;for(const id of streams.keys())stop(id);for(const request of pending)request.destroy();pending.clear();for(const value of ownedTransports)value.agent.destroy();};
   deps.window().webContents.on('did-start-navigation',(_event,_url,_inPlace,isMainFrame)=>{if(isMainFrame)revoke();});
-  return {revoke,dispose:()=>{closed=true;revoke();voice.dispose();ipcMain.removeHandler(channel);}};
+  return {revoke,invalidateChat:chatOwner.invalidate,dispose:()=>{closed=true;ipcMain.removeListener('customer-host-chat-read:scope',readChatScope);ipcMain.removeListener('customer-host-chat-read:supported',supportsChatRead);revoke();voice.dispose();ipcMain.removeHandler(channel);}};
 }

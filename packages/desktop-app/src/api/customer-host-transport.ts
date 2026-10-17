@@ -1,8 +1,27 @@
 import {matchRoute,RUNTIME_API_ROUTE_DEFS} from '@aglit-ai/types';
+import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
-type HostBridge={openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
+type HostBridge={supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
+let observedBridge:HostBridge|null=null;
+let unsubscribeChat:(()=>void)|undefined;
+const chatResponses=new WeakMap<Response,CustomerHostChatReadReceipt>();
+export const customerHostChatReceipt=(response:Response)=>chatResponses.get(response)??null;
+function observeChatBridge(bridge:HostBridge){
+ if(observedBridge!==bridge){unsubscribeChat?.();observedBridge=bridge;unsubscribeChat=bridge.onChatReadInvalidated!(()=>{transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* Native invalidation must reach all presentation observers. */}}});}
+}
+/** Feature intent only, distinct from a qualified receipt scope. */
+export function customerHostChatReadAvailable():boolean{
+ try{const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge?.supportsChatRead||!bridge.chatReadScope||!bridge.onChatReadInvalidated)return false;
+  observeChatBridge(bridge);return bridge.supportsChatRead()===true;
+ }catch{return false;}
+}
+export function customerHostChatReadScope():CustomerHostChatReadScope|null{
+ try{const bridge=customerHostBridge();if(!customerHostChatReadAvailable()||!bridge?.chatReadScope)return null;
+  const scope=bridge.chatReadScope();return scope?.kind==='customer-host'&&typeof scope.namespace==='string'&&scope.namespace.length>0&&Number.isSafeInteger(scope.epoch)&&scope.epoch>=0?scope:null;
+ }catch{return null;}
+}
 let transportGeneration=0;
 const transportListeners=new Set<()=>void>();
 export const customerHostTransportGeneration=()=>transportGeneration;
@@ -62,12 +81,16 @@ function bytes(value:string,maximum:number):Uint8Array {
  if(typeof value!=='string'||value.length>Math.ceil(maximum/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value))throw Error('Bounded native response required');
  const raw=atob(value);if(raw.length>maximum)throw Error('Native response budget exceeded');return Uint8Array.from(raw,c=>c.charCodeAt(0));
 }
-export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean}={}):Promise<Response>{
+export async function customerHostResponse(method:string,path:string,body:unknown,options:{signal?:AbortSignal;stream?:boolean;protectedChatRead?:boolean}={}):Promise<Response>{
  const bridge=customerHostBridge();if(!isCustomerHostGuestView()||!bridge)throw Error('Original native mini computer unavailable');
  if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');const request=await normalizeFormBody(operation(method,path,typeof FormData!=='undefined'&&body instanceof FormData?undefined:body),body);
- if(!options.stream){const result=await bridge.request(request);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
-  if(!result||Object.keys(result).sort().join(',')!=='bodyBase64,headers,status'||!Number.isInteger(result.status)||result.status<200||result.status>599)throw Error('Native runtime response unavailable');
-  return new Response([204,205,304].includes(result.status)?null:bytes(result.bodyBase64,8*1024*1024).buffer as ArrayBuffer,{status:result.status,headers:responseHeaders(result.headers)});
+ if(options.protectedChatRead&&(method.toUpperCase()!=='GET'||request.operationId!=='getChat'||options.stream))throw Error('Protected native getChat required');
+ if(!options.stream){const protectedRead=options.protectedChatRead&&customerHostChatReadAvailable();
+  const result=await bridge.request(protectedRead?{...request,chatRead:true}:request);if(options.signal?.aborted)throw new DOMException('Cancelled','AbortError');
+  if(!result||Object.keys(result).sort().join(',')!==(result.chatReadReceipt?'bodyBase64,chatReadReceipt,headers,status':'bodyBase64,headers,status')||!Number.isInteger(result.status)||result.status<200||result.status>599)throw Error('Native runtime response unavailable');
+  const response=new Response([204,205,304].includes(result.status)?null:bytes(result.bodyBase64,8*1024*1024).buffer as ArrayBuffer,{status:result.status,headers:responseHeaders(result.headers)});
+  if(result.chatReadReceipt){if(!options.protectedChatRead||!response.ok)throw Error('Unexpected native chat receipt');chatResponses.set(response,result.chatReadReceipt);}
+  return response;
  }
  let controller:ReadableStreamDefaultController<Uint8Array>,unsubscribe:(()=>void)|undefined,ended=false,opened=false;
  let resolve!:(response:Response)=>void,reject!:(error:Error)=>void;

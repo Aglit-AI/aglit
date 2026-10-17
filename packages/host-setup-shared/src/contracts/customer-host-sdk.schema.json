@@ -70,8 +70,30 @@
                 ]
               }
             },
-            "body": {}
-          }
+            "body": {},
+            "chatRead": {
+              "const": true,
+              "description": "Protected getChat only; successful response may carry a memory-only native continuity receipt."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "chatRead"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "operationId": {
+                    "const": "getChat"
+                  },
+                  "body": false,
+                  "diagnosticBinding": false
+                }
+              }
+            }
+          ]
         }
       }
     },
@@ -269,5 +291,87 @@
         }
       }
     }
-  ]
+  ],
+  "$defs": {
+    "chatReadScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "namespace",
+        "epoch"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-host"
+        },
+        "namespace": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "chatReadReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "namespace",
+        "epoch",
+        "deviceId",
+        "agentId",
+        "sessionId",
+        "workspaceId"
+      ],
+      "properties": {
+        "kind": {
+          "const": "customer-host"
+        },
+        "namespace": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deviceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workspaceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "chatReadScopeReply": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/chatReadScope"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "chatReadSupportedReply": {
+      "type": "boolean",
+      "description": "Feature intent only. Never authorizes cache paint."
+    }
+  }
 }

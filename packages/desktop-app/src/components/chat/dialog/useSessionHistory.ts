@@ -1,3 +1,4 @@
+import { isCustomerHostGuestView, customerHostChatReadAvailable } from '../../../api/customer-host-transport';
 import { nativeChatReadScope } from '../../../utils/warmChatRead';
 import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
@@ -268,10 +269,10 @@ export const useSessionHistory = ({
 
     try {
       let olderChunk: SessionConversation | undefined;
-      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled || nativeChatReadScope()) {
+      if (getPublicChatAuthSessionId() || getRemoteRuntime().enabled || nativeChatReadScope() || isCustomerHostGuestView()) {
         const runtime = getRuntimeAPI();
         const requiresReadReceipt = !publicAuthSessionId && Boolean(deviceId) &&
-          (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()));
+          (runtime.getContext() === 'remote' || Boolean(nativeChatReadScope()) || customerHostChatReadAvailable());
         const runtimeResult = await runtime.getChat(
           targetSessionId,
           targetAgentId,
@@ -299,9 +300,11 @@ export const useSessionHistory = ({
           ? ((runtimeResult as { conversation?: SessionConversation | null })
               .conversation as SessionConversation)
           : undefined;
-        if (requiresReadReceipt && olderChunk) {
+        if ((requiresReadReceipt || isCustomerHostGuestView()) && olderChunk) {
           responseCurrent = captureWarmChatRead(accountScopeKey, deviceId, olderChunk);
-          if (!responseCurrent || !responseCurrent()) return;
+          // Older native bridges and fresh setup retain their normal authorized
+          // reads; enrolled receipt-capable responses own their exact payload.
+          if ((requiresReadReceipt && !responseCurrent) || (responseCurrent && !responseCurrent())) return;
         }
       } else {
         const result = await p1_chatTools.chat(
