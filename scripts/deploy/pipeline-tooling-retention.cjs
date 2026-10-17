@@ -2,7 +2,7 @@
 // Only snapshots registered by this lifecycle may retire. Historical snapshots
 // without completion evidence remain protected, regardless of their age or size.
 const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { pipelineRoot } = require('./pipeline-build-lane.cjs');
 const git = (source, args) => execFileSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], { cwd: source, encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function read(file) {
@@ -79,7 +79,23 @@ function linkedWorktreesPin(source) {
   const records = git(source, ['worktree', 'list', '--porcelain', '-z']).split('\0').filter(row => row.startsWith('worktree '));
   return records.length !== 1 || records[0] !== 'worktree ' + source;
 }
-function retireTooling(config) {
+function scopedNativeReference(parent) {
+  const expression = parent.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const processResult = spawnSync('/usr/bin/pgrep', ['-f', expression], { encoding: 'utf8', timeout: 5000, maxBuffer: 32768 });
+  if (processResult.error || ![0, 1].includes(processResult.status) || processResult.stderr.trim()) throw Error('Scoped tooling process inventory unavailable');
+  if (processResult.status === 0) return true;
+  if (processResult.stdout.trim()) throw Error('Unknown scoped tooling process inventory');
+  const files = spawnSync('/usr/sbin/lsof', ['-nP', '+D', parent, '-Fn'], { encoding: 'utf8', timeout: 60000, maxBuffer: 262144 });
+  if (files.error || ![0, 1].includes(files.status) || files.stderr.trim()) throw Error('Scoped tooling open-file inventory unavailable');
+  if (files.status === 0 && files.stdout.trim()) return true;
+  if (files.status !== 1 || files.stdout.trim()) throw Error('Unknown scoped tooling open-file inventory');
+  return false;
+}
+function retireTooling(config, options = {}) {
+  if (Object.keys(options).some(key => !['sourceShas', 'assertIdle', 'onLedger'].includes(key))) throw Error('Unknown tooling retirement options');
+  const selected = options.sourceShas;
+  if (selected !== undefined && (!Array.isArray(selected) || selected.length < 1 || selected.length > 2 || new Set(selected).size !== selected.length || selected.some(sha => !/^[a-f0-9]{40}$/.test(sha)) || typeof options.assertIdle !== 'function' || typeof options.onLedger !== 'function')) throw Error('Exact guarded tooling source selection required');
+  if (selected) options.assertIdle();
   if (process.platform !== 'darwin') return;
   const root = path.join(pipelineRoot(config), 'release-tooling');
   if (!fs.existsSync(root)) return;
@@ -87,6 +103,7 @@ function retireTooling(config) {
   const names = fs.readdirSync(root);
   if (names.length > 128) throw Error('Tooling inventory exceeded its bound');
   const ledger = [], candidates = [];
+  const record = row => { ledger.push(row); if (selected) options.onLedger(ledger); };
   for (const name of names) {
     try {
       const s = snapshot(config, path.join(root, name, 'source')), receipt = read(s.file);
@@ -94,7 +111,7 @@ function retireTooling(config) {
       const useStat = fs.lstatSync(s.uses);
       if (!useStat.isDirectory() || useStat.isSymbolicLink() || (useStat.mode & 0o077) || process.getuid && useStat.uid !== process.getuid()) throw Error('Unknown runtime pin directory');
       candidates.push({ ...s, receipt });
-    } catch { ledger.push({ name, disposition: 'protected', reason: 'unknown ownership or lifecycle' }); }
+    } catch { record({ name, disposition: 'protected', reason: 'unknown ownership or lifecycle' }); }
   }
   candidates.sort((a, b) => b.receipt.createdAt - a.receipt.createdAt);
   const pins = [config.repo, config.runnerDependencyRoot, config.modelProxyCompilerRoot, config.operatorConfigRoot, path.resolve(__dirname, '../..')].filter(Boolean);
@@ -103,9 +120,12 @@ function retireTooling(config) {
   const selectors = fs.existsSync(agents) ? fs.readdirSync(agents).filter(n => /^ai\.aglit\.pipeline.*\.plist$/.test(n)) : [];
   if (selectors.length > 32) throw Error('Pipeline selector inventory exceeded its bound');
   let references = selectors.map(n => execFileSync('/usr/bin/plutil', ['-convert', 'xml1', '-o', '-', path.join(agents, n)], { encoding: 'utf8', timeout: 5000, maxBuffer: 128000 })).join('\n');
-  // Full bounded native inventories: any failure defers every deletion.
+  // Legacy automatic mode retains its full inventory. Explicit recovery uses
+  // only the selected source paths and never reads system-wide open files.
+  if (!selected) {
   references += execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 });
   references += execFileSync('/usr/sbin/lsof', ['-n', '-P', '-Fn'], { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+  }
   // Historical snapshots may own Git objects needed by another snapshot,
   // including one whose lifecycle is unknown. Inspect their exact owner markers
   // and actual alternates before retiring any shared object repository.
@@ -135,11 +155,12 @@ function retireTooling(config) {
   let retired = 0;
   for (const [index, s] of candidates.entries()) {
     let reason;
-    if (retired >= 4) reason = 'bounded retirement batch complete';
+    if (selected && !selected.includes(s.sha)) reason = 'outside explicit source selection';
+    else if (retired >= 4) reason = 'bounded retirement batch complete';
     else if (index < 2) reason = 'current and previous registered snapshot';
     else if (linkedWorktreesPin(s.source)) reason = 'linked task worktree administration';
     else if (!Number.isSafeInteger(s.receipt.completedAt) || fs.readdirSync(s.uses).length) reason = 'active, interrupted or incomplete runtime';
-    else if (pins.some(p => p === s.source || p.startsWith(s.parent + path.sep)) || references.includes(s.parent)) reason = 'runtime, selector, open-file or Git-object pin';
+    else if (pins.some(p => p === s.source || p.startsWith(s.parent + path.sep)) || references.includes(s.parent) || selected && scopedNativeReference(s.parent)) reason = 'runtime, selector, open-file or Git-object pin';
     else {
       // Retain source with any edits, untracked files or unknown ignored data.
       const status = git(s.source, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching']);
@@ -147,21 +168,23 @@ function retireTooling(config) {
       try { git(config.repo, ['merge-base', '--is-ancestor', s.sha, 'origin/master']); } catch { reason = 'commit lacks durable merged recovery'; }
       if (!safe) reason = 'dirty or unknown source content';
     }
-    if (reason) { ledger.push({ name: path.basename(s.parent), disposition: 'protected', reason }); continue; }
+    if (reason) { record({ name: path.basename(s.parent), disposition: 'protected', reason }); continue; }
     // Revalidate all mutable evidence before the exact deletion. Keep receipts,
     // credential-helper code and unknown siblings as the permanent audit trail.
+    if (selected) options.assertIdle();
     const unlock = lifecycleLock(s.parent);
     try {
     snapshot(config, s.source);
     if (linkedWorktreesPin(s.source)) throw Error('Linked task worktree registered; retirement deferred');
     const status = git(s.source, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching']);
     if (!status.split('\n').filter(Boolean).every(row => row.startsWith('!! ') && /^(?:node_modules\/|packages\/[^/]+\/node_modules\/)$/.test(row.slice(3)))) throw Error('Tooling source changed; retirement deferred');
-    const fresh = execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 }) + execFileSync('/usr/sbin/lsof', ['-n', '-P', '-Fn'], { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
+    const fresh = selected ? (scopedNativeReference(s.parent) ? s.parent : '') : execFileSync('/bin/ps', ['-axo', 'pid=,args='], { encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024 }) + execFileSync('/usr/sbin/lsof', ['-n', '-P', '-Fn'], { encoding: 'utf8', timeout: 20000, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
     if (fresh.includes(s.parent)) throw Error('Fresh native tooling reference; retirement deferred');
     if (fs.readdirSync(s.uses).length || JSON.stringify(read(s.file)) !== JSON.stringify(s.receipt)) throw Error('Tooling owner changed; retirement deferred');
+    if (selected) { options.assertIdle(); options.onLedger([...ledger, { name: path.basename(s.parent), disposition: 'retiring', source: s.source }]); }
     fs.rmSync(s.source, { recursive: true });
     retired++;
-    ledger.push({ name: path.basename(s.parent), disposition: 'retired' });
+    record({ name: path.basename(s.parent), disposition: 'retired' });
     } finally { unlock(); }
   }
   console.log(JSON.stringify({ pipelineToolingRetirement: ledger }));
