@@ -206,6 +206,9 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
     await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
+      // The exclusive lane and shared-store transaction own mutable resources.
+      // Never hold either while waiting for the unrelated finite-work queue.
+      AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '1',
       // Resolve the frozen repository pin without changing Corepack global defaults.
       COREPACK_DEFAULT_TO_LATEST: '0', COREPACK_ENABLE_DOWNLOAD_PROMPT: '0',
       pnpm_config_store_dir: paths.store, npm_config_store_dir: paths.store,
