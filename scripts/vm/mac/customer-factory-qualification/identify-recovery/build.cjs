@@ -228,7 +228,7 @@ async function main(argv, worker = false) {
       for (const row of allRows) c.need(hash(path.join(resourcesPath, row.name), row.size) === row.sha256);
       assertOriginalApp(app, accepted, recovery, rows, custody); t.frozen(input.toolingSourceCommit); custody.stable(); sealed.stable();
       const signedPayload = describeSignedPayload(copy);
-      c.need(/^[a-f0-9]{64}$/.test(signedPayload.sha256) && Number.isSafeInteger(signedPayload.bytes) && signedPayload.bytes > 0);
+      c.need(/^[a-f0-9]{64}$/.test(signedPayload.sha256) && Number.isSafeInteger(signedPayload.bytes) && signedPayload.bytes > 0 && signedPayload.ticket === null);
       const archive = path.join(directory, 'signed-package.zip'); c.need(!fs.existsSync(archive));
       // Worst-case ZIP storage can exceed raw bytes slightly; preserve reserve
       // for an uncompressed copy plus bounded ZIP/resource-fork overhead.

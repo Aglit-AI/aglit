@@ -10,9 +10,11 @@ const root = path.resolve(__dirname, '../../../..');
 const entry = path.join(__dirname, 'build.cjs');
 const portableEntry = path.join(root, 'scripts/deploy/build-customer-mac-portable-git.cjs');
 const recoveryEntry = path.join(__dirname, 'identify-recovery/build.cjs');
+const continuationEntry = path.join(__dirname, 'identify-recovery/retained-notary-continuation.cjs');
 const programs = new Map([
   [entry, Object.freeze({entry,relative:'scripts/vm/mac/customer-factory-qualification/build.cjs',flag:'--confirm-native-qualification-build',receipt:'aglit-customer-mac-factory-qualification-build-receipt-v1'})],
   [recoveryEntry, Object.freeze({entry:recoveryEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/build.cjs',flag:'--confirm-native-preserved-identify-build',receipt:'aglit-customer-mac-identify-recovery-signed-package-v1'})],
+  [continuationEntry, Object.freeze({entry:continuationEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/retained-notary-continuation.cjs',flag:'--confirm-native-preserved-identify-notary',action:'--execute',receipt:'aglit-customer-mac-identify-notary-continuation-result-v1'})],
   [portableEntry, Object.freeze({entry:portableEntry,relative:'scripts/deploy/build-customer-mac-portable-git.cjs',flag:'--confirm-native-portable-git-build',receipt:'aglit-customer-mac-portable-git-build-receipt-v1'})],
 ]);
 let workerProgram;
@@ -247,8 +249,8 @@ async function assertOwnedWorker(value) {
   need(process.connected && process.channel && process.send && process.argv.at(-1) === '--worker'); const program = context(value);
   const own = processRecord(process.pid); need(own.group === process.pid);
   const parent = processRecord(process.ppid); need(scriptOf(parent.pid) === program.entry && scriptOf(own.pid) === program.entry);
-  need(nativeArguments(parent.pid).endsWith([program.entry,'--input',value.input,'--build',program.flag].join(' ')) ||
-    nativeArguments(parent.pid).endsWith([program.relative,'--input',value.input,'--build',program.flag].join(' ')));
+  need(nativeArguments(parent.pid).endsWith([program.entry,'--input',value.input,program.action || '--build',program.flag].join(' ')) ||
+    nativeArguments(parent.pid).endsWith([program.relative,'--input',value.input,program.action || '--build',program.flag].join(' ')));
   admitCanonicalQueues(root);
   // The parent has already stripped every non-allowlisted alias before spawning.
   const allowed = workerEnvironment(program); need(Object.keys(process.env).every(key => Object.hasOwn(allowed,key)));
@@ -271,7 +273,7 @@ async function sendWorkerResult(receipt) {
 }
 async function guardianMain(args) {
   guardianStage = 'guardian-arguments';
-  need((args.length === 4 || (args.length === 5 && [portableEntry,recoveryEntry].includes(args[4]))) && args[0] === '--guardian' && process.connected && process.channel && process.send);
+  need((args.length === 4 || (args.length === 5 && [portableEntry,recoveryEntry,continuationEntry].includes(args[4]))) && args[0] === '--guardian' && process.connected && process.channel && process.send);
   const program = programs.get(args.length === 5 ? args[4] : entry);
   const owner = Number(args[1]); const group = { id: Number(args[2]), retired: false }; const budget = Number(args[3]);
   need(owner === process.ppid && Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
@@ -315,7 +317,7 @@ async function runOwnedWorker(value) {
   };
   const timer = setTimeout(abort,budget); const signals = ['SIGINT','SIGTERM','SIGHUP']; signals.forEach(signal => process.on(signal,abort));
   try {
-    child = spawn(process.execPath,[program.entry,'--input',value.input,'--build',program.flag,'--worker'],
+    child = spawn(process.execPath,[program.entry,'--input',value.input,program.action || '--build',program.flag,'--worker'],
       { cwd: root, env, detached: true, stdio: ['ignore','pipe','pipe','ipc'] });
     completed = childCompletion(child); child.on('error',abort);
     need(Number.isSafeInteger(child.pid) && child.pid > 1); group = { id: child.pid, retired: false };
