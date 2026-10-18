@@ -6,6 +6,7 @@ import {spawn,type ChildProcess} from 'node:child_process';
 import {isCustomerHostRuntime} from './customer-host-runtime';
 import {readCustomerWindowsNativeFacts} from './customer-windows-native';
 import {runCustomerWindowsVerification} from './customer-windows-guest-custody';
+import {managedWindowsVmInspectionClient} from './customer-windows-managed-vm-broker';
 
 export interface CustomerManagedWindowsHyperVEnrollment {
  kind:'aglit-managed-windows-hyperv-enrollment-v1';hostBinding:string;originalHostDns:string;
@@ -30,6 +31,7 @@ export interface CustomerManagedWindowsHyperVState {
 }
 const inspect=String.raw`
 $ErrorActionPreference='Stop'
+$env:PSModulePath='C:\Windows\System32\WindowsPowerShell\v1.0\Modules';$env:PATH='C:\Windows\System32'
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 $file=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Aglit AI Host Controller\managed\host-vm-enrollment.json'
 $directory=Split-Path -Parent $file;$parent=Split-Path -Parent $directory
@@ -49,15 +51,21 @@ if($record.vmId -cnotmatch '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-
 $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
 $principal=New-Object Security.Principal.WindowsPrincipal($identity)
 $operators=New-Object Security.Principal.SecurityIdentifier('S-1-5-32-578')
-if(!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -and !$principal.IsInRole($operators)){[Console]::Write('existing-hyperv-permission-required');exit}
-$vm=@(Get-VM -Id ([guid]$record.vmId))
-if($vm.Count -ne 1 -or $vm[0].Name -cne $record.vmName){throw 'Original registered Hyper-V VM unavailable'}
+$nativeAccess=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or $principal.IsInRole($operators)
+if($nativeAccess){
+ $vm=@(Get-VM -Id ([guid]$record.vmId))
+ if($vm.Count -ne 1 -or $vm[0].Name -cne $record.vmName){throw 'Original registered Hyper-V VM unavailable'}
+ $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
+}else{
+ $broker=& {__ORIGINAL_VM_INSPECTION_BROKER__}
+ $power=$broker.power
+}
 if($record.transport){
  $t=$record.transport
  $transportKeys=@($t.PSObject.Properties.Name|Sort-Object)-join ','
  if($t.kind -ceq 'existing-pinned-ssh-v1'){
   if($transportKeys -cne 'devicePublicKey,guestAddress,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind,sshHostKeyAlias,sshIdentityFile,sshIdentitySha256,sshKnownHostsFile,sshKnownHostsSha256,sshUser'){throw 'Closed existing guest transport required'}
-  $addresses=@(Get-VMNetworkAdapter -VM $vm[0]|ForEach-Object {$_.IPAddresses})
+  $addresses=if($nativeAccess){@(Get-VMNetworkAdapter -VM $vm[0]|ForEach-Object {$_.IPAddresses})}else{@($broker.guestAddresses)}
   if($addresses -cnotcontains $t.guestAddress){throw 'Pinned guest address is not on the original VM'}
   $files=@(@($t.sshIdentityFile,$t.sshIdentitySha256),@($t.sshKnownHostsFile,$t.sshKnownHostsSha256))
  }elseif($t.kind -ceq 'existing-powershell-direct-v1'){
@@ -72,9 +80,8 @@ if($record.transport){
   if((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() -cne $pair[1]){throw 'Existing pinned guest SSH bytes changed'}
  }
 }
-$power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
 [pscustomobject]@{enrollment=$record;power=$power}|ConvertTo-Json -Compress -Depth 4
-`;
+`.replace('__ORIGINAL_VM_INSPECTION_BROKER__',managedWindowsVmInspectionClient);
 const recordKeys='deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName';
 const transportKeys='devicePublicKey,guestAddress,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind,sshHostKeyAlias,sshIdentityFile,sshIdentitySha256,sshKnownHostsFile,sshKnownHostsSha256,sshUser';
 export function validateCustomerManagedWindowsTransport(value:unknown,fingerprint:string):Readonly<CustomerManagedWindowsGuestTransport>{
@@ -146,6 +153,9 @@ export async function detachCustomerManagedWindowsHyperVViewers():Promise<void>{
 /** Opens only the enrolled native VM viewer. Closing the controller never stops this VM. */
 export async function openCustomerManagedWindowsHyperV(assertConsent:(state:CustomerManagedWindowsHyperVState)=>Promise<void>):Promise<void>{
  const before=await readCustomerManagedWindowsHyperV();if(!before)throw new Error('Administrator enrollment required');
+ // Read-only broker inspection conveys no native console permission.
+ const viewerAccess=await runCustomerWindowsVerification("$i=[Security.Principal.WindowsIdentity]::GetCurrent();$p=[Security.Principal.WindowsPrincipal]::new($i);if($p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)-or $p.IsInRole([Security.Principal.SecurityIdentifier]::new('S-1-5-32-578'))){[Console]::Write('native-viewer-permitted')}",{});
+ if(viewerAccess!=='native-viewer-permitted')throw new Error('Existing native Hyper-V console permission required; read-only inspection does not grant console access');
  await assertConsent(before);
  const current=await readCustomerManagedWindowsHyperV();
  if(!current||JSON.stringify(current.enrollment)!==JSON.stringify(before.enrollment))throw new Error('Original managed host enrollment changed');
