@@ -59,10 +59,12 @@ function resolvedPredecessor(store,old){
 // record. It permits source-only consumer replacement after a published worker
 // closed before a listener dispatch was recorded. Runtime ownership additionally
 // requires a fresh complete authenticated cloud snapshot below.
+// A verified closed publisher may await listener adoption without having dispatched
+// it. Preserve that record under the same aged, closed native custody proofs.
 function closedPublishedListenerClaim(store,job,config,source){
  try{
   const e=job.workerExecution;
-  if(typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||job.state!=='listeners-claiming'||job.publicationContinuation||!job.publication||job.listenerJobId!==undefined||job.listenerExecution!==undefined||job.deviceId!=='6274c588cc041450'||job.physicalHost!=='allens-macbook-pro.tailnet.ts.net'||!Number.isSafeInteger(job.updatedAt)||Date.now()-job.updatedAt<600000||!e||e.exitCode!==0||e.signal!==null||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||e.closedAt>job.updatedAt||!Number.isSafeInteger(e.pid)||e.pid<1)return false;
+  if(typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||!['listeners-claiming','worker-published'].includes(job.state)||job.publicationContinuation||!job.publication||job.listenerJobId!==undefined||job.listenerExecution!==undefined||job.deviceId!=='6274c588cc041450'||job.physicalHost!=='allens-macbook-pro.tailnet.ts.net'||!Number.isSafeInteger(job.updatedAt)||Date.now()-job.updatedAt<600000||!e||e.exitCode!==0||e.signal!==null||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||e.closedAt>job.updatedAt||!Number.isSafeInteger(e.pid)||e.pid<1)return false;
   try{process.kill(e.pid,0);return false;}catch(error){if(error.code!=='ESRCH')return false;}
   if(fs.existsSync(path.join(store.root,job.id,'listeners.log'))||job.credentialDigests.length!==3||['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].some((key,i)=>hash(read(config[key],32768))!==job.credentialDigests[i]))return false;
   const expected=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(config),'release-tooling','runner-'+job.source,'source');
