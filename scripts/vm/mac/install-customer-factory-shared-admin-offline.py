@@ -70,6 +70,11 @@ def run(argv):
     require(owner >= 501 and stat.S_IMODE(os.lstat(factory).st_mode) == 0o700 and
             str(uuid.UUID(factory_id)) == factory_id and uuid.UUID(factory_id).version == 4 and
             factory.parent == Path(pwd.getpwuid(owner).pw_dir) / ".aglit-ai/purgeable-artifacts", "custody")
+    # The public signed bundle may be transported from the native signer, but
+    # installation admits it only from this factory owner's actual artifact root.
+    # A caller-selected home or another account's directory grants no authority.
+    native_bundle = Path(input["nativeBundleDirectory"])
+    require(native_bundle.parent.parent == factory.parent, "custody")
     custody = ctx["Custody"](owner)
     whole = mounted = media = None
     output = None
@@ -123,7 +128,7 @@ def run(argv):
         ctx["command"](["/usr/bin/codesign", "--verify", "--deep", "--strict", "-R", ctx["TART"], input["tartApplication"]])
         require(re.search(rb"(?:^|\s)2\.32\.1(?:\s|$)", ctx["command"]([str(tart), "--version"])), "artifact")
         STAGE = "publisher-admission"
-        compilation, sealed_binaries = admit_bundle(ctx, custody, Path(input["nativeBundleDirectory"]),
+        compilation, sealed_binaries = admit_bundle(ctx, custody, native_bundle,
             input["nativeCompilationManifestSha256"], input["workerSourceCommit"])
         binaries = {name: sealed_binaries[name] for name in ("customer-guest-enrollment", "tart-guest-agent")}
         boot = ctx["daemon"]("ai.aglit.customer-bootstrap", ["/usr/local/libexec/aglit-customer/tart-guest-agent", "--run-rpc",

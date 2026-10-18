@@ -89,3 +89,10 @@ admission and authorized Pipeline release remain open gates. Keep existing v2
 archives and the older signing-format-v3 packet unchanged; neither is v3
 shared-admin material. Existing public holds and managed-existing-VM rollout
 remain unchanged.
+
+The offline consumer accepts a transported public signed native bundle only
+below the factory owner's actual `~/.aglit-ai/purgeable-artifacts/` root. Its
+closed bundle layout, native publisher, code prefixes, source and compilation
+receipt bindings remain mandatory. This does not move a private signing key or
+allow a caller-selected home to authorize access. Transporting the bundle does
+not qualify the factory, and a source revision mismatch remains a rejection.
