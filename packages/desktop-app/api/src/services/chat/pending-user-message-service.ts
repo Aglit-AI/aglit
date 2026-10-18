@@ -8,6 +8,7 @@ import crypto from 'crypto';
 
 import { singleton } from 'tsyringe';
 import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
+import type { NativeUserFileIdentity } from './native-user-file-identity';
 
 // ============================================================================
 // HMR-SAFE STATE STORAGE
@@ -32,7 +33,7 @@ export type NativeUserSubmissionBoundary = {
   threadId: string;
   rolloutPath: string;
   cursor: string;
-  fileIdentity: { dev: number; ino: number };
+  fileIdentity: NativeUserFileIdentity;
 };
 export type NativeUserDelivery =
   | { state: 'unsubmitted' }

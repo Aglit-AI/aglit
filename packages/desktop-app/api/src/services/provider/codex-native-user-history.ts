@@ -1,5 +1,6 @@
 import fs from 'fs';
 import type { NativeUserSubmissionBoundary } from '../chat/pending-user-message-service';
+import { matchesNativeUserFileIdentity } from '../chat/native-user-file-identity';
 
 export interface NativeUserHistory {
   capture(
@@ -40,8 +41,10 @@ export const nativeUserHistory: NativeUserHistory = {
       try {
         fd = fs.openSync(rolloutPath, 'r');
         verifyThread(fd, threadId);
-        const stat = fs.fstatSync(fd);
-        let end = stat.size;
+        const stat = fs.fstatSync(fd, { bigint: true });
+        if (stat.size > BigInt(Number.MAX_SAFE_INTEGER))
+          throw new Error('Native rollout exceeds the supported cursor range');
+        let end = Number(stat.size);
         while (end > 0 && !stopped()) {
           const tail = Buffer.alloc(Math.min(end, 64 * 1024));
           fs.readSync(fd, tail, 0, tail.length, end - tail.length);
@@ -52,7 +55,7 @@ export const nativeUserHistory: NativeUserHistory = {
               threadId,
               rolloutPath,
               cursor: String(end - tail.length + newline + 1),
-              fileIdentity: { dev: stat.dev, ino: stat.ino },
+              fileIdentity: { dev: stat.dev.toString(), ino: stat.ino.toString() },
             };
           end -= tail.length;
           if (Date.now() >= deadline) throw new Error('Codex native submission boundary timed out');
@@ -83,11 +86,13 @@ export const nativeUserHistory: NativeUserHistory = {
     const handle = await fs.promises.open(rolloutPath, 'r');
     try {
       verifyThread(handle.fd, threadId);
-      const stat = await handle.stat();
+      const stat = await handle.stat({ bigint: true });
+      if (stat.size > BigInt(Number.MAX_SAFE_INTEGER))
+        throw new Error('Native rollout exceeds the supported cursor range');
+      const size = Number(stat.size);
       if (
-        offset > stat.size ||
-        (boundary &&
-          (stat.dev !== boundary.fileIdentity.dev || stat.ino !== boundary.fileIdentity.ino))
+        offset > size ||
+        (boundary && !matchesNativeUserFileIdentity(stat, boundary.fileIdentity))
       )
         throw new Error('Native rollout was replaced or truncated');
       const data: Array<{ item: unknown }> = [];
@@ -95,12 +100,12 @@ export const nativeUserHistory: NativeUserHistory = {
       let position = offset;
       let fragments: Buffer[] = [];
       let skipLine = false;
-      while (position < stat.size) {
+      while (position < size) {
         if (stopped()) throw new Error('Native conversation closed');
         const { bytesRead } = await handle.read(
           buffer,
           0,
-          Math.min(buffer.length, stat.size - position),
+          Math.min(buffer.length, size - position),
           position
         );
         if (!bytesRead) throw new Error('Native rollout was truncated during recovery');
@@ -133,7 +138,7 @@ export const nativeUserHistory: NativeUserHistory = {
           }
           begin = index + 1;
           if (data.length === 100)
-            return { data, nextCursor: end < stat.size ? String(end) : null };
+            return { data, nextCursor: end < size ? String(end) : null };
         }
         if (begin < bytesRead && !skipLine) {
           fragments.push(Buffer.from(buffer.subarray(begin, bytesRead)));
