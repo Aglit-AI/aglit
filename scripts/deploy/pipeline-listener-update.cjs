@@ -9,6 +9,8 @@ const {authorizePipelineListenerPreparation,pipelineListenerOperation}=require('
 const schema=require('./pipeline-listener-update.schema.json');
 const deviceId='6274c588cc041450',host='allens-macbook-pro.tailnet.ts.net';
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+// Process-local only: a retained verified file cannot qualify a restarted PID.
+let acknowledgedListenerOccurrence;
 const native=(exe,args,input)=>execFileSync(exe,args,{input,encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['pipe','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
 function validate(value,rule=schema){
  if(Object.hasOwn(rule,'const')&&value!==rule.const||rule.enum&&!rule.enum.includes(value))throw Error('Invalid private listener constant');
@@ -212,8 +214,14 @@ async function acknowledgeListenerStartup({config,configPath,api,kind}){
  if(handoff.phase==='verified')return;
  if(handoff.phase!=='attempted'||hash(regular(configPath).bytes)!==p.configurationSha256||p.credentials.some(c=>JSON.stringify(regular(c.file).stat)!==JSON.stringify(c.stat)))throw Error('Original listener profile changed before successor receipt');
  const selector=selectorState(p.selector,kind);if(selector.pid!==process.pid||selector.plist.ProgramArguments[1]!==p.newScript||selector.plist.EnvironmentVariables?.AGLIT_PIPELINE_LISTENER_HANDOFF!==file)throw Error('Loaded listener is not the selected original native owner');
- const result=await api({action:'listener-ready',listenerKind:kind,jobId:p.jobId,ticket:handoff.ticket,planDigest:handoff.planDigest,source:p.source,pid:process.pid,birthDigest:birth(process.pid)});
- if(result.listenerUpdate?.state!==(kind==='build'?'build-ready':'verified')||(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)!==process.pid||(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)!==birth(process.pid))throw Error('Original successor receipt unconfirmed');
+ const birthDigest=birth(process.pid);
+ const result=await api({action:'listener-ready',listenerKind:kind,jobId:p.jobId,ticket:handoff.ticket,planDigest:handoff.planDigest,source:p.source,pid:process.pid,birthDigest});
+ if(result.listenerUpdate?.state!==(kind==='build'?'build-ready':'verified')||(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)!==process.pid||(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)!==birthDigest||birth(process.pid)!==birthDigest)throw Error('Original successor receipt unconfirmed');
+ acknowledgedListenerOccurrence={file,planDigest:handoff.planDigest,pid:process.pid,birthDigest};
+}
+function listenerHandoffProcessReady({file,planDigest,birthDigest}){
+ const occurrence=acknowledgedListenerOccurrence;
+ return !!occurrence&&occurrence.file===file&&occurrence.planDigest===planDigest&&occurrence.pid===process.pid&&occurrence.birthDigest===birthDigest;
 }
 function listenerHandoffPairReady({config,configPath,kind}){
  const file=process.env.AGLIT_PIPELINE_LISTENER_HANDOFF;if(!file)return true;
@@ -240,4 +248,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
