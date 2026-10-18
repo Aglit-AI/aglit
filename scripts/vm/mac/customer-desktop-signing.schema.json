@@ -959,7 +959,8 @@
             "login.keychain-db",
             "aglit-signing.keychain-db"
           ]
-        }
+        },
+        "prerequisiteSourceSha256": "c169c612a4b1d8aecb6dd5f515612f4dc0383de56a757ff976761bd01b90493b"
       }
     },
     "guardianPlan": {
