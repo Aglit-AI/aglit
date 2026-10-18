@@ -169,7 +169,8 @@ function copiedResources(resources, admitted, site) {
       const item = packageGate(`qualification-${site}-resource-${role}-file`, () => custody.file(path.join(resources, row.name), row.size));
       packageGate(`qualification-${site}-resource-size`, () => c.need(item.size === row.size));
       packageGate(`qualification-${site}-resource-digest`, () => c.need(custody.hash(item) === row.sha256));
-      if (row.name !== names[0]) packageGate(`qualification-${site}-resource-helper-signature`, () => c.signedHelper(item.file, row.name === 'customer-tart-lifetime'));
+      if (row.name !== names[0]) packageGate(`qualification-${site}-resource-helper-signature`, () => row.name === 'customer-tart-lifetime'
+        ? c.signedCurrentLifetimeHelper(item.file) : c.signedHelper(item.file));
     }
     packageGate(`qualification-${site}-resource-stable`, () => custody.stable());
   } finally { packageGate(`qualification-${site}-resource-close`, () => custody.close()); }
@@ -231,7 +232,7 @@ async function main(argv, worker = false) {
     const admitted = names.map((name, index) => {
       const item = index === 0 ? sourceInput : custody.file(path.join(sourceDirectory, name), 1048576);
       c.need(custody.hash(item) === digests[index]);
-      if (index) c.signedHelper(item.file, name === 'customer-tart-lifetime');
+      if (index) { if (name === 'customer-tart-lifetime') c.signedCurrentLifetimeHelper(item.file); else c.signedHelper(item.file); }
       if (index === 3) c.need(item.size === material.desktopPayload.observerBytes);
       if (name === 'customer-tart-lifetime') c.need(item.size === material.lifetimeHelper.bytes);
       return { ...item, name, sha256: digests[index] };

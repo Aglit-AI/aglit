@@ -59,7 +59,28 @@
       "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/desktopPayload"
     },
     "lifetimeHelper": {
-      "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/lifetimeHelper"
+      "description": "The existing signed e978 guardian admitted by preserved identify qualification. Normalized native code is independently checked against the existing fixed compiler-receipt binding by signedCurrentLifetimeHelper; these fixed pins do not claim native qualification.",
+      "allOf": [
+        {
+          "$ref": "../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json#/properties/lifetimeHelper"
+        },
+        {
+          "properties": {
+            "sourceCommit": {
+              "const": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e"
+            },
+            "sha256": {
+              "const": "74b9c35152462162ea8f6bc28e7ea78539ecf5704131cfd74dd9566cc2462fc0"
+            },
+            "bytes": {
+              "const": 179168
+            },
+            "schemaSha256": {
+              "const": "0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf"
+            }
+          }
+        }
+      ]
     },
     "credentialPolicy": {
       "const": "shared-admin-v1"

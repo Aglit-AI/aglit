@@ -90,10 +90,8 @@ function materialInput(raw) {
   const sharedAdmin = value?.kind === 'aglit-customer-mac-shared-admin-qualification-input-v1';
   validate(value, sharedAdmin ? sharedAdminMaterialSchema : materialSchema, 0, sharedAdmin ? sharedAdminSource : source);
   need(value.manifest.workerSourceCommit === value.factorySourceCommit && value.manifest.workerSchemaSha256 === value.workerProtocolSchemaSha256);
-  // This source proves Tart's native configuration PIDLock against the owned child.
-  // Claimed fields grant nothing: signed bytes are independently admitted below.
-  need(value.lifetimeHelper.sourceCommit === 'c490f59fd567142521139ca924c79d10cf6fdaf6' &&
-    value.lifetimeHelper.schemaSha256 === '0fadddd0c15eb533d887483a7c526ab5673a3a21f2aca1c959927bad4a7cbbbf');
+  // The closed material schema fixes the reviewed guardian source, signed hash,
+  // size and protocol. Fresh packaging independently admits its native code.
   return value;
 }
 function result(value, name) { need(Object.hasOwn(buildSchema.$defs, name)); validate(value, buildSchema.$defs[name]); return value; }
