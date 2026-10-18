@@ -136,15 +136,22 @@ async function retireFailedIntermediates(config,manifest,authorize,assertIdle){
  }catch(error){evidence.state='interrupted';evidence.error=error.message;persist();throw error;}
  return evidence.removed.map(file=>({jobId:manifest.jobId,path:file,action:'removed-closed-failed-host-intermediate'}));
 }
-function assertSealedCapacity(directory,additionalBytes){
+async function assertSealedCapacity(config,registered,additionalBytes){
+ const directory=path.join(config.stateDirectory,'host-controller-releases');
  if(!fs.existsSync(directory))return;
  const s=fs.lstatSync(directory);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Canonical sealed host store required');
  const names=fs.readdirSync(directory);if(names.length>256)throw Error('Sealed host store inventory bound reached; supported retirement required');
  for(const name of names){const item=fs.lstatSync(path.join(directory,name));if(item.isDirectory()&&(!ID.test(name)||!names.includes(name+'.json')))throw Error('Unsettled sealed host output retained; inspect original build');if(!item.isDirectory()&&!name.endsWith('.json'))throw Error('Unknown sealed host content retained');}
  let count=0,total=0;
- for(const name of names){if(!name.endsWith('.json'))continue;const binding=parseHostControllerUpdate(JSON.parse(metadata(path.join(directory,name))));
+ for(const name of names){if(!name.endsWith('.json'))continue;const receipt=metadata(path.join(directory,name)),binding=parseHostControllerUpdate(JSON.parse(receipt));
   if(name!==binding.releaseId+'.json')throw Error('Unknown sealed host receipt; preserve');count++;
-  for(const [platform,item]of Object.entries(binding.installers)){
+  if(process.platform==='darwin'&&binding.installers.win&&/^[A-Za-z]:\\/.test(binding.installers.win.installerPath)){
+   // Imported Windows receipts retain their original native paths. Reuse the
+   // strict read-only projection, including original host/configuration custody.
+   const host=require('./pipeline-host-controller-update.cjs'),job={deploymentTarget:'host-controller',action:'canary',releaseId:binding.releaseId,receiptDigest:sha(receipt),sha:binding.sourceCommit,deviceIds:binding.deviceIds,...(binding.hostProducerAdmission?{hostProducerAdmission:binding.hostProducerAdmission}:{})};
+   const projected=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
+   const artifact=await host.admitHostControllerInstaller(projected,'win',config.allowUnsignedWindows===true);artifact.assertUnchanged();total+=artifact.manifest.size;
+  }else for(const [platform,item]of Object.entries(binding.installers)){
    const expected=path.join(directory,binding.releaseId,platform);if(path.dirname(item.manifestPath)!==expected||path.dirname(item.installerPath)!==expected)throw Error('Unknown sealed host payload; preserve');
    const raw=metadata(item.manifestPath,16384),value=JSON.parse(raw);if(sha(raw)!==item.manifestSha256||!Number.isSafeInteger(value.size)||value.size<1)throw Error('Unknown sealed host size; preserve');total+=value.size;
   }
