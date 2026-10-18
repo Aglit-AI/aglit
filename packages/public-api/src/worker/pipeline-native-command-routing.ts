@@ -1,9 +1,22 @@
-type Target={deviceId:string;platform:string};
+import {windowsDesktopDevice,windowsDesktopHost} from './pipeline-desktop-qualification';
+type Target={deviceId:string;platform:string;host?:string};
 type Cursor={created_at:number;job_id:string;device_id:string};
 export function nativePlatformDeviceIds(platform:unknown,targets:readonly Target[]):string[]|undefined{
  if(platform===undefined)return undefined;
  if(platform!=='mac'&&platform!=='win')throw Error('Invalid native command platform');
  return targets.filter(t=>t.platform===platform&&targets.filter(other=>other.deviceId===t.deviceId).length===1).map(t=>t.deviceId);
+}
+export function nativeCommandDeviceIds(platform:unknown,nativeDeviceId:unknown,targets:readonly Target[]):string[]|undefined{
+ if(platform!=='win'){if(nativeDeviceId!==undefined)throw Error('Native device scope is Windows-only');return nativePlatformDeviceIds(platform,targets);}
+ const original=targets.filter(t=>t.deviceId===windowsDesktopDevice);
+ if(nativeDeviceId!==windowsDesktopDevice||original.length!==1||original[0].platform!=='win'||original[0].host!==windowsDesktopHost)throw Error('Original native Windows command host required');
+ return [windowsDesktopDevice];
+}
+/** Full baseline and host installation continue on the existing Mac delivery
+ * owner. The original Limited Windows runner executes its existing guest SSH
+ * authority only; it never claims another physical host or Hyper-V operation. */
+export function nativeLocalWindowsCommandSupported(job:{action:string;buildMode?:string;deploymentTarget?:string}):boolean{
+ return job.deploymentTarget!=='host-controller'&&(['sanity','rollback','maintenance'].includes(job.action)||['canary','promote'].includes(job.action)&&job.buildMode==='managed-runtime');
 }
 /** Each original-device index contributes at most four rows, then merge that
  * bounded set. Never filter a previously paginated cross-platform result. */

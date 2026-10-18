@@ -8,6 +8,43 @@ function collectHostBridgeEvidence(input){
  const id=v=>typeof v==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(v);
  if(!closed(input,['deviceId','physicalHost','deviceFingerprint','hostSource','installerSha256','windowsPublisher','windowsUnsignedAdmission','executionIds'])||!/^[a-f0-9]{16}$/.test(input.deviceId)||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(input.physicalHost)||![input.deviceFingerprint,input.installerSha256].every(v=>/^[a-f0-9]{64}$/.test(v))||!/^[a-f0-9]{40}$/.test(input.hostSource)||!Array.isArray(input.executionIds)||input.executionIds.length>16||new Set(input.executionIds).size!==input.executionIds.length||input.executionIds.some(v=>!id(v)))throw Error('Closed original host evidence scope required');
  const win=process.platform==='win32';
+ const brokerClient=String.raw`
+$brokerRoot='C:\ProgramData\Aglit AI Host Controller\managed\vm-inspection-broker'
+$brokerHelper=Join-Path $brokerRoot 'broker.ps1';$brokerPlan=Join-Path $brokerRoot 'plan.json'
+if(!(Test-Path -LiteralPath $brokerHelper) -or !(Test-Path -LiteralPath $brokerPlan)){throw 'Original VM inspection broker administrator setup required'}
+$brokerHolds=[Collections.Generic.List[IO.FileStream]]::new()
+try{
+ foreach($brokerPath in @($brokerRoot,$brokerPlan,$brokerHelper)){
+  for($brokerAt=$brokerPath;$brokerAt;$brokerAt=Split-Path -Parent $brokerAt){$brokerItem=Get-Item -LiteralPath $brokerAt -Force;if($brokerItem.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native broker required'}}
+  $brokerAcl=Get-Acl -LiteralPath $brokerPath
+  if(!$brokerAcl.AreAccessRulesProtected -or $brokerAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')){throw 'Administrator-owned inspection broker required'}
+  $brokerAllowed=if($brokerPath -ceq $brokerRoot){0x1200a9L}else{0x120089L}
+  foreach($brokerAce in $brokerAcl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($brokerAce.AccessControlType -ne 'Allow' -or $brokerAce.IdentityReference.Value -notin @('S-1-5-32-544','S-1-5-18',$sid) -or ($brokerAce.IdentityReference.Value -eq $sid -and (([long]$brokerAce.FileSystemRights -band (0xffffffffL -bxor $brokerAllowed)) -ne 0))){throw 'Runtime read-only inspection broker required'}}
+ }
+ $brokerPlanStream=[IO.File]::Open($brokerPlan,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$brokerHolds.Add($brokerPlanStream)
+ if($brokerPlanStream.Length -lt 1 -or $brokerPlanStream.Length -gt 16384){throw 'Bounded original inspection plan required'}
+ $brokerPlanBytes=New-Object byte[] ([int]$brokerPlanStream.Length);$brokerOffset=0
+ while($brokerOffset -lt $brokerPlanBytes.Length){$brokerRead=$brokerPlanStream.Read($brokerPlanBytes,$brokerOffset,$brokerPlanBytes.Length-$brokerOffset);if($brokerRead -lt 1){throw 'Complete broker plan required'};$brokerOffset+=$brokerRead}
+ $brokerPlanValue=[Text.Encoding]::UTF8.GetString($brokerPlanBytes)|ConvertFrom-Json
+ if($brokerPlanValue.runtimeSid -cne $sid -or $brokerPlanValue.hostBinding -cne $record.hostBinding -or $brokerPlanValue.vmId -cne $record.vmId -or $brokerPlanValue.deviceId -cne $record.deviceId -or $brokerPlanValue.helperSha256 -isnot [string] -or $brokerPlanValue.helperSha256 -cnotmatch '^[a-f0-9]{64}$'){throw 'Exact original inspection broker required'}
+ $brokerSourceStream=[IO.File]::Open($brokerHelper,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$brokerHolds.Add($brokerSourceStream)
+ if($brokerSourceStream.Length -lt 1 -or $brokerSourceStream.Length -gt 65536){throw 'Bounded original inspection helper required'}
+ $brokerSha=[Security.Cryptography.SHA256]::Create()
+ try{
+  $brokerSourceSha=([BitConverter]::ToString($brokerSha.ComputeHash($brokerSourceStream))).Replace('-','').ToLowerInvariant()
+  $brokerPlanSha=([BitConverter]::ToString($brokerSha.ComputeHash($brokerPlanBytes))).Replace('-','').ToLowerInvariant()
+ }finally{$brokerSha.Dispose()}
+ if($brokerSourceSha -cne $brokerPlanValue.helperSha256){throw 'Installed immutable inspection helper required'}
+ # Both files remain held without write/delete sharing during execution. The
+ # helper also checks native single-link identity and the actual kernel peer.
+ $brokerSourceStream.Position=0;$brokerMemory=[IO.MemoryStream]::new();try{$brokerSourceStream.CopyTo($brokerMemory);$brokerFrozenSource=$brokerMemory.ToArray()}finally{$brokerMemory.Dispose()}
+ $brokerRaw=& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($brokerFrozenSource))) -Mode Inspect -PlanFile $brokerPlan -PlanSha256 $brokerPlanSha -FrozenSourcePath $brokerHelper
+ if(!$? -or @($brokerRaw).Count -ne 1 -or $brokerRaw -isnot [string] -or [Text.Encoding]::UTF8.GetByteCount($brokerRaw) -gt 4096){throw 'Original broker inspection unavailable'}
+ $broker=$brokerRaw|ConvertFrom-Json
+ if($broker.enrollmentSha256 -cne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -or $broker.hostBinding -cne $record.hostBinding -or $broker.runtimeSid -cne $sid -or $broker.vmId -cne $record.vmId -or $broker.vmName -cne $record.vmName -or $broker.deviceId -cne $record.deviceId){throw 'Original broker inspection scope changed'}
+ $broker
+}finally{foreach($brokerHeld in $brokerHolds){$brokerHeld.Dispose()}}
+`;
  let unsignedInstallation=null;
  if(win&&input.windowsPublisher===null){
   const policy=input.windowsUnsignedAdmission;
@@ -49,7 +86,7 @@ function collectHostBridgeEvidence(input){
   const vmConfig=read(path.join(enrollment.vmDirectory,'config.json'),65536);if(hash(vmConfig)!==enrollment.vmConfigSha256||fs.realpathSync(path.join(os.homedir(),'.tart/vms',enrollment.options.vmId))!==enrollment.vmDirectory)throw Error('Original VM configuration changed');
   identity={deviceId:enrollment.deviceId,deviceFingerprint:hash(crypto.createPublicKey(enrollment.devicePublicKey).export({type:'spki',format:'der'})),vmId:enrollment.options.vmId,hostBinding:enrollment.physicalHostUuid,enrollmentSha256};
  }else{
-  const result=JSON.parse(powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($p in @((Split-Path -Parent (Split-Path -Parent $r.file)),(Split-Path -Parent $r.file),$r.file)){$acl=Get-Acl -LiteralPath $p;if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')){exit 1};foreach($rule in $acl.Access){$who=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value;if($rule.AccessControlType -ne 'Allow' -or $who -notin @('S-1-5-32-544','S-1-5-18',$sid) -or ($who -eq $sid -and ([int]$rule.FileSystemRights -band 0xD0116))){exit 1}}};$e=Get-Content -LiteralPath $r.file -Raw|ConvertFrom-Json;if($e.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $e.runtimeSid -cne $sid){exit 1};$h=[Security.Cryptography.SHA256]::Create();try{$binding='customer-windows:'+([BitConverter]::ToString($h.ComputeHash([Text.Encoding]::UTF8.GetBytes(([string](Get-CimInstance Win32_ComputerSystemProduct).UUID).ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()};$vm=Get-VM -Id ([guid]$e.vmId);if($e.hostBinding -cne $binding -or $vm.Name -cne $e.vmName -or $vm.State -ne 'Running'){exit 1};[pscustomobject]@{deviceId=$e.deviceId;deviceFingerprint=$e.publicKeyFingerprint;vmId=$e.vmId;hostBinding=$e.hostBinding}|ConvertTo-Json -Compress",{file:enrollmentFile}));
+  const result=JSON.parse(powershell("$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($p in @((Split-Path -Parent (Split-Path -Parent $r.file)),(Split-Path -Parent $r.file),$r.file)){$acl=Get-Acl -LiteralPath $p;if(!$acl.AreAccessRulesProtected -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')){exit 1};foreach($rule in $acl.Access){$who=$rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value;if($rule.AccessControlType -ne 'Allow' -or $who -notin @('S-1-5-32-544','S-1-5-18',$sid) -or ($who -eq $sid -and ([int]$rule.FileSystemRights -band 0xD0116))){exit 1}}};$e=Get-Content -LiteralPath $r.file -Raw|ConvertFrom-Json;if($e.kind -cne 'aglit-managed-windows-hyperv-enrollment-v1' -or $e.runtimeSid -cne $sid){exit 1};$h=[Security.Cryptography.SHA256]::Create();try{$binding='customer-windows:'+([BitConverter]::ToString($h.ComputeHash([Text.Encoding]::UTF8.GetBytes(([string](Get-CimInstance Win32_ComputerSystemProduct).UUID).ToLowerInvariant())))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()};$principal=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent());if($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){$vm=Get-VM -ComputerName ([Environment]::MachineName) -Id ([guid]$e.vmId);if($vm.Name -cne $e.vmName -or $vm.State -ne 'Running'){exit 1}}else{$record=$e;$file=$r.file;$b=& { __BROKER__ };if($b.power -cne 'running' -or $b.vmName -cne $e.vmName){exit 1}};if($e.hostBinding -cne $binding){exit 1};[pscustomobject]@{deviceId=$e.deviceId;deviceFingerprint=$e.publicKeyFingerprint;vmId=$e.vmId;hostBinding=$e.hostBinding}|ConvertTo-Json -Compress".replace('__BROKER__',()=>brokerClient),{file:enrollmentFile}));
   identity={...result,enrollmentSha256};
  }
  if(identity.deviceId!==input.deviceId||identity.deviceFingerprint!==input.deviceFingerprint)throw Error('Original enrolled device identity differs');
