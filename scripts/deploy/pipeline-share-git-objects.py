@@ -300,7 +300,11 @@ def main():
         staging.mkdir(mode=0o700)
         if staging.stat().st_dev != canonical.stat().st_dev:
             raise ValueError('Preservation requires the same native filesystem')
-        sha = git(source, 'pack-objects', '--threads=1', '--no-reuse-delta', '--window=0', str(staging / 'pack'), data=data, timeout=300).decode().strip()
+        # This transaction publishes exactly pack + index. Git may otherwise
+        # inherit pack.writeReverseIndex=true and strand a .rev sidecar here.
+        sha = git(source, '-c', 'pack.writeReverseIndex=false', 'pack-objects',
+                  '--threads=1', '--no-reuse-delta', '--window=0',
+                  str(staging / 'pack'), data=data, timeout=300).decode().strip()
         if not re.fullmatch(r'[a-f0-9]{40}', sha):
             raise ValueError('Original missing-object pack was not sealed')
         staged_index = staging / ('pack-' + sha + '.idx')
@@ -324,6 +328,9 @@ def main():
             target = canonical / file.name
             os.link(file, target, follow_symlinks=False)
             file.unlink()
+        # Unknown sidecars defer before private source objects can retire.
+        staging.rmdir()
+        sync_directory(evidence)
         sync_directory(canonical)
     # Check every original packed ID against the durable repository, without network fallback.
     data = b''.join(o.hex().encode() + b'\n' for o in sorted(objects))
