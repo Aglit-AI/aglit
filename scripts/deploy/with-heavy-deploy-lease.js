@@ -22,6 +22,13 @@ function option(name, fallback) {
 }
 
 const label = option('--label', 'heavy-deploy');
+// Finite retention needs enough scheduling time to run its safety inventory.
+// Keep the original maintenance nice=15; build workloads retain PRIORITY_LOW.
+const finiteWorktreeMaintenance = ['pipeline-merged-worktree-retention', 'pipeline-merged-worktree-install'].includes(label);
+const maintenanceRuntimeMs = 20 * 60 * 1000;
+let maintenanceTimer;
+let maintenanceDeadlineMs;
+
 const maintenanceScript = option('--maintenance-script', '');
 const waitMs = Number(option('--wait-ms', process.env.AGLIT_HEAVY_DEPLOY_WAIT_MS || 7200000));
 const pollMs = Math.max(100, Number(process.env.AGLIT_HEAVY_DEPLOY_POLL_MS || 5000));
@@ -104,6 +111,7 @@ function writeOwner(owner, destination = ownerPath) {
 }
 
 function release() {
+  clearTimeout(maintenanceTimer);
   if (!ownsLease) return;
   ownsLease = false;
   clearInterval(heartbeat);
@@ -324,10 +332,19 @@ async function main() {
   verifyBoundReleaseSource();
   await acquire();
   if (stopping) return;
+  if (finiteWorktreeMaintenance) {
+    maintenanceDeadlineMs = Date.now() + maintenanceRuntimeMs;
+    maintenanceTimer = setTimeout(() => {
+      console.error('[HeavyDeployLease] Worktree maintenance exceeded its bounded window; deferring.');
+      terminate('SIGTERM', 124);
+    }, maintenanceRuntimeMs);
+    maintenanceTimer.unref();
+  }
   // Apply before spawn so build subprocesses inherit the lower scheduling priority.
   // Keep any already-lower priority; never compete with interactive device control.
   try {
-    os.setPriority(Math.max(os.getPriority(), os.constants.priority.PRIORITY_LOW));
+    const floor = finiteWorktreeMaintenance ? 15 : os.constants.priority.PRIORITY_LOW;
+    os.setPriority(Math.max(os.getPriority(), floor));
   } catch (error) {
     console.warn(`[HeavyDeployLease] Could not lower build priority: ${error.code || error.message}`);
   }
@@ -380,6 +397,9 @@ async function main() {
       GOMAXPROCS: process.env.GOMAXPROCS || buildMaxProcs,
       RAYON_NUM_THREADS: process.env.RAYON_NUM_THREADS || buildMaxProcs,
       UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || buildMaxProcs,
+      ...(finiteWorktreeMaintenance
+        ? { AGLIT_WORKTREE_MAINTENANCE_DEADLINE_MS: String(maintenanceDeadlineMs) }
+        : {}),
       AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID:
         process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID || String(process.pid),
       ...(pipelineBuild ? { AGLIT_HEAVY_DEPLOY_LOCK_ROOT: leaseRoot,

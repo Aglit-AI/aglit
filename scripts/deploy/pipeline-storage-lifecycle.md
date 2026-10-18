@@ -198,3 +198,12 @@ concurrent install cannot overwrite it. Existing profiles use the supported
 listener update path; preserve their explicit artifact root and retained pool.
 Fresh profiles use the 25 GB admission baseline. The 300 GB recovery target
 must never become the bootstrap build-admission default.
+
+The existing worktree collector and its installer keep maintenance nice=15
+(already lower-priority callers stay lower), rather than the build wrapper's
+nice=19. Their canonical lease wrapper bounds the complete operation to twenty
+minutes, including native process startup, and shuts down only its owned child
+group before releasing the lease. Other build labels keep their original policy.
+The collector reserves its full ten-minute removal timeout plus thirty seconds
+before beginning any deletion; insufficient remaining time defers and retries.
+This outer bound complements command timeouts, which start after process creation.
