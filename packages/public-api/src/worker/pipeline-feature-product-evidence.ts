@@ -17,7 +17,15 @@ export function featureProductGate(name:Name,r:FeatureRecord|undefined,current:A
  if(r.state!=='completed'||!r.resultSuccess)return {...base,state:'failed',reason:'evidence-mismatch'};
  let valid=false;
  try{
-  const p=JSON.parse(r.output) as unknown;
+  let p=JSON.parse(r.output) as unknown;
+  if(r.toolName==='aglit_chat_http'){
+   if(name==='proxy')throw Error('Product chat proof cannot replace model proxy proof');
+   const receipt=closed(p,['kind','generationPid','requestId','method','path','requestSha256','responseSha256','receivedAt','proof']);
+   const listPath='/chats?'+new URLSearchParams({agentId:o.agentId!,deviceId:current.deviceId,limit:'20',includeHidden:'false'});
+   const expectedPath=name==='recent-chats'?listPath:'/chats/'+encodeURIComponent(o.sessionId!)+'/pending-message';
+   if(receipt.kind!=='aglit-feature-chat-http-proof-v1'||!Number.isSafeInteger(receipt.generationPid)||Number(receipt.generationPid)<1||receipt.requestId!==current.steps[name].executionId||receipt.method!==(name==='recent-chats'?'GET':'POST')||receipt.path!==expectedPath||!sha(receipt.requestSha256)||!sha(receipt.responseSha256)||!Number.isSafeInteger(receipt.receivedAt)||Number(receipt.receivedAt)<current.steps[name].attemptedAt||Number(receipt.receivedAt)>o.checkedAt+5000)throw Error('Original authenticated product request proof required');
+   p=receipt.proof;
+  }
   if(name==='recent-chats'){
    const v=closed(p,['kind','agentId','sessionId','found','summaryCount']);
    valid=v.kind==='aglit-recent-chat-proof-v1'&&v.agentId===o.agentId&&v.sessionId===o.sessionId&&v.found===true&&Number.isSafeInteger(v.summaryCount)&&Number(v.summaryCount)>0&&Number(v.summaryCount)<=20;
