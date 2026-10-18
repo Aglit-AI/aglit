@@ -55,7 +55,12 @@ immediately. Legacy `--min-age-hours` arguments do not restore a waiting period.
 Preserve primary/launching/locked checkouts, protected ignored content and desktop
 compiler generations. Keep branch recovery refs and every skipped ledger row; use
 non-force removal with bounded batches. Failed fetch/native inventory defers deletion.
-Lock paused reusable checkouts explicitly. Large native removals need their full
+Lock paused reusable checkouts explicitly. A Watchman cached-directory handle is not
+permission to ignore native references. Use the collector's same-user daemon
+socket adapter only for an otherwise eligible checkout with zero subscriptions,
+triggers and asserted states; preserve any other process, unknown metadata or
+shared parent watch. Release only the exact idle watch and then repeat the full
+native and non-force Git guards. Never kill/restart Watchman or unwatch all roots. Large native removals need their full
 bounded removal window: the former 30-second timeout left partial checkouts that
 then failed clean-state checks forever. Keep the outside-Git removal intent and
 completion receipt; never force-remove a partial checkout or infer its original
