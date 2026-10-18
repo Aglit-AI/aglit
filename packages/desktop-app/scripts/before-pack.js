@@ -320,6 +320,7 @@ module.exports = async function beforePack(context) {
     { name: 'better-sqlite3', required: true },
     { name: 'ws', required: process.platform === 'win32' },
     { name: '@ffmpeg-installer/ffmpeg', required: true },
+    { name: `@ffmpeg-installer/${context.electronPlatformName}-${targetArch}`, required: true },
     { name: '@xenova/transformers', required: true },
     { name: '@anthropic-ai/claude-code', required: true },
     { name: '@openai/codex', required: true },
@@ -367,7 +368,7 @@ module.exports = async function beforePack(context) {
   endTimer('copy required runtime packages');
 
   startTimer('validate critical bundled deps');
-  validateCriticalBundledDeps({ packageNodeModules });
+  validateCriticalBundledDeps({ packageNodeModules, targetPlatform: context.electronPlatformName, targetArch });
   endTimer('validate critical bundled deps');
 
   const platform = context.electronPlatformName; // darwin, win32, linux
@@ -804,26 +805,22 @@ function ensureBundledCloudflaredBinary({ cloudflaredTarget, targetPlatform, tar
   log(`  ✅ Installed cloudflared binary: ${binaryPath}`);
 }
 
-function validateCriticalBundledDeps({ packageNodeModules }) {
+function validateCriticalBundledDeps({ packageNodeModules, targetPlatform = process.platform, targetArch = process.arch }) {
   const packageRoot = path.join(__dirname, '..');
   const requiredPaths = [
     path.join(packageNodeModules, 'sharp', 'package.json'),
     path.join(packageNodeModules, '@img', 'colour', 'package.json'),
     path.join(packageNodeModules, '@ffmpeg-installer', 'ffmpeg', 'package.json'),
     path.join(packageRoot, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
-    path.join(
-      packageRoot,
-      'dist-electron',
-      'desktop-app',
-      'scripts',
-      'vendor',
-      '@ffmpeg-installer',
-      'ffmpeg',
-      'package.json'
-    ),
+    // prepare:runtime keeps one canonical FFmpeg tree; afterPack rejects a
+    // second scripts/vendor copy and verifies these native payload files again.
+    path.join(packageNodeModules, '@ffmpeg-installer', 'ffmpeg', 'index.js'),
+    path.join(packageNodeModules, '@ffmpeg-installer', `${targetPlatform}-${targetArch}`, 'package.json'),
+    path.join(packageNodeModules, '@ffmpeg-installer', `${targetPlatform}-${targetArch}`, targetPlatform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'),
   ];
 
-  const missing = requiredPaths.filter(candidate => !fs.existsSync(candidate));
+  const missing = requiredPaths.filter(candidate => !fs.existsSync(candidate) ||
+    !fs.statSync(candidate).isFile() || fs.statSync(candidate).size === 0);
   if (missing.length > 0) {
     throw new Error(
       `Critical bundled dependencies are missing:\n${missing.join('\n')}\n` +
