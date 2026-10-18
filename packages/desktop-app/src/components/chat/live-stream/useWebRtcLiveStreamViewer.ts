@@ -1,11 +1,12 @@
 import { requireDirectWebRtcMedia } from '../../../../shared/remote-media-transport-policy';
 /* eslint-disable max-lines */
-import { useCallback, useContext, useEffect, useRef } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { isRemoteUserChat } from '../../../config/api';
 import {
   WEBRTC_HANDSHAKE_TIMEOUT_MS,
@@ -576,6 +577,56 @@ const createLocalWebRtcOffer = async (
     }
   }
 };
+type NativeConnectionDetails = {
+  step: string;
+  peer: string | null;
+  ice: string | null;
+  gathering: string | null;
+  signaling: string | null;
+  lastHttpStatus: number | null;
+  lastErrorCode: string | number | null;
+};
+const connectionSteps = new Set([
+  'active-reconnect-requested', 'active-reconnect-skipped-stale-session', 'active-reconnect-stale-connecting',
+  'after-create-offer', 'after-ice-gathering-for-offer', 'after-local-description-ready-for-offer',
+  'after-offer-submit', 'after-session-create', 'after-set-local-description', 'answer-applied',
+  'before-create-session', 'before-offer-submit', 'before-set-local-description',
+  'cloudflare-realtime-disconnect-diagnostic', 'cloudflare-realtime-session-created', 'cloudflare-realtime-state',
+  'cloudflare-realtime-video-track', 'cloudflare-realtime-viewer-handoff-claimed', 'cloudflare-realtime-viewer-handoff-parked',
+  'foreground-reconnect-requested', 'foreground-reconnect-skipped', 'handshake-timeout', 'ice-candidate-error',
+  'ice-state-change', 'input-channel-open', 'media-progress-baseline', 'media-progress-flat',
+  'media-progress-stalled-observed', 'media-progress-unmeasurable', 'offer-submit-timeout-continuing',
+  'peer-state-change', 'poll-failure', 'reconnect-request-accepted', 'reconnect-request-skipped-background',
+  'reconnect-request-skipped-cooldown', 'remote-ice-candidate', 'remote-track', 'signaling-events',
+  'soft-reconnect-scheduled', 'start-requested', 'start-skipped-background', 'start-skipped-prerequisites',
+  'startup-error', 'startup-transient-retry-scheduled', 'stop-viewer', 'viewer-backgrounded-hidden',
+  'viewer-microphone-capture-failed', 'viewer-microphone-track-added',
+]);
+const connectionStates = {
+  peer: ['new', 'connecting', 'connected', 'disconnected', 'failed', 'closed'],
+  ice: ['new', 'checking', 'connected', 'completed', 'disconnected', 'failed', 'closed'],
+  gathering: ['new', 'gathering', 'complete'],
+  signaling: ['stable', 'have-local-offer', 'have-remote-offer', 'have-local-pranswer', 'have-remote-pranswer', 'closed'],
+};
+const connectionState = (value: unknown, kind: keyof typeof connectionStates): string | null =>
+  typeof value === 'string' && connectionStates[kind].includes(value) ? value : null;
+const connectionErrorCodes = new Set([
+  'AbortError', 'NotAllowedError', 'NetworkError', 'OperationError', 'SecurityError',
+  'InvalidStateError', 'NotSupportedError', 'TimeoutError', 'TypeError',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN', 'HTTP_ERROR',
+]);
+const connectionHttpStatus = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599 ? value : null;
+const connectionErrorCode = (value: unknown): string | number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 999
+    ? value
+    : typeof value === 'string' && connectionErrorCodes.has(value) ? value : null;
+const connectionFailure = (error: unknown) => {
+  const value = error && typeof error === 'object' ? error as Record<string, unknown> : {};
+  const httpStatus = connectionHttpStatus(value.status);
+  return { httpStatus, errorCode: connectionErrorCode(value.code) ?? connectionErrorCode(value.name) ?? (httpStatus ? 'HTTP_ERROR' : null) };
+};
+
 export const useWebRtcLiveStreamViewer = ({
   agentId,
   appId,
@@ -625,7 +676,9 @@ export const useWebRtcLiveStreamViewer = ({
   webRtcVideoRef,
   windowId,
   windowName,
-}: UseWebRtcLiveStreamViewerOptions): void => {
+}: UseWebRtcLiveStreamViewerOptions): NativeConnectionDetails | null => {
+  const [connectionDetails, setConnectionDetails] = useState<NativeConnectionDetails | null>(null);
+  useEffect(() => { setConnectionDetails(null); }, [sessionId, streamId]);
   const { isVisible: isVmDisplayVisible } = useContext(VmDisplayVisibilityContext);
   const canUseCloudflareRealtimePublicAuth =
     !webAuthnEnabled &&
@@ -706,6 +759,17 @@ export const useWebRtcLiveStreamViewer = ({
         peerSignalingState: webRtcPeerRef.current?.signalingState ?? null,
         ...(extra ?? {}),
       };
+      if (isCustomerHostGuestView()) {
+        setConnectionDetails(previous => ({
+          step: connectionSteps.has(step) ? step : 'unknown',
+          peer: connectionState(webRtcPeerRef.current?.connectionState, 'peer'),
+          ice: connectionState(webRtcPeerRef.current?.iceConnectionState, 'ice'),
+          gathering: connectionState(webRtcPeerRef.current?.iceGatheringState, 'gathering'),
+          signaling: connectionState(webRtcPeerRef.current?.signalingState, 'signaling'),
+          lastHttpStatus: connectionHttpStatus(extra?.httpStatus) ?? previous?.lastHttpStatus ?? null,
+          lastErrorCode: connectionErrorCode(extra?.errorCode) ?? previous?.lastErrorCode ?? null,
+        }));
+      }
       const current = ((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}) as Record<
         string,
         unknown
@@ -1053,6 +1117,7 @@ export const useWebRtcLiveStreamViewer = ({
       !sessionId ||
       !streamId
     ) {
+      recordViewerDebugStep('start-skipped-prerequisites');
       logWebRtcViewerDebug(
         '[WebRTCLiveStreamWindow] Skipping WebRTC viewer start because prerequisites are not met',
         {
@@ -2662,6 +2727,7 @@ export const useWebRtcLiveStreamViewer = ({
               );
             }
             recordViewerDebugStep('poll-failure', {
+              ...connectionFailure(error),
               webrtcSessionId: webRtcSessionIdRef.current,
               staleSessionFailure,
               hardFailure,
@@ -2728,6 +2794,7 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       recordViewerDebugStep('startup-error', {
+        ...connectionFailure(error),
         error:
           error instanceof Error
             ? { name: error.name, message: error.message }
@@ -3681,4 +3748,5 @@ export const useWebRtcLiveStreamViewer = ({
       stopWebRtcViewerRef.current?.({ reason: 'viewer-unmount' });
     };
   }, []);
+  return connectionDetails;
 };
