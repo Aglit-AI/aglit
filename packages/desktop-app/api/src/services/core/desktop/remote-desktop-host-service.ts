@@ -1,4 +1,5 @@
 import { singleton } from 'tsyringe';
+import { createHash } from 'node:crypto';
 
 import type {
   RemoteDesktopWebRtcSessionTarget,
@@ -7,6 +8,10 @@ import type {
 
 export const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 export const REMOTE_DESKTOP_HOST_DEFAULT_AGENT_ID = 'root-agent';
+
+/** Routing namespace only. Callers must independently prove the original guest owner. */
+export const nativeDesktopSessionId = (deviceId: string, agentId: string): string =>
+  `stream-only-${createHash('sha256').update(JSON.stringify([deviceId, agentId])).digest('hex')}`;
 
 export type RemoteDesktopHostConnectInput = {
   agentId?: string | null;

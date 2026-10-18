@@ -3755,9 +3755,17 @@ paths:
   /chats/remote-desktop/webrtc/connect:
     post:
       operationId: connectRemoteDesktopWebRtcHost
+      x-aglit-local-sdk-alternative: true
       summary: Connect to a remote desktop WebRTC host (initiates capture for the given stream for viewer)
+      description: Native SDK callers require the original enrolled guest owner and configured agent.
+        Their stream-only session scope is derived by the server; requested identifiers never grant capture access.
       tags: [Session]
       parameters:
+        - name: agentId
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/AgentId'
         - name: deviceId
           in: query
           required: false
