@@ -160,6 +160,30 @@ def producer(kind):
     return {'path': str(f), 'identity': stamp(f), 'sha256': hashlib.sha256(raw).hexdigest()}
 
 
+def generated_layout(target):
+    """Exact measured producer layout, including old roots without ignore rules."""
+    names = sorted(p.name for p in target.iterdir())
+    require(0 < len(names) <= 4096, 'generated cache layout bound exceeded')
+    fixed = {
+        'Intermediates.noindex': {'Pods.build', 'XCBuildData', 'EagerLinkingTBDs', 'SwiftExplicitPrecompiledModules',
+                                 'AglitAI.build', 'PrecompiledHeaders', 'ExplicitPrecompiledModules'},
+        'Index.noindex': {'DataStore'},
+        '8.14.3': {'file-changes', 'fileContent', 'gc.properties', 'groovy-dsl', 'dependencies-accessors',
+                   'kotlin-dsl', 'javaCompile', 'transforms', 'md-supplier', 'jvms', 'fileHashes', 'md-rule',
+                   'generated-gradle-jars'},
+    }
+    if target.name in fixed:
+        require(set(names) == fixed[target.name], 'unknown generated cache entry protected')
+    else:
+        require(target.name == 'ModuleCache.noindex', 'unknown cache type protected')
+        for name in names:
+            p = target / name
+            require(not p.is_symlink() and (p.is_dir() and re.fullmatch(r'[A-Z0-9]{8,32}', name)
+                    or p.is_file() and (name.endswith(('.pcm', '.swiftmodule')) or name == 'modules.timestamp')),
+                    'unknown module cache entry protected')
+    return names
+
+
 def inspect(kind):
     config_sha = custody()
     identity = source_identity()
@@ -172,8 +196,11 @@ def inspect(kind):
             stamp(p, True)
         require(not g.git(SOURCE, 'ls-files', '--', relative).stdout, 'tracked cache content protected')
         ignored = g.git(SOURCE, 'check-ignore', '--no-index', '--', relative, check=False)
-        require(ignored.returncode == 0 and ignored.stdout.strip() == relative, 'original generated cache ignore rule required')
-        targets.append({'path': str(target), 'identity': stamp(target, True)})
+        require((ignored.returncode == 0 and ignored.stdout.strip() == relative)
+                or (ignored.returncode == 1 and not ignored.stdout.strip() and not ignored.stderr.strip()),
+                'original generated cache ignore inventory unavailable')
+        targets.append({'path': str(target), 'identity': stamp(target, True),
+                        'ignoredByGit': ignored.returncode == 0, 'producerLayout': generated_layout(target)})
     proof = native()
     require(source_identity() == identity and producer(kind) == binding and custody() == config_sha, 'source/producer/config changed during preview')
     return {'version': 1, 'kind': kind, 'source': str(SOURCE), 'preservedSource': identity,
@@ -204,7 +231,8 @@ def main():
     for target in plan['targets']:
         custody(); require(source_identity() == plan['preservedSource'] and producer(args.kind) == plan['producer'], 'preserved source/producer changed')
         proof = native(); path = Path(target['path'])
-        require(stamp(path, True) == target['identity'], 'selected generated cache changed')
+        require(stamp(path, True) == target['identity'] and generated_layout(path) == target['producerLayout'],
+                'selected generated cache changed')
         record.update(deletingTarget=str(path), nativeBeforeRemoval=proof); save(intent, record)
         shutil.rmtree(path)
         require(not os.path.lexists(path), 'cache removal absence unconfirmed')

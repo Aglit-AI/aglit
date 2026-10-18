@@ -17,7 +17,7 @@ exact manual caches; all selected-source native guards still apply. The Gradle
 selection additionally requires no Java/Gradle processes.
 
 Require original Git common registry, registration, HEAD/ref, unchanged index,
-tracked status/diff and producer bytes, ignored/untracked generated paths, and
+tracked status/diff and producer bytes, no tracked files in the selected paths, and
 no configured runtime/source/artifact pins. Full sudo-native source lsof and
 process references must be clear, except one same-user Watchman read-only DIR
 handle at the source root outside every selected cache. That exception requires
@@ -25,6 +25,12 @@ the original daemon's authenticated socket peer, no overlapping watches, and
 empty subscriptions/triggers/asserted states. Keep its root watch and daemon;
 never unwatch or kill anything. Any cache, mapped/file/cwd handle, other process
 or unknown inspection protects the operation. Repeat guards before each removal.
+
+The original October 4 checkout has no ignore rule for these native caches.
+That does not authorize removal of arbitrary untracked files: require the fixed
+original producer and the exact measured native directory layout as well. The
+plan records each actual ignore disposition and all direct generated entries.
+Unexpected entries remain protected; do not add ignore rules to hide old payloads.
 
 Private fsynced plan/intent/progress/completion receipts stay outside Git, with
 actual free bytes before/after. FD-safe removal never follows internal symlinks.
