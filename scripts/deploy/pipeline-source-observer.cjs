@@ -1,6 +1,26 @@
 'use strict';
 // Source observations never claim a release or acquire/release a build lease.
 const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
+const gitAsync=require('node:util').promisify(require('node:child_process').execFile);
+async function completeGitPaths(config,baseSha,headSha,headTree){
+ if(![baseSha,headSha,headTree].every(value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value)))throw Error('Verified GitHub comparison identities required');
+ const git=async args=>(await gitAsync('git',['--no-optional-locks',...args],{cwd:config.repo,encoding:'buffer',timeout:60000,maxBuffer:2000000,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}})).stdout;
+ try{await git(['cat-file','-e',baseSha+'^{commit}']);await git(['cat-file','-e',headSha+'^{commit}']);}
+ catch{
+  // Fetch only the authenticated GitHub range's objects; do not change HEAD,
+  // refs, FETCH_HEAD, tracked files or the source owner's checkout.
+  const gh=config.githubExecutable||'gh',quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
+  await git(['-c','credential.helper=','-c','credential.https://github.com.helper=!'+quote(gh)+' auth git-credential','-c','credential.useHttpPath=true','fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules','--no-write-fetch-head','--filter=blob:none','--','https://github.com/Aglit-AI/monorepo.git',baseSha,headSha]);
+ }
+ if((await git(['rev-parse',headSha+'^{tree}'])).toString('utf8').trim()!==headTree)throw Error('Observed GitHub tree differs from local comparison');
+ await git(['merge-base','--is-ancestor',baseSha,headSha]);
+ // --no-renames reports both removed and added paths, including every old/new
+ // package path in a large folder rename. No worktree contents are inspected.
+ const bytes=await git(['diff','--no-ext-diff','--no-textconv','--no-renames','--name-only','-z',baseSha,headSha,'--']);
+ const decoded=bytes.toString('utf8');
+ if(!Buffer.from(decoded,'utf8').equals(bytes)||decoded&&!decoded.endsWith('\0'))throw Error('Incomplete Git comparison paths');
+ return decoded?decoded.slice(0,-1).split('\0'):[];
+}
 function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
  if(mobileSourceSha!==undefined&&!/^[a-f0-9]{40}$/.test(mobileSourceSha))throw Error('Exact mobile source revision required');
  let capabilities=new Map();
@@ -90,17 +110,20 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha}){
       const comparison=JSON.parse(raw);
       if(comparison.status!=='ahead'||comparison.merge_base_commit?.sha!==cursor.headSha||!Array.isArray(comparison.files))throw Error('GitHub CD comparison is not an exact forward master range');
       paths=[...new Set(comparison.files.flatMap(file=>file.status==='renamed'&&file.previous_filename?[file.previous_filename,file.filename]:[file.filename]))];
-      truncated=comparison.files.length>=300||paths.length>500;
+      if(comparison.files.length>=300||paths.length>500)paths=await completeGitPaths(config,cursor.headSha,source.headSha,verifiedCommits[0].commit.tree.sha);
+      truncated=paths.length>2000;
       if(truncated)paths=[];
      }
-     await api({action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated});
+     const report={action:'cd-report',baseSha:cursor.headSha,headSha:source.headSha,checkedAt:Date.now(),paths,truncated};
+     if(Buffer.byteLength(JSON.stringify(report),'utf8')>127000)throw Error('Complete Git comparison exceeds runner payload bound');
+     await api(report);
     }
    }
    return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&selected.review,iosAutomaticPublicationObserved:observed.iosAutomaticPublicationSupported===true&&selected.automaticPublication,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&selected.compileOnly};
   };
  return reportSource;
 }
-module.exports={createSourceObserver};
+module.exports={createSourceObserver,completeGitPaths};
 if(require.main===module){
  (async()=>{
   const args=process.argv.slice(2);

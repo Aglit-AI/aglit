@@ -1021,7 +1021,7 @@ export class PipelineState {
         const report=body as {baseSha:string|null;headSha:string;checkedAt:number;paths:string[];truncated:boolean};
         if(report.baseSha!==null&&!/^[a-f0-9]{40}$/.test(report.baseSha)||!/^[a-f0-9]{40}$/.test(report.headSha)||
           !Number.isSafeInteger(report.checkedAt)||Math.abs(Date.now()-report.checkedAt)>60000||typeof report.truncated!=='boolean'||
-          !Array.isArray(report.paths)||report.paths.length>500||new Set(report.paths).size!==report.paths.length||
+          !Array.isArray(report.paths)||report.paths.length>2000||new Set(report.paths).size!==report.paths.length||
           report.paths.some(path=>typeof path!=='string'||path.length<1||path.length>300||path.startsWith('/')||path.includes('..')||path.includes('\\'))||
           report.baseSha===null&&report.paths.length!==0||report.truncated)throw Error('Invalid or incomplete GitHub change report');
         const source=await this.ctx.storage.get<{headSha:string;checkedAt:number}>('github-source');
