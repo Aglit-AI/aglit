@@ -62,7 +62,7 @@ export class PipelineRunnerSockets {
     for (const socket of this.ctx.getWebSockets()) {
       const attachment = await this.current(socket);
       if (!attachment || !channels.has(attachment.channel as PipelineWakeChannel)) continue;
-      try { socket.send(JSON.stringify({ type: 'wake' })); } catch { socket.close(1011, 'Reconnect runner'); }
+      try { socket.send(JSON.stringify({ type: 'wake', nativeDesktopQualification: 1 })); } catch { socket.close(1011, 'Reconnect runner'); }
     }
   }
   async message(socket: WorkerWebSocket, raw: string | ArrayBuffer,
