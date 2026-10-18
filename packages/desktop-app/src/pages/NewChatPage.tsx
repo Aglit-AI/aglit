@@ -86,6 +86,7 @@ import {
 } from '@aglit-ai/types';
 import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
+import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -4430,10 +4431,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   React.useEffect(() => {
     const shouldAutostartDesktopStream =
+      isCustomerHostGuestView() ||
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
       !canStartWorkspaceStreams ||
+      !vmDisplayVisible ||
       (isRemoteScopedRoute && !deviceDesktopAgentId) ||
       !shouldAutostartDesktopStream ||
       (!isRemoteScopedLocation() && concreteRouteSessionId) ||
@@ -4736,6 +4739,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     sessionLaunchAgentId,
     streamOnlySessionId,
     concreteRouteSessionId,
+    vmDisplayVisible,
   ]);
 
   const handleFocusedDesktopAction = React.useCallback(
