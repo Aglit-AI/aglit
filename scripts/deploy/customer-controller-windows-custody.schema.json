@@ -128,6 +128,27 @@
           "minimum": 2
         }
       }
+    },
+    "privateFilesProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "files"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-windows-build-private-files-proof-v1"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/fileProof"
+          }
+        }
+      }
     }
   },
   "oneOf": [
@@ -170,6 +191,9 @@
           "$ref": "#/$defs/fileProof"
         }
       }
+    },
+    {
+      "$ref": "#/$defs/privateFilesProof"
     }
   ]
 }

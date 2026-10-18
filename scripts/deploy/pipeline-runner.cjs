@@ -922,11 +922,21 @@ async function execute(job){
     logger.log(JSON.stringify({pipelineRetention:{state:'finished-pass',finishedAt:lastRetentionAt,...diskBudget.inspect(config)}}));
    }finally{retentionPending=false;}
   };
-  const reportSource=require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
+  // Native Windows custody and Git probes may block synchronously. Keep them
+  // outside the listener event loop so claims, replies and heartbeats keep moving.
+  const reportSource=buildPlatform==='win'
+   ?()=>run(process.execPath,[path.join(__dirname,'pipeline-source-observer.cjs')],{capture:true,timeout:180000})
+   :require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
+  let sourceObservation;
+  const reportSourceOnce=()=>{
+   if(sourceObservation)return sourceObservation;
+   sourceObservation=reportSource().finally(()=>{sourceObservation=undefined;});
+   return sourceObservation;
+  };
   let sourceTimer,retentionTimer,featureTimer,storeWakeTimer;
   let runnerBusy=false;const buildWorkers=new Set();
   if(!listeningBuilds&&!watching&&runnerConnection)featureTimer=setInterval(()=>runnerConnection.wake(),30000);
-  if(listeningBuilds){await reportSource();sourceTimer=setInterval(()=>reportSource().catch(()=>logger.error('GitHub source observation unavailable')),60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},30000);}
+  if(listeningBuilds){await reportSourceOnce();sourceTimer=setInterval(()=>{if(!sourceObservation)void reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));},60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},30000);}
   try{
   while(!stopping){
    if(runnerConnection)await runnerConnection.waitForWake();
@@ -957,6 +967,6 @@ async function execute(job){
    if(!listeningBuilds&&!stopping){runnerBusy=true;try{await observeFeatureAcceptance();await observeHostAcceptance();}catch{logger.error('Feature workflow inspection unavailable; original attempts preserved');}finally{runnerBusy=false;}}
    if(process.argv.includes('--once'))break;
   }
-  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);clearTimeout(storeWakeTimer);runnerConnection?.close();await Promise.allSettled(buildWorkers);}
+  }finally{clearInterval(sourceTimer);clearInterval(retentionTimer);clearInterval(featureTimer);clearTimeout(storeWakeTimer);runnerConnection?.close();await Promise.allSettled([...buildWorkers,...(sourceObservation?[sourceObservation]:[])]);}
  }finally{runnerConnection?.close();try{closeTooling();}finally{fs.closeSync(fd);fs.unlinkSync(lock);}}
 })().catch(error=>{logger.error(error.message);process.exitCode=1;});
