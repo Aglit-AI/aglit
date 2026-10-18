@@ -37,3 +37,14 @@ actual free bytes before/after. FD-safe removal never follows internal symlinks.
 Unknown or interrupted intents stay protected; there is no replay or rm fallback.
 This one-time generated-payload recovery does not retire the source, prove
 automatic installed lifecycle adoption, or satisfy Agle's 200GB completion target.
+
+Native acceptance used code cohort f919bc3c03 on the original Agle guest:
+Xcode preview 16.3s, apply 37.1s, measured free bytes 71,333,441,536 to
+75,540,082,688 (+4,206,641,152). Gradle preview 7.4s, apply 20.6s,
+75,395,760,128 to 77,520,166,912 (+2,124,406,784). Concurrent writes mean
+these intervals are not a claim about the intervening net change. Both receipts
+are completed, all four selected targets are absent, every owned child exited,
+and both operations retain the identical source/index/status/diff snapshot.
+Products, WDA, the original producer files and modules-2 remain present.
+Private readback is in
+`/private/var/tmp/agle-disk-recovery-01a14ba7-20261017/legacy-compiler-cache-retention/post-recovery-readback.json`.
