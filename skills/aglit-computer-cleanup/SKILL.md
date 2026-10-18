@@ -166,6 +166,29 @@ plan and `retiring` intent. The same supported plan/recover entry point can
 revalidate and resume completed target boundaries. Never clear the intent to retry;
 changed or partially removed targets remain protected for separate review.
 
+For the exact legacy `iphone-dev-launch-20261004` compiler caches, use
+[the cache-only recovery runbook](../../scripts/deploy/pipeline-legacy-compiler-cache-retention.md)
+and its coherent native helpers. The original checkout predates cache ignore rules:
+absence of an ignore match neither admits arbitrary untracked deletion nor makes
+producer-bound generated caches permanent. Require the fixed Xcode/Gradle producer,
+measured layout, unchanged source/index/ref and original heavy/store custody.
+Native qualification retained the unmerged checkout, Products, WDA and download
+modules while removing only three Xcode cache directories and the local Gradle
+version cache. Their measured free-byte intervals were +4,206,641,152 and
++2,124,406,784 bytes. A same-user Watchman read-only handle at the source root
+can remain only with its authenticated idle-peer proof and no cache/file/cwd/map
+references; preserve the existing watch and daemon. This exact incident operation
+is not a policy to adopt other unknown caches or retire their source.
+
+Verify fresh tooling reuse at the writer, not only in a manual recovery preview.
+Two real Agle successor creations (`571be069` and `8e893f62`) each completed all
+seven generated-input shares; native accounting showed zero private bytes for
+those 244,875,444 payload bytes and about 144 MB private per source, compared
+with the earlier 388 MB. Their installed helper hashes match the merged reuse
+and catalog fixes. This proves that creation path's adoption; all-listener
+migration, an actual catalog-retention outcome and the requested capacity target
+still need their own evidence.
+
 
 Pipeline builds use one real artifact root, resolved by
 `scripts/deploy/pipeline-build-workspace.cjs`: `artifactDirectory`, the legacy explicit
