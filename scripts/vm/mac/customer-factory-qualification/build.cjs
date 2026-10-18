@@ -64,6 +64,21 @@ function isolatedTool(name, fixedVersion) {
   return { module: requireDesktop(name), version: pkg.version, metadata, resolution: expected };
 }
 function lockBlock(raw, section, key) {
+  // pnpm may prefix the workspace lock with its package-manager lock. Match
+  // the host dependency projection's known one/two-document, final-lock rule.
+  const documents = raw.split(/^---\r?$/m);
+  if (!documents[0].trim()) documents.shift();
+  c.need(documents.length >= 1 && documents.length <= 2);
+  for (const document of documents) {
+    c.need(!/^(?:\.\.\.|%)/m.test(document));
+    const versions = document.match(/^lockfileVersion:[^\n]*$/gm) || [];
+    c.need(versions.length === 1 && /^lockfileVersion: (?:'9\.0'|"9\.0")\r?$/.test(versions[0]));
+    for (const name of ['importers', 'packages', 'snapshots']) {
+      const headers = document.match(new RegExp(`^${name}:[^\\n]*$`, 'gm')) || [];
+      c.need(headers.length === 1 && headers[0].replace(/\r$/, '') === `${name}:`);
+    }
+  }
+  raw = documents.at(-1);
   const begin = raw.indexOf(`\n${section}:\n`); c.need(begin >= 0);
   let text = raw.slice(begin + section.length + 3);
   const end = /\n[^ \n][^\n]*:\n/.exec(text); if (end) text = text.slice(0, end.index);
