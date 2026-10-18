@@ -20,6 +20,26 @@ remaining request, CPU, KV or Durable Object usage limits.
 request -> expand public HTTP settings -> KV/CORS/auth middleware -> existing route
 ```
 
+## Public build asset aliases
+
+Workers Assets serves `/assets/*`, `/remote-access/assets/*` and
+`/employees/assets/*` directly. `static-asset-redirects` maps the two legacy
+prefixes to `/assets/*` with internal 200 rewrites; `copy-chat-dist.cjs` publishes
+it as `_redirects` alongside `static-asset-headers` as `_headers`.
+
+Keep these exceptions limited to public build bytes. API and scoped document
+routes still execute the application Worker. Its existing HTML navigation
+fallback owns SPA behavior; the asset binding uses `not_found_handling = "none"`
+so an absent chunk returns 404 instead of immutable HTML. Bundled asset names
+are content-versioned and retain the one-year immutable cache policy; public
+company assets retain a five-minute policy. Keep the `! Cache-Control` removal
+before the company override so Cloudflare does not join both cache policies.
+
+```text
+public asset alias -> Assets internal rewrite -> /assets/file -> static bytes
+API or scoped page -> application Worker -> existing auth and routing
+```
+
 ## Local Development
 
 ### Default Mode (Local KV)

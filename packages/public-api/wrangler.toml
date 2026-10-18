@@ -37,10 +37,11 @@ routes = [
 [assets]
 binding = "ASSETS"
 directory = "./remote-access-dist"
-not_found_handling = "single-page-application"
+# The application Worker owns HTML navigation; missing assets must remain 404.
+not_found_handling = "none"
 # Only public build assets bypass execution. APIs, scoped HTML, unknown paths,
 # and notification capabilities still cross the default-deny Worker boundary.
-run_worker_first = ["/*", "!/assets/*", "!/favicon.png"]
+run_worker_first = ["/*", "!/assets/*", "!/favicon.png", "!/remote-access/assets/*", "!/employees/assets/*"]
 
 
 # Environment variables for main API worker

@@ -1,0 +1,2 @@
+/remote-access/assets/* /assets/:splat 200
+/employees/assets/* /assets/:splat 200

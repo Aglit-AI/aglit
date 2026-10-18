@@ -480,6 +480,7 @@ if (!reuseExistingChatDist) {
 const activeOutputDir = reuseExistingChatDist ? targetDir : stagingDir;
 // Directly served public assets retain the Worker's response security headers.
 copyFileSync(path.join(__dirname, '../static-asset-headers'), path.join(activeOutputDir, '_headers'));
+copyFileSync(path.join(__dirname, '../static-asset-redirects'), path.join(activeOutputDir, '_redirects'));
 
 const rewriteRootServedRemoteAccessPageEntries = outputDir => {
   for (const htmlEntry of listRootServedHtmlEntries(outputDir)) {
