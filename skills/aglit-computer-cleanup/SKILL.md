@@ -27,6 +27,13 @@ canonical chat and `followUpQueued:true` while its local journal still said
 receipt, including the durable run and execution binding. A queued follow-up or
 healthy model signer is not proof that cleanup tools ran or disk space returned.
 
+For repeated native-provider failures, inspect the exact cleanup chat's bounded
+`provider-routing-debug.jsonl` and `codex-cli.log` before retrying. Iris's cleanup
+failed on a persisted Windows file ID outside JavaScript's safe integer range.
+Native submission boundaries must preserve IDs as decimal strings from bigint
+stats. Keep old ambiguous receipts and pending messages; never round an ID,
+delete a receipt or waive the integrity check to make cleanup proceed.
+
 Measure free filesystem bytes, CPU, swap and the relevant failing operation before and
 after. Inspect fresh canonical task/run/provider state and user/pending interaction.
 Exclude only this maintenance run from the idle decision. Unknown or stale state is

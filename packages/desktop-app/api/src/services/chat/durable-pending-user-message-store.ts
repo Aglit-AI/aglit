@@ -7,6 +7,7 @@ import type {
   NativeUserSubmissionBoundary,
 } from './pending-user-message-service';
 import { isInternalQueuedMessageSource } from './hidden-user-message-projection';
+import { isNativeUserFileIdentity } from './native-user-file-identity';
 
 export const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
 export const normalizePendingMessage = (message: string): string =>
@@ -436,8 +437,7 @@ export class DurablePendingUserMessageStore {
               typeof boundary.cursor !== 'string' ||
               !/^\d+$/.test(boundary.cursor) ||
               !Number.isSafeInteger(Number(boundary.cursor)) ||
-              !Number.isSafeInteger(boundary.fileIdentity?.dev) ||
-              !Number.isSafeInteger(boundary.fileIdentity?.ino)
+              !isNativeUserFileIdentity(boundary.fileIdentity)
             )
               throw new Error('Native user submission integrity check failed');
             return { ...entry, nativeDelivery: { state: 'submitted' as const, boundary } };
@@ -455,6 +455,8 @@ export class DurablePendingUserMessageStore {
     message: string,
     boundary: NativeUserSubmissionBoundary
   ): boolean {
+    if (!isNativeUserFileIdentity(boundary.fileIdentity))
+      throw new Error('Native user submission requires an exact file identity');
     const candidate = this.readQueuedEntries(sessionId).find(
       candidate => this.nativeEntry(candidate).idempotencyKey === key
     );
