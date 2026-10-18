@@ -1,5 +1,25 @@
 # Deployment Guide
 
+## Public HTTP configuration
+
+The main Worker groups non-secret HTTP settings in the JSON binding
+`vars.PUBLIC_API_HTTP_CONFIG` in `wrangler.toml`. Its first middleware expands the
+allowlisted string settings before the existing auth and service middleware run.
+Individual bindings retain precedence, so local stacks and older configuration remain
+compatible. Secrets, state bindings and settings used by Durable Objects retain their
+individual bindings; credentials must never be placed in this public configuration.
+
+Apply code and configuration together through the authorized Pipeline release. Keep the
+allowlist in `src/worker/public-api-http-config.ts` synchronized when adding a grouped
+setting. The JSON value must fit Cloudflare's 5 KB variable limit, and the deployment's
+plain-text, JSON and secret variable count must fit the Free plan's 64-variable limit.
+Verify the actual deployed count after publication; grouping does not establish the
+remaining request, CPU, KV or Durable Object usage limits.
+
+```text
+request -> expand public HTTP settings -> KV/CORS/auth middleware -> existing route
+```
+
 ## Local Development
 
 ### Default Mode (Local KV)

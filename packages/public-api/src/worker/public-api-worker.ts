@@ -1,3 +1,4 @@
+import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import type { PipelineEnv } from './pipeline-state';
@@ -106,6 +107,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv {
   DEV_REMOTE_ACCESS_DEVICE_ID?: string;
   DEMO_REQUESTS: KVNamespace;
   ENVIRONMENT: string;
+  PUBLIC_API_HTTP_CONFIG?: unknown;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
@@ -142,6 +144,12 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv, MusicEnv, PipelineEnv {
 // preserve equivalent trailing-slash requests long enough for an explicitly
 // authorized mounted route to reach its handler.
 const app = new Hono<{ Bindings: Env; Variables: RemoteAccessApiVariables }>({ strict: false });
+
+app.use('*', async (c, next) => {
+  c.env = unpackPublicApiHttpConfig(c.env);
+  await next();
+});
+
 const pushNotificationManagementApp = createPushNotificationManagementWorker(
   createPushNotificationManagementWorkerDependencies()
 );
