@@ -1,6 +1,7 @@
 import { requireDirectWebRtcMedia } from '../../../../shared/remote-media-transport-policy';
 /* eslint-disable max-lines */
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useContext, useEffect, useRef } from 'react';
+import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
 
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
@@ -625,6 +626,7 @@ export const useWebRtcLiveStreamViewer = ({
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
+  const { isVisible: isVmDisplayVisible } = useContext(VmDisplayVisibilityContext);
   const canUseCloudflareRealtimePublicAuth =
     !webAuthnEnabled &&
     !registeredDeviceId &&
@@ -803,7 +805,10 @@ export const useWebRtcLiveStreamViewer = ({
       webAuthnCleanup?.();
       const cloudflareRealtimeViewer = cloudflareRealtimeViewerRef.current;
       const isCloudflareRealtimeViewer = Boolean(cloudflareRealtimeViewer);
-      const stopReason = options?.reason ?? 'unspecified';
+      // Explicit display close releases this viewer rather than parking its
+      // media peer for an employee-switch handoff. It does not stop the publisher.
+      const stopReason = options?.reason === 'viewer-unmount' && !isVmDisplayVisible()
+        ? 'viewer-inactive' : options?.reason ?? 'unspecified';
       const handoffKey = cloudflareRealtimeViewerHandoffKeyRef.current;
       const shouldParkForEmployeeSwitch =
         (stopReason === 'viewer-unmount' || stopReason === 'viewer-target-cleared') &&
@@ -979,6 +984,7 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [
       setDesktopInputControl,
+      isVmDisplayVisible,
       speakerAudioEnabled,
       setWebRtcBootstrapping,
       setWebRtcConnected,

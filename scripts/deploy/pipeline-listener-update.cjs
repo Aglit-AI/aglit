@@ -354,7 +354,16 @@ function listenerHandoffPairReady({config,configPath,kind}){
  const directory=path.join(config.stateDirectory,'listener-handoffs');privateDirectory(directory);definition(kind);
  if(file!==path.join(directory,path.basename(file))||!/^[-a-f0-9]{36}-(?:build|commands)\.json$/.test(path.basename(file)))throw Error('Original private handoff path required');
  const current=readHandoff(file),p=current.plan;
- if(p.listenerKind!==kind||file!==path.join(directory,p.jobId+'-'+kind+'.json')||p.configurationPath!==configPath||p.newScript!==__dirname+'/pipeline-runner.cjs'||process.argv[1]!==p.newScript||p.sourceRoot!==path.resolve(__dirname,'../..')||hash(regular(configPath).bytes)!==p.configurationSha256||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||p.credentials.some(c=>JSON.stringify(regular(c.file).stat)!==JSON.stringify(c.stat)))throw Error('Original successor bootstrap custody changed');
+ // A completed handoff survives reboot, but its process-local acknowledgement
+ // does not. Filesystem device numbers may change across boots. Admit that one
+ // stat difference only for an authenticated, unqualified restarted listener;
+ // nativeDesktopQualification still requires a fresh actual acknowledgement.
+ const unqualifiedRestart=current.phase==='verified'&&acknowledgedListenerOccurrence===undefined;
+ const credentialsChanged=p.credentials.some(c=>{
+  const actual=regular(c.file).stat;
+  return Object.keys(c.stat).some(key=>!(unqualifiedRestart&&key==='dev')&&actual[key]!==c.stat[key]);
+ });
+ if(p.listenerKind!==kind||file!==path.join(directory,p.jobId+'-'+kind+'.json')||p.configurationPath!==configPath||p.newScript!==__dirname+'/pipeline-runner.cjs'||process.argv[1]!==p.newScript||p.sourceRoot!==path.resolve(__dirname,'../..')||hash(regular(configPath).bytes)!==p.configurationSha256||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||credentialsChanged)throw Error('Original successor bootstrap custody changed');
  // Filesystem-only polling leaves both listeners childless while the updater
  // obtains its original stable-idle proof. Never query Git, claim or retain here.
  const identity=['version','kind','jobId','source','deviceId','physicalHost','configurationPath','configurationSha256','nodeExecutable','sourceRoot','sourceTree','newScript','newScriptSha256'];

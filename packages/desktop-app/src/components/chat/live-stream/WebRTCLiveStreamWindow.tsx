@@ -2,7 +2,8 @@ import { nativeBrowserUi as p1_browserTools, nativeComputerUi as p1_desktopTools
 /* eslint-disable max-lines */
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
 
 import {
   type LiveStream,
@@ -12,6 +13,7 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
@@ -156,6 +158,13 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
 export type WebRTCLiveStreamWindowProps = VisualStreamWindowProps;
 
 export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
+  props: WebRTCLiveStreamWindowProps
+) {
+  const { visible } = useContext(VmDisplayVisibilityContext);
+  return visible ? <VisibleWebRTCLiveStreamWindow {...props} /> : null;
+});
+
+const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindow(
   props: WebRTCLiveStreamWindowProps
 ) {
   const {
@@ -393,7 +402,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     Boolean(streamId);
   const remoteRuntimeState = getRemoteRuntime();
   const canAttachDedicatedWebRtcViewer =
-    remoteRuntimeState.enabled || shouldReconnectScopedRemoteDesktop;
+    remoteRuntimeState.enabled || isCustomerHostGuestView() || shouldReconnectScopedRemoteDesktop;
   const shouldAttachDedicatedWebRtc =
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&

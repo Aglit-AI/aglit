@@ -337,9 +337,10 @@ export class LocalMacGuestController {
       >;
       await this.assertActivation(generation);
       if (!isTartVmRunning(metadata)) {
-        // A fresh customer must complete owner login in the real guest app/browser.
-        // Keep that guest desktop visible even when its earlier setup window closed.
-        this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId], {
+        // Product display is an independently detachable shared stream. A future
+        // VM start must not leave a second native viewer rendering in the host.
+        // First-run setup windows remain owned by the separate setup custody.
+        this.guestProcess = spawn(this.tartExecutable, ['run', options.vmId, '--no-graphics'], {
           stdio: 'ignore',
         });
         this.guestProcess.on('error', () =>

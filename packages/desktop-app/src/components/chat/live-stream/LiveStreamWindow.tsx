@@ -1,4 +1,5 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { VmDisplayVisibilityContext } from './VmDisplayVisibilityContext';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
@@ -103,7 +104,17 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  * - browser/desktop/app (appId) → VisualLiveStreamWindow
  * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
-export const LiveStreamWindow = memo(function LiveStreamWindow({
+export const LiveStreamWindow = memo(function LiveStreamWindow(props: LiveStreamWindowProps) {
+  const { visible: displayVisible } = useContext(VmDisplayVisibilityContext);
+  const appId = props.event.appId;
+  const contentOnly = appId === WELL_KNOWN_APP_IDS.TERMINAL || appId === WELL_KNOWN_APP_IDS.FILE ||
+    appId === WELL_KNOWN_APP_IDS.MUSIC || appId === SKETCH_APP_ID || isSessionFileActivityStream(props.event);
+  // Unmount the existing visual viewer so its owned peer/input/video cleanup runs.
+  // Preserve terminal/file content and the guest's stream/session lifecycle.
+  return displayVisible || contentOnly ? <VisibleLiveStreamWindow {...props} /> : null;
+});
+
+const VisibleLiveStreamWindow = memo(function VisibleLiveStreamWindow({
   event,
   deviceId,
   interactionBlocked = false,

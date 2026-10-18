@@ -232,10 +232,11 @@ final class OwnedTart {
         try need(posix_spawnattr_setpgroup(&attributes, getpgrp()) == 0 && posix_spawnattr_setsigdefault(&attributes, &defaults) == 0 && posix_spawnattr_setsigmask(&attributes, &mask) == 0 && posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0)
         guard let account = getpwuid(getuid()) else { throw rejectedLifetime() }
         // The pinned Run implementation honors CI to publish its private VNC
-        // endpoint without opening the system Screen Sharing URL handler. The
-        // fixed --graphics flag still presents the actual Tart mini computer.
+        // endpoint without opening the system Screen Sharing URL handler.
+        // The shared product viewer owns display. Keep the VM and private VNC
+        // connection running without a second native rendering window.
         let environment = ["HOME=" + String(cString: account.pointee.pw_dir), "USER=" + String(cString: account.pointee.pw_name), "LOGNAME=" + String(cString: account.pointee.pw_name), "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LANG=en_US.UTF-8", "LC_ALL=en_US.UTF-8", "CI=1", "TART_HOME=" + home]
-        let arguments = [executable, "run", vm, "--vnc-experimental", "--graphics", "--no-clipboard"]
+        let arguments = [executable, "run", vm, "--vnc-experimental", "--no-graphics", "--no-clipboard"]
         var argv = arguments.map { strdup($0) } + [nil]; var env = environment.map { strdup($0) } + [nil]
         defer { for pointer in argv { free(pointer) }; for pointer in env { free(pointer) } }
         lifetimeDiagnosticPhase = .child_spawn

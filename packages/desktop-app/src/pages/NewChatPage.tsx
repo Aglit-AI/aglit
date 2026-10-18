@@ -16,6 +16,7 @@ import { compareStreamThumbnailOrder } from '@/components/chat/dialog/useLiveStr
 import { useLiveStreams } from '@/components/chat/dialog/useLiveStreams';
 import { CollapsedStreamPreview } from '@/components/chat/live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import { VmDisplayVisibilityContext } from '@/components/chat/live-stream/VmDisplayVisibilityContext';
 import { isDemoDesktopStreamDevice } from '@/components/chat/live-stream/remoteDesktopInputControl';
 import {
   useAssignedStreamDevices,
@@ -1593,6 +1594,7 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
+  const { visible: vmDisplayVisible } = React.useContext(VmDisplayVisibilityContext);
   // Keep the header anchored even while connection/loading replaces the composer.
   useMobileChatViewport();
   const isDocumentVisible = useDocumentVisibility();
@@ -3607,6 +3609,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setFocusedLiveStreamId(null);
     setFullscreenLiveStreamId(null);
   }, []);
+  React.useEffect(() => {
+    if (!vmDisplayVisible) {
+      setParticipantDesktopOpenScope(null);
+      if (focusedLiveStream && isVisualLiveStream(focusedLiveStream)) handleCloseEmbeddedLiveStream();
+    }
+  }, [vmDisplayVisible, focusedLiveStream, handleCloseEmbeddedLiveStream]);
   const workspaceDeviceLabels = React.useMemo(
     () =>
       Object.fromEntries(
@@ -6807,11 +6815,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const participantBaseStream = participantDesktopOpen
     ? compactDesktopStream
     : streamStagePrimaryStream;
+  const showVmStreamStage = vmDisplayVisible || Boolean(participantBaseStream && !isVisualLiveStream(participantBaseStream));
   const showConversationTextOnly = shouldShowConversationTextOnly({
     hasActiveChat: Boolean(activeChatSessionId),
     participantDesktopOpen,
-    hasStreamStageSurface: Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
-    isRemoteLaunchedDesktopView,
+    hasStreamStageSurface: showVmStreamStage && Boolean(participantBaseStream || streamStagePrimaryConfiguredStream),
+    isRemoteLaunchedDesktopView: vmDisplayVisible && isRemoteLaunchedDesktopView,
     isAuditChatRoute,
     isCompactChat: isCompactStreamViewport,
   });
@@ -7350,7 +7359,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           fullscreenLiveStreamId
             ? 'p-0'
             : 'aglit-new-chat-main-shell-padded px-2 pt-2 sm:px-7 sm:pt-4'
-        } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
+        } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <RemoteWorkspaceHeader
@@ -7384,7 +7393,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         <main
           className={`relative min-h-0 flex-1 ${
-            isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
+            (vmDisplayVisible && isRemoteLaunchedDesktopView) || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
             <section
@@ -7395,9 +7404,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
-              } ${(hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly ? 'has-stream-surface has-mobile-stream' : ''} ${
+              } ${showVmStreamStage && (hasPrimaryStreamStageSurface || participantPrimaryStream) && !showConversationTextOnly ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
-              } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
+              } ${vmDisplayVisible && isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
               style={
                 {
                   '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
@@ -7423,7 +7432,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   )}
                 </div>
               ) : null}
-              <div
+              {showVmStreamStage && <div
                 ref={streamStageElementRef}
                 className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''} ${employeeConnectionPending ? 'is-employee-connecting' : ''}`}
                 data-stream-count={streamStageStreams.length}
@@ -7536,7 +7545,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     ) : null}
                   </div>
                 ) : null}
-              </div>
+              </div>}
 
               {!activeChatSessionId &&
               !pendingSubmission &&
