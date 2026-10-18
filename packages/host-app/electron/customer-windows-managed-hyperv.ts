@@ -57,6 +57,8 @@ if($nativeAccess){
  if($vm.Count -ne 1 -or $vm[0].Name -cne $record.vmName){throw 'Original registered Hyper-V VM unavailable'}
  $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
 }else{
+ $brokerRoot='C:\ProgramData\Aglit AI Host Controller\managed\vm-inspection-broker'
+ if(!(Test-Path -LiteralPath (Join-Path $brokerRoot 'broker.ps1')) -or !(Test-Path -LiteralPath (Join-Path $brokerRoot 'plan.json'))){[Console]::Write('original-vm-inspection-broker-setup-required');exit}
  $broker=& {__ORIGINAL_VM_INSPECTION_BROKER__}
  $power=$broker.power
 }
@@ -112,6 +114,7 @@ export async function readCustomerManagedWindowsHyperV():Promise<CustomerManaged
  try{await fs.promises.lstat(file);}catch(error){if((error as NodeJS.ErrnoException).code==='ENOENT')return null;throw new Error('Existing managed host enrollment unavailable');}
  const facts=await readCustomerWindowsNativeFacts();
  const raw=await runCustomerWindowsVerification(inspect,{hostBinding:facts.hostBinding});
+ if(raw==='original-vm-inspection-broker-setup-required')throw new Error('Administrator setup of the original VM inspection broker is required; host enrollment grants no Hyper-V permissions');
  if(raw==='existing-hyperv-permission-required')throw new Error('Existing Hyper-V operator or elevated administrator access required; host enrollment grants no VM permissions');
  const value=JSON.parse(raw) as {enrollment:CustomerManagedWindowsHyperVEnrollment;power:CustomerManagedWindowsHyperVState['power']};
  const v=value?.enrollment;

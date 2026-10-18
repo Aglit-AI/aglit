@@ -101,7 +101,8 @@ try{
 }catch{exit 1}
 '@
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query));$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.WorkingDirectory=Split-Path -Parent $enrollment
- $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',$system+'\System32'),@('PSModulePath',$system+'\System32\WindowsPowerShell\v1.0\Modules'),@('TEMP',$system+'\Temp'),@('TMP',$system+'\Temp'))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
+ $queryTemp=if($Mode -ceq 'Serve'){Join-Path $root 'compiler-temp'}else{$system+'\Temp'}
+ $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',$system+'\System32'),@('PSModulePath',$system+'\System32\WindowsPowerShell\v1.0\Modules'),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
  $child=[Diagnostics.Process]::new();$child.StartInfo=$info;$started=$false
  try{
   if(!$child.Start()){throw 'Native read-only query unavailable'};$started=$true;$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
