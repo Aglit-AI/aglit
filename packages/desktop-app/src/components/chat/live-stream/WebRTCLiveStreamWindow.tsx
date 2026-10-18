@@ -411,6 +411,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   useRemoteScopeStore(state => state.authReady);
   const expectedMobileRemoteDeviceId = deviceId?.trim() || remoteScopeDeviceId?.trim() || null;
   const remoteRuntimeAuthReady =
+    isCustomerHostGuestView() ||
     !remoteRuntimeState.enabled ||
     remoteRuntimeState.authReady ||
     (detectMobileEmbed() && hasMobileRemoteRequestAuthMaterial(expectedMobileRemoteDeviceId));
