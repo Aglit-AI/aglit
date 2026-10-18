@@ -9,7 +9,7 @@ const repo = path.resolve(__dirname, '../../..');
 function inheritsPipelineBuild() {
   if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT !== '1' ||
       process.env.AGLIT_PIPELINE_SOURCE !== repo ||
-      path.resolve(process.env.AGLIT_PIPELINE_BUILD_LANE || '.', 'source') !== repo) return false;
+      path.resolve(process.env.AGLIT_PIPELINE_BUILD_LANE || '.', 'reusable-v1/source') !== repo) return false;
   const root = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
   const pid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
   if (!root || !Number.isInteger(pid) || pid < 1) return false;
