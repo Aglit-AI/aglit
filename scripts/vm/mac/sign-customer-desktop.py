@@ -386,6 +386,7 @@ def sign(root, value, raw_input, contents):
             original_stdin = sys.stdin
             stream = io.BytesIO(payload)
             input_stream = None
+            items = None
             try:
                 need(len(payload) <= 65536, "unlock")
                 items = json.loads(payload)
@@ -399,6 +400,11 @@ def sign(root, value, raw_input, contents):
                     need(private["main"]() is None, "unlock")
             finally:
                 sys.stdin = original_stdin
+                if type(items) is list:
+                    for item in items:
+                        if type(item) is dict:
+                            item.pop("password", None)
+                items = None
                 payload[:] = b"\0" * len(payload)
                 if not stream.closed:
                     stream.getbuffer()[:] = b"\0" * len(stream.getvalue())
