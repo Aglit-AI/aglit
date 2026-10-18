@@ -22,12 +22,16 @@ function lanePaths(config, job) {
   const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v4' : '';
   let preservedHostSource;
 
-  const lane = path.join(root, target, abi + dependencyProtocol);
+  // CreateProcess still rejects long executable paths even with NTFS long
+  // paths enabled. Keep the supported Windows host source and its FULL-digest
+  // dependency graph short without moving either outside native source custody.
+  const shortWindowsHost = job.deploymentTarget === 'host-controller' && process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24';
+  const lane = shortWindowsHost ? path.join(root, 'h') : path.join(root, target, abi + dependencyProtocol);
   // One source and dependency install per locked target/ABI. Old revision
   // directories remain untouched for their original recovery/retention owners.
   // The existing lane lock stays held until native children have settled.
-  const revision = path.join(lane, 'reusable-v1');
-  return { root, lane, preservedHostSource, source: path.join(revision, 'source'), cache: path.join(revision, 'cache'), store: path.join(root, 'shared', 'package-store') };
+  const revision = shortWindowsHost ? lane : path.join(lane, 'reusable-v1');
+  return { root, lane, preservedHostSource, source: path.join(revision, shortWindowsHost ? 's' : 'source'), cache: path.join(revision, shortWindowsHost ? 'c' : 'cache'), store: path.join(root, 'shared', 'package-store') };
 }
 function resolveLanePaths(config, job) {
   const paths = lanePaths(config, job);
