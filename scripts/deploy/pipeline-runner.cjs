@@ -202,8 +202,14 @@ async function deviceInventory(id,job){
   const probe=fs.readFileSync(path.join(__dirname,'probe-managed-windows-guest.ps1'),'utf8').split('if ($CandidateReadiness)')[0];
   if(!probe.includes('$PipelineControlBase64'))throw Error('Hyper-V pipeline transport unavailable');
   if(!/^[A-Za-z0-9._-]+$/.test(device.connection.vmName))throw Error('Invalid registered VM name');
-  const innerCompressed=require('node:zlib').gzipSync(Buffer.from(script,'utf8')).toString('base64');
-  const transportEncoded=Buffer.from("eval(require('node:zlib').gunzipSync(Buffer.from('"+innerCompressed+"','base64')).toString())").toString('base64');
+  // The guest executes an owned temporary file, not a native -e argument.
+  // The six-file cleanup bundle exceeds the former 64 KB argv-era ingress
+  // limit. Bound both the expanded script and its encoded transport instead.
+  const controlBytes=Buffer.from(script,'utf8');
+  if(controlBytes.length>1048576)throw Error('Windows guest control expanded payload exceeds bound');
+  const innerCompressed=require('node:zlib').gzipSync(controlBytes).toString('base64');
+  const transportEncoded=Buffer.from("eval(require('node:zlib').gunzipSync(Buffer.from('"+innerCompressed+"','base64'),{maxOutputLength:1048576}).toString())").toString('base64');
+  if(transportEncoded.length>512000)throw Error('Windows guest control encoded payload exceeds bound');
   const assigned=managedWindowsCredential(id);
   let hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser $pipelineScope.guestUser "+(assigned?"-GuestPassword $pipelineScope.guestPassword":"-ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json')")+" -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
   // Carry trusted code on encrypted SSH stdin. Putting the growing native
