@@ -155,6 +155,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     '/packages/host-app/', '/packages/host-setup-shared/',
     '/packages/types/src/', '/packages/types/schema/',
     '/packages/desktop-app/scripts/gcp-sign-windows.js',
+    '/packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js',
   ] : modelProxy ? ['/packages/model-proxy-service/','/packages/pipeline/data/managed-device-registry.json'] : ['/packages/'];
   const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), ...packageSources, '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
   if(preservedHostSource){

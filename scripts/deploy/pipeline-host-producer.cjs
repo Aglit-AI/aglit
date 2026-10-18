@@ -88,6 +88,14 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  const compiledAt=Date.now();await admitInputs(producer);
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');
+ // A listener can outlive the keychain unlock from a previous job. Prepare the
+ // existing keys immediately before native packaging in this same SSH session;
+ // the canonical helper keeps credentials on stdin and preserves key ACLs.
+ if(producer.platform==='mac'){
+  await authorize();
+  const keychain=require(path.join(source,'packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js')).prepareManagedMacSigningKeychain({log,warn:log});
+  if(keychain)env.CSC_KEYCHAIN=keychain;
+ }
  await queued([builder,'--projectDir',path.join(source,'packages/host-app'),'--config',path.join(source,'packages/host-app',producer.platform==='mac'?'electron-builder.customer.config.cjs':'electron-builder.windows-controller.config.cjs'),...(producer.platform==='mac'?['--mac','--arm64','--dir']:['--win','--x64'])]);
  const packagedAt=Date.now();
  if(producer.platform==='mac'){
