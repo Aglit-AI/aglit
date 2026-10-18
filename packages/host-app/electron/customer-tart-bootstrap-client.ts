@@ -42,12 +42,16 @@ function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit
   }
   return responses.decode(bytes) as ReturnType<typeof closedResponse>;
 }
+export type CustomerTartBootstrapPhase = 'helper-launch' | 'native-admission' | 'grpc-request' | 'grpc-headers' |
+  'grpc-trailers' | 'worker-started' | 'worker-output' | 'worker-exit' | 'native-close';
 export interface CustomerTartBootstrapOptions {
   /** All paths/PIDs are derived by original native custody; never renderer fields. */
   helper: string; cloneDirectory: string; vmChild: ChildProcess; tartPid: number; input: Buffer;
   assertLive(): Promise<void>; signal: AbortSignal; deadline: number;
   /** Native consumer joins this exact child close during Stop; never IPC input. */
   onOwnedChild?(child: ChildProcess): void;
+  /** Main-only validated stages; no raw transport data, command, nonce or reconnect capability. */
+  onPhase?(phase: CustomerTartBootstrapPhase, code?: number): void;
 }
 /** One fixed bidi RPC over the SAME once-connected, native-peer-checked FD.
  * No reconnect, second socket probe, arbitrary command/env, PTY or request file. */
@@ -64,6 +68,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
   if (budget < 1 || options.signal.aborted || options.vmChild.pid !== guardianPid ||
       options.vmChild.exitCode !== null || options.vmChild.signalCode !== null) throw failed();
+  options.onPhase?.('helper-launch');
   const child = spawn(options.helper, ['--stdio', String(peerPid), String(process.pid), String(budget), String(guardianPid)], {
     cwd: options.cloneDirectory, env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
@@ -85,6 +90,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     killTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
   };
   options.signal.addEventListener('abort', terminate, { once: true });
+  if (options.signal.aborted) terminate();
   const timeout = setTimeout(terminate, Math.max(1, options.deadline - performance.now()));
   const frames: Buffer[] = []; const output: Buffer[] = []; let buffered = Buffer.alloc(0);
   child.on('error', terminate); child.stdin?.on('error', terminate);
@@ -104,19 +110,20 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
         finally { for (const part of parts) part.fill(0); }
       });
     }));
-    void admission; await bounded(options.assertLive());
+    void admission; options.onPhase?.('native-admission'); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     relay = Duplex.from({ readable: child.stdout!, writable: child.stdin! });
     // createConnection is mandatory and returns this relay once; authority never opens DNS/TCP.
     session = http2.connect('http://aglit-bootstrap.invalid', { createConnection: () => relay!,
       settings: { enablePush: false, maxHeaderListSize: 4096 }, maxSessionMemory: 4 });
     session.on('error', terminate); session.on('goaway', () => { if (!completed) terminate(); }); session.on('stream', terminate);
+    options.onPhase?.('grpc-request');
     request = session.request({ ':method': 'POST', ':path': wire.servicePath, 'content-type': 'application/grpc',
       te: 'trailers', 'grpc-encoding': 'identity', 'grpc-timeout': `${Math.max(1, Math.floor(options.deadline - performance.now()))}m` });
     const result = new Promise<void>((resolve, reject) => {
       let headers = false; let status: string | undefined; let exit: number | undefined; let total = 0;
-      request!.once('response', h => { headers = h[':status'] === 200 && /^application\/grpc(?:\+proto)?$/.test(String(h['content-type'])); if (h['grpc-status'] !== undefined) status = String(h['grpc-status']); if (!headers) { terminate(); reject(failed()); } });
-      request!.once('trailers', h => { status = String(h['grpc-status']); });
+      request!.once('response', h => { headers = h[':status'] === 200 && /^application\/grpc(?:\+proto)?$/.test(String(h['content-type'])); if (h['grpc-status'] !== undefined) status = String(h['grpc-status']); if (!headers) { terminate(); reject(failed()); } else { try { options.onPhase?.('grpc-headers'); } catch { terminate(); reject(failed()); } } });
+      request!.once('trailers', h => { status = String(h['grpc-status']); try { options.onPhase?.('grpc-trailers'); } catch { terminate(); reject(failed()); } });
       request!.on('data', (chunk: Buffer) => {
         try {
           total += chunk.length; if (total > wire.maximumResponseBytes) throw failed();
@@ -130,9 +137,10 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
             try {
               const response = closedResponse(payload);
               if (exit !== undefined) throw failed();
-              if (response.type === 'exit') { exit = response.exit?.code ?? 0; if (exit !== 0) throw failed(); }
-              else if (response.type === 'standardOutput') { const data = Buffer.from(response.standardOutput?.data ?? []); if (data.length) output.push(data); }
-              else if (response.type !== 'standardError' && response.type !== 'started') throw failed();
+              if (response.type === 'exit') { exit = response.exit?.code ?? 0; options.onPhase?.('worker-exit', exit); if (exit !== 0) throw failed(); }
+              else if (response.type === 'standardOutput') { options.onPhase?.('worker-output'); const data = Buffer.from(response.standardOutput?.data ?? []); if (data.length) output.push(data); }
+              else if (response.type === 'started') options.onPhase?.('worker-started');
+              else if (response.type !== 'standardError') throw failed();
             } finally { payload.fill(0); }
           }
         } catch { terminate(); reject(failed()); }
@@ -153,7 +161,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     request.end(); await bounded(result); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     session.close(); relay.end();
-    const native = await bounded(close);
+    const native = await bounded(close); options.onPhase?.('native-close', native.code ?? undefined);
     if (native.code !== 0 || native.signal !== null || stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     await bounded(options.assertLive());
     const bytes = Buffer.concat(output); if (bytes.length > 65536) { bytes.fill(0); throw failed(); }

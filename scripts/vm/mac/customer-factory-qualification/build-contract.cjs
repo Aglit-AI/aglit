@@ -145,4 +145,5 @@ function signedHelper(file, noEntitlements = false) {
       { input: entitlements, stdio: ['pipe', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 1024 });
   }
 }
-module.exports = { need, reject, sha, parse, buildInput, materialInput, result, Custody, native, signedHelper, publisher };
+// Closed build-only consumers supply checked-in schemas; no runtime admission API.
+module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, publisher };
