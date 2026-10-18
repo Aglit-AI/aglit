@@ -2,10 +2,11 @@
 // Guest free blocks do not establish capacity on the original VM backing disk.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync}=require('node:child_process');
+const {isIP}=require('node:net');
 const DEVICE='6274c588cc041450',HOST='allens-macbook-pro.tailnet.ts.net';
 const cache=new Map();
 const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
-const failureReasons=new Set(['low-space','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr']);
+const failureReasons=new Set(['low-space','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
 function capacityError(reason){
  const code=failureReasons.has(reason)?reason:'malformed-frame',error=Error('Original physical host disk reserve reached or unavailable ['+code+']; stopping owned build work');
  error.capacityReason=code;return error;
@@ -22,9 +23,18 @@ function profile(config){
  const key=crypto.createHash('sha256').update(bytes).digest('hex');
  return{pin,key};
 }
+function defaultGateway(){
+ const r=spawnSync('/sbin/route',['-n','get','default'],{encoding:'utf8',timeout:3000,maxBuffer:4096,stdio:['ignore','pipe','pipe']});
+ const gateways=[...(r.stdout??'').matchAll(/^\s*gateway:\s+(\S+)\s*$/gm)].map(match=>match[1]);
+ if(r.error||r.status!==0||r.stderr.trim()||gateways.length!==1||isIP(gateways[0])!==4)throw capacityError('route-unavailable');
+ return gateways[0];
+}
 function command(p,nonce,stream){
+ const gateway=defaultGateway();
  const python=`import json,os,stat,time\np=os.path.expanduser('~/.tart/vms/dev-base/disk.img')\ns=os.lstat(p)\nassert os.getuid()==501 and stat.S_ISREG(s.st_mode) and s.st_uid==501 and os.path.realpath(p)==p\nidentity=[s.st_dev,s.st_ino,s.st_size]\nwhile True:\n s=os.lstat(p)\n assert [s.st_dev,s.st_ino,s.st_size]==identity and stat.S_ISREG(s.st_mode)\n v=os.statvfs(p)\n print(json.dumps({'kind':'aglit-original-host-capacity-v1','nonce':${JSON.stringify(nonce)},'deviceId':'${DEVICE}','physicalHost':'${HOST}','vmName':'dev-base','observedAt':int(time.time()*1000),'freeBytes':v.f_bavail*v.f_frsize,'diskIdentity':identity}),flush=True)\n if not ${stream?'True':'False'}: break\n time.sleep(1)\n`;
- return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+HOST,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
+ // The gateway is transport only: authenticate the original physical host's
+ // existing pinned key under its original DNS identity, never the discovered IP.
+ return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+HOST,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+gateway,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
 }
 function decode(line,nonce){
  const v=JSON.parse(line),keys=['kind','nonce','deviceId','physicalHost','vmName','observedAt','freeBytes','diskIdentity'];
