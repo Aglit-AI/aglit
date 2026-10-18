@@ -1,15 +1,32 @@
+import registry from '../../../pipeline/data/managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { pipelineTargets } from './pipeline-targets';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import { idPattern, parseInventory, strictObject, pipelineOwnedDeviceIds, type PipelineInventory, type PipelineJob } from './pipeline-contract';
+import { idPattern, parseHostControllerReceipt, parseInventory, strictObject, pipelineOwnedDeviceIds, type PipelineInventory, type PipelineJob } from './pipeline-contract';
 
 export type Reconciliation = components['schemas']['PipelineReconciliation'];
 
-export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[], allowLegacyVerification=false, validateHostListener?: (value: NonNullable<Reconciliation['hostBuild']>['nativeListener']) => boolean): Reconciliation {
+export function parseReconciliation(value: unknown, target: PipelineJob, results: PipelineInventory[], allowLegacyVerification=false, validateHostListener?: (value: NonNullable<Reconciliation['hostBuild']>['nativeListener']) => boolean, hostRelease?: PipelineJob): Reconciliation {
+  const hostInstallTarget=target.deploymentTarget==='host-controller'&&['canary','promote'].includes(target.action);
   const hostBuildTarget = target.action==='build'&&target.deploymentTarget==='host-controller';
   const resourceTarget = target.action==='resource-release';
-  strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices',...(resourceTarget?['resource']:[]),...(hostBuildTarget?['hostBuild']:[])]);
+  strictObject(value, ['targetJobId','expectedUpdatedAt','checkedAt','runnerState','devices',...(resourceTarget?['resource']:[]),...(hostBuildTarget?['hostBuild']:[]),...(hostInstallTarget?['hostInstallations']:[])]);
   if (value.targetJobId !== target.id || !idPattern.test(String(value.targetJobId)) || value.expectedUpdatedAt !== target.updatedAt ||
       !Number.isSafeInteger(value.checkedAt) || Math.abs(Date.now()-Number(value.checkedAt)) > 20_000 ||
-      !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'||resourceTarget?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
+      !['idle','active','unknown'].includes(String(value.runnerState)) || !Array.isArray(value.devices) || value.devices.length !== (target.action==='build'||resourceTarget||hostInstallTarget?0:pipelineOwnedDeviceIds(target).length)) throw Error('Invalid reconciliation receipt');
+  if(hostInstallTarget){
+    const h=value.hostInstallations;strictObject(h,['releaseId','releaseReceiptDigest','nativeChildrenClosed','receipts','preservedGuests']);
+    if(value.runnerState!=='idle'||h.nativeChildrenClosed!==true||h.releaseId!==target.releaseId||h.releaseReceiptDigest!==target.receiptDigest||!hostRelease||hostRelease.id!==target.releaseId||hostRelease.action!=='build'||hostRelease.state!=='succeeded'||hostRelease.deploymentTarget!=='host-controller'||hostRelease.build?.receiptDigest!==target.receiptDigest||!Array.isArray(h.receipts)||!Array.isArray(h.preservedGuests)||h.receipts.length!==target.deviceIds.length||h.preservedGuests.length!==target.deviceIds.length||results.length!==target.deviceIds.length)throw Error('Original sealed host installation recovery required');
+    const registered=pipelineTargets().flatMap(team=>team.devices);
+    const receipts=h.receipts.map(parseHostControllerReceipt);
+    if(new Set(receipts.map(r=>r.deviceId)).size!==target.deviceIds.length||new Set(h.preservedGuests.map(p=>p.deviceId)).size!==target.deviceIds.length)throw Error('Duplicate host recovery device');
+    for(const id of target.deviceIds){
+      const device=registered.find(d=>d.deviceId===id),receipt=receipts.find(r=>r.deviceId===id),prior=h.preservedGuests.find(p=>p.deviceId===id),current=results.find(r=>r.deviceId===id),artifact=hostRelease.build?.hostControllerInstallers?.mac;
+      if(!prior)throw Error('Original guest preservation required');strictObject(prior,['deviceId','deviceFingerprint','supervisorPid','activeGenerationId','originalReceiptSha256','preservationSha256']);
+      if(!device||device.platform!=='mac'||!receipt||receipt.jobId!==target.id||receipt.physicalHost!==device.host||receipt.platform!=='mac'||receipt.sourceCommit!==artifact?.sourceCommit||receipt.installerSha256!==artifact?.installerSha256||receipt.installedVersion!==artifact?.installedVersion||receipt.checkedAt<target.createdAt||typeof prior.deviceFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(prior.deviceFingerprint)||typeof prior.activeGenerationId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(prior.activeGenerationId)||prior.deviceFingerprint!==normalizeManagedDeviceRegistry(registry).find(d=>d.deviceId===id)?.deviceIdentity?.publicKeyFingerprint||!Number.isSafeInteger(prior.supervisorPid)||Number(prior.supervisorPid)<1||['originalReceiptSha256','preservationSha256'].some(k=>typeof prior[k]!=='string'||!/^[a-f0-9]{64}$/.test(prior[k]))||!current||Date.now()-current.observedAt<0||Date.now()-current.observedAt>25000||current.supervisorPid!==prior.supervisorPid||current.activeGenerationId!==prior.activeGenerationId||current.untrackedRuntimeCount!==0||!current.generations.some(g=>g.id===prior.activeGenerationId&&g.live))throw Error('Original physical host and serving guest must remain unchanged');
+    }
+    results.forEach(parseInventory);return {...value,hostInstallations:{...h,receipts}} as Reconciliation;
+  }
   if(hostBuildTarget){
     const h=value.hostBuild;strictObject(h,['source','manifestSha256','outputPlanSha256','ownerPid','manifestFinished','childrenClosed','outputsAbsent','releaseAbsent','nativeListener']);
     const n=h.nativeListener;strictObject(n,['jobId','source','planDigest','pid','birthDigest','ticket']);
@@ -53,6 +70,7 @@ export function parseReconciliation(value: unknown, target: PipelineJob, results
 }
 
 export function reconciliationOutcome(target: PipelineJob, receipt: Reconciliation, results: PipelineInventory[]): NonNullable<Reconciliation['outcome']> {
+  if(target.deploymentTarget==='host-controller'&&['canary','promote'].includes(target.action))return receipt.runnerState==='idle'&&receipt.hostInstallations?.nativeChildrenClosed===true?'succeeded':'unknown';
   if(target.action==='resource-release'){
     if(['public-worker','website','web-app','google-play'].includes(target.resourceId??'')){
       // Release only the stopped attempt's ownership. Never infer what was published.

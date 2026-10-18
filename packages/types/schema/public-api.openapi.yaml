@@ -4420,6 +4420,35 @@ components:
         expectedUpdatedAt: { type: integer }
         checkedAt: { type: integer }
         runnerState: { type: string, enum: [idle, active, unknown] }
+        hostInstallations:
+          type: object
+          additionalProperties: false
+          required: [releaseId, releaseReceiptDigest, nativeChildrenClosed, receipts, preservedGuests]
+          description: Read-only recovery of an original completed Mac host installation. Does not prove desktop or model acceptance.
+          properties:
+            releaseId: { type: string, format: uuid }
+            releaseReceiptDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+            nativeChildrenClosed: { type: boolean, const: true }
+            receipts:
+              type: array
+              minItems: 1
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineHostControllerReceipt' }
+            preservedGuests:
+              type: array
+              minItems: 1
+              maxItems: 20
+              items:
+                type: object
+                additionalProperties: false
+                required: [deviceId, deviceFingerprint, supervisorPid, activeGenerationId, originalReceiptSha256, preservationSha256]
+                properties:
+                  deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+                  deviceFingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+                  supervisorPid: { type: integer, minimum: 1 }
+                  activeGenerationId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
+                  originalReceiptSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+                  preservationSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         hostBuild:
           type: object
           additionalProperties: false
@@ -4953,6 +4982,7 @@ components:
           maxItems: 20
           items: { type: string, pattern: '^[a-f0-9]{16}$' }
         reconciliationTargetAction: { type: string, enum: [build, canary, promote, rollback, permission-reset, resource-release] }
+        reconciliationTargetCreatedAt: { type: integer, minimum: 0 }
         verifyLegacyController: { type: boolean }
         targetJobId: { type: string }
         expectedUpdatedAt: { type: integer }
