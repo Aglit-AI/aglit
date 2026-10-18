@@ -6,14 +6,16 @@ const quote=value=>"'"+value.replace(/'/g,"'\\''")+"'";
 const psQuote=value=>"'"+value.replace(/'/g,"''")+"'";
 // Permit the reviewed local adapter in this child only; managed Group Policy wins.
 const encoded=source=>'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -EncodedCommand '+Buffer.from(source,'utf16le').toString('base64');
-async function installPipelineHostController({job,id,device,artifact,run,authorize,stateDirectory,allowUnsignedWindows=false}){
+async function installPipelineHostController({job,id,device,artifact,run,authorize,stateDirectory,allowUnsignedWindows=false,reconciliationId}){
  // Artifact metadata alone cannot select the native unsigned installer switch.
  if(typeof allowUnsignedWindows!=='boolean'||device.platform==='win'&&(typeof artifact.manifest.signed!=='boolean'||!artifact.manifest.signed&&(allowUnsignedWindows!==true||artifact.windowsPublisher)))throw Error('Existing explicit unsigned Windows policy required');
  const connection=device.connection,host=device.rolloutHostDns||device.dns,user=hostSshUser(connection);
  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user||'')||!/^[a-z0-9-]+\.tail[a-z0-9]+\.ts\.net$/.test(host||'')||connection.physicalHost!==host||connection.vmName!==device.vmName)throw Error('Original registered physical host transport required');
  const destination=user+'@'+host,ssh=['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',destination];
  const directory=path.join(stateDirectory,'host-controller-updates');if(!fs.existsSync(directory))fs.mkdirSync(directory,{mode:0o700});const stat=fs.lstatSync(directory);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Private host receipt directory required');
- const receiptFile=path.join(directory,job.id+'-'+id+'.json');if(fs.existsSync(receiptFile))throw Error('Host update receipt already exists; inspect original outcome before retry');
+ const receiptFile=path.join(directory,job.id+'-'+id+'.json');
+ if(reconciliationId!==undefined&&(device.platform!=='mac'||!/^[a-f0-9-]{36}$/.test(reconciliationId)||!fs.existsSync(receiptFile)))throw Error('Original Mac installation receipt required for read-only verification');
+ if(reconciliationId===undefined&&fs.existsSync(receiptFile))throw Error('Host update receipt already exists; inspect original outcome before retry');
  await authorize();artifact.assertUnchanged();
  let remote;
  if(device.platform==='mac'){
@@ -46,7 +48,7 @@ async function installPipelineHostController({job,id,device,artifact,run,authori
   const {enrolledDeviceId,enrolledPublicKeyFingerprint,...fields}=native;
   return assertHostControllerReceipt({...fields,kind:'aglit-host-controller-install-receipt-v1',jobId:job.id,deviceId:id,physicalHost:host},job,id,device,artifact);
  };
- const receipt=await readReceipt(false);fs.writeFileSync(receiptFile,JSON.stringify(receipt),{flag:'wx',mode:0o600});
+ const receipt=await readReceipt(reconciliationId!==undefined);fs.writeFileSync(reconciliationId?receiptFile+'.reconciliation-'+reconciliationId+'.json':receiptFile,JSON.stringify(receipt),{flag:'wx',mode:0o600});
  Object.defineProperty(receipt,'refresh',{enumerable:false,value:async()=>{await authorize();const current=await readReceipt(true);fs.writeFileSync(receiptFile+'.verified.json',JSON.stringify(current),{flag:'wx',mode:0o600});return current;}});
  return receipt;
 }
@@ -58,4 +60,34 @@ function hostSshUser(connection){
  if(typeof user!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(user))throw Error('Explicit original physical-host SSH account required for host migration');
  return user;
 }
-module.exports={installPipelineHostController,hostSshUser};
+function privateReceipt(file){
+ const before=fs.lstatSync(file),stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+ if(!before.isFile()||before.isSymbolicLink()||before.nlink!==1||before.uid!==process.getuid()||(before.mode&0o077)!==0||before.size<1||before.size>65536||fs.realpathSync(file)!==file)throw Error('Original private native receipt required');
+ const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+ try{const bytes=fs.readFileSync(fd);if(stamp(fs.fstatSync(fd))!==stamp(before)||stamp(fs.lstatSync(file))!==stamp(before))throw Error('Original native receipt changed');return bytes;}finally{fs.closeSync(fd);}
+}
+async function reconcileHostControllerInstallation({job,originalJob,id,device,artifact,run,authorize,stateDirectory}){
+ if(process.platform!=='darwin'||device.platform!=='mac'||!['canary','promote'].includes(originalJob.action)||originalJob.deploymentTarget!=='host-controller')throw Error('Original Mac host installation required');
+ const crypto=require('node:crypto'),digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+ const directory=path.join(stateDirectory,'host-controller-updates'),file=path.join(directory,originalJob.id+'-'+id+'.json');
+ const bytes=privateReceipt(file),verified=privateReceipt(file+'.verified.json'),preservationBytes=privateReceipt(path.join(directory,originalJob.id+'-guest-preservation.json'));
+ const original=JSON.parse(bytes),priorVerification=JSON.parse(verified),preservation=JSON.parse(preservationBytes);
+ // These immutable receipts prove the original install and its post-install
+ // verification returned, before the completion acknowledgement was lost.
+ for(const receipt of [original,priorVerification]){
+  if(!Number.isSafeInteger(receipt.checkedAt)||receipt.checkedAt<originalJob.createdAt-120000||receipt.checkedAt>Date.now())throw Error('Original installation timestamp required');
+  assertHostControllerReceipt({...receipt,checkedAt:Date.now()},originalJob,id,device,artifact);
+ }
+ if(priorVerification.checkedAt<original.checkedAt||JSON.stringify(Object.keys(preservation).sort())!==JSON.stringify(['jobId','sourceCommit','observedAt','devices'].sort())||preservation.jobId!==originalJob.id||preservation.sourceCommit!==originalJob.sha||!Number.isSafeInteger(preservation.observedAt)||preservation.observedAt<priorVerification.checkedAt||preservation.observedAt>Date.now()||!Array.isArray(preservation.devices)||preservation.devices.length!==originalJob.deviceIds.length)throw Error('Original post-install guest preservation required');
+ const priorGuest=preservation.devices.filter(value=>value.deviceId===id);if(priorGuest.length!==1||Object.keys(priorGuest[0]).sort().join(',')!=='activeGenerationId,deviceId,supervisorPid'||!Number.isSafeInteger(priorGuest[0].supervisorPid)||priorGuest[0].supervisorPid<1||typeof priorGuest[0].activeGenerationId!=='string')throw Error('Original preserved guest binding required');
+ await authorize();
+ const destination=hostSshUser(device.connection)+'@'+(device.rolloutHostDns||device.dns);
+ // Conservative native closure check, before staging any read-only verifier.
+ // The process-list command contains none of the installer selectors.
+ const processText=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',destination,'/bin/ps -axo pid=,ppid=,args='],{capture:true,timeout:30000});
+ if(processText.split('\n').some(line=>/install-shared-host-controller\.sh|\/usr\/sbin\/installer\s|hdiutil\s+(?:attach|detach).*aglit-host-installer/.test(line)))throw Error('Original native installer children remain active');
+ const receipt=await installPipelineHostController({job:originalJob,id,device,artifact,run,authorize,stateDirectory,reconciliationId:job.id});
+ if(!privateReceipt(file).equals(bytes)||!privateReceipt(file+'.verified.json').equals(verified)||!privateReceipt(path.join(directory,originalJob.id+'-guest-preservation.json')).equals(preservationBytes))throw Error('Original host receipts changed during reconciliation');
+ return {receipt,preservedGuest:{...priorGuest[0],deviceFingerprint:device.deviceIdentity.publicKeyFingerprint,originalReceiptSha256:digest(bytes),preservationSha256:digest(preservationBytes)}};
+}
+module.exports={installPipelineHostController,hostSshUser,reconcileHostControllerInstallation};
