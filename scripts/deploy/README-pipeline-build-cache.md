@@ -27,6 +27,13 @@ store/lane owner waiting for an unrelated compiler slot. Host-controller and
 runtime builds use the same per-job heavy-work custody as other Pipeline builds.
 Device activation and maintenance retain their existing locks.
 
+The Build control follows the backend's separation of artifact preparation from
+device activation. A queued, running or uncertain guest deployment does not
+disable preparation of another artifact. Existing builds for that target still
+hold the Build control unless the admitted native-host independence rule applies.
+This does not release the deployment's device ownership: another deployment
+continues to require ordinary reconciliation and activation admission.
+
 The existing one-shot `pipeline-runner.cjs build` entry requires both
 `PIPELINE_JOB_ID` and `PIPELINE_SOURCE_SHA` for one already accepted Pipeline
 build/resource job. It claims through the ordinary authenticated native build
