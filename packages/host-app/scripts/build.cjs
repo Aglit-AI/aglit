@@ -6,6 +6,21 @@ const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const repo = path.resolve(__dirname, '../../..');
+function inheritsPipelineBuild() {
+  if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT !== '1' ||
+      process.env.AGLIT_PIPELINE_SOURCE !== repo ||
+      path.resolve(process.env.AGLIT_PIPELINE_BUILD_LANE || '.', 'source') !== repo) return false;
+  const root = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
+  const pid = Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID);
+  if (!root || !Number.isInteger(pid) || pid < 1) return false;
+  try {
+    const owner = JSON.parse(fs.readFileSync(path.join(root, 'build.lease/owner.json'), 'utf8'));
+    if (owner.pid !== pid || owner.family !== 'build' ||
+        !/^pipeline-host-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(owner.label)) return false;
+    process.kill(pid, 0);
+    return true;
+  } catch { return false; }
+}
 if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) {
   console.error('Usage: build [absolute-output-directory] on macOS or Windows');
   process.exitCode = 1;
@@ -28,7 +43,7 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
     cwd: repo,
     stdio: 'inherit',
     env: { ...process.env, NODE_ENV: 'production', AGLIT_LOW_RESOURCE_SERIALIZE: '1',
-      AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: '0', AGLIT_LOW_RESOURCE_NICE: '19' },
+      AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: inheritsPipelineBuild() ? '1' : '0', AGLIT_LOW_RESOURCE_NICE: '19' },
   });
   if (result.error) console.error('Host build could not start its resource queues');
   process.exitCode = result.status ?? 1;
