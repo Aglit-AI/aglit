@@ -97,8 +97,10 @@ for pid in request['pids']:
   values=('-r','--require','--import','--loader','--experimental-loader','-C','--conditions','--input-type','--max-old-space-size','--stack-size','--title','--icu-data-dir','--openssl-config','--redirect-warnings','--diagnostic-dir','--env-file','--env-file-if-exists')
   while atarg<len(args) and args[atarg].startswith('-'):
    flag=args[atarg]
+   if 'scripts/deploy/pipeline-runner.cjs' in flag:raise RuntimeError('Pipeline preload or option scope is not a canonical runner')
    if flag=='--':atarg+=1;break
    if flag in ('-e','--eval','-p','--print') or flag.startswith(('--eval=','--print=')):atarg=len(args);break
+   ambiguous=True
    if flag in values:
     if atarg+1<len(args) and script(args[atarg+1]):raise RuntimeError('Pipeline preload or option scope is not a canonical runner')
     atarg+=2
@@ -106,6 +108,7 @@ for pid in request['pids']:
   if atarg>=len(args) or not script(args[atarg]):
    if ambiguous and any(script(a) for a in args[atarg:]):raise RuntimeError('Ambiguous native Pipeline script position')
    continue
+  if ambiguous:raise RuntimeError('Native Pipeline runner options are not canonical')
   if exe!=expected:raise RuntimeError('Unknown native Pipeline executable')
   mode=args[atarg+1] if atarg+1<len(args) else 'commands'
   allowed=('execute-build','listen-builds','watch','inspect','inspect-listeners','build','update-listeners')
