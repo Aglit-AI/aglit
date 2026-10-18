@@ -60,12 +60,13 @@ $info.EnvironmentVariables['APPDATA']=[Environment]::GetFolderPath('ApplicationD
 export const managedWindowsGuestSshProgram=String.raw`
 $child=$null
 try{
- $input=[Console]::OpenStandardInput()
+ # Reuse the bootstrap's original overlapped stream; never wrap its handle twice.
+ if($nativeInput -isnot [IO.FileStream] -or !$nativeInput.IsAsync -or !$nativeInput.CanRead){throw 'Original overlapped guest input required'}
  if(!$scope){throw 'Private scope unavailable'}
  __ADMISSION__
  $child=[Diagnostics.Process]::new();$child.StartInfo=$info;if(!$child.Start()){throw 'Original guest relay unavailable'}
  $child.StandardInput.WriteLine(($scope.proof|ConvertTo-Json -Compress));$child.StandardInput.Flush()
- $toGuest=$input.CopyToAsync($child.StandardInput.BaseStream);$fromGuest=$child.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput());$errors=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+ $toGuest=[AglitManagedGuestInput]::Pump($nativeInput,$child.StandardInput.BaseStream);$fromGuest=$child.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput());$errors=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
  while(!$child.WaitForExit(100)){if($toGuest.IsCompleted){$child.StandardInput.Close()};if($toGuest.IsFaulted -or $fromGuest.IsFaulted){throw 'Original guest relay detached'}}
  $fromGuest.GetAwaiter().GetResult();if($child.ExitCode -ne 0){throw 'Original guest relay failed'}
 }catch{[Console]::Error.WriteLine('Original managed guest transport unavailable');exit 1}

@@ -39,7 +39,7 @@ export async function openCustomerManagedWindowsProductUi(assertConsent:(state:C
   publicKeyFingerprint:enrollment.publicKeyFingerprint,challenge};
  const guestScope={guestSid:t.guestSid,guestHardwareId:t.guestHardwareId,guestNodePath:t.guestNodePath,guestNodeSha256:t.guestNodeSha256,proof};
  const env:NodeJS.ProcessEnv={};
- for(const name of ['SystemRoot','WINDIR','COMSPEC','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE'])if(process.env[name])env[name]=process.env[name];
+ for(const name of ['SystemRoot','WINDIR','COMSPEC','ProgramData','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE'])if(process.env[name])env[name]=process.env[name];
  env.PATH=path.win32.join(process.env.SystemRoot!,'System32');
  let executable:string,args:string[],firstRecord:object,helper:string|undefined;
  if(t.kind==='existing-pinned-ssh-v1'){
@@ -52,8 +52,15 @@ export async function openCustomerManagedWindowsProductUi(assertConsent:(state:C
   const bootstrap=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 try{
- $input=[Console]::OpenStandardInput();$bytes=New-Object 'Collections.Generic.List[byte]'
- while($true){$b=$input.ReadByte();if($b -lt 0){throw 'Private native packet required'};if($b -eq 10){break};$bytes.Add([byte]$b);if($bytes.Count -gt 131072){throw 'Bounded native packet required'}}
+ # OpenSSH supplies an overlapped pipe. Console's synchronous wrapper can read
+ # already-buffered bytes, then stall on subsequent packets and EOF.
+ Add-Type -TypeDefinition 'using System;using System.IO;using System.Runtime.InteropServices;using System.Threading.Tasks;public static class AglitManagedGuestInput{[DllImport("kernel32.dll",SetLastError=true)]public static extern IntPtr GetStdHandle(int n);[DllImport("kernel32.dll",SetLastError=true)]public static extern uint GetFileType(IntPtr h);public static async Task Pump(Stream input,Stream output){var buffer=new byte[32768];try{int count;while((count=await input.ReadAsync(buffer,0,buffer.Length).ConfigureAwait(false))!=0){await output.WriteAsync(buffer,0,count).ConfigureAwait(false);await output.FlushAsync().ConfigureAwait(false);}}finally{Array.Clear(buffer,0,buffer.Length);}}}'
+ $nativeHandle=[AglitManagedGuestInput]::GetStdHandle(-10)
+ if([AglitManagedGuestInput]::GetFileType($nativeHandle) -ne 3){throw 'Original native stdin pipe required'}
+ $safeNativeHandle=[Microsoft.Win32.SafeHandles.SafeFileHandle]::new($nativeHandle,$false)
+ $nativeInput=[IO.FileStream]::new($safeNativeHandle,[IO.FileAccess]::Read,1,$true)
+ $bytes=New-Object 'Collections.Generic.List[byte]'
+ while($true){$b=$nativeInput.ReadByte();if($b -lt 0){throw 'Private native packet required'};if($b -eq 10){break};$bytes.Add([byte]$b);if($bytes.Count -gt 131072){throw 'Bounded native packet required'}}
  $packet=[Text.UTF8Encoding]::new($false,$true).GetString($bytes.ToArray())|ConvertFrom-Json
  if((@($packet.PSObject.Properties.Name|Sort-Object)-join ',') -cne 'program,scope' -or $packet.program -isnot [string] -or $packet.program.Length -gt 100000){throw 'Closed native packet required'}
  $program=[Convert]::FromBase64String($packet.program);$sha=[Security.Cryptography.SHA256]::Create()

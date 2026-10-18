@@ -135,6 +135,24 @@ a corrected retry. Diagnose the failed mechanism and pass public-only preflight
 before sending the allocated credential again; missing acknowledgement is not
 permission to replay the handoff.
 
+### Native guest SSH streams
+
+Keep canonical `ProgramData` in the scrubbed native OpenSSH environment. Do not
+assign a binary reader to PowerShell's automatic `$input` variable. On the
+original Windows SSH guest, `Console.OpenStandardInput()` read the initial
+buffered packet but stalled on later writes and EOF: wrap the inherited pipe in
+an asynchronous `FileStream`, reuse that same stream across the fixed bootstrap
+and admitted program, and flush each bounded chunk to the child asynchronously.
+Preserve the child monitor and existing signed scope/SDK checks. The original
+Node protocol then completed signed readiness, an authenticated HTTP 200 and
+clean EOF closure in about two seconds; a new installed app still needs acceptance.
+
+Record each probe's exact native PID and birth before waiting. Local SSH closure
+alone does not prove guest Node/PowerShell closure; settle only the verified owned
+occurrences before another probe. Check effective SSH policy with the canonical
+user case, current source address and matched enrolled public-key options. Keep
+existing `restrict`, forced recovery commands and `DisableForwarding` protections.
+
 ## Recovery checks
 
 - Run Git fetch/rebase as the checkout owner in the existing interactive runtime session. PowerShell Direct under the provisioning account may reject that owner's SSH key ACLs; do not weaken key permissions. Preserve dirty work in a reviewed recovery commit before reconciling a stale branch, and verify ahead/behind counts after synchronization.
