@@ -8,6 +8,30 @@
     "@aglit-ai/pipeline"
   ],
   "targets": {
+    "build-prerequisites": {
+      "executor": "nx:run-commands",
+      "cache": true,
+      "inputs": [
+        "^production",
+        "sharedGlobals",
+        "{projectRoot}/package.json",
+        "{workspaceRoot}/scripts/sync/**/*",
+        "{workspaceRoot}/scripts/workspaces/**/*",
+        "{workspaceRoot}/scripts/build/**/*"
+      ],
+      "outputs": [
+        "{workspaceRoot}/packages/types/dist",
+        "{workspaceRoot}/packages/pipeline/workspaces/enterprise/dist",
+        "{workspaceRoot}/packages/pipeline/workspaces/aglit/dist",
+        "{workspaceRoot}/packages/crypto/dist",
+        "{workspaceRoot}/packages/public-api-client/dist"
+      ],
+      "options": {
+        "cwd": "packages/public-api",
+        "command": "pnpm run build:prerequisites:raw",
+        "forwardAllArgs": false
+      }
+    },
     "build-compile": {
       "executor": "nx:run-commands",
       "cache": true,
