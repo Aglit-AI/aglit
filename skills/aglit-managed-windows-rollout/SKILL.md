@@ -68,6 +68,31 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+### NSIS packaging and failed host updates
+
+Keep Windows packaging TEMP/TMP inside a fresh private job directory, but do not
+claim this alone fixes a two-pass NSIS failure: a real normal build still failed
+with private scratch. The pinned app-builder-lib patch gives the first-pass
+uninstaller-builder a distinct job-private executable path and executes that
+path; the final installer keeps its original OutFile. Preserve vendor uninstaller
+signing, final signing and all options. PR1568 passed a controlled native proof
+with unchanged compiled inputs, then normal build fb8fd5e7 sealed the installer
+and closed all owned children. A private diagnostic output is never a release.
+
+A captured runner command can discard the actual installer error and retain only
+`Runner command failed (1)`. Before retrying, inspect the original canonical job
+receipts, exact staged installer/manifest/adapter hashes, installed entry source,
+enrollment and owned process closure. Use the existing read-only verification
+mode to classify guards; missing receipts do not authorize reinstalling. Preserve
+failed outputs and backups. Record only fixed public error classifications, never
+raw encoded commands, credentials or private descriptors.
+
+Close a known failed GUI only after fresh original host/SID, task XML, PID birth,
+executable and owned-child checks. A visible known error's ordinary OK action can
+close that exact occurrence; prove closure and preserve the original VM, SDK and
+scoped inspection broker. Never substitute a broad process kill, Hyper-V group
+grant, Defender exclusion, quarantine restore or protection disable for diagnosis.
+
 ## Validation
 
 Windows desktop startup must use a Limited interactive token. Installation and restart scripts verify the registered task principal; do not restore Highest elevation to fix input because this can break capture. Runtime readiness is service readiness only. Complete bootstrap only after authenticated Console proof of advancing video, a harmless click with a visible result, typing into a disposable field, and video/input again after viewer reconnect, plus a real model response/read-only tool. Keep missing or failed acceptance checks open in the canonical task. Pointer movement and DataChannel acknowledgements do not prove clicks affect Windows; For elevated/security dialogs, a specific human authorization permits selecting the authorized OS choice through actual native control without repeat confirmation, including an explicitly authorized Windows Security firewall prompt. Verify the prompt, assigned device and visible result. Keep UAC and firewall protections enabled and enforce Aglit task/tool approval records; OS consent does not grant self-approval of those requests.
