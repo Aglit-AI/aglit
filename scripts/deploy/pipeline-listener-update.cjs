@@ -49,12 +49,79 @@ function selectorState(selector,kind){
  if(!command.includes(plist.ProgramArguments[1])||!command.includes(plist.ProgramArguments[0]))throw Error('Original command listener PID binding changed');
  return{original,plist,pid,birthDigest:birth(pid)};
 }
+// Read only the bounded native argc/argv prefix. Never emit environment or
+// raw arguments, including source text carried by Python/ssh/node -e audits.
+function nativeRunnerModes(rows){
+ const candidates=rows.filter(m=>m[3].includes('scripts/deploy/pipeline-runner.cjs'));
+ if(candidates.length>128)throw Error('Native Pipeline runner inventory exceeded its bound');
+ const program=String.raw`
+import ctypes,errno,json,os,struct,sys
+request=json.load(sys.stdin);result=[]
+libc=ctypes.CDLL(None,use_errno=True);libproc=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True)
+expected=os.path.realpath(request['node'])
+def script(value):return value=='scripts/deploy/pipeline-runner.cjs' or value.endswith('/scripts/deploy/pipeline-runner.cjs') and os.path.isabs(value)
+for pid in request['pids']:
+ mib=(ctypes.c_int*3)(1,49,pid);size=ctypes.c_size_t()
+ if libc.sysctl(mib,3,None,ctypes.byref(size),None,0):
+  if ctypes.get_errno()==errno.ESRCH:continue
+  raise RuntimeError('Native Pipeline argv unavailable')
+ if not 4<=size.value<=1048576:raise RuntimeError('Native Pipeline argv exceeds bound')
+ data=ctypes.create_string_buffer(size.value)
+ try:
+  if libc.sysctl(mib,3,data,ctypes.byref(size),None,0):
+   if ctypes.get_errno()==errno.ESRCH:continue
+   raise RuntimeError('Native Pipeline argv changed')
+  view=memoryview(data).cast('B');argc=struct.unpack_from('i',view,0)[0];at=4
+  if not 1<=argc<=256:raise RuntimeError('Native Pipeline argc exceeds bound')
+  def text():
+   global at
+   begin=at
+   while at<size.value and view[at]:at+=1
+   if at>=size.value:raise RuntimeError('Incomplete native Pipeline argv')
+   value=bytes(view[begin:at]).decode('utf-8');at+=1;return value
+  text()
+  while at<size.value and not view[at]:at+=1
+  argv=[text() for _ in range(argc)]
+  executable=ctypes.create_string_buffer(4096)
+  if libproc.proc_pidpath(pid,executable,4096)<=0:
+   if ctypes.get_errno()==errno.ESRCH:continue
+   raise RuntimeError('Native Pipeline executable unavailable')
+  exe=os.path.realpath(executable.value.decode('utf-8'));args=argv[1:]
+  if not args:continue
+  node=exe==expected or os.path.basename(exe).lower() in ('node','nodejs','electron')
+  if not node:
+   if script(args[0]):raise RuntimeError('Unknown native Pipeline executable')
+   continue
+  if any(a in ('-e','--eval','-p','--print') or a.startswith(('--eval=','--print=')) or a.startswith(('-e','-p')) and not a.startswith('--') and len(a)>2 for a in args[:1]):continue
+  atarg=0;ambiguous=False
+  values=('-r','--require','--import','--loader','--experimental-loader','-C','--conditions','--input-type','--max-old-space-size','--stack-size','--title','--icu-data-dir','--openssl-config','--redirect-warnings','--diagnostic-dir','--env-file','--env-file-if-exists')
+  while atarg<len(args) and args[atarg].startswith('-'):
+   flag=args[atarg]
+   if flag=='--':atarg+=1;break
+   if flag in ('-e','--eval','-p','--print') or flag.startswith(('--eval=','--print=')):atarg=len(args);break
+   if flag in values:
+    if atarg+1<len(args) and script(args[atarg+1]):raise RuntimeError('Pipeline preload or option scope is not a canonical runner')
+    atarg+=2
+   else:ambiguous=True;atarg+=1
+  if atarg>=len(args) or not script(args[atarg]):
+   if ambiguous and any(script(a) for a in args[atarg:]):raise RuntimeError('Ambiguous native Pipeline script position')
+   continue
+  if exe!=expected:raise RuntimeError('Unknown native Pipeline executable')
+  mode=args[atarg+1] if atarg+1<len(args) else 'commands'
+  allowed=('execute-build','listen-builds','watch','inspect','inspect-listeners','build','update-listeners')
+  result.append({'pid':pid,'mode':mode if mode in allowed else 'commands'})
+ finally:ctypes.memset(data,0,len(data))
+print(json.dumps(result))
+`;
+ const result=JSON.parse(native('/usr/bin/python3',['-c',program],JSON.stringify({node:process.execPath,pids:candidates.map(m=>Number(m[1]))})));
+ if(!Array.isArray(result)||result.length>candidates.length||result.some(r=>Object.keys(r).sort().join(',')!=='mode,pid'||!candidates.some(m=>Number(m[1])===r.pid)||!['commands','execute-build','listen-builds','watch','inspect','inspect-listeners','build','update-listeners'].includes(r.mode)))throw Error('Closed native Pipeline runner modes required');
+ return result;
+}
 function childless(pid,oldScript,kind){
  const rows=native('/bin/ps',['-axo','pid=,ppid=,command=']).split('\n').map(line=>line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean);
- const runners=rows.filter(m=>m[3].includes('/scripts/deploy/pipeline-runner.cjs'));
- const commands=kind==='build'?runners.filter(m=>/pipeline-runner\.cjs\s+listen-builds(?:\s|$)/.test(m[3])):runners.filter(m=>!/pipeline-runner\.cjs\s+(?:execute-build|listen-builds|watch|inspect|inspect-listeners|build|update-listeners)(?:\s|$)/.test(m[3]));
- if(kind==='build'&&runners.some(m=>/pipeline-runner\.cjs\s+execute-build(?:\s|$)/.test(m[3])))throw Error('Original build listener still owns native work');
- if(rows.some(m=>Number(m[2])===pid)||commands.length!==1||Number(commands[0][1])!==pid||!commands[0][3].includes(oldScript))throw Error('Original command listener still owns native work');
+ const runners=nativeRunnerModes(rows),commands=runners.filter(r=>r.mode===(kind==='build'?'listen-builds':'commands'));
+ if(kind==='build'&&runners.some(r=>r.mode==='execute-build'))throw Error('Original build listener still owns native work');
+ if(rows.some(m=>Number(m[2])===pid)||commands.length!==1||commands[0].pid!==pid||!rows.some(m=>Number(m[1])===pid&&m[3].includes(oldScript)))throw Error('Original command listener still owns native work');
 }
 // Two fresh idle proofs, boundedly waiting only for legitimate owned work to
 // settle. Identity/custody failures never become retryable and no child is stopped.
