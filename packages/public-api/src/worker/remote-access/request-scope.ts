@@ -89,7 +89,7 @@ const id = (value: string): string => {
 /** Classify the route before reading device claims or ambient remote cookies. */
 export const isRemoteRequest = (request: Request): boolean => {
   const url = new URL(request.url);
-  if (url.hostname.toLowerCase() === "pipeline.aglit.ai") return false;
+  if (["pipeline.aglit.ai", "team.aglit.ai"].includes(url.hostname.toLowerCase())) return false;
   const safe = request.method === "GET" || request.method === "HEAD";
   return url.pathname === "/" ||
     /^\/(?:remote-access|employees|workspaces)(?:\/|$)/.test(url.pathname) ||

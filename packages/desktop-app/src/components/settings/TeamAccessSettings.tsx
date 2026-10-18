@@ -17,7 +17,6 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
   const [policy, setPolicy] = useState<Policy | null>(null);
   const [email, setEmail] = useState('');
   const [reason, setReason] = useState('');
-  const [pattern, setPattern] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,8 +49,6 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
       | 'invite'
       | 'approve_invite'
       | 'reject_invite'
-      | 'add_pattern'
-      | 'remove_pattern'
       | 'revoke'
       | 'retry_invitation',
     value: string,
@@ -74,7 +71,6 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
         setEmail('');
         setReason('');
       }
-      if (action === 'add_pattern') setPattern('');
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -253,61 +249,12 @@ export function TeamAccessSettings({ teamId }: { teamId?: string }) {
             </>
           )}
           {policy.canManage && (
-            <>
-              <div>
-                <h3 className="font-semibold">Email whitelist</h3>
-                <p className="mt-1 text-neutral-500">
-                  New patterns allow matching users to accept an invitation. Existing patterns
-                  retain their original device access.
-                </p>
-              </div>
-              <form
-                className="flex flex-col gap-2 sm:flex-row sm:items-start"
-                onSubmit={event => {
-                  event.preventDefault();
-                  void mutate('add_pattern', pattern);
-                }}
-              >
-                <input
-                  aria-label="Eligible email pattern"
-                  className={`${inputStyle} flex-1`}
-                  required
-                  value={pattern}
-                  onChange={event => setPattern(event.target.value)}
-                  placeholder="*@example.com"
-                  disabled={busy}
-                />
-                <button type="submit" className={buttonStyle} disabled={busy || !pattern.trim()}>
-                  Add pattern
-                </button>
-              </form>
-              <ul className="space-y-2">
-                {policy.patterns.map(rule => (
-                  <li
-                    key={rule.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-neutral-50 p-3"
-                  >
-                    <span className="break-all">
-                      {rule.pattern}{' '}
-                      <span className="text-neutral-500">
-                        ·{' '}
-                        {rule.grandfathered
-                          ? `Existing access (${rule.deviceIds.length} devices)`
-                          : 'Acceptance required'}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="text-red-600 hover:text-red-700 disabled:opacity-40"
-                      disabled={busy}
-                      onClick={() => void mutate('remove_pattern', rule.pattern)}
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
+            <p className="text-neutral-500">
+              Manage team membership and retire old email rules in{' '}
+              <a href="https://team.aglit.ai/" target="_blank" rel="noopener noreferrer"
+                className="font-medium text-neutral-900 underline underline-offset-4">Team management</a>.
+              New team members require an explicit invitation.
+            </p>
           )}
         </>
       )}
