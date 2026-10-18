@@ -147,7 +147,12 @@ consume the successful cleanup cadence. Temporary shared-inventory failures must
 nonzero so the existing service retries with a bounded throttle. On macOS keep
 CPU nice priority while revoking only the collector's inherited Darwin background
 role before process creation. A subprocess timeout cannot bound a stall that
-happens before process creation returns. Verify the real installed next pass. The canonical worktree maintenance wrapper
+happens before process creation returns. Read-only Git inspections must disable implicit
+partial-clone downloads (`GIT_NO_LAZY_FETCH=1`) and interactive authentication.
+Run each native command in its own process group; timeout and cancellation must
+stop its fetch/index-pack descendants too, then restore prior signal handlers.
+An unavailable local object is unknown evidence, never a reason to fetch during
+an inspection or waive preservation. Verify the real installed next pass. The canonical worktree maintenance wrapper
 keeps the original nice=15 policy and bounds the entire owned operation to twenty
 minutes. Reserve the complete native removal timeout plus shutdown margin before
 starting deletion; insufficient time means defer and retry, never partial disposal.
