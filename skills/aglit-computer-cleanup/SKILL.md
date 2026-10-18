@@ -155,6 +155,12 @@ under the same cache-stage lock even when retained release artifacts protect the
 stage. Preserve locked or unknown installs. The committed-source installer uses a
 job-local pnpm download store and removes it in `finally`; do not copy writable
 `node_modules` between task worktrees or create permanent per-job download stores.
+A guest filesystem reserve does not prove physical backing capacity. Agle also
+requires fresh capacity from its original host's exact dev-base backing disk through
+the existing registered SSH account and verified private public-host-key pin.
+Preserve host identity and credentials; unknown/stale host evidence queues admission
+or stops owned writes. Close the owned counter stream with the build, and never
+expand a VM beyond available physical backing capacity.
 A count bound does not guarantee a byte bound: compare actual allocation and filesystem
 free bytes and block build admission when retention cannot meet its configured floor
 (`minimumBuildFreeBytes`, with the native 25 decimal GB admission baseline and
