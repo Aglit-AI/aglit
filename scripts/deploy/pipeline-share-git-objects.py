@@ -18,12 +18,30 @@ DEADLINE = time.monotonic() + 1200
 ACTIVE_GROUPS = set()
 
 
+def signal_owned_group(pid, signum):
+    if not isinstance(pid, int) or pid <= 1 or pid not in ACTIVE_GROUPS:
+        raise ValueError('Original active native process group required')
+    try:
+        os.killpg(pid, signum)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        # Darwin can return EPERM when a group contains only zombies. Do not
+        # confuse closed children with a live group that could not be stopped.
+        status = subprocess.run(['/bin/ps', '-axo', 'pgid=,stat='],
+                                capture_output=True, text=True, timeout=3)
+        rows = [line.split() for line in status.stdout.splitlines()]
+        if (status.returncode or status.stderr.strip()
+                or any(len(row) != 2 or not row[0].lstrip('-').isdigit() for row in rows)
+                or any(int(group) == pid and not state.startswith('Z') for group, state in rows)):
+            raise
+        return False
+
+
 def interrupted(signum, _frame):
     for pid in list(ACTIVE_GROUPS):
-        try:
-            os.killpg(pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        signal_owned_group(pid, signal.SIGKILL)
     raise SystemExit(128 + signum)
 
 
@@ -39,17 +57,11 @@ def run(args, data=None, timeout=20, env=ENV, strict=False):
     try:
         output, error = proc.communicate(input=data, timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
+        signal_owned_group(proc.pid, signal.SIGTERM)
         try:
             proc.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            signal_owned_group(proc.pid, signal.SIGKILL)
             proc.communicate(timeout=5)
         raise
     finally:
