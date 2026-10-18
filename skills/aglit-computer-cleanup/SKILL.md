@@ -459,3 +459,17 @@ pins. Historical snapshots without lifecycle evidence require separate owner-awa
 migration, never automatic adoption based on their names. Admission byte limits do not
 prove a filesystem quota or actual reclaimed free bytes. Verify the installed runner
 and fresh lifecycle receipts before reporting enforcement as active.
+
+Fresh immutable listener successors must reuse unchanged tracked generated inputs
+without rewriting serving or retained snapshots. The original fresh tooling
+registration calls `pipeline-fresh-tooling-inputs.py` while holding its lifecycle
+transaction, before publishing the successor or creating its runtime pin. It
+shares only seven frozen Google schema/type inputs through native APFS clones;
+source bytes, attributes, mode, ownership, timestamps, index and donor remain
+preserved. A changed index, another native owner, unavailable clone or exhausted
+budget preserves the source and records deferral. The six-second sharing budget
+and twenty-second watchdog keep this synchronous registration below the runner
+lease window; a final full source check precedes any use pin or publication.
+Existing snapshots continue
+through the separate guarded recovery helper. A source merge alone does not prove
+the installed next fresh registration adopted sharing.
