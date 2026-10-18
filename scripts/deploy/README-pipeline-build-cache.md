@@ -108,3 +108,16 @@ cache custody check or a different native/runtime path as that measurement.
 
 Public API dependency caches use `public-api-renderer-scriptless-v1` so older
 API-only caches that omitted renderer dependencies cannot seed this closure.
+
+### Concurrent Nx caches
+
+Nx HTTP cache servers start only after acquiring the target/platform/ABI lane.
+Their owner record must match the current job, source and native PID. Each lane
+has its own persistent `durable-nx-v2` store (8 GiB capacity, 25 GiB free-space
+reserve) and job-local Nx working directory. Independent targets therefore do
+not contend for the old machine-wide cache server lock. Same-lane work waits
+before opening its cache. The former `durable-nx-v1` store is preserved; it is
+not adopted or deleted while older workers use it. Existing lane compiler and
+dependency caches remain reusable. Cache ready/hit/miss/store/completion records
+include the lane and Node ABI. A cache I/O failure retains local compiler and
+dependency caching and emits an explicit degradation message.
