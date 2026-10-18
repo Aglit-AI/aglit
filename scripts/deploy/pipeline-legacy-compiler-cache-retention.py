@@ -179,7 +179,8 @@ def generated_layout(target):
         for name in names:
             p = target / name
             require(not p.is_symlink() and (p.is_dir() and re.fullmatch(r'[A-Z0-9]{8,32}', name)
-                    or p.is_file() and (name.endswith(('.pcm', '.swiftmodule')) or name == 'modules.timestamp')),
+                    or p.is_file() and (name.endswith(('.pcm', '.swiftmodule'))
+                                        or name in {'modules.timestamp', 'Session.modulevalidation'})),
                     'unknown module cache entry protected')
     return names
 
