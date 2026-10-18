@@ -84,6 +84,29 @@ function unownedPublishedListenerClaim(store,job,config,fresh,source){
  const closed=closedPublishedListenerClaim(store,job,config,source),age=performance.now()-fresh.snapshotObservedAt;
  return closed&&age>=0&&age<30000;
 }
+// A closed failed publisher has no replay authority. Source-only installation
+// and a new authenticated request may preserve its UNKNOWN publication outcome.
+function closedFailedPublisher(store,job,config,source){
+ try{
+  const e=job.workerExecution;
+  if(typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||source===job.source||job.state!=='uncertain'||job.publicationContinuation||job.publication!==undefined||job.listenerJobId!==undefined||job.listenerExecution!==undefined||job.deviceId!=='6274c588cc041450'||job.physicalHost!=='allens-macbook-pro.tailnet.ts.net'||!Number.isSafeInteger(job.updatedAt)||!e||!Number.isInteger(e.exitCode)||e.exitCode===0||e.signal!==null||!Number.isSafeInteger(e.startedAt)||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||e.closedAt>job.updatedAt||e.closedAt>Date.now()||!Number.isSafeInteger(e.pid)||e.pid<1)return false;
+  try{process.kill(e.pid,0);return false;}catch(error){if(error.code!=='ESRCH')return false;}
+  if(['listeners.log','publication.json'].some(name=>fs.existsSync(path.join(store.root,job.id,name)))||job.credentialDigests.length!==3||['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].some((key,i)=>hash(read(config[key],32768))!==job.credentialDigests[i]))return false;
+  const expected=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(config),'release-tooling','runner-'+job.source,'source');
+  if(job.sourceRoot!==expected||fs.realpathSync(expected)!==expected)return false;
+  const git=args=>execFileSync('git',['-C',expected,...args],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']}).trim();
+  if(git(['rev-parse','HEAD'])!==job.source||git(['rev-parse','HEAD^{tree}'])!==job.sourceTree)return false;git(['merge-base','--is-ancestor',job.source,source]);
+  const owner=JSON.parse(read(path.join(path.dirname(expected),'source-owner.json')));
+  return require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,expected,owner);
+ }catch{return false;}
+}
+function unownedFailedPublisher(store,job,config,fresh,source){
+ if(!fresh?.actor||job.actor.userId!==fresh.actor.userId||!Number.isFinite(fresh.snapshotObservedAt)||performance.now()-fresh.snapshotObservedAt<0||performance.now()-fresh.snapshotObservedAt>=30000||!Array.isArray(fresh.snapshot?.jobs))return false;
+ const target=fresh.snapshot.jobs.find(j=>j.id===job.targetJobId),active=fresh.snapshot.jobs.filter(j=>['queued','running','dispatching','uncertain'].includes(j.state));
+ if(!target||target.state!=='uncertain'||target.listenerUpdateOnly||target.resourceReceipt||active.length>=100||active.some(j=>typeof j.requestId!=='string'||!j.requestId||j.requestId==='native-listeners-'+job.id))return false;
+ const closed=closedFailedPublisher(store,job,config,source),age=performance.now()-fresh.snapshotObservedAt;
+ return closed&&age>=0&&age<30000;
+}
 function offeredContinuations(input){
  const {store,snapshot,actor}=input,offers=[];
  for(const old of store.list()){
@@ -98,4 +121,4 @@ function offeredContinuations(input){
  }
  return offers;
 }
-module.exports={verifyCheckpoint,offeredContinuations,resolvedPredecessor,closedPublishedListenerClaim,unownedPublishedListenerClaim};
+module.exports={verifyCheckpoint,offeredContinuations,resolvedPredecessor,closedPublishedListenerClaim,unownedPublishedListenerClaim,closedFailedPublisher,unownedFailedPublisher};
