@@ -161,7 +161,11 @@ Changed or partially removed directories remain protected; unrelated leftovers a
 never adopted. Current runtime pins, idle lanes, store/heavy custody and scoped
 native process/cwd/open-file guards still apply before each remaining removal.
 Recovery preserves the original intent bytes in a private backup and fsyncs a
-separate progress receipt. Completion is recorded only after every original target
+separate progress receipt. Each removal also journals its exact target before
+`rmtree`; a surviving in-progress target stays protected even when only a nested
+directory changed. Legacy intents without that journal require an original terminal
+guard-failure result proving a completed removal boundary. Killed or failed removals
+are not adopted from directory timestamps alone. Completion is recorded only after every original target
 is absent and source/recovery checks pass again. An occupied lane can defer
 recovery again without requiring an operator to clear the original intent.
 

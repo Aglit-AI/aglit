@@ -378,7 +378,7 @@ def manual_source_unchanged(source, selection):
 
 def manual_resume_selection(repo, state, source, sha, plan_path, intent):
     """Resume an original accepted intent, never infer ownership from leftovers."""
-    plan, _ = private_manual_record(plan_path)
+    plan, plan_bytes = private_manual_record(plan_path)
     original, raw = private_manual_record(intent)
     require(isinstance(plan, dict) and set(plan) == {"version", "scope", "selection"}
             and plan["version"] == 1 and plan["scope"] == "explicit-manual-generated-dependencies"
@@ -449,6 +449,36 @@ def manual_resume_selection(repo, state, source, sha, plan_path, intent):
         else:
             require(not present, "manual-target-absence-is-not-original-deletion-prefix")
     require(targets[0]["path"] == str(source / "node_modules"), "manual-original-root-target-required")
+    progress_path = intent.with_name(intent.stem + "-progress.json")
+    if os.path.lexists(progress_path):
+        progress, _ = private_manual_record(progress_path)
+        require(isinstance(progress, dict) and set(progress) == {"version", "planSha256", "deletingTarget"}
+                and progress["version"] == 1 and progress["planSha256"] == hashlib.sha256(plan_bytes).hexdigest(),
+                "manual-original-deletion-progress-required")
+        deleting = progress["deletingTarget"]
+        require(deleting is None or isinstance(deleting, str) and deleting in seen,
+                "manual-original-progress-target-invalid")
+        require(deleting is None or not os.path.lexists(deleting),
+                "manual-partially-removed-target-protected")
+    else:
+        # Older collectors did not journal each rmtree. A terminal guard error
+        # proves their in-process rmtree returned; a killed/failed removal does
+        # not. Never infer a safe boundary solely from a directory's timestamps.
+        entries = list(intent.parent.iterdir())
+        require(len(entries) <= 512, "manual-original-result-inventory-bound")
+        boundary = False
+        for file in entries:
+            if file.suffix != ".json" or not file.stem.isdigit():
+                continue
+            result, _ = private_manual_record(file)
+            if (isinstance(result, dict) and result.get("intentPath") == str(intent)
+                    and result.get("path") == str(source) and result.get("head") == sha
+                    and result.get("scope") == plan["scope"] and not result.get("resumed")
+                    and result.get("action") == "interrupted-manual-dependency-retirement"
+                    and result.get("errorCategory") in {"RuntimeError", "ValueError", "TimeoutExpired"}
+                    and int(file.stem) >= intent.stat().st_mtime_ns):
+                boundary = True
+        require(boundary, "manual-original-guard-boundary-unproven")
     if os.path.lexists(source / "node_modules"):
         require(manual_inspect(repo, state, source, sha) == selection,
                 "manual-original-unstarted-selection-changed")
@@ -465,6 +495,13 @@ def manual_record_atomic(path, value):
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def manual_deletion_progress(intent, plan_path, deleting):
+    _, plan_bytes = private_manual_record(plan_path)
+    manual_record_atomic(intent.with_name(intent.stem + "-progress.json"),
+                         {"version": 1, "planSha256": hashlib.sha256(plan_bytes).hexdigest(),
+                          "deletingTarget": str(deleting) if deleting is not None else None})
 
 
 def resume_manual_dependencies(args, plan_path, intent, ledger, record):
@@ -493,8 +530,10 @@ def resume_manual_dependencies(args, plan_path, intent, ledger, record):
             require(st.st_uid == os.getuid() and (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
                     == (target["dev"], target["ino"], target["mtimeNs"], target["ctimeNs"]),
                     "manual-interrupted-target-changed-protected")
+            manual_deletion_progress(intent, plan_path, path)
             shutil.rmtree(path)
         require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
+        manual_deletion_progress(intent, plan_path, None)
         progress["removedTargets"].append(str(path))
         manual_record_atomic(receipt, progress)
     require_legacy_guard(args.state_directory, "idle-manual-worktree-dependency-retention")
@@ -553,6 +592,8 @@ def manual_main(args):
                         "manual-private-original-plan-required")
                 require(json.loads(plan_path.read_text()) == plan, "manual-selection-differs-from-reviewed-plan")
                 require(not os.path.lexists(intent), "manual-prior-intent-protected")
+                require(not os.path.lexists(intent.with_name(intent.stem + "-progress.json")),
+                        "manual-prior-deletion-progress-protected")
                 require_legacy_guard(state, "idle-manual-worktree-dependency-retention")
                 require(manual_inspect(args.repo, state, source, sha) == selection, "manual-selection-changed")
                 with open(intent, "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
@@ -573,7 +614,10 @@ def manual_main(args):
                     require(not path.is_symlink() and st.st_dev == target["dev"] and st.st_ino == target["ino"]
                             and st.st_mtime_ns == target["mtimeNs"] and st.st_ctime_ns == target["ctimeNs"],
                             "manual-dependency-root-changed-after-intent")
+                    manual_deletion_progress(intent, plan_path, path)
                     shutil.rmtree(path)
+                    require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
+                    manual_deletion_progress(intent, plan_path, None)
                 status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
                 diff = guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
                 require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]
