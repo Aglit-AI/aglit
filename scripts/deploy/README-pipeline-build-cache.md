@@ -30,6 +30,18 @@ for ordinary inspection, never silently substituted or replayed.
 
 Each lane keeps its Gradle, ccache, Node compile and Nx caches between revisions;
 the content-addressed package download store and metadata cache remain shared.
+After the initial host rollout is verified, guest desktop, hosted web/mobile and
+public Worker changes keep the installed host and its original acceptance
+receipts. The two erased public API declaration files also leave the signed host
+input identity unchanged. Host source, the three runtime/viewer schemas, native
+resources, signing inputs, original device/cohort authority and unknown package
+inputs remain conservative. Unrelated source observations preserve each admitted
+platform's pending or verified desired source. A platform without an admitted job
+may follow the fresh observed head so its native recipe remains admissible;
+enabling that platform does not move another platform's desired source. Actual
+host/cohort changes can advance both desired sources. Admitted jobs and receipts
+remain immutable. This does not prove an installer exists.
+
 Signed host/desktop artifact caches still verify the exact inputs, native
 signatures and immutable receipt on reuse. Caches never substitute a release
 receipt or qualify a different native platform. Fresh disk-reserve checks apply
