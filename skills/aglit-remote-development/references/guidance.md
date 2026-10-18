@@ -82,3 +82,12 @@ sequenceDiagram
 The saved-chat dock applies its viewport lifecycle regardless of card count. Prepare one adjacent runtime card and prefetch two adjacent cards of history; keep offscreen idle cards lightweight. Preserve the active-run, pending-approval and hidden-document continuity exceptions. Device-switch latency acceptance must include authenticated routing and an actual ready stream; fast local settings or task reads alone do not prove the remote switch is fast.
 
 - When a chat appears after refresh, inspect notification replay and saved-layout restoration separately from click navigation. Verify the originating Project's human requester, not the agent named in a task-creation link. Default task and automatic-window scope uses inherited human participants; hydration must preserve the original requester. Validate account changes, fresh attention, historical replay and explicit opens independently.
+
+- Treat “employee unavailable” as a presentation result, not evidence of removed
+  access. Check the live accepted grant and stable endpoint separately from the
+  mobile session. The October 18 published-client check reproduced a missing
+  native encryption bridge even while the employee and grant were healthy.
+  Preserve a clear app-update failure rather than relabeling it as an offline
+  employee. Verify brief retry/recovery, sustained outage, same-outage retries
+  and a changed employee separately; a recovery notice must not grant runtime
+  readiness or hide a denied login/2FA boundary.

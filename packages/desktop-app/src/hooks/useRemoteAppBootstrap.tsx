@@ -1,3 +1,4 @@
+import { isRemoteClientUpdateRequired, REMOTE_CLIENT_UPDATE_REQUIRED } from '../utils/remoteClientCompatibility';
 /* eslint-disable max-lines */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -2618,6 +2619,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setShowLoginDialog(canPromptForRemoteLogin);
         setShowTwoFactorPage(false);
         setError(null);
+        return;
+      }
+      if (isRemoteClientUpdateRequired(authError)) {
+        setIsAuthenticated(false);
+        setRemoteRuntimeAuthReady(false);
+        setShowLoginDialog(false);
+        setShowTwoFactorPage(false);
+        setError(REMOTE_CLIENT_UPDATE_REQUIRED);
         return;
       }
       if (effectiveDeviceId) {

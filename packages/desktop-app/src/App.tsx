@@ -1,3 +1,4 @@
+import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { nativeComputerUi } from './utils/native-control-ui';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
 import { type TypedTFunction, useTypedTranslation } from '@/i18n';
@@ -332,6 +333,12 @@ function RemoteScopedApp() {
     ) : null;
   const selectedEmployeeUnavailable =
     remote.remoteAuthenticated && isSelectedDeviceUnavailableError(remote.error);
+  const connectingAfterFailure = useRemoteConnectionFailureNotice({
+    deviceId: remote.remoteHeaderSelectedDeviceId,
+    failed: isSelectedDeviceUnavailableError(remote.error),
+    recovered: remote.remoteRuntimeAuthReady,
+    reset: remote.status === 'needs_email' || remote.status === 'needs_2fa',
+  });
   const shouldRedirectBrowserHostedRemoteLogin =
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
@@ -361,6 +368,8 @@ function RemoteScopedApp() {
           onSelect={remote.onSelectRemoteHeaderDevice}
           onRefresh={remote.onRefreshRemoteHeaderDevices}
           onRetry={remote.onRetry}
+          error={remote.error}
+          connecting={connectingAfterFailure}
         />
         {retainedChatDock}
       </>
@@ -411,6 +420,8 @@ function RemoteScopedApp() {
           onSelect={remote.onSelectRemoteHeaderDevice}
           onRefresh={remote.onRefreshRemoteHeaderDevices}
           onRetry={remote.onRetry}
+          error={remote.error}
+          connecting={connectingAfterFailure}
         />
       }
       fallback={bootstrapFallback}
