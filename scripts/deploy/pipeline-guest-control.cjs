@@ -2,7 +2,7 @@
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
   if(!input||typeof input!=='object'||Array.isArray(input)||!['managed-runtime','inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='managed-runtime'?['jobId','source','archiveSha256','baselineFingerprint','localArchive']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle','context']:input.action==='maintenance-status'?['jobId','context']:[])];
+  const keys=['action','deviceId','fingerprint',...(input.action==='managed-runtime'?['jobId','source','archiveSha256','baselineFingerprint','localArchive']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle','context','physicalHost']:input.action==='maintenance-status'?['jobId','context','physicalHost']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   if(input.buildsOnly!==undefined&&typeof input.buildsOnly!=='boolean')throw Error('Invalid build cleanup scope');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
@@ -151,6 +151,14 @@ async function control(input) {
     return health;
   }
   if(input.action==='metrics')return {deviceId:input.deviceId,computerMetrics:await computerMetrics(),health:await deviceHealth()};
+  // Deploy capacity is a native measurement, not an AI cleanup request. Keep
+  // every existing cleanup task, pause, approval and journal untouched.
+  if(input.action==='maintenance'&&input.buildsOnly===false){
+    if(typeof input.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId)||typeof input.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(input.physicalHost))throw Error('Original deploy capacity identity required');
+    const metrics=await computerMetrics(),now=Date.now();
+    if(Number.isSafeInteger(metrics.sampledAt)&&metrics.sampledAt<=now&&now-metrics.sampledAt<=120000&&Number.isSafeInteger(metrics.diskFreeBytes)&&metrics.diskFreeBytes>=50e9)
+      return {kind:'aglit-native-deploy-capacity-v1',state:'capacity-satisfied',deviceId:input.deviceId,physicalHost:input.physicalHost,deviceFingerprint:input.fingerprint,checkedAt:metrics.sampledAt,diskFreeBytes:metrics.diskFreeBytes,minimumFreeBytes:50e9};
+  }
   const sdk=JSON.parse(fs.readFileSync(path.join(userData,'ipc','sdk-ipc.json'),'utf8'));
   if(!sdk.token)throw Error('Guest SDK credential unavailable');
   const origin=new URL(sdk.httpBaseUrl||'http://127.0.0.1:49118');
