@@ -165,8 +165,11 @@ The installer seals the collector, installer, machine-lease wrapper and CPU
 helper in an owner-private bundle keyed by their content hashes. No dependency
 installation or per-release source copy is needed. The existing LaunchAgent
 uses that bundle through the canonical machine maintenance lease with no wait.
-Reinstallation preserves the original cursor, authorized roots, schedule and
-disabled/unloaded state; active cleanup defers installation. The legacy 2/30
+Reinstallation preserves the original cursor, schedule and disabled/unloaded
+state. Default installation keeps previously authorized roots; explicit
+`--allowed-root` arguments select the requested scope. Managed legacy source
+locations are included in the default registered-worktree census. Active cleanup
+defers installation. The legacy 2/30
 scan limits advance to 8 removals/90 seconds. Original source files must match
 their commit, and installed bundle hashes and native service selection are
 read back before recording adoption. A changed/unknown selector or bundle is

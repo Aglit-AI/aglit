@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -18,6 +19,10 @@ FILES = ('scripts/deploy/prune-merged-worktrees.py',
          'scripts/deploy/install-worktree-retention.py',
          'scripts/deploy/with-heavy-deploy-lease.js',
          'scripts/dev/cpu-work-capacity.js')
+
+
+def interrupted(signum, _frame):
+    raise SystemExit(128 + signum)
 
 
 def run(argv, timeout=15):
@@ -120,12 +125,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, required=True)
     parser.add_argument('--allowed-root', type=Path, action='append', required=True)
+    parser.add_argument('--preserve-existing-roots', action='store_true')
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument('--plan', action='store_true')
     mode.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     if sys.platform != 'darwin':
         raise RuntimeError('Native macOS installer required')
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
     source = Path(__file__).resolve().parents[2]
     repo = args.repo.absolute()
     if repo.resolve() != repo or not repo.is_dir():
@@ -142,6 +150,8 @@ def main():
                    '--repo', repo, '--apply']
         for root in args.allowed_root:
             command.extend(['--allowed-root', root])
+        if args.preserve_existing_roots:
+            command.append('--preserve-existing-roots')
         os.execv(str(node), [str(v) for v in command])
     if args.apply:
         owner_path = Path.home() / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json'
@@ -174,7 +184,8 @@ def main():
     roots = list(dict.fromkeys(str(v.absolute()) for v in args.allowed_root))
     # Preserve previously authorized scopes, the original cursor, customized
     # schedules and pauses. Upgrade only the old code-owned 2/30 scan limits.
-    roots.extend(v for index, v in enumerate(old_args) if index and old_args[index - 1] == '--allowed-root' and v not in roots)
+    if args.preserve_existing_roots:
+        roots.extend(v for index, v in enumerate(old_args) if index and old_args[index - 1] == '--allowed-root' and v not in roots)
     maximum = option(old_args, '--max-removals', '8')
     budget = option(old_args, '--budget-seconds', '90')
     if (maximum, budget) == ('2', '30'):
@@ -247,11 +258,12 @@ def main():
                 raise RuntimeError('Original maintenance backup changed')
         else:
             write_new(backup, before)
-    if loaded:
-        checked(['/bin/launchctl', 'bootout', service])
     temporary = selector.with_name('.' + selector.name + '.' + str(os.getpid()) + '.tmp')
+    encoded = plistlib.dumps(config)
     try:
-        write_new(temporary, plistlib.dumps(config), 0o644)
+        if loaded:
+            checked(['/bin/launchctl', 'bootout', service])
+        write_new(temporary, encoded, 0o644)
         os.replace(temporary, selector)
         sync_directory(selector.parent)
         if should_load:
@@ -261,6 +273,9 @@ def main():
             raise RuntimeError('Installed maintenance selection differs')
         validate_bundle(bundle, files, sealed)
     except BaseException:
+        current = selector.read_bytes() if selector.exists() else None
+        if current not in (before, encoded):
+            raise RuntimeError('Maintenance changed during installation; preserve the new owner')
         if should_load:
             run(['/bin/launchctl', 'bootout', service])
         if before is not None:
@@ -269,7 +284,7 @@ def main():
             os.replace(rollback, selector)
         elif selector.exists():
             selector.unlink()
-        if loaded:
+        if loaded and not paused:
             run(['/bin/launchctl', 'bootstrap', domain, selector])
         raise
     finally:
@@ -277,8 +292,20 @@ def main():
             temporary.unlink()
     receipt = {'action': 'installed-existing-cleaner', **summary, 'loaded': should_load, 'verified': True}
     destination = maintenance / ('prune-merged-worktrees-install-' + bundle_id + '.json')
-    if not destination.exists():
-        write_new(destination, json.dumps(receipt, sort_keys=True).encode() + b'\n')
+    if destination.exists():
+        regular(destination, True)
+        prior = json.loads(destination.read_bytes())
+        if any(prior.get(name) != receipt[name] for name in ('bundle', 'sourceHashes', 'launchAgent', 'verified')):
+            raise RuntimeError('Original installation receipt differs; preserve it')
+    else:
+        temporary = destination.with_name('.' + destination.name + '.' + str(os.getpid()))
+        try:
+            write_new(temporary, json.dumps(receipt, sort_keys=True).encode() + b'\n')
+            os.link(temporary, destination)
+            sync_directory(maintenance)
+        finally:
+            if temporary.exists():
+                temporary.unlink()
     print(json.dumps(receipt))
 
 

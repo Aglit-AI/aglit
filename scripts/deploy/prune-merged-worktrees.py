@@ -159,6 +159,12 @@ def default_allowed_roots(repo):
     common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     if common.name == ".git" and common.is_dir():
         roots.append(common.resolve().parent.parent)
+    # Inspect only this repository's registered paths, including the managed
+    # producer locations that older installations excluded from their scope.
+    home = Path.home()
+    roots.extend(home / relative for relative in (
+        ".aglit-ai/pipeline/source-worktrees", ".aglit-ai/pipeline-sources",
+        ".aglit-ai/release-workspaces", "Documents/Codex", ".codex/worktrees"))
     return tuple(dict.fromkeys(roots))
 
 
@@ -339,7 +345,7 @@ def main():
         parser.error("--repo must be the main repository root")
     allowed_roots = tuple(root.absolute() for root in args.allowed_root) if args.allowed_root else default_allowed_roots(repo)
     if args.install_launch_agent:
-        install_launch_agent(repo, allowed_roots)
+        install_launch_agent(repo, allowed_roots, preserve_roots=args.allowed_root is None)
         return
     # Enumerate all registrations before any mutation. Unknown rows are retained.
     state_lock, after = (acquire_state(args.state_file, repo) if args.state_file else (None, ""))
@@ -433,13 +439,15 @@ def main():
             state_lock.close()
 
 
-def install_launch_agent(repo, allowed_roots):
+def install_launch_agent(repo, allowed_roots, *, preserve_roots=False):
     # Replace this process so installation and the native lease share one owned
     # lifetime; a caller interruption must not orphan a maintenance installer.
     installer = Path(__file__).resolve().with_name("install-worktree-retention.py")
     command = [sys.executable, str(installer), "--apply", "--repo", str(repo)]
     for root in allowed_roots:
         command.extend(("--allowed-root", str(root)))
+    if preserve_roots:
+        command.append("--preserve-existing-roots")
     os.execv(sys.executable, command)
 
 
