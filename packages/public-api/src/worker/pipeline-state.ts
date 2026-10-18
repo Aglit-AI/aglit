@@ -62,17 +62,19 @@ function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, c
 // A stopped web build can retain output without a verifiable publication
 // manifest. Preserve its outcome and artifacts, but allow a distinct source
 // once a fresh exact-job inspection proves no runner is still publishing it.
-function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+function priorWebPublicationInspectionMatches(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
   const proof=check?.reconciliation, resource=proof?.resource;
   return job.action==='resource-release' && job.resourceId==='public-worker' &&
     job.state==='uncertain' && job.sha!==nextSha && !job.resourceReceipt &&
     check?.action==='reconcile' && check.state==='succeeded' && check.targetJobId===job.id &&
     proof?.targetJobId===job.id && proof.expectedUpdatedAt===job.updatedAt &&
     proof.outcome==='unknown' && proof.runnerState==='idle' &&
-    Number.isSafeInteger(proof.checkedAt) && Date.now()>=proof.checkedAt &&
-    Date.now()-proof.checkedAt<120000 && resource?.resourceId==='public-worker' &&
+    Number.isSafeInteger(proof.checkedAt) && Date.now()>=proof.checkedAt && resource?.resourceId==='public-worker' &&
     resource.sha===job.sha && resource.publicationState==='unknown' &&
     ['present','unknown'].includes(resource.preparationState);
+}
+function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+  return priorWebPublicationInspectionMatches(job,nextSha,check)&&Date.now()-check!.reconciliation!.checkedAt<120000;
 }
 export class PipelineState {
   private policies:PipelinePolicies;
@@ -745,8 +747,18 @@ export class PipelineState {
       const previous=previousRow?JSON.parse(previousRow.data) as PipelineJob:undefined;
       if(previous&&!mobileCdRetryAllowed(previous))continue;
       const requestId=previous?rootRequestId+'-retry-'+previous.id:rootRequestId;
-      // Use canonical atomic admission for ownership and fresh quarantine proof.
-      // Preserve uncertain jobs; CD never reconciles them or bypasses workflow gates.
+      // Refresh only an unchanged web attempt already inspected as idle/unknown.
+      // The ordinary read-only runner must produce fresh proof; no old outcome
+      // or publication is reclassified and uninspected attempts remain held.
+      if(resourceId==='public-worker')for(const prior of this.active()){
+        if(prior.action!=='resource-release'||prior.resourceId!=='public-worker'||prior.listenerUpdateOnly||prior.state!=='uncertain'||prior.sha===sha||prior.resourceReceipt)continue;
+        const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",prior.id)][0];
+        const check=row?JSON.parse(row.data) as PipelineJob:undefined;
+        if(!priorWebPublicationInspectionMatches(prior,sha,check)||priorWebPublicationIsQuarantined(prior,sha,check))continue;
+        try{this.command({action:'reconcile',targetJobId:prior.id,expectedUpdatedAt:prior.updatedAt,requestId:'cd-web-inspection-'+sha+'-'+check!.id},'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
+      }
+      // Canonical atomic admission still requires fresh quarantine proof and
+      // every release-window, ownership and workflow gate.
       const production=this.policies.read('mobile','production'),commit=source.commits.find(c=>c.sha===sha);
       const automaticPublication=resourceId==='testflight'&&commit?.iosReviewSubmission===true&&commit.iosAutomaticPublication===true&&production.deployEnabled&&production.autoDeployEnabled&&production.steps.length===0;
       const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{}),...(automaticPublication?{submitForReview:true,automaticPublication:true}:{})};
