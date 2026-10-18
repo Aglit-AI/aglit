@@ -51,6 +51,22 @@ function selectHostControllerAcceptance(config,check,registered,stateDirectory){
  if((value.installers[platform]?.artifactSourceCommit??value.sourceCommit)!==check.hostSource)throw Error('Host acceptance actual artifact source differs');
  return selectHostControllerUpdate(config,{deploymentTarget:'host-controller',action:'canary',releaseId:check.releaseId,receiptDigest:check.releaseReceiptDigest,sha:value.sourceCommit,deviceIds:[check.deviceId],...(value.hostProducerAdmission?{hostProducerAdmission:value.hostProducerAdmission}:{})},registered,stateDirectory);
 }
+function unsignedHostControllerAcceptance(config,check,registered,binding,stateDirectory){
+ const device=registered[check.deviceId],selected=binding.installers[device?.platform];
+ if(device?.platform!=='win'||selected?.windowsPublisher)return null;
+ const ref=require('./pipeline-host-producer-admission.cjs').assertRecipePolicy(config,binding.hostProducerAdmission);
+ if(config.allowUnsignedWindows!==true||binding.buildFlavor!=='managed-existing-vm'||binding.releaseId!==check.releaseId||!binding.deviceIds.includes(check.deviceId)||ref.platform!=='win'||ref.buildFlavor!=='managed-existing-vm'||ref.recipeId!=='managed-windows-host'||ref.policyRevision!==1||ref.sourceCommit!==binding.sourceCommit||ref.sourceCommit!==check.hostSource||!ref.deviceIds.includes(check.deviceId))throw Error('Original admitted internal Windows host policy required');
+ const manifestBytes=privateBytes(selected.manifestPath,16384),manifest=parseWindowsInstallerManifest(JSON.parse(manifestBytes),true);
+ if(sha(manifestBytes)!==selected.manifestSha256||manifest.signed!==false||manifest.sourceCommit!==check.hostSource||manifest.sha256!==check.installerSha256)throw Error('Exact admitted unsigned Windows artifact required');
+ if(!Number.isSafeInteger(check.createdAt)||check.createdAt<1||typeof check.deploymentId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(check.deploymentId))throw Error('Original host installation required');
+ const file=path.join(stateDirectory,'host-controller-updates',check.deploymentId+'-'+check.deviceId+'.json');
+ const bytes=process.platform==='win32'?require('./customer-controller-windows-custody.cjs').heldPrivateWindowsBytes(file,8192):privateBytes(file,8192);
+ if(process.platform!=='win32'){const st=fs.lstatSync(file);if(!process.getuid||st.uid!==process.getuid()||(st.mode&0o077)!==0)throw Error('Original private host install receipt required');}
+ const receipt=JSON.parse(bytes);
+ closed(receipt,['kind','jobId','deviceId','physicalHost','sourceCommit','installerSha256','installedVersion','nativeSignatureAdmitted','hostEntryAdmitted','enrollmentPreserved','vmPreserved','guestRuntimeModified','desktopVerified','modelAccountsVerified','checkedAt','platform']);
+ if(receipt.kind!=='aglit-host-controller-install-receipt-v1'||receipt.platform!=='win'||receipt.jobId!==check.deploymentId||receipt.deviceId!==check.deviceId||receipt.physicalHost!==check.physicalHost||receipt.physicalHost!==(device.rolloutHostDns||device.dns)||receipt.sourceCommit!==check.hostSource||receipt.installerSha256!==manifest.sha256||receipt.installedVersion!==manifest.version||receipt.nativeSignatureAdmitted!=='explicit-unsigned-windows'||receipt.hostEntryAdmitted!==true||receipt.enrollmentPreserved!==true||receipt.vmPreserved!==true||receipt.guestRuntimeModified!==false||receipt.desktopVerified!==false||receipt.modelAccountsVerified!==false||!Number.isSafeInteger(receipt.checkedAt)||receipt.checkedAt<1||receipt.checkedAt>Date.now()||receipt.checkedAt>check.createdAt+120000)throw Error('Original admitted unsigned Windows installation receipt required');
+ return {kind:'aglit-internal-windows-host-acceptance-v1',deploymentId:check.deploymentId,releaseId:check.releaseId,releaseReceiptDigest:check.releaseReceiptDigest,admission:ref,installationReceiptJson:bytes.toString('utf8'),installationReceiptSha256:sha(bytes)};
+}
 async function admitHostControllerInstaller(binding,platform,allowUnsignedWindows){
  const selected=binding.installers[platform];if(!selected)throw Error('Shared host installer is missing for target platform');
  const manifestBytes=privateBytes(selected.manifestPath,16384);if(sha(manifestBytes)!==selected.manifestSha256)throw Error('Shared host installer manifest changed');
@@ -87,4 +103,4 @@ async function sealHostControllerRelease(config,job,binding,admitted,registered,
  const sealed={...binding,releaseId:job.id,installers};for(const platform of Object.keys(installers))await admitHostControllerInstaller(sealed,platform,allowUnsignedWindows);
  const bytes=Buffer.from(JSON.stringify(sealed)),file=path.join(directory,job.id+'.json');fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});return{binding:sealed,receiptDigest:sha(bytes)};
 }
-module.exports={selectHostControllerAcceptance,sealHostControllerRelease,parseHostControllerUpdate,assertSealedHostControllerBinding,selectHostControllerUpdate,admitHostControllerInstaller,assertHostControllerReceipt};
+module.exports={unsignedHostControllerAcceptance,selectHostControllerAcceptance,sealHostControllerRelease,parseHostControllerUpdate,assertSealedHostControllerBinding,selectHostControllerUpdate,admitHostControllerInstaller,assertHostControllerReceipt};
