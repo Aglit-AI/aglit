@@ -1,3 +1,4 @@
+import { isRemoteClientUpdateRequired } from '@/utils/remoteClientCompatibility';
 import { buildRemoteAccessViewPath } from '@/config/api';
 import { useWorkspace } from '@/hooks/useWorkspace';
 import { useRemoteRouteStore } from '@/stores/remoteRouteStore';
@@ -16,12 +17,16 @@ export function RemoteEmployeeUnavailable({
   onSelect,
   onRefresh,
   onRetry,
+  error,
+  connecting = false,
 }: {
   devices: readonly RemoteHeaderDeviceOption[];
   selectedDeviceId: string | null;
   onSelect: (deviceId: string) => void;
   onRefresh: () => void | Promise<void>;
   onRetry: () => void;
+  error?: string | null;
+  connecting?: boolean;
 }) {
   const [chatsOpen, setChatsOpen] = useState(false);
   const routeView = useRemoteRouteStore(state => state.view);
@@ -32,6 +37,8 @@ export function RemoteEmployeeUnavailable({
   });
   const selectedDevice = devices.find(device => device.deviceId === selectedDeviceId);
   const employeeName = selectedDevice ? toEmployeeNameFromDevice(selectedDevice) : undefined;
+  const updateRequired = isRemoteClientUpdateRequired(error);
+  const name = employeeName || 'This employee';
   const newChatHref = selectedDeviceId
     ? buildRemoteAccessViewPath(selectedDeviceId, { page: 'new-chat' })
     : '/chats';
@@ -102,16 +109,27 @@ export function RemoteEmployeeUnavailable({
           onToggleTasks={() => openPage('tasks')}
         />
         <main className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-          <h1 className="text-xl font-semibold">{employeeName || 'This employee'} is unavailable</h1>
+          <h1 className="text-xl font-semibold" role="status">
+            {updateRequired ? 'An app update is required' : connecting ? `Connecting to ${name}…` : `${name} is unavailable`}
+          </h1>
           <p className="max-w-md text-sm text-neutral-600">
-            We can’t connect right now. You can switch employees above or try connecting again.
+            {updateRequired
+              ? 'Your installed app needs a newer version to connect. You can use the web app in Safari or Chrome while waiting for the update.'
+              : connecting ? 'Trying the connection again.'
+                : 'We can’t connect right now. You can switch employees above or try connecting again.'}
           </p>
+          {updateRequired && selectedDeviceId ? (
+            <a className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
+              href={`https://console.aglit.ai/employees/${encodeURIComponent(selectedDeviceId)}/chats`}
+              target="_blank" rel="noopener noreferrer">Open web app</a>
+          ) : null}
           <button
             type="button"
+            disabled={connecting}
             onClick={onRetry}
             className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700"
           >
-            Retry connection
+            {connecting ? 'Connecting…' : 'Retry connection'}
           </button>
         </main>
       </div>
