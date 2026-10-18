@@ -25,8 +25,14 @@ function releaseTag(packageName,version) {
 }
 function sourceAdmission(packageName, version, source) {
   need(/^\d+\.\d+\.\d+$/.test(version) && /^[a-f0-9]{40}$/.test(source), 'source-version');
+  need(!command('git',['status','--porcelain','--untracked-files=normal']).trim(), 'clean-release-tooling-required');
   const comparison = api(`repos/${SOURCE_REPO}/compare/${source}...master`,true);
   need(['ahead', 'identical'].includes(comparison.status), 'reviewed-master-source-required');
+  const tooling = command('git',['rev-parse','HEAD']).trim();
+  if (tooling !== source) {
+    const policy = api(`repos/${SOURCE_REPO}/compare/${tooling}...master`,true);
+    need(['ahead','identical'].includes(policy.status), 'reviewed-master-tooling-required');
+  }
   const file = api(`repos/${SOURCE_REPO}/contents/packages/${packageName}/package.json?ref=${source}`,true);
   const manifest = JSON.parse(Buffer.from(file.content, 'base64').toString());
   need(manifest.name === '@aglit-ai/' + packageName && manifest.version === version, 'source-package-version');

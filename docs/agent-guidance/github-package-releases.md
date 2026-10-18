@@ -69,6 +69,21 @@ failures stop the target. Diagnostics expose only categories. This is intentiona
 strict: a rejection requires inspecting the actual build privately, not suppressing
 the scanner or claiming that all possible secrets are detectable by pattern matching.
 
+Public Electron bytes are admitted through `public-vendor-provenance.json`, whose
+source archive digest comes from the frozen Electron package checksums. An exact
+known license file retains upstream credits. The Mac framework must match its
+known public code prefix; only bounded signing-size fields may vary, and every
+new signature byte is scanned. Nonzero unused signature padding must match the
+original public allocation, fetched from the fixed upstream archive and verified
+against both the frozen archive and framework SHA-256. This download is bounded,
+uses no GitHub credentials and is retained only within the inspection process.
+Changed code, changed licenses, unknown paths,
+extra/trailing data and malformed native structures reject. Application ASARs,
+native Aglit helpers, profiles and other resources receive the full privacy scan.
+Both payload source and the local release tooling must be clean reviewed source
+on master before even a private draft upload; an older payload cannot select an
+unreviewed local privacy policy.
+
 The workflow checks the draft's exact asset inventory, downloads and independently
 inspects the real bytes, verifies source ancestry/version and generated updater
 hashes, rechecks that the remote draft is unchanged, refuses an existing version,
