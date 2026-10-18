@@ -52,11 +52,13 @@ function inspect(config){
 }
 function watch(config,onPressure,minimum){
  if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<25000000000)throw Error('Bounded original-host reserve and pressure handler required');
- const p=profile(config);if(!p)return()=>{};
- let last=inspect(config),buffer='',closed=false,failed=false;
+ const p=profile(config);if(!p)return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
+ let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline;
+ const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});
+ const settled=new Promise((resolve,reject)=>{resolveClosed=resolve;rejectClosed=reject;});settled.catch(()=>{});
  const nonce=crypto.randomUUID(),child=spawn('/usr/bin/ssh',command(p,nonce,true),{stdio:['ignore','pipe','pipe']});
- const close=()=>{if(closed)return;closed=true;clearInterval(timer);child.kill('SIGTERM');};
- const fail=reason=>{if(closed||failed)return;failed=true;close();onPressure(capacityError(reason));};
+ const close=()=>{if(closed)return settled;closed=true;clearInterval(timer);if(!streamReady)rejectReady(capacityError('ssh-exit'));child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);closeDeadline=setTimeout(()=>rejectClosed(Error('Original host capacity SSH close unconfirmed')),8000);return settled;};
+ const fail=reason=>{if(closed||failed)return;failed=true;const error=capacityError(reason);rejectReady(error);close();onPressure(error);};
  const check=()=>{try{
   if(!last||Date.now()-last.observedAt>5000)return fail('stale-frame');
   if(last.observedAt-Date.now()>2000)return fail('future-frame');
@@ -66,9 +68,10 @@ function watch(config,onPressure,minimum){
  const timer=setInterval(check,1000);timer.unref?.();
  child.stdout.on('data',bytes=>{try{
   buffer+=bytes.toString('utf8');if(buffer.length>8192)throw capacityError('malformed-frame');
-  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');last=next;cache.set(p.key,next);check();}
+  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');last=next;cache.set(p.key,next);check();if(!closed&&!streamReady){streamReady=true;resolveReady();}}
  }catch(error){fail(error?.capacityReason);}});
  child.stderr.on('data',()=>fail('ssh-stderr'));child.on('error',()=>fail('ssh-error'));child.on('exit',()=>{if(!closed)fail('ssh-exit');});
- check();return close;
+ child.once('close',()=>{clearTimeout(killTimer);clearTimeout(closeDeadline);resolveClosed();});
+ check();return Object.assign(close,{ready});
 }
 module.exports={inspect,watch};
