@@ -33,6 +33,8 @@ fs.mkdirSync(output);
 // The installed CocoaPods wrapper selects its own supported Ruby runtime;
 // /usr/bin/ruby is obsolete even when the Xcode/Pods tools are current.
 if(execFileSync('pod',['--version'],{env,encoding:'utf8'}).trim()!=='1.16.2')throw Error('Pinned CocoaPods version unavailable');
+const compilerCache=require('./ios-native-compiler-cache.cjs').acquireCompilerCache(path.join(appRoot,'ios'),env);
+try {
 run('pod',['install','--deployment'],path.join(appRoot,'ios'));
 const compiledResources=recipe.compiledResources?require('../../../scripts/deploy/ios-compiled-resources.cjs').applyCompiledResources(root,recipe.source,recipe.compiledResources,env):null;
 if(env.USE_CCACHE!=='1')throw Error('Unsigned compiler cache must be enabled');
@@ -41,19 +43,8 @@ run('ccache',['--show-stats','--verbose']);
 const archive=path.join(output,'AglitAI.xcarchive');
 // Keep scratch job-owned but at a stable relative path under CCACHE_BASEDIR.
 // External per-job receipt paths otherwise become different compiler inputs.
-const toolchain=digest(Buffer.from([
- execFileSync('xcodebuild',['-version'],{env,encoding:'utf8'}),
- execFileSync('xcrun',['--sdk','iphoneos','--show-sdk-build-version'],{env,encoding:'utf8'}),
- process.arch,
-].join('\n'))).slice(0,20);
-const derived=path.join(appRoot,'ios/build/local-compiler',toolchain);
-{
- for(let current=derived;current!==appRoot;current=path.dirname(current)){
-  if(fs.existsSync(current)&&(!fs.lstatSync(current).isDirectory()||fs.lstatSync(current).isSymbolicLink()))throw Error('Unsafe persistent native compiler path');
- }
- fs.mkdirSync(derived,{recursive:true,mode:0o700});
- console.log('Native intermediate cache for selected Xcode/device SDK: '+derived);
-}
+const derived=compilerCache.directory;
+console.log('Native intermediate cache for selected Xcode/device SDK: '+derived);
 const buildPaths=['SYMROOT='+path.join(derived,'Build/Products'),'OBJROOT='+path.join(derived,'Build/Intermediates.noindex'),'ARCHS=arm64','ONLY_ACTIVE_ARCH=NO','OTHER_CFLAGS=$(inherited) -fdebug-compilation-dir=.','OTHER_CPLUSPLUSFLAGS=$(inherited) -fdebug-compilation-dir=.'];
 const signing=['CODE_SIGNING_ALLOWED=NO','CODE_SIGNING_REQUIRED=NO','CODE_SIGN_IDENTITY='];
 run('xcodebuild',['build','-jobs','1','-project','Pods/Pods.xcodeproj','-target','Pods-AglitAI','-configuration','Release','-sdk','iphoneos',...buildPaths,...signing,'COMPILER_INDEX_STORE_ENABLE=NO','CLANG_INDEX_STORE_ENABLE=NO'],path.join(appRoot,'ios'));
@@ -77,4 +68,9 @@ if(compiledResources){
 const info=JSON.parse(execFileSync('plutil',['-convert','json','-o','-',path.join(application,'Info.plist')],{encoding:'utf8'}));
 if(info.CFBundleIdentifier!=='ai.aglit.mobile'||String(info.CFBundleVersion)!==recipe.build||info.CFBundleShortVersionString!==recipe.version)throw Error('Unsigned app metadata mismatch');
 fs.writeFileSync(path.join(output,'provenance.json'),JSON.stringify({...recipe,archiveMethod:'device-product-assembly',binarySha256:digest(fs.readFileSync(path.join(application,info.CFBundleExecutable)))})+'\n',{flag:'wx'});
+compilerCache.close();
 console.log('Unsigned device archive retained; signing and Store upload remain local');
+} catch(error) {
+ try{compilerCache.closeAfterFailure();}catch(guard){console.error(guard.message);}
+ throw error;
+}

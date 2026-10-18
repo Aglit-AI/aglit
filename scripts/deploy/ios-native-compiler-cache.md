@@ -1,0 +1,34 @@
+# Native iOS compiler reuse
+
+The direct iOS release CLI formerly put DerivedData inside each exclusively
+reserved release output directory and cleaned before ordinary builds. A new
+release UUID therefore selected another compiler pool. Signed archives and IPA
+outputs still need exclusive immutable directories; compiler intermediates do not.
+
+Both local archive and unsigned device compilation now use the existing
+`packages/mobile-app/ios/build/local-compiler/<toolchain>` lane. The fingerprint
+retains the unsigned compiler's original Xcode version, iPhoneOS SDK build and
+host architecture inputs, so adopting this helper preserves its current cache
+path. Ordinary direct builds preserve intermediates. `--clean` explicitly cleans
+that selected path under its compiler lock; `--skip-clean` remains accepted.
+Archive destinations and signing/publication checks remain unchanged.
+
+The two producers acquire the same exclusive source-local compiler lock before
+their compiler work. New toolchains cannot create a third pool beside two
+retained toolchains; unknown entries are protected, never deleted or adopted.
+This is a count admission bound, not a filesystem byte quota. Existing Pipeline
+lane custody, cache capacity policy and guest/original-host disk guards still
+apply. It does not authorize building or signing from an active foreign source.
+
+Successful completion closes only the original lock and owner inode/bytes. A
+compiler failure requires fresh, complete native process and privileged open-file
+checks before releasing that same reservation. A signal, unavailable native
+inventory or remaining child preserves the lock and original cache. There is no
+PID-age inference, lock stealing, fallback directory or cache deletion. Inspect
+that exact original occurrence before recovery; never create a replacement pool
+to evade a retained lock.
+
+Legacy release directories and their unknown `reserved` markers are not adopted
+or purged here. Live adoption and actual same-source reuse remain separate
+acceptance gates. Read-only native path qualification is not proof of a compiler
+hit, signed release or recovered disk bytes.
