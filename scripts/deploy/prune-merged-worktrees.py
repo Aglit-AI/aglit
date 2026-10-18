@@ -491,6 +491,75 @@ def default_allowed_roots(repo):
     return tuple(dict.fromkeys(roots))
 
 
+_required_pipeline_configs = set()
+
+
+def configured_source_pins():
+    """Read only declared Pipeline configuration; a stopped service still pins source."""
+    default = Path.home() / '.aglit-ai/pipeline/config.json'
+    declared = os.environ.get('AGLIT_PIPELINE_RUNNER_CONFIG')
+    if declared:
+        explicit = Path(declared)
+        if not explicit.is_absolute():
+            raise RuntimeError('Configured source pin inventory unavailable')
+        _required_pipeline_configs.add(explicit)
+    if os.path.lexists(default):
+        _required_pipeline_configs.add(default)
+    pins = set()
+
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise RuntimeError('Configured source pin inventory unavailable')
+            result[key] = value
+        return result
+
+    for file in sorted(_required_pipeline_configs):
+        before = file.lstat()
+        if (not stat.S_ISREG(before.st_mode) or file.is_symlink() or file.resolve() != file
+                or before.st_uid != os.getuid() or before.st_mode & 0o077
+                or before.st_nlink != 1 or before.st_size > 1048576):
+            raise RuntimeError('Configured source pin inventory unavailable')
+        with os.fdopen(os.open(file, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as source:
+            opened = os.fstat(source.fileno())
+            if (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino):
+                raise RuntimeError('Configured source pin inventory changed')
+            raw = source.read(1048577)
+            after = os.fstat(source.fileno())
+        fields = ('st_dev', 'st_ino', 'st_uid', 'st_gid', 'st_mode', 'st_nlink',
+                  'st_size', 'st_mtime_ns', 'st_ctime_ns')
+        current = file.lstat()
+        if (len(raw) != before.st_size or any(getattr(before, key) != getattr(after, key)
+                or getattr(before, key) != getattr(current, key) for key in fields)):
+            raise RuntimeError('Configured source pin inventory changed')
+        value = json.loads(raw, object_pairs_hook=unique_object)
+        if not isinstance(value, dict):
+            raise RuntimeError('Configured source pin inventory unavailable')
+        pins.add(file)
+        for key in ('repo', 'runnerDependencyRoot', 'compilerDependencyRoot', 'modelProxyCompilerRoot',
+                    'operatorConfigRoot', 'stateDirectory', 'artifactDirectory', 'buildDirectory',
+                    'releasePipelineDirectory'):
+            if key not in value:
+                continue
+            selected = value[key]
+            if not isinstance(selected, str) or not selected or not Path(selected).is_absolute():
+                raise RuntimeError('Configured source pin inventory unavailable')
+            pins.add(Path(selected).resolve())
+    return pins
+
+
+def configured_source_reference(path):
+    return any(path == selected or path in selected.parents for selected in configured_source_pins())
+
+
+def configured_source_disposition(path):
+    try:
+        return 'configured-source-pin' if configured_source_reference(path) else None
+    except (OSError, ValueError, RuntimeError):
+        return 'configured-source-pin-inventory-unavailable'
+
+
 def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
     # min_age_seconds is accepted for older operational callers; age no longer
     # determines eligibility. Fresh merge, content and activity guards do.
@@ -500,6 +569,10 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
         return record
     if entry.get("branch") == "refs/heads/master":
         record["reason"] = "integration-checkout"
+        return record
+    configured = configured_source_disposition(path)
+    if configured:
+        record["reason"] = configured
         return record
     if "locked" in entry:
         record["reason"] = "locked-worktree"
@@ -752,6 +825,9 @@ def main():
                         latest.update(action="keep", reason="maintenance-window-insufficient-for-removal")
                         window_deferred = True
                     if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
+                        configured = configured_source_disposition(path)
+                        if configured:
+                            raise RuntimeError(configured)
                         record['removalIntent'] = removal_intent(repo, path, current, latest)
                         # Large generated dependency trees exceeded 30 seconds,
                         # leaving a dirty half-removed checkout forever protected.
