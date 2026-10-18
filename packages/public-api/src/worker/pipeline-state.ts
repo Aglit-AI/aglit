@@ -119,6 +119,14 @@ export class PipelineState {
     this.featureHostProof=new PipelineFeatureHostProof(ctx,id=>this.read(id));
     this.hostCd=new PipelineHostCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),
+      closed:job=>{
+        const now=Date.now();
+        if(!['succeeded','failed','cancelled'].includes(job.state)||(job.leaseExpiresAt??0)>=now)return false;
+        for(const reference of ['workflowForDeploy','postDeployForJobId']){
+          if([...ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE json_extract(data,'$."+reference+"')=? AND (state NOT IN ('succeeded','failed','cancelled') OR COALESCE(json_extract(data,'$.leaseExpiresAt'),0)>=?) LIMIT 1",job.id,now)].length)return false;
+        }
+        return ![...ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE job_id=? UNION ALL SELECT 1 FROM feature_leases WHERE job_id=? AND expires_at>=? LIMIT 1',job.id,job.id,now)].length;
+      },
       enqueue:(command,actor)=>{try{return this.command(command,actor,true).job;}catch(error){if(error instanceof Conflict)throw new HostCdConflict(error.message);throw error;}},
       promotionBlocker:(release,devices)=>this.policies.read('desktop','production').deployEnabled?this.hostPromotionBlocking(release,devices):'Production deployments are disabled',
       acceptanceBlocker:(deployment,release,device)=>this.hostDeploymentBlocking(deployment,release,device),
@@ -787,6 +795,15 @@ export class PipelineState {
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const hostVisible=new Map<string,PipelineJob>();
+        // Rollout references must outlive the recent-history window so the
+        // operator can inspect and cancel exact unstarted original attempts.
+        for(const rollout of this.hostCd.status().rollouts){
+          for(const id of [rollout.buildJobId,...rollout.canaryJobIds,...rollout.productionJobIds]){
+            const job=this.read(id);if(!job)continue;
+            hostVisible.set(job.id,job);visible.set(job.id,job);
+            for(const child of this.workflows(job))visible.set(child.id,child);
+          }
+        }
         for(const device of pipelineTargets().flatMap(team=>team.devices)){
           // Keep the latest original guest deployment and its reusable release
           // visible after routine workflow jobs move it outside recent history.
