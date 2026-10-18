@@ -126,7 +126,10 @@ consume the successful cleanup cadence. Temporary shared-inventory failures must
 nonzero so the existing service retries with a bounded throttle. On macOS keep
 CPU nice priority while revoking only the collector's inherited Darwin background
 role before process creation. A subprocess timeout cannot bound a stall that
-happens before process creation returns. Verify the real installed next pass.
+happens before process creation returns. Verify the real installed next pass. The canonical worktree maintenance wrapper
+keeps the original nice=15 policy and bounds the entire owned operation to twenty
+minutes. Reserve the complete native removal timeout plus shutdown margin before
+starting deletion; insufficient time means defer and retry, never partial disposal.
 
 
 Pipeline builds use one real artifact root, resolved by

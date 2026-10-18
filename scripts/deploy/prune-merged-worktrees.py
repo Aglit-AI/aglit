@@ -341,6 +341,9 @@ def main():
     parser.add_argument("--install-launch-agent", action="store_true")
     parser.add_argument("--state-file", type=Path, help="Apply-only persistent fair-scan cursor and exclusive lock")
     args = parser.parse_args()
+    maintenance_deadline = float(os.environ.get("AGLIT_WORKTREE_MAINTENANCE_DEADLINE_MS", "0")) / 1000
+    if not math.isfinite(maintenance_deadline) or maintenance_deadline < 0:
+        parser.error("Invalid maintenance deadline")
     repo = args.repo.absolute()
     if args.state_file and not args.apply:
         parser.error("--state-file requires --apply")
@@ -387,6 +390,7 @@ def main():
         records = []
         removed_count = 0
         inspected_count = 0
+        window_deferred = False
         for entry in entries:
             path = Path(entry["worktree"])
             reason = blocker
@@ -412,6 +416,12 @@ def main():
                         latest = inspect(repo, path, current, allowed_roots=allowed_roots,
                                          min_age_seconds=0,
                                          refs=runtime_references())
+                    # Reserve the full 600-second native removal window plus
+                    # shutdown margin before making a checkout partially absent.
+                    if (latest["action"] == "would-remove" and maintenance_deadline
+                            and time.time() + 630 >= maintenance_deadline):
+                        latest.update(action="keep", reason="maintenance-window-insufficient-for-removal")
+                        window_deferred = True
                     if latest["action"] == "would-remove" and latest.get("head") == record.get("head"):
                         record['removalIntent'] = removal_intent(repo, path, current, latest)
                         # Large generated dependency trees exceeded 30 seconds,
@@ -445,7 +455,7 @@ def main():
                           "inspectedCount": inspected_count, "nextAfter": after,
                           "summary": {key: sum(item["action"] == key for item in records)
                                       for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
-        if blocker:
+        if blocker or window_deferred:
             # A failed shared preflight is deferred work, not a successful pass.
             # launchd retries temporary failures without consuming hourly cadence.
             return 75
