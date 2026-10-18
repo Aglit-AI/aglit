@@ -139,6 +139,11 @@ keeps the original nice=15 policy and bounds the entire owned operation to twent
 minutes. Reserve the complete native removal timeout plus shutdown margin before
 starting deletion; insufficient time means defer and retry, never partial disposal.
 
+For interrupted explicit dependency-only cleanup, preserve the original private
+plan and `retiring` intent. The same supported plan/recover entry point can
+revalidate and resume completed target boundaries. Never clear the intent to retry;
+changed or partially removed targets remain protected for separate review.
+
 
 Pipeline builds use one real artifact root, resolved by
 `scripts/deploy/pipeline-build-workspace.cjs`: `artifactDirectory`, the legacy explicit

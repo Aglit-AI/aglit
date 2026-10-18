@@ -151,6 +151,24 @@ removal targets, including build outputs and authored mobile changes. Original s
 status/content and recovery refs are verified afterward, and the durable ledger records
 actual before/after filesystem free bytes rather than claiming allocated-byte estimates.
 
+If a guard stops an accepted manual cleanup between target removals, retain its
+original `retiring` intent and plan. The same explicit plan/recover commands can
+resume that exact selection. A preview never replaces the original plan. Recovery
+requires matching private intent/plan bytes, the original merged source and branch,
+unchanged source status/diff and frozen package inputs, and unchanged inode/times
+for every surviving target. Missing targets must form the original deletion prefix.
+Changed or partially removed directories remain protected; unrelated leftovers are
+never adopted. Current runtime pins, idle lanes, store/heavy custody and scoped
+native process/cwd/open-file guards still apply before each remaining removal.
+Recovery preserves the original intent bytes in a private backup and fsyncs a
+separate progress receipt. Each removal also journals its exact target before
+`rmtree`; a surviving in-progress target stays protected even when only a nested
+directory changed. Legacy intents without that journal require an original terminal
+guard-failure result proving a completed removal boundary. Killed or failed removals
+are not adopted from directory timestamps alone. Completion is recorded only after every original target
+is absent and source/recovery checks pass again. An occupied lane can defer
+recovery again without requiring an operator to clear the original intent.
+
 ```mermaid
 flowchart LR
   A[Explicit path and merged HEAD] --> B[Heavy, store and idle guards]
