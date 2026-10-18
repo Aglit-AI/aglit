@@ -2,7 +2,7 @@
 // Executed on the registered guest over existing SSH. Credentials never leave it.
 async function control(input) {
   if(!input||typeof input!=='object'||Array.isArray(input)||!['managed-runtime','inventory','metrics','sanity','rollback','permission-reset','verify-legacy-controller','maintenance','maintenance-status'].includes(input.action)||!/^([a-f0-9]{16})$/.test(input.deviceId)||!/^([a-f0-9]{64})$/.test(input.fingerprint))throw Error('Invalid guest control input');
-  const keys=['action','deviceId','fingerprint',...(input.action==='managed-runtime'?['jobId','source','archiveSha256','baselineFingerprint','localArchive']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle']:input.action==='maintenance-status'?['jobId']:[])];
+  const keys=['action','deviceId','fingerprint',...(input.action==='managed-runtime'?['jobId','source','archiveSha256','baselineFingerprint','localArchive']:input.action==='rollback'?['generationId','expectedActiveGenerationId','force']:input.action==='permission-reset'?['expectedActiveGenerationId']:input.action==='maintenance'?['jobId','buildsOnly','maintenanceBundle','context']:input.action==='maintenance-status'?['jobId','context']:[])];
   if(Object.keys(input).some(key=>!keys.includes(key)))throw Error('Unknown guest control input');
   if(input.buildsOnly!==undefined&&typeof input.buildsOnly!=='boolean')throw Error('Invalid build cleanup scope');
   const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
@@ -159,15 +159,30 @@ async function control(input) {
     const response=await fetch(new URL('/__aglit/deploy/'+action,origin),{method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?180000:15000)});
     if(!response.ok)throw Error('Supervisor '+action+' failed: '+response.status);return response.json();
   };
+  let maintenanceScope;
+  if(['maintenance','maintenance-status'].includes(input.action)){
+    const scope=input.context,valid=value=>typeof value==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value);
+    if(!scope||typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length!==3||!['agentId','taskId','sessionId'].every(key=>valid(scope[key]))||scope.agentId==='root-agent')throw Error('Canonical employee maintenance context required');
+    const query=new URLSearchParams({agentId:scope.agentId,deviceId:input.deviceId,includeMessages:'false',includeToolExecutions:'false',includeFullToolData:'false',messageLimit:'1',toolExecutionLimit:'1'});
+    const response=await fetch(new URL('/chats/'+encodeURIComponent(scope.sessionId)+'?'+query,origin),{headers:{'x-aglit-sdk-authorization':sdk.token,'Connection':'close'},signal:AbortSignal.timeout(15000)});
+    const chat=await response.json(),conversation=chat?.conversation,tasks=[conversation?.taskId,conversation?.sessionContext?.taskId].filter(value=>value!==undefined&&value!==null);
+    if(!response.ok||chat.success!==true||conversation?.id!==scope.sessionId||conversation.agentId!==scope.agentId||conversation.sessionContext?.deviceId!==input.deviceId||!tasks.length||tasks.some(id=>id!==scope.taskId))throw Error('Canonical employee maintenance chat differs');
+    maintenanceScope=scope;
+  }
+  async function maintenanceTool(args,reason){
+    const id=crypto.randomUUID(),response=await fetch(new URL('/agents/'+encodeURIComponent(maintenanceScope.agentId)+'/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name:'p1_task',arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:0}},context:{agentId:maintenanceScope.agentId,sessionId:maintenanceScope.sessionId},_meta:{sessionId:maintenanceScope.sessionId,conversationSessionId:maintenanceScope.sessionId,requestedToolExecutionId:id,useDesktopApprovals:true}}),signal:AbortSignal.timeout(30000)});
+    const output=await response.json(),value=output.result?._meta?.result;
+    if(!response.ok||output.result?.isError||value?.success!==true){const phase=['list','get','get_run','create','run','continue'].includes(args.action)?args.action:'request';throw Error('Device cleanup task '+phase+' failed ('+response.status+')');}
+    return value;
+  }
   if(input.action==='maintenance-status'){
     if(typeof input.jobId!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(input.jobId))throw Error('Invalid maintenance identity');
     const root=path.join(userData,'pipeline-maintenance'),journal=path.join(root,input.jobId+'.json');
     if(fs.lstatSync(root).isSymbolicLink()||fs.lstatSync(journal).isSymbolicLink())throw Error('Unsafe maintenance journal');
     const prior=JSON.parse(fs.readFileSync(journal,'utf8')),receipt=prior.receipt;
     if(prior.deviceId!==input.deviceId||prior.jobId!==input.jobId||receipt?.deviceId!==input.deviceId||!receipt.taskId||!receipt.runId)throw Error('Maintenance receipt unavailable');
-    const response=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_task',arguments:{action:'get_run',taskId:receipt.taskId,runId:receipt.runId,x_aglit_ai_tool_reason:'Observe completion of the existing Pipeline cleanup workflow without launching another run'}}}),signal:AbortSignal.timeout(30000)});
-    const output=await response.json(),value=output.result?._meta?.result;
-    if(!response.ok||output.result?.isError||value?.success!==true||value.taskId!==receipt.taskId||value.run?.id!==receipt.runId||value.run.taskId!==receipt.taskId)throw Error('Cleanup completion binding unavailable');
+    const value=await maintenanceTool({action:'get_run',taskId:receipt.taskId,runId:receipt.runId},'Observe completion of the existing Pipeline cleanup workflow without launching another run');
+    if(value.taskId!==receipt.taskId||value.run?.id!==receipt.runId||value.run.taskId!==receipt.taskId)throw Error('Cleanup completion binding unavailable');
     const metrics=await computerMetrics(),status=value.run.status;
     let state='pending',reason=value.activity?.blocker?.kind==='approval'?'approval-required':'running';
     if(['failed','cancelled','canceled'].includes(status)){state='failed';reason=status==='failed'?'task-failed':'cancelled';}
@@ -206,25 +221,31 @@ async function control(input) {
     const lock=path.join(root,'request.lock');const lockFd=fs.openSync(lock,'wx',0o600);fs.writeSync(lockFd,JSON.stringify({pid:process.pid,jobId:input.jobId}));
     try{
       const writeJournal=value=>{const temp=journal+'.'+process.pid+'.tmp';const fd=fs.openSync(temp,'wx',0o600);try{fs.writeSync(fd,JSON.stringify(value));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}fs.renameSync(temp,journal);};
-      const tool=async args=>{
-        const response=await fetch(new URL('/agents/root-agent/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({params:{name:'p1_task',arguments:{...args,x_aglit_ai_tool_reason:'Run the operator-requested Pipeline cleanup workflow on this verified device'}}}),signal:AbortSignal.timeout(30000)});
-        const output=await response.json();const value=output.result?._meta?.result;
-        if(!response.ok||output.result?.isError||value?.success!==true){
-          const phase=['list','get','get_run','create','run','continue'].includes(args.action)?args.action:'request';
-          throw Error('Device cleanup task '+phase+' failed ('+response.status+')');
-        }
-        return value;
-      };
+      const tool=args=>maintenanceTool(args,'Run the operator-requested Pipeline cleanup workflow on this verified device');
       const key='pipeline-device-maintenance:'+input.deviceId;
+      // A prior private receipt identifies the original workflow directly. Broad
+      // text search also matches its historical Aide review descendants; do not
+      // replace that known task because a bounded discovery page is incomplete.
+      const journalNames=fs.readdirSync(root);if(journalNames.length>100)throw Error('Maintenance receipt lookup is incomplete');
+      const journalTasks=new Set();
+      for(const name of journalNames.filter(name=>/^[A-Za-z0-9._-]{1,128}\.json$/.test(name))){
+        const file=path.join(root,name),stat=fs.lstatSync(file);
+        if(!stat.isFile()||stat.isSymbolicLink()||stat.size>65536||process.platform!=='win32'&&(stat.uid!==process.getuid()||(stat.mode&0o022)!==0))throw Error('Private original maintenance journal required');
+        const prior=JSON.parse(fs.readFileSync(file,'utf8')),receipt=prior.receipt;
+        if(prior.deviceId===input.deviceId&&name===prior.jobId+'.json'&&receipt?.deviceId===input.deviceId&&receipt.taskId===prior.taskId&&receipt.state==='requested'&&receipt.minimumFreeBytes===50e9&&/^[A-Za-z0-9._-]{1,128}$/.test(receipt.taskId)&&/^[A-Za-z0-9._-]{1,128}$/.test(receipt.runId)&&/^[A-Za-z0-9._-]{1,128}$/.test(receipt.sessionId))journalTasks.add(receipt.taskId);
+      }
+      if(journalTasks.size>1)throw Error('Multiple Pipeline cleanup tasks require inspection');
       // Historical task descriptions can match the cleanup name. Resolve all
       // live/paused owners first, retaining the pause and duplicate-owner gates.
       const candidates=[];
-      for(const status of ['active','paused']){
+      if(journalTasks.size)candidates.push((await tool({action:'get',taskId:[...journalTasks][0]})).task);
+      else for(const status of ['active','paused']){
         const page=await tool({action:'list',search:'Pipeline Device Cleanup',status,limit:100,summary_only:false});
         if(page.hasMore)throw Error('Pipeline cleanup task lookup is incomplete');
         candidates.push(...(page.tasks||[]));
       }
-      let matches=candidates.filter(task=>task.isSystemTask===true&&task.systemTaskKey===key);
+      let matches=candidates.filter(task=>task?.isSystemTask===true&&task.systemTaskKey===key);
+      if(journalTasks.size&&!matches.length)throw Error('Original journal cleanup task changed; preserve it');
       if(!matches.length){
         const listed=await tool({action:'list',search:'Pipeline Device Cleanup',limit:100,summary_only:false});
         if(listed.hasMore)throw Error('Pipeline cleanup task lookup is incomplete');
@@ -237,14 +258,15 @@ async function control(input) {
       const runObjective=input.buildsOnly?buildObjective:capacityObjective;
       let task=matches[0];
       if(!task){
-        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:'root-agent',arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:true}}}}}});
+        const created=await tool({action:'create',status:'active',name:'Pipeline Device Cleanup',description:'Manual Pipeline maintenance for device '+input.deviceId,source:'system',isSystemTask:true,systemTaskKey:key,complexity:'low',priority:'p2',trigger:[],sequence:{tool:{id:'pipeline-device-cleanup',type:'call-tool',label:'Clean this device',config:{toolId:'p1_chat',agentId:maintenanceScope.agentId,arguments:{action:'send_message',message:objective,create_session_id:'{{workflow.sessionId}}'},metadata:{taskExecution:{autoApproveTools:false}}}}}});
         task=created.task;
       }
       if(!task?.id||! /^[A-Za-z0-9._-]{1,128}$/.test(task.id))throw Error('Pipeline cleanup task is unavailable');
       task=(await tool({action:'get',taskId:task.id})).task;
       if(!task||task.status!=='active'||task.isSystemTask!==true||task.systemTaskKey!==key||!Array.isArray(task.trigger)||task.trigger.length||task.chatTarget?.deviceId!==input.deviceId)throw Error('Pipeline cleanup task is paused, changed or outside this device');
       const graph=task.sequence,node=graph?.tool,cfg=node?.config,args=cfg?.arguments;
-      if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||cfg.agentId!=='root-agent'||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||typeof cfg.metadata?.taskExecution?.autoApproveTools!=='boolean'||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
+      if(cfg?.agentId==='root-agent'&&!journalTasks.has(task.id))throw Error('Original legacy maintenance journal required');
+      if(!graph||Object.keys(graph).some(k=>k!=='tool')||node?.id!=='pipeline-device-cleanup'||node.type!=='call-tool'||cfg?.toolId!=='p1_chat'||![maintenanceScope.agentId,'root-agent'].includes(cfg.agentId)||task.chatTarget?.agentId!==cfg.agentId||Object.keys(cfg).some(k=>!['toolId','agentId','arguments','metadata'].includes(k))||!args||Object.keys(args).some(k=>!['action','message','create_session_id'].includes(k))||args.action!=='send_message'||args.message!==objective||args.create_session_id!=='{{workflow.sessionId}}'||typeof cfg.metadata?.taskExecution?.autoApproveTools!=='boolean'||Object.keys(cfg.metadata).some(k=>k!=='taskExecution')||Object.keys(cfg.metadata.taskExecution).some(k=>k!=='autoApproveTools'))throw Error('Pipeline cleanup task no longer matches the guarded workflow');
       if(task.latestRunStatus==='paused')throw Error('Existing cleanup run is paused; preserve it');
       // Reuse a verified Pipeline-owned in-flight run instead of launching a duplicate.
       const entries=fs.readdirSync(root);if(entries.length>100)throw Error('Maintenance receipt lookup is incomplete');
@@ -283,7 +305,7 @@ async function control(input) {
       if(['pending','queued','running','starting','waiting'].includes(task.latestRunStatus)||task.latestRunId&&!task.latestRunStatus)throw Error('Existing cleanup run is busy or unconfirmed');
       const metrics=await computerMetrics();
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,phase:'requesting',requestedAt:Date.now()});
-      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual',autoApproveTools:true,arguments:{message:runObjective}});
+      const launched=await tool({action:'run',taskId:task.id,triggerSource:'manual',arguments:{message:runObjective}});
       if(launched.taskId!==task.id||typeof launched.runId!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(launched.runId)||launched.status!=='started')throw Error('Device cleanup task launch was not confirmed');
       const receipt={deviceId:input.deviceId,taskId:task.id,runId:launched.runId,...(launched.sessionId?{sessionId:launched.sessionId}:{}),requestedAt:Date.now(),state:'requested',diskFreeBytesBefore:metrics.diskFreeBytes,minimumFreeBytes:50e9};
       writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',receipt});
