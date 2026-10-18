@@ -33,7 +33,9 @@ requirement='=anchor apple generic and identifier "ai.aglit.desktop" and certifi
 /usr/bin/codesign --verify --strict --deep --all-architectures -R "$requirement" "$app" >/dev/null 2>&1 || fail
 assessment=$(/usr/sbin/spctl --assess --type execute --verbose=2 "$app" 2>&1) || fail
 printf '%s\n' "$assessment" | /usr/bin/grep -Fxq 'source=Notarized Developer ID' || fail
-[ "$(/usr/bin/lipo -archs "$framework")" = arm64 ] || fail
+# Thin little-endian Mach-O64 with CPU_TYPE_ARM64, using only system tools.
+# /usr/bin/lipo is a developer-tools launcher on hosts without Command Line Tools.
+[ "$(/usr/bin/od -An -tx1 -N8 "$framework" | /usr/bin/tr -d ' \n')" = cffaedfe0c000001 ] || fail
 size=$(/usr/bin/stat -f %z "$framework") || fail
 [ "$size" -gt 34 ] && [ "$size" -le 536870912 ] || fail
 # Electron's documented V1 wire: 32-byte sentinel, version, length, states.

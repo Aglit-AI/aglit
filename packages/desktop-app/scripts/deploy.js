@@ -5020,7 +5020,18 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false, changedFiles = nu
 }
 
 function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}) {
+  // The workspace bootstrap below also builds the Pipeline UI, which imports
+  // this compiled subpath before the Public API's own prerequisites run.
+  const managementOutputs = ['index.js', 'index.d.ts'].map(name =>
+    path.join(REPO_ROOT, 'packages', 'shared-ui', 'dist', 'management', name));
+  if (managementOutputs.some(outputPath => !fs.existsSync(outputPath))) {
+    run('pnpm --filter @aglit-ai/shared-ui run build:management', {
+      cwd: REPO_ROOT,
+      env,
+    });
+  }
   const requiredWorkspaceOutputs = [
+    ...managementOutputs,
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),

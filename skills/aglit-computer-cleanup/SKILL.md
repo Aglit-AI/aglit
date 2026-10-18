@@ -147,7 +147,12 @@ consume the successful cleanup cadence. Temporary shared-inventory failures must
 nonzero so the existing service retries with a bounded throttle. On macOS keep
 CPU nice priority while revoking only the collector's inherited Darwin background
 role before process creation. A subprocess timeout cannot bound a stall that
-happens before process creation returns. Verify the real installed next pass. The canonical worktree maintenance wrapper
+happens before process creation returns. Read-only Git inspections must disable implicit
+partial-clone downloads (`GIT_NO_LAZY_FETCH=1`) and interactive authentication.
+Run each native command in its own process group; timeout and cancellation must
+stop its fetch/index-pack descendants too, then restore prior signal handlers.
+An unavailable local object is unknown evidence, never a reason to fetch during
+an inspection or waive preservation. Verify the real installed next pass. The canonical worktree maintenance wrapper
 keeps the original nice=15 policy and bounds the entire owned operation to twenty
 minutes. Reserve the complete native removal timeout plus shutdown margin before
 starting deletion; insufficient time means defer and retry, never partial disposal.
@@ -503,3 +508,11 @@ entries and 30 without a source; including those absent-source parents in a
 128-source limit eventually disables retention. Keep the
 source bound and every audit byte, with a separate bounded metadata catalog.
 An absent source is not evidence of completed ownership.
+
+The original registered-source Google generated inputs also used the older
+`packages/default-workspace` prefix: Agle measured 406 positive private files,
+14.2 GB, across 58 checkouts. A root-workspace-only inventory misses this pool.
+Use the bounded `share-registered-generated-inputs.py` migration for exact
+registered, inactive sources; preserve every byte, index, authored edit and path.
+Measure private allocation and actual free bytes, and verify fresh task-worktree
+creator sharing separately before claiming this source of duplication is fixed.

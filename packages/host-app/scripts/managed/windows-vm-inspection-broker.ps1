@@ -41,6 +41,7 @@ public static class AglitOriginalVmPipe {
  // Individual data/read/attribute rights exclude FILE_CREATE_PIPE_INSTANCE (4).
  public static NamedPipeClientStream Client(string name){var h=CreateFile(name,0x12008b,0,IntPtr.Zero,3,0x40110000,IntPtr.Zero);if(h.IsInvalid){h.Dispose();throw new IOException();}return new NamedPipeClientStream(PipeDirection.InOut,true,true,h);}
  public static string ClientSid(NamedPipeServerStream p){string sid=null;p.RunAsClient(()=>{sid=WindowsIdentity.GetCurrent().User.Value;});if(sid==null)throw new IOException();return sid;}
+ public static async System.Threading.Tasks.Task ClientClosed(PipeStream p){using(var cancel=new System.Threading.CancellationTokenSource(5000)){var one=new byte[1];try{if(await p.ReadAsync(one,0,1,cancel.Token)!=0)throw new IOException();}catch(IOException ex){int error=ex.HResult&65535;if(error!=109&&error!=232&&error!=233)throw;}}}
  public static async System.Threading.Tasks.Task<string> Read(PipeStream p){var bytes=new System.Collections.Generic.List<byte>();var one=new byte[1];while(await p.ReadAsync(one,0,1)>0){if(one[0]==10)return new UTF8Encoding(false,true).GetString(bytes.ToArray());if(bytes.Count>=4096)throw new IOException();bytes.Add(one[0]);}throw new IOException();}
  public sealed class Peer:IDisposable {
   IntPtr handle;public uint pid;public long birth;public string image,sid;public bool elevated;
@@ -62,7 +63,8 @@ function Make-File($file,[byte[]]$bytes){$acl=[Security.AccessControl.FileSecuri
 function Task-Acl($task){$a=[Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7));if($a.Owner.Value -notin @('S-1-5-32-544','S-1-5-18') -or !($a.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)){throw 'Administrator-owned broker task required'};foreach($ace in $a.DiscretionaryAcl){if($ace -isnot [Security.AccessControl.CommonAce] -or $ace.AceQualifier -ne 'AccessAllowed' -or $ace.SecurityIdentifier.Value -notin @('S-1-5-32-544','S-1-5-18',$p.runtimeSid) -or ($ace.SecurityIdentifier.Value -eq $p.runtimeSid -and !(Read-OnlyRights ([long]$ace.AccessMask) 'task'))){throw 'Runtime read/run-only task required'}}}
 function Task-Binding {
  $task=$scheduler.GetFolder('\').GetTask($taskName);Task-Acl $task;$d=$task.Definition
- if($d.Principal.UserId -cne $p.runtimeSid -or $d.Principal.LogonType -ne 3 -or $d.Principal.RunLevel -ne 1 -or $d.Actions.Count -ne 1 -or $d.Actions.Item(1).Type -ne 0 -or $d.Actions.Item(1).Path -ine $launcher -or $d.Actions.Item(1).Arguments -cne $arguments -or $d.Actions.Item(1).WorkingDirectory -ine $root){throw 'Fixed original-user broker task required'}
+ try{$taskSid=if($d.Principal.UserId -cmatch '^S-1-') {([Security.Principal.SecurityIdentifier]::new($d.Principal.UserId)).Value}else{([Security.Principal.NTAccount]::new($d.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value}}catch{throw 'Resolved original broker task SID required'}
+ if($taskSid -cne $p.runtimeSid -or $d.Principal.LogonType -ne 3 -or $d.Principal.RunLevel -ne 1 -or $d.Actions.Count -ne 1 -or $d.Actions.Item(1).Type -ne 0 -or $d.Actions.Item(1).Path -ine $launcher -or $d.Actions.Item(1).Arguments -cne $arguments -or $d.Actions.Item(1).WorkingDirectory -ine $root){throw 'Fixed original-user broker task required'}
  return $task
 }
 function Scope {
@@ -91,7 +93,7 @@ try{
  if(!$module -or !$module.Path.StartsWith($moduleRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'Native Hyper-V module required'}
  for($at=$module.Path;$at;$at=Split-Path -Parent $at){$item=Get-Item -LiteralPath $at -Force;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native module required'}}
  Import-Module -Name $module.Path -ErrorAction Stop
- $vm=@(Hyper-V\Get-VM -Id ([guid]$p.vmId));if($vm.Count -ne 1 -or $vm[0].Name -cne $p.vmName){throw 'Exact original VM required'}
+ $vm=@(Hyper-V\Get-VM -ComputerName ([Environment]::MachineName) -Id ([guid]$p.vmId));if($vm.Count -ne 1 -or $vm[0].Name -cne $p.vmName){throw 'Exact original VM required'}
  $addresses=@(Hyper-V\Get-VMNetworkAdapter -VM $vm[0]|ForEach-Object {$_.IPAddresses}|ForEach-Object {$ip=$null;if([Net.IPAddress]::TryParse([string]$_,[ref]$ip)){[string]$_}}|Sort-Object -Unique)
  if($addresses.Count -gt 32){throw 'Bounded native addresses required'}
  $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
@@ -102,7 +104,7 @@ try{
 '@
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query));$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.WorkingDirectory=Split-Path -Parent $enrollment
  $queryTemp=if($Mode -ceq 'Serve'){Join-Path $root 'compiler-temp'}else{$system+'\Temp'}
- $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',$system+'\System32'),@('PSModulePath',$system+'\System32\WindowsPowerShell\v1.0\Modules'),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
+ $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',($system+'\System32')),@('PSModulePath',($system+'\System32\WindowsPowerShell\v1.0\Modules')),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
  $child=[Diagnostics.Process]::new();$child.StartInfo=$info;$started=$false
  try{
   if(!$child.Start()){throw 'Native read-only query unavailable'};$started=$true;$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
@@ -173,7 +175,7 @@ try{
    $holds[$active.ToLowerInvariant()].Dispose();$holds.Remove($active.ToLowerInvariant());Protected $active $false
    if((Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash.ToLowerInvariant() -cne (Hash-Bytes $previousBytes)){throw 'Concurrent broker occurrence preserved'};[IO.File]::Move($active,$backup)
   }
-  $pa=[Security.AccessControl.PipeSecurity]::new();$pa.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12008b;;;'+$p.runtimeSid+')')
+  $pa=[IO.Pipes.PipeSecurity]::new();$pa.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12008b;;;'+$p.runtimeSid+')')
   $pipe=[AglitOriginalVmPipe]::Server($endpoint,$pa.GetSecurityDescriptorBinaryForm())
   Make-File $active ([Text.Encoding]::UTF8.GetBytes((@{kind='aglit-original-vm-inspection-owner-v1';pid=$PID;creationFileTime=$birth;planSha256=$PlanSha256;helperSha256=$p.helperSha256;taskXmlSha256=$receipt.taskXmlSha256;endpoint=$endpoint}|ConvertTo-Json -Compress)))
   while($true){
@@ -183,8 +185,13 @@ try{
     if([AglitOriginalVmPipe]::ClientSid($pipe) -cne $p.runtimeSid){throw 'Actual original pipe client required'}
     $result=Native-Inspect;$result.kind='aglit-original-vm-inspection-v1';$result.nonce=$request.nonce;$result.checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$result.planSha256=$PlanSha256
     $null=Task-Binding;$writer=[IO.StreamWriter]::new($pipe,[Text.UTF8Encoding]::new($false),4096,$true);try{$writer.WriteLine(($result|ConvertTo-Json -Depth 3 -Compress));$writer.Flush()}finally{$writer.Dispose()}
+    # DisconnectNamedPipe discards unread output. Await the authenticated client
+    # closing after validation; the native asynchronous read cancels at five seconds.
+    $closed=[AglitOriginalVmPipe]::ClientClosed($pipe);$null=$closed.GetAwaiter().GetResult()
    }catch{# One failed request returns no metadata and performs no retry.
-   }finally{if($pipe.IsConnected){$pipe.Disconnect()}}
+    $failureFile=Join-Path $root 'request-failure.json'
+    if(!(Test-Path -LiteralPath $failureFile)){try{$failureLine=[int]$_.InvocationInfo.ScriptLineNumber;if($_.ScriptStackTrace -match ': line ([0-9]{1,5})'){$failureLine=[int]$Matches[1]};Make-File $failureFile ([Text.Encoding]::UTF8.GetBytes((@{kind='aglit-original-vm-inspection-request-failure-v1';line=[Math]::Min(65535,[Math]::Max(0,$failureLine));category=[int]$_.CategoryInfo.Category;hresultLow16=($_.Exception.HResult -band 65535)}|ConvertTo-Json -Compress)))}catch{}}
+   }finally{$pipe.Disconnect()}
   }
  }
  $owner=[Text.Encoding]::UTF8.GetString((Bytes $active 4096 $true))|ConvertFrom-Json;Closed $owner 'creationFileTime,endpoint,helperSha256,kind,pid,planSha256,taskXmlSha256'

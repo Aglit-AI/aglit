@@ -83,7 +83,7 @@ function run(exe,args,options={}){
   const outputArtifact=options.outputArtifact===undefined?null:require('./pipeline-host-artifact-stream.cjs').createArtifactOutput(options.outputArtifact);
   if(options.superviseLease)env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID=String(process.pid);else delete env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID;
   let child;try{child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe',...(options.superviseLease?['ipc']:[])],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});}catch(error){outputArtifact?.abort();return reject(error);}ownedChildren.add(child);
-  if(options.superviseLease)require('./pipeline-build-lease-supervisor.cjs').superviseBuildLease({child,job:options.superviseLease,api});
+  const leaseSupervisor=options.superviseLease?require('./pipeline-build-lease-supervisor.cjs').superviseBuildLease({child,job:options.superviseLease,api,config,onCapacityPressure:error=>logger.error(error.message)}):null;
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
    const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
@@ -106,14 +106,14 @@ function run(exe,args,options={}){
   }
   if(options.input!==undefined){child.stdin.on('error',()=>{});child.stdin.end(options.input);}
   if(options.inputFile){const stream=fs.createReadStream(options.inputFile);stream.on('error',()=>child.kill());child.stdin.on('error',()=>stream.destroy());stream.pipe(child.stdin);}
-  let output='',diagnostic='',size=0,timedOut=false,artifactFailure=false,killTimer;
+  let output='',diagnostic='',size=0,timedOut=false,artifactFailure=false,killTimer,childError=false;
   child.stderr.on('data',data=>{if(!options.capture)runnerLog.write(data);diagnostic=(diagnostic+data.toString().replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)))).slice(-8000);});const timer=setTimeout(()=>{timedOut=true;if(hostCustody)hostCustody.uncertain=true;child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);},options.timeout||7200000);
   const cancelArtifact=()=>{if(artifactFailure)return;artifactFailure=true;child.kill('SIGTERM');clearTimeout(killTimer);killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);};
   if(outputArtifact){outputArtifact.onPressure(cancelArtifact);child.stdout.on('data',data=>{if(!outputArtifact.write(data))cancelArtifact();});}
   else if(!options.capture)child.stdout.on('data',data=>runnerLog.write(data));
   else child.stdout.on('data',data=>{size+=data.length;if(size>256000){child.kill();return;}output+=data;});
-  child.on('error',error=>{outputArtifact?.abort();if(hostCustody)hostCustody.uncertain=true;clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
-  child.on('close',code=>{const outputAdmitted=!outputArtifact||outputArtifact.finish(code===0&&!timedOut&&!artifactFailure);clearTimeout(timer);clearTimeout(killTimer);ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));const commandFailure=classifyPipelineCommandFailure(diagnostic);const nativeReason=['windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable'].find(reason=>diagnostic.split(/[^a-z-]+/).includes(reason));code===0&&!timedOut&&size<=256000&&outputAdmitted?resolve(output):reject(Error('Runner command failed ('+code+')'+(!outputAdmitted?' — artifact byte bounds or digest mismatch':commandFailure?' — '+commandFailure.message:nativeReason?' — '+nativeReason:/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
+  child.on('error',error=>{outputArtifact?.abort();if(hostCustody)hostCustody.uncertain=true;clearTimeout(timer);clearTimeout(killTimer);if(leaseSupervisor){childError=true;return;}ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);reject(error);});
+  child.on('close',async code=>{const outputAdmitted=!outputArtifact||outputArtifact.finish(code===0&&!timedOut&&!artifactFailure);clearTimeout(timer);clearTimeout(killTimer);try{await leaseSupervisor?.settled;}catch{stop();reject(Error('Original build capacity monitor close unconfirmed; outputs preserved'));return;}ownedChildren.delete(child);if(child.pid)recordChild(child.pid,false);diagnostic+=(output||'').replace(/_x([0-9A-Fa-f]{4})_/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));const commandFailure=classifyPipelineCommandFailure(diagnostic);const nativeReason=['windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable'].find(reason=>diagnostic.split(/[^a-z-]+/).includes(reason));code===0&&!childError&&!timedOut&&size<=256000&&outputAdmitted?resolve(output):reject(Error('Runner command failed ('+code+')'+(!outputAdmitted?' — artifact byte bounds or digest mismatch':commandFailure?' — '+commandFailure.message:nativeReason?' — '+nativeReason:/Managed Mac\/Windows installation requires --managed-release-archive/.test(diagnostic)?' — standard release archive required':/Managed extension versioning requires complete Git history/.test(diagnostic)?' — complete Git history required':/Insufficient disk headroom/.test(diagnostic)?' — insufficient disk headroom':/browser-profile-tool\.ts.*(?:Cannot find module|unresolved)|Cannot find module.*(?:agent-management-service|codex-browser-registry-service)/s.test(diagnostic)?' — frozen source import failure':/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/.test(diagnostic)?' — registered host key verification failed':/Permission denied/.test(diagnostic)?' — SSH authentication failed':/Could not resolve hostname/.test(diagnostic)?' — registered guest address unavailable':/Argument list too long|File name too long/.test(diagnostic)?' — transport command exceeded size limit':/Supervisor inventory failed: 404/.test(diagnostic)?' — supervisor inventory endpoint unavailable':/Device identity mismatch/.test(diagnostic)?' — device identity mismatch':/Get-Command|node.exe.*not recognized|Packaged guest Node runtime unavailable/.test(diagnostic)?' — guest Node executable unavailable':/Guest device binding mismatch/.test(diagnostic)?' — supervisor device binding mismatch':/Guest pipeline control failed/.test(diagnostic)?' — guest control execution failed':/Supervisor [a-z/0-9._-]+ failed: [0-9]{3}/.test(diagnostic)?' — supervisor request failed':/ParserError|Unexpected token/.test(diagnostic)?' — guest transport syntax failed':/NativeCommandError/.test(diagnostic)?' — guest runtime command failed':/Cannot bind|Cannot convert/.test(diagnostic)?' — guest transport argument failed':'')));});
  });
 }
 function trustedDevices(){
@@ -522,6 +522,7 @@ async function execute(job,supervision=null){
  };
  let lostLease=false,heartbeatPending=false,executionFinished=false,lastConfirmedLease=Date.now();
  supervision?.onLost(()=>{lostLease=true;stop();});
+ supervision?.onCapacityPressure(error=>{diskPressure=error;logger.error(error.message);stop();});
  const heartbeat=supervision?null:setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
   const sentAt=Date.now();
@@ -537,7 +538,7 @@ async function execute(job,supervision=null){
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
  const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');return await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
-  if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
+  if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;if(!supervision?.managesCapacity)closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'){
@@ -620,6 +621,25 @@ async function execute(job,supervision=null){
    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenance});
    return;
   }
+  if(job.action==='reconcile'&&job.deploymentTarget==='host-controller'&&['canary','promote'].includes(job.reconciliationTargetAction)){
+   if(process.platform!=='darwin'||!Number.isSafeInteger(job.reconciliationTargetCreatedAt)||!job.deviceIds.length||job.deviceIds.some(id=>registered[id]?.platform!=='mac'))throw Error('Original Mac host reconciliation required');
+   const host=require('./pipeline-host-controller-update.cjs'),transport=require('./pipeline-host-controller-transport.cjs');
+   const originalJob={...job,id:job.targetJobId,action:job.reconciliationTargetAction,createdAt:job.reconciliationTargetCreatedAt};
+   const binding=host.selectHostControllerUpdate(config,originalJob,registered,config.stateDirectory);
+   const processState=()=>{const text=execFileSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});return runnerOperationState(job.targetJobId,job.reconciliationTargetAction)==='idle'&&!text.split('\n').some(line=>/install-shared-host-controller\.sh|aglit-host-installer\.[A-Za-z0-9]{8}/.test(line));};
+   if(!processState())throw Error('Original host installer operation remains active or unknown');
+   const receipts=[],preservedGuests=[];
+   for(const id of job.deviceIds){
+    await authorize();const device=registered[id],artifact=await host.admitHostControllerInstaller(binding,device.platform,false);
+    const recovered=await transport.reconcileHostControllerInstallation({job,originalJob,id,device,artifact,run,authorize,stateDirectory:config.stateDirectory});
+    const current=await deviceInventory(id),prior=recovered.preservedGuest;
+    if(current.supervisorPid!==prior.supervisorPid||current.activeGenerationId!==prior.activeGenerationId||current.untrackedRuntimeCount!==0||!current.generations.some(g=>g.id===prior.activeGenerationId&&g.live))throw Error('Original serving guest changed; installation quarantine retained');
+    receipts.push(recovered.receipt);preservedGuests.push(prior);results.push(current);
+   }
+   if(!processState())throw Error('Host installation process closure unconfirmed');
+   await authorize();
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation:{targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:'idle',devices:[],hostInstallations:{releaseId:job.releaseId,releaseReceiptDigest:job.receiptDigest,nativeChildrenClosed:true,receipts,preservedGuests}}});return;
+  }
   let build;
   if(job.deploymentTarget==='host-controller'){
    const host=require('./pipeline-host-controller-update.cjs');
@@ -684,25 +704,6 @@ async function execute(job,supervision=null){
    useMarker=path.join(artifacts,'uses',job.id+'.json');
   }
   if(job.action==='build'&&job.sourceBranch)throw Error('GitHub code-only builds are retired; select an integrated native installer revision');
-  if(job.action==='reconcile'&&job.deploymentTarget==='host-controller'&&['canary','promote'].includes(job.reconciliationTargetAction)){
-   if(process.platform!=='darwin'||!Number.isSafeInteger(job.reconciliationTargetCreatedAt)||!job.deviceIds.length||job.deviceIds.some(id=>registered[id]?.platform!=='mac'))throw Error('Original Mac host reconciliation required');
-   const host=require('./pipeline-host-controller-update.cjs'),transport=require('./pipeline-host-controller-transport.cjs');
-   const originalJob={...job,id:job.targetJobId,action:job.reconciliationTargetAction,createdAt:job.reconciliationTargetCreatedAt};
-   const binding=host.selectHostControllerUpdate(config,originalJob,registered,config.stateDirectory);
-   const processState=()=>{const text=execFileSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});return runnerOperationState(job.targetJobId,job.reconciliationTargetAction)==='idle'&&!text.split('\n').some(line=>/install-shared-host-controller\.sh|aglit-host-installer\.[A-Za-z0-9]{8}/.test(line));};
-   if(!processState())throw Error('Original host installer operation remains active or unknown');
-   const receipts=[],preservedGuests=[];
-   for(const id of job.deviceIds){
-    await authorize();const device=registered[id],artifact=await host.admitHostControllerInstaller(binding,device.platform,false);
-    const recovered=await transport.reconcileHostControllerInstallation({job,originalJob,id,device,artifact,run,authorize,stateDirectory:config.stateDirectory});
-    const current=await deviceInventory(id),prior=recovered.preservedGuest;
-    if(current.supervisorPid!==prior.supervisorPid||current.activeGenerationId!==prior.activeGenerationId||current.untrackedRuntimeCount!==0||!current.generations.some(g=>g.id===prior.activeGenerationId&&g.live))throw Error('Original serving guest changed; installation quarantine retained');
-    receipts.push(recovered.receipt);preservedGuests.push(prior);results.push(current);
-   }
-   if(!processState())throw Error('Host installation process closure unconfirmed');
-   await authorize();
-   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation:{targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:'idle',devices:[],hostInstallations:{releaseId:job.releaseId,releaseReceiptDigest:job.receiptDigest,nativeChildrenClosed:true,receipts,preservedGuests}}});return;
-  }
   if(job.action==='reconcile'){
    await authorize();
    const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
@@ -837,7 +838,7 @@ async function execute(job,supervision=null){
   }
   if(hostBuild&&hostNativeCustody?.uncertain)hostSettled=false;
   if(!hostSettled){stop();logger.error('Host native child close unconfirmed; lane, manifest and tooling custody retained');}
-  closeDiskGuard?.();
+  try{await closeDiskGuard?.();}catch{stop();throw Error('Original build capacity monitor close unconfirmed; outputs preserved');}
   let resourceSettled=true;
   if(activeResource?.childClosures.size){
    let timer;
@@ -960,11 +961,9 @@ async function execute(job,supervision=null){
     logger.log(JSON.stringify({pipelineRetention:{state:'finished-pass',finishedAt:lastRetentionAt,...diskBudget.inspect(config)}}));
    }finally{retentionPending=false;}
   };
-  // Native Windows custody and Git probes may block synchronously. Keep them
+  // Native custody and Git probes may block synchronously. Keep them
   // outside the listener event loop so claims, replies and heartbeats keep moving.
-  const reportSource=buildPlatform==='win'
-   ?()=>run(process.execPath,[path.join(__dirname,'pipeline-source-observer.cjs')],{capture:true,timeout:180000})
-   :require('./pipeline-source-observer.cjs').createSourceObserver({config,buildPlatform,api});
+  const reportSource=()=>run(process.execPath,[path.join(__dirname,'pipeline-source-observer.cjs')],{capture:true,timeout:180000});
   let sourceObservation;
   const reportSourceOnce=()=>{
    if(sourceObservation)return sourceObservation;

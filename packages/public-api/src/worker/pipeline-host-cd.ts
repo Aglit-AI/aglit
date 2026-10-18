@@ -45,9 +45,9 @@ export function changesHostDelivery(paths:readonly string[]):boolean{
  // Hosted UI/API and guest-only changes therefore keep the installed host and
  // its original acceptance receipts. Unknown packages remain conservative.
  return paths.some(p=>{
-  if(/^packages\/pipeline\/data\/(?:managed-device-registry|generated-enterprise-workspaces)\.json$/.test(p))return true;
+  if(/^packages\/(?:pipeline|pipeline-app)\/data\/(?:managed-device-registry|generated-enterprise-workspaces)\.json$/.test(p))return true;
   if(/^packages\/public-api\/src\/worker\/(?:pipeline-targets|team-access-catalog|managed-device-registry-types)\.ts$/.test(p))return true;
-  if(/^packages\/(?:public-api|public-api-client|pipeline|mobile-app|web-app|shared-ui|model-proxy-service)\//.test(p))return false;
+  if(/^packages\/(?:public-api|public-api-client|pipeline|pipeline-app|mobile-app|web-app|shared-ui|model-proxy-service)\//.test(p))return false;
   if(/^packages\/desktop-app\//.test(p)&&!/^packages\/desktop-app\/scripts\/(?:gcp-sign-windows\.js|utils\/managed-macos-signing-keychain\.js)$/.test(p))return false;
   if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(p))return false;
   return !p.includes('/')||/^(packages|scripts|patches)\//.test(p)||p.startsWith('assets/icons/');

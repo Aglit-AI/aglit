@@ -32,7 +32,7 @@ function inspect(config, options) {
 }
 function assertBuildCapacity(config, options) {
   const value = inspect(config, options);
-  if (!value.admitted) throw Error('Insufficient guest or original physical-host disk headroom: Pipeline requires ' + value.requiredBytes + ' bytes (25 GB default) before starting work; outputs preserved');
+  if (!value.admitted) throw Object.assign(Error('Insufficient guest or original physical-host disk headroom: Pipeline requires ' + value.requiredBytes + ' bytes (25 GB default) before starting work; outputs preserved'),{capacityReason:'low-space'});
   return value;
 }
 function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, schedule = setInterval, cancel = clearInterval } = {}) {
@@ -42,12 +42,12 @@ function watch(config, onPressure, { statfs = fs.statfsSync, intervalMs = 1000, 
   const check = () => {
     if (failed) return;
     try { if (inspectGuest(config, { minimum: RUNNING_RESERVE_BYTES, statfs }).admitted) return; } catch { /* Unknown capacity also stops writes. */ }
-    trip(Error('Pipeline disk reserve reached or unavailable: stopping owned build work with at least 25 GB required; outputs preserved'));
+    trip(Object.assign(Error('Pipeline disk reserve reached or unavailable: stopping owned build work with at least 25 GB required; outputs preserved'),{capacityReason:'guest-reserve'}));
   };
   const timer = schedule(check, intervalMs);
   timer.unref?.();
   try { closeHost = require('./pipeline-original-host-capacity.cjs').watch(config, trip, RUNNING_RESERVE_BYTES); }
   catch (error) { cancel(timer); throw error; }
-  return () => { closeHost(); cancel(timer); };
+  return Object.assign(() => { cancel(timer); return closeHost(); },{ready:closeHost.ready||Promise.resolve()});
 }
 module.exports = { inspect, assertBuildCapacity, watch, BUILD_HEADROOM_BYTES, RUNNING_RESERVE_BYTES };

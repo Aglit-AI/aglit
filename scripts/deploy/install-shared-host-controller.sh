@@ -130,7 +130,7 @@ quiesce(){
  unset aglit_update_capability
  [ "$(/usr/bin/stat -f %z "$stage/update-ack.json")" -le 4096 ] || fail 'Bounded native acknowledgement required'
  ackKeys=$(/usr/bin/plutil -convert xml1 -o - "$stage/update-ack.json" 2>/dev/null | /usr/bin/awk '/<key>/{gsub(/.*<key>|<\/key>.*/,"");print}' | /usr/bin/sort | /usr/bin/tr '\n' ',')
- [ "$ackKeys" = 'instanceId,installedSource,kind,pid,requestId,status,' ] || fail 'Closed native update acknowledgement required'
+ [ "$ackKeys" = 'installedSource,instanceId,kind,pid,requestId,status,' ] || fail 'Closed native update acknowledgement required'
  ack(){ /usr/bin/plutil -extract "$1" raw -o - "$stage/update-ack.json" 2>/dev/null; }
  [ "$(ack kind)" = aglit-host-update-ack-v1 ] && [ "$(ack status)" = quiescent ] && [ "$(ack installedSource)" = "$oldSource" ] && [ "$(ack instanceId)" = "$instance" ] && [ "$(ack requestId)" = "$request" ] && [ "$(ack pid)" = "$pid" ] || fail 'Native quiescence was not acknowledged'
  remaining=20

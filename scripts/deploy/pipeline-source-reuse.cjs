@@ -29,7 +29,13 @@ async function assertDistinctWorkerSourceReusable(config,source,file,value,{job,
  const {buildWorkspace}=require('./pipeline-build-workspace.cjs'),workspace=buildWorkspace(config,value.jobId);
  const lifecycle=require('./pipeline-resource-lifecycle.cjs');
  const originalBytes=readBytes(file),original=lifecycle.readResourceLifecycle(workspace);
- if(JSON.stringify(original)!==JSON.stringify(value)||file!==path.join(workspace.root,'resource-lifecycle.json')||original.resourceId!=='public-worker'||original.sourceRoot!==source||original.finished!==true||original.completionAcknowledged!==true||original.success!==false||!['uncertain','failed'].includes(original.completionProof?.state)||!['unknown','pending'].includes(original.publication)||original.publicationSettlement!==null||original.children.length||!original.observedChildren.length||original.observedChildren.some(child=>!child.closed)||!Number.isSafeInteger(original.executionFinishedAt)||original.executionFinishedAt<original.createdAt||original.owner.birth==='unknown')throw Error('Original closed Worker lifecycle required');
+ const acknowledged=original.completionAcknowledged===true&&original.success===false&&['uncertain','failed'].includes(original.completionProof?.state);
+ // The live distinct-source admission follows backend read-only quarantine
+ // verification. A lost completion reply still requires every native closure
+ // and immutable snapshot proof below; it never implies acknowledgement,
+ // successful compilation or publication settlement for the original attempt.
+ const unacknowledged=original.completionAcknowledged===false&&original.success===null&&original.completionProof===null&&original.retainedReceipt===null&&Number.isSafeInteger(original.executionFinishedAt)&&original.executionFinishedAt<=Date.now();
+ if(JSON.stringify(original)!==JSON.stringify(value)||file!==path.join(workspace.root,'resource-lifecycle.json')||original.resourceId!=='public-worker'||original.sourceRoot!==source||original.finished!==true||!(acknowledged||unacknowledged)||!['unknown','pending'].includes(original.publication)||original.publicationSettlement!==null||original.children.length||!original.observedChildren.length||original.observedChildren.some(child=>!child.closed)||!Number.isSafeInteger(original.executionFinishedAt)||original.executionFinishedAt<original.createdAt||original.owner.birth==='unknown')throw Error('Original closed Worker lifecycle required');
  const abi=`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`;
  const lane=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(config),'public-api',abi);
  if(original.laneLock!==path.join(lane,'.build-lock')||!require('./pipeline-lane-layout.cjs').laneSourceMatches(lane,source,original.source)||fs.realpathSync(source)!==source)throw Error('Original canonical Worker source lane required');

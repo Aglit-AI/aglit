@@ -17,13 +17,72 @@ import json
 import math
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 
-def run(argv, *, timeout=30, check=True):
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+def run(argv, *, timeout=30, check=True, env=None):
+    # A Git command can own fetch/index-pack/credential children. Keep a native
+    # group for this exact invocation, and forward cancellation while it exists.
+    # Importing this module never installs a process-wide signal handler.
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError('Native process custody requires the original main thread')
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=env, start_new_session=True)
+    previous = {}
+
+    def stop_owned_group(signum):
+        try:
+            os.killpg(proc.pid, signum)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            # Darwin may retain only zombies in a group; never treat a live or
+            # unreadable group as stopped merely because signalling returned EPERM.
+            status = subprocess.run(['/bin/ps', '-axo', 'pgid=,stat='], capture_output=True,
+                                    text=True, timeout=3)
+            rows = [line.split() for line in status.stdout.splitlines()]
+            if (status.returncode or status.stderr.strip()
+                    or any(len(row) != 2 or not row[0].lstrip('-').isdigit() for row in rows)
+                    or any(int(group) == proc.pid and not state.startswith('Z') for group, state in rows)):
+                raise
+
+    def cancelled(signum, frame):
+        handler = previous[signum]
+        if handler == signal.SIG_IGN:
+            return
+        if callable(handler):
+            handler(signum, frame)
+            stop_owned_group(signum)
+        else:
+            raise SystemExit(128 + signum)
+
+    try:
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            previous[signum] = signal.getsignal(signum)
+            signal.signal(signum, cancelled)
+        try:
+            output, error = proc.communicate(timeout=timeout)
+        except BaseException as failure:
+            stop_owned_group(signal.SIGTERM)
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                stop_owned_group(signal.SIGKILL)
+                proc.communicate(timeout=5)
+            finally:
+                # A child may close its inherited pipes before its parent exits.
+                # Close any remaining members of this owned group as well.
+                stop_owned_group(signal.SIGKILL)
+            failure.owned_process_group = proc.pid
+            raise
+    finally:
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+    result = subprocess.CompletedProcess(argv, proc.returncode, output, error)
     if check and result.returncode:
         raise RuntimeError(f"{argv[0]} failed ({result.returncode}): {result.stderr.strip()}")
     return result
@@ -33,7 +92,11 @@ def run(argv, *, timeout=30, check=True):
 # Keep every metadata/merge check bounded without treating that load as dirty
 # state or preventing the installer from reaching its guarded configuration.
 def git(repo, *args, timeout=15, check=True):
-    return run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(repo), *args], timeout=timeout, check=check)
+    # Missing partial-clone objects are unknown evidence. Reading ancestry or
+    # diffs must not start a hidden download outside explicit fetch admission.
+    env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0'}
+    return run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(repo), *args],
+               timeout=timeout, check=check, env=env)
 
 
 def worktrees(repo):

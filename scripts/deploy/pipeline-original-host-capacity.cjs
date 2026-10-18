@@ -2,9 +2,15 @@
 // Guest free blocks do not establish capacity on the original VM backing disk.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {spawn,spawnSync}=require('node:child_process');
+const {isIP}=require('node:net');
 const DEVICE='6274c588cc041450',HOST='allens-macbook-pro.tailnet.ts.net';
 const cache=new Map();
 const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
+const failureReasons=new Set(['low-space','stale-frame','future-frame','malformed-frame','disk-identity','trust-pin','ssh-error','ssh-exit','ssh-stderr','route-unavailable']);
+function capacityError(reason){
+ const code=failureReasons.has(reason)?reason:'malformed-frame',error=Error('Original physical host disk reserve reached or unavailable ['+code+']; stopping owned build work');
+ error.capacityReason=code;return error;
+}
 function profile(config){
  const d=config.devices?.[DEVICE];if(!d||d.transport!=='local'||process.platform!=='darwin')return null;
  if(d.physicalHost!==HOST||d.physicalHostSshUser!=='allen'||d.vmName!=='dev-base'||d.guestDns!=='agle.tailnet.ts.net'||!path.isAbsolute(config.stateDirectory))throw Error('Original Agle physical host binding unavailable');
@@ -17,13 +23,24 @@ function profile(config){
  const key=crypto.createHash('sha256').update(bytes).digest('hex');
  return{pin,key};
 }
+function defaultGateway(){
+ const r=spawnSync('/sbin/route',['-n','get','default'],{encoding:'utf8',timeout:3000,maxBuffer:4096,stdio:['ignore','pipe','pipe']});
+ const gateways=[...(r.stdout??'').matchAll(/^\s*gateway:\s+(\S+)\s*$/gm)].map(match=>match[1]);
+ if(r.error||r.status!==0||r.stderr.trim()||gateways.length!==1||isIP(gateways[0])!==4)throw capacityError('route-unavailable');
+ return gateways[0];
+}
 function command(p,nonce,stream){
+ const gateway=defaultGateway();
  const python=`import json,os,stat,time\np=os.path.expanduser('~/.tart/vms/dev-base/disk.img')\ns=os.lstat(p)\nassert os.getuid()==501 and stat.S_ISREG(s.st_mode) and s.st_uid==501 and os.path.realpath(p)==p\nidentity=[s.st_dev,s.st_ino,s.st_size]\nwhile True:\n s=os.lstat(p)\n assert [s.st_dev,s.st_ino,s.st_size]==identity and stat.S_ISREG(s.st_mode)\n v=os.statvfs(p)\n print(json.dumps({'kind':'aglit-original-host-capacity-v1','nonce':${JSON.stringify(nonce)},'deviceId':'${DEVICE}','physicalHost':'${HOST}','vmName':'dev-base','observedAt':int(time.time()*1000),'freeBytes':v.f_bavail*v.f_frsize,'diskIdentity':identity}),flush=True)\n if not ${stream?'True':'False'}: break\n time.sleep(1)\n`;
- return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+HOST,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
+ // The gateway is transport only: authenticate the original physical host's
+ // existing pinned key under its original DNS identity, never the discovered IP.
+ return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+HOST,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+gateway,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
 }
 function decode(line,nonce){
  const v=JSON.parse(line),keys=['kind','nonce','deviceId','physicalHost','vmName','observedAt','freeBytes','diskIdentity'];
- if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==DEVICE||v.physicalHost!==HOST||v.vmName!=='dev-base'||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||Date.now()-v.observedAt>5000||v.observedAt-Date.now()>2000||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw Error('Fresh original host backing-volume capacity unavailable');
+ if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==DEVICE||v.physicalHost!==HOST||v.vmName!=='dev-base'||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw capacityError('malformed-frame');
+ if(Date.now()-v.observedAt>5000)throw capacityError('stale-frame');
+ if(v.observedAt-Date.now()>2000)throw capacityError('future-frame');
  return v;
 }
 function inspect(config){
@@ -35,18 +52,26 @@ function inspect(config){
 }
 function watch(config,onPressure,minimum){
  if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<25000000000)throw Error('Bounded original-host reserve and pressure handler required');
- const p=profile(config);if(!p)return()=>{};
- let last=inspect(config),buffer='',closed=false,failed=false;
+ const p=profile(config);if(!p)return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
+ let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline;
+ const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});
+ const settled=new Promise((resolve,reject)=>{resolveClosed=resolve;rejectClosed=reject;});settled.catch(()=>{});
  const nonce=crypto.randomUUID(),child=spawn('/usr/bin/ssh',command(p,nonce,true),{stdio:['ignore','pipe','pipe']});
- const close=()=>{if(closed)return;closed=true;clearInterval(timer);child.kill('SIGTERM');};
- const fail=()=>{if(closed||failed)return;failed=true;close();onPressure(Error('Original physical host disk reserve reached or unavailable; stopping owned build work'));};
- const check=()=>{try{if(!last||last.observedAt-Date.now()>2000||Date.now()-last.observedAt>5000||last.freeBytes<minimum||profile(config)?.key!==p.key)fail();}catch{fail();}};
+ const close=()=>{if(closed)return settled;closed=true;clearInterval(timer);if(!streamReady)rejectReady(capacityError('ssh-exit'));child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);closeDeadline=setTimeout(()=>rejectClosed(Error('Original host capacity SSH close unconfirmed')),8000);return settled;};
+ const fail=reason=>{if(closed||failed)return;failed=true;const error=capacityError(reason);rejectReady(error);close();onPressure(error);};
+ const check=()=>{try{
+  if(!last||Date.now()-last.observedAt>5000)return fail('stale-frame');
+  if(last.observedAt-Date.now()>2000)return fail('future-frame');
+  if(last.freeBytes<minimum)return fail('low-space');
+  if(profile(config)?.key!==p.key)fail('trust-pin');
+ }catch{fail('trust-pin');}};
  const timer=setInterval(check,1000);timer.unref?.();
  child.stdout.on('data',bytes=>{try{
-  buffer+=bytes.toString('utf8');if(buffer.length>8192)throw Error('Unbounded host capacity frame');
-  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity)||next.observedAt<last.observedAt)throw Error('Original backing disk occurrence changed');last=next;cache.set(p.key,next);check();}
- }catch{fail();}});
- child.stderr.on('data',fail);child.on('error',fail);child.on('exit',()=>{if(!closed)fail();});
- check();return close;
+  buffer+=bytes.toString('utf8');if(buffer.length>8192)throw capacityError('malformed-frame');
+  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');last=next;cache.set(p.key,next);check();if(!closed&&!streamReady){streamReady=true;resolveReady();}}
+ }catch(error){fail(error?.capacityReason);}});
+ child.stderr.on('data',()=>fail('ssh-stderr'));child.on('error',()=>fail('ssh-error'));child.on('exit',()=>{if(!closed)fail('ssh-exit');});
+ child.once('close',()=>{clearTimeout(killTimer);clearTimeout(closeDeadline);resolveClosed();});
+ check();return Object.assign(close,{ready});
 }
 module.exports={inspect,watch};
