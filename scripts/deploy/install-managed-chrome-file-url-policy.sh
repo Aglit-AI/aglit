@@ -7,20 +7,88 @@ set -euo pipefail
 
 KNOWN_EXTENSION_IDS="${AGLIT_CHROME_EXTENSION_IDS:-bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag}"
 
+AGLIT_CHROME_NATIVE_CODEX_ONLY=0
+if [[ "${1:-}" == "--native-codex-only" && $# -eq 1 ]]; then
+  AGLIT_CHROME_NATIVE_CODEX_ONLY=1
+elif [[ $# -ne 0 ]]; then
+  echo "Usage: $0 [--native-codex-only]" >&2
+  exit 2
+fi
+export AGLIT_CHROME_NATIVE_CODEX_ONLY
+if [[ "$AGLIT_CHROME_NATIVE_CODEX_ONLY" == 1 && "$(uname -s)" != Darwin ]]; then
+  echo "Native Codex Chrome bootstrap requires macOS" >&2
+  exit 1
+fi
+
 if [[ "$(uname -s)" == "Darwin" ]]; then
   tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
+  trap 'rm -f "$tmp_script"' EXIT
   cat >"${tmp_script}" <<'PY'
 import json
 import os
 import plistlib
 import subprocess
 import sys
+import pwd
+import tempfile
 
 known_ids = [
     value.strip()
     for value in os.environ.get("AGLIT_CHROME_EXTENSION_IDS", "bbobmchijgohbkajmidhccpdgmdfinno,eachkimkigjndnpfnaonddkfhpmahpkf,iofbnhmcehcinljmjnjgmneadmpjchag").split(",")
     if value.strip()
 ]
+
+# Native device migration needs the already-authorized official Codex extension,
+# without adding legacy IDs, unrelated Store defaults or file URL permissions.
+if os.environ.get("AGLIT_CHROME_NATIVE_CODEX_ONLY") == "1":
+    extension_id = "hehggadaopoacecdllhhajmbjkdcmajg"
+    update_url = "https://clients2.google.com/service/update2/crx"
+    policy_user = pwd.getpwuid(os.getuid()).pw_name
+    changed = False
+    for policy_path in (
+        "/Library/Managed Preferences/com.google.Chrome.plist",
+        os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist"),
+    ):
+        payload = {}
+        if os.path.exists(policy_path):
+            with open(policy_path, "rb") as handle:
+                payload = plistlib.load(handle)
+        if not isinstance(payload, dict):
+            raise ValueError("Existing managed Chrome preferences must be an object")
+        before = plistlib.dumps(payload, sort_keys=True)
+        settings = payload.setdefault("ExtensionSettings", {})
+        force_list = payload.setdefault("ExtensionInstallForcelist", [])
+        if (not isinstance(settings, dict) or not isinstance(force_list, list)
+                or not all(isinstance(entry, str) for entry in force_list)):
+            raise ValueError("Existing managed Chrome extension policy has invalid types")
+        record = settings.setdefault(extension_id, {})
+        if not isinstance(record, dict):
+            raise ValueError("Existing Codex extension setting must be an object")
+        record.update(installation_mode="force_installed", update_url=update_url)
+        if not any(entry.split(";", 1)[0] == extension_id for entry in force_list):
+            force_list.append(extension_id + ";" + update_url)
+        after = plistlib.dumps(payload, sort_keys=True)
+        if before == after:
+            continue
+        with tempfile.NamedTemporaryFile(prefix="aglit-codex-chrome-", suffix=".plist") as temporary:
+            temporary.write(after)
+            temporary.flush()
+            subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
+            subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644",
+                            temporary.name, policy_path], check=True)
+        with open(policy_path, "rb") as handle:
+            if plistlib.load(handle) != payload:
+                raise RuntimeError("Native Codex Chrome bootstrap readback failed")
+        changed = True
+    if changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
+        for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"],
+                        ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
+            result = subprocess.run(command, capture_output=True, timeout=10)
+            if result.returncode not in (0, 1):
+                raise RuntimeError("Native Codex Chrome preference refresh failed")
+    print(json.dumps({"nativeCodexPolicyInstalled": True, "changed": changed,
+                      "browserAcceptanceRequired": True}))
+    raise SystemExit(0)
 
 def discover_ids():
     roots = [
