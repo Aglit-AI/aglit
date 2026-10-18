@@ -27,7 +27,9 @@ export function CustomerVmResourceSettings() {
   if (!supported) return <p className="text-sm text-neutral-600">Update the installed app to configure VM resources.</p>;
   return <section className="space-y-3 rounded-xl border border-neutral-200 p-4" aria-label="VM resources">
     <h2 className="text-lg font-semibold">VM resources</h2>
-    <p className="text-sm text-neutral-600">Stop the VM before changing its CPU, memory or display. Saving keeps the same VM, disk and accounts. Display changes apply at the next start. Keep Aglit open until you start the VM again.</p>
+    <p className="text-sm text-neutral-600">{state?.changeUnavailableReason === 'native-restart-recovery-unavailable'
+      ? 'Mac resources are read-only until this app can safely recover the original VM after an app restart.'
+      : 'Stop the VM before changing its CPU, memory or display. Saving keeps the same VM, disk and accounts. Display changes apply at the next start.'}</p>
     {state && draft ? <>
       <fieldset disabled={busy || !state.editable} className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">CPU cores<input type="number" min={state.limits.cpuMin ?? 1} max={state.limits.cpuMax} step={1}
@@ -47,14 +49,14 @@ export function CustomerVmResourceSettings() {
             value={draft.display.height || ''} onChange={event => setDraft({ ...draft, display: { ...draft.display!, height: Number(event.target.value) } })} /></label>
         </>}
       </fieldset>
-      <div className="flex flex-wrap gap-2">
+      {!state.changeUnavailableReason && <div className="flex flex-wrap gap-2">
         {!state.stopped && <button type="button" disabled={busy} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
           onClick={() => void run(() => bridge!.stopVmForResources!())}>Stop VM to edit</button>}
         <button type="button" disabled={busy || !state.editable} className="rounded-lg bg-neutral-950 px-3 py-2 text-sm text-white disabled:opacity-50"
           onClick={() => void run(() => bridge!.saveVmResources!(draft))}>Save resources</button>
         {state.stopped && <button type="button" disabled={busy || !state.editable} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50"
           onClick={() => void run(async () => { await bridge!.openVmSetup(); await bridge!.activateVm(); })}>Start VM</button>}
-      </div>
+      </div>}
     </> : !error && <p role="status" className="text-sm text-neutral-600">Reading the VM’s current resources…</p>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
   </section>;

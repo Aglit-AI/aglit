@@ -60,6 +60,9 @@ export class CustomerMacFactoryConsumer {
   private resourceBusy = false;
   private resourceStopAuthorized = false;
   private resourceControllerClosed = false;
+  // The original factory currently has no protected recovery after app exit.
+  // Reads are safe; do not let settings create an unrecoverable configuration.
+  private readonly persistentResourceRecoveryAvailable: boolean = false;
   private resourceControl?: { read(): Promise<CustomerVmResourceState>; save(value: unknown): Promise<CustomerVmResourceState>;
     stop(): Promise<void>; resume(): Promise<void> };
   resourcesStopped() { return this.resourcePaused && this.resourceControllerClosed; }
@@ -68,11 +71,13 @@ export class CustomerMacFactoryConsumer {
     return this.resourceControl.read();
   }
   async saveResources(value: unknown) {
+    if (!this.persistentResourceRecoveryAvailable) throw new Error('Mac VM resource changes require native restart recovery');
     if (!this.resourceControl || this.resourceBusy || this.busy || this.desktopBusy || this.runtimeChecking || !this.resourcesStopped()) throw new Error('Stop this VM before saving resources');
     this.resourceBusy = true;
     try { return await this.resourceControl.save(value); } finally { this.resourceBusy = false; }
   }
   async stopForResources(closeController: () => Promise<unknown>) {
+    if (!this.persistentResourceRecoveryAvailable) throw new Error('Mac VM resource changes require native restart recovery');
     if (!this.resourceControl || this.resourceBusy || this.busy || this.desktopBusy || this.runtimeChecking) throw new Error('Finish the current VM operation first');
     this.resourceBusy = true; this.resourceStopAuthorized = true;
     try {
@@ -823,7 +828,8 @@ export class CustomerMacFactoryConsumer {
         await pending.assertLive(); if (!this.resourcePaused) await runtime.assertLive(); else await stopped();
         const config = await resourceConfig();
         return { values: actualValues(config.raw), limits: limits(config.raw), stopped: this.resourcePaused,
-          editable: this.resourcesStopped(), revision: resourceRevision };
+          editable: this.persistentResourceRecoveryAvailable && this.resourcesStopped(), revision: resourceRevision,
+          ...(!this.persistentResourceRecoveryAvailable ? { changeUnavailableReason: 'native-restart-recovery-unavailable' as const } : {}) };
       };
       this.resourceControl = {
         read,

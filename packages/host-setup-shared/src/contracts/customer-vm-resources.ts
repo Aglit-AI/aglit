@@ -14,7 +14,7 @@ export const customerVmResourcesSchema = {
 export type CustomerVmResources = { cpuCount: number; memoryMiB: number; display: { width: number; height: number } | null };
 export type CustomerVmResourceLimits = { cpuMin?: number; memoryMinMiB?: number; cpuMax: number; memoryMaxMiB: number };
 export type CustomerVmResourceState = { values: CustomerVmResources; limits: CustomerVmResourceLimits;
-  stopped: boolean; editable: boolean; revision: number };
+  stopped: boolean; editable: boolean; revision: number; changeUnavailableReason?: 'native-restart-recovery-unavailable' };
 export function customerVmResourceLimits(cpuCount: number, memoryBytes: number): CustomerVmResourceLimits {
   if (!Number.isSafeInteger(cpuCount) || cpuCount < 2 || !Number.isSafeInteger(memoryBytes)) throw Error('Native resource limits unavailable');
   const limits = { cpuMin: 1, memoryMinMiB: 2048, cpuMax: Math.min(64, cpuCount - 1), memoryMaxMiB: Math.min(131072, Math.floor(memoryBytes / 1048576) - 2048) };
