@@ -1411,7 +1411,8 @@
       "type": "string",
       "enum": [
         "native",
-        "managed-shell"
+        "managed-shell",
+        "managed-runtime"
       ]
     },
     "ownershipHeld": {
@@ -1687,6 +1688,37 @@
         }
       },
       "readOnly": true
+    },
+    "runtimeBaseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "releaseId",
+        "source",
+        "buildMode",
+        "receiptDigest"
+      ],
+      "properties": {
+        "releaseId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,128}$"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "buildMode": {
+          "type": "string",
+          "enum": [
+            "native",
+            "managed-shell"
+          ]
+        },
+        "receiptDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
     }
   }
 }

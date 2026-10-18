@@ -5,6 +5,8 @@
 const APPLICATION_ROOTS = [
   'packages/desktop-app/src/', 'packages/desktop-app/api/src/',
   'packages/desktop-app/electron/', 'packages/types/schema/', 'packages/types/src/',
+  'packages/sdk/src/', 'packages/crypto/src/', 'packages/public-api-client/src/',
+  'packages/shared-ui/src/', 'packages/root-workspace/src/', 'packages/default-workspace/src/',
 ];
 // Separate applications are not desktop runtime dependencies. Their lockfile or
 // shared-package changes are still classified below; final controller/publisher
@@ -42,7 +44,9 @@ function changedSourceNeedsNativeRelease(name) {
   // Unrelated documentation/operations source does not enter the app payload.
   if (!name.startsWith('packages/')) return false;
   if (INDEPENDENT_APPLICATION_ROOTS.some(root => name.startsWith(root))) return false;
-  if (!APPLICATION_ROOTS.some(root => name.startsWith(root)) && !GUEST_MODEL_PROXY_IMPLEMENTATION.has(name)) return true;
+  if (!APPLICATION_ROOTS.some(root => name.startsWith(root)) &&
+      !/^packages\/pipeline\/workspaces\/[^/]+\/src\//.test(name) &&
+      !GUEST_MODEL_PROXY_IMPLEMENTATION.has(name)) return true;
   return NATIVE_FORMAT.test(name) || IMMUTABLE_BOUNDARY.test(name) ||
     (HOST_OR_HELPER.test(name) && !GUEST_WORKER_IMPLEMENTATION.test(name)) ||
     HOST_SETUP_UI.test(name) || NATIVE_CONTRACT.test(name);

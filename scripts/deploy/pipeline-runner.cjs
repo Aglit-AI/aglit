@@ -303,7 +303,11 @@ async function observeFeatureAcceptance(){
   try{
    const claimed=cached&&cached.revision===proposed.revision&&cached.leaseExpiresAt>Date.now()?{check:cached}:await api({action:'feature-claim',deploymentId:proposed.deploymentId,deviceId:proposed.deviceId,expectedRevision:proposed.revision});
    check=claimed.check;
-   const receipt=await readAdmittedRelease({stateDirectory:releaseState(check.releaseId),releaseId:check.releaseId,platform:device.platform,source:check.sourceCommit,parentReceiptDigest:check.releaseReceiptDigest,allowUnsignedWindows:device.platform==='win'&&config.allowUnsignedWindows===true,allowUnnotarizedManagedMac:device.platform==='mac'&&check.buildMode==='managed-shell'});
+   let receipt;
+   if(check.buildMode==='managed-runtime'){
+    const baseline=check.runtimeBaseline;if(!baseline)throw Error('Original feature runtime baseline required');
+    receipt=await require('./pipeline-managed-runtime.cjs').readManagedRuntime(path.join(releaseState(check.releaseId),'candidates',check.releaseId,'payload'),{buildMode:'managed-runtime',sha:check.sourceCommit,receiptDigest:check.releaseReceiptDigest,baselineReleaseId:baseline.releaseId,baselineSource:baseline.source,baselineBuildMode:baseline.buildMode,baselineReceiptDigest:baseline.receiptDigest},device.platform,config);
+   }else receipt=await readAdmittedRelease({stateDirectory:releaseState(check.releaseId),releaseId:check.releaseId,platform:device.platform,source:check.sourceCommit,parentReceiptDigest:check.releaseReceiptDigest,allowUnsignedWindows:device.platform==='win'&&config.allowUnsignedWindows===true,allowUnnotarizedManagedMac:device.platform==='mac'&&check.buildMode==='managed-shell'});
    const inspect=await deviceInventory(check.deviceId,{action:'feature-check',check,packageSha256:receipt.sha256});
    const unresolved=inspect.records?.some(r=>r.approvalPending||r.state==='pending');
    const missingAttempt=steps.some(step=>check.steps[step].phase!=='prepared'&&inspect.records?.find(r=>r.executionId===check.steps[step].executionId)?.state==='absent');

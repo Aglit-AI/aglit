@@ -26,13 +26,15 @@ export function createAcceptance(job:PipelineJob,deviceId:string,release:Pipelin
   const target=pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===deviceId);
   const result=job.results?.[deviceId];
   const device=normalizeManagedDeviceRegistry(registry).find(d=>d.deviceId===deviceId&&d.rolloutEnabled);
-  if(release.buildMode==='managed-runtime'||!['canary','promote'].includes(job.action)||job.state!=='succeeded'||job.deploymentTarget==='host-controller'||!job.deviceIds.includes(deviceId)||!target?.host||!device?.deviceIdentity?.publicKeyFingerprint||!job.sha||!job.releaseId||release.id!==job.releaseId||release.sha!==job.sha||release.state!=='succeeded'||!release.build?.receiptDigest||!result?.activeGenerationId||!result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===job.sha))throw Error('Successful original-device deployment required');
+  if(!['canary','promote'].includes(job.action)||job.state!=='succeeded'||job.deploymentTarget==='host-controller'||!job.deviceIds.includes(deviceId)||!target?.host||!device?.deviceIdentity?.publicKeyFingerprint||!job.sha||!job.releaseId||release.id!==job.releaseId||release.sha!==job.sha||release.state!=='succeeded'||!release.build?.receiptDigest||!result?.activeGenerationId||!result.generations.some(g=>g.id===result.activeGenerationId&&g.live&&g.gitCommit===job.sha))throw Error('Successful original-device deployment required');
+  if(release.buildMode==='managed-runtime'&&(!release.baselineReleaseId||!release.baselineSource||!release.baselineBuildMode||!release.baselineReceiptDigest))throw Error('Original signed native runtime baseline required');
   const gates=Object.fromEntries(featureNames.map(name=>[name,gate()] )) as Acceptance['gates'];
   gates['native-control']=gate('pending','visual-review-required');
   gates.delegation=gate('pending','feature-check-required');
   gates['aide-work']=gate('pending','independent-review-required');
   gates.proxy=gate('pending','configured-proxy-required');
   return {kind:'aglit-pipeline-feature-acceptance-v1',revision:0,deploymentId:job.id,releaseId:release.id,deviceId,physicalHost:target.host,sourceCommit:job.sha,releaseReceiptDigest:release.build.receiptDigest,generationId:result.activeGenerationId,createdAt:now,updatedAt:now,deviceFingerprint:device!.deviceIdentity!.publicKeyFingerprint!,packageSha256:null,scope:null,buildMode:release.buildMode==='managed-shell'?'managed-shell':'native',ownershipHeld:false,workerActive:false,requested:false,lease:null,leaseExpiresAt:0,
+    ...(release.buildMode==='managed-runtime'?{buildMode:'managed-runtime' as const,runtimeBaseline:{releaseId:release.baselineReleaseId!,source:release.baselineSource!,buildMode:release.baselineBuildMode!,receiptDigest:release.baselineReceiptDigest!}}:{}),
     steps:Object.fromEntries(featureSteps.map(step=>[step,{executionId:crypto.randomUUID(),phase:'prepared',attemptedAt:0}])) as Acceptance['steps'],gates};
 }
 export function acceptanceProjection(value:Acceptance):PublicAcceptance {
