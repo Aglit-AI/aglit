@@ -4,27 +4,28 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { enrollEmployeePublicKeys } from '../../../scripts/workspaces/enroll-employee-public-keys.mjs';
+import { pipelinePackageRoot } from '../../../scripts/deploy/pipeline-package-root.cjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PUBLIC_API_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PUBLIC_API_ROOT, '..', '..');
+const PIPELINE_ROOT = pipelinePackageRoot(REPO_ROOT);
 const employeeKeyRegistry = JSON.parse(
-  await fs.readFile(path.join(PUBLIC_API_ROOT, '../pipeline-app/data/managed-device-registry.json'), 'utf8')
+  await fs.readFile(path.join(PIPELINE_ROOT, 'data', 'managed-device-registry.json'), 'utf8')
 );
 const ENTERPRISE_WORKSPACES_ROOT = path.join(
-  REPO_ROOT,
-  'packages',
-  'pipeline-app', 'workspaces', 'enterprise',
+  PIPELINE_ROOT,
+  'workspaces', 'enterprise',
   'dist',
   'defaults',
   'workspaces'
 );
 const PUBLIC_API_COMPANY_ASSETS_ROOT = path.join(PUBLIC_API_ROOT, 'company-assets');
 const OUTPUT_PATH = path.join(
-  PUBLIC_API_ROOT,
-  '..', 'pipeline', 'data', 'generated-enterprise-workspaces.json'
+  PIPELINE_ROOT,
+  'data', 'generated-enterprise-workspaces.json'
 );
 
 const WORKSPACE_OVERRIDES = {
@@ -44,6 +45,7 @@ const WORKSPACE_OVERRIDES = {
 const STANDALONE_WORKSPACES = [
   {
     packageDirName: 'pipeline/workspaces/aglit',
+    defaultsRoot: path.join(PIPELINE_ROOT, 'workspaces', 'aglit', 'dist', 'defaults'),
     fallbackSlug: 'aglit-workspace',
     aliasHints: ['aglit'],
     workspaceId: '5c380cb04542b8c3a1d56ae108cd7c7d',
@@ -180,7 +182,7 @@ const readJsonIfExists = async filePath => {
 };
 
 const loadStandaloneWorkspaceMetadata = async config => {
-  const defaultsRoot = path.join(REPO_ROOT, 'packages', config.packageDirName, 'dist', 'defaults');
+  const defaultsRoot = config.defaultsRoot;
   const metadata = await readJsonIfExists(path.join(defaultsRoot, 'metadata.json'));
   if (!metadata || typeof metadata !== 'object') {
     throw new Error(`Missing standalone workspace metadata for ${config.packageDirName}`);

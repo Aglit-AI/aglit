@@ -316,7 +316,9 @@ export class PipelineState {
     }
     if(!['canary','promote'].includes(job.action))return null;
     const required=this.workflows(job);
-    if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
+    const hostOnly=job.workflowScope==='native-host-installer';
+    if(hostOnly&&(job.deploymentTarget!=='host-controller'||job.hostProducerAdmission?.buildFlavor!=='managed-existing-vm'||job.hostProducerAdmission.sourceCommit!==job.sha||!job.deviceIds.every(id=>job.hostProducerAdmission!.deviceIds.includes(id))))return 'Original native host installer scope differs';
+    if(required.length!==job.deviceIds.length*(hostOnly?1:2)||hostOnly&&required.some(step=>step.action!=='sanity'))return 'Automatic workflows have not been prepared';
     for(const step of required){
       if(job.workflowBypasses?.some(b=>b.workflowId===step.id))continue;
       if(step.state==='failed'||step.deviceIds.some(id=>step.maintenanceCompletion?.[id]?.state==='failed'&&!pipelineCleanupCompleted(step,id)))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
@@ -340,8 +342,12 @@ export class PipelineState {
     // Leave this parent queued without preventing other claimable work from freeing capacity.
     if(this.active().length+job.deviceIds.length*2>20)return;
     const channel=job.action==='canary'?'canary':'production';
-    Object.assign(job,{workflowPolicyRevision:this.policies.read('desktop',channel).revision});this.save(job);
-    for(const deviceId of job.deviceIds)for(const action of ['maintenance','sanity'] as const){
+    const hostOnly=job.deploymentTarget==='host-controller'&&job.hostProducerAdmission?.buildFlavor==='managed-existing-vm'&&job.hostProducerAdmission.sourceCommit===job.sha&&job.deviceIds.every(id=>job.hostProducerAdmission!.deviceIds.includes(id));
+    // A shared host installer preserves the guest disk. Keep existing cleanup
+    // workflows untouched; only newly prepared native host updates use this scope.
+    Object.assign(job,{workflowPolicyRevision:this.policies.read('desktop',channel).revision,workflowScope:hostOnly?'native-host-installer':'guest-runtime'});this.save(job);
+    const actions=hostOnly?['sanity'] as const:['maintenance','sanity'] as const;
+    for(const deviceId of job.deviceIds)for(const action of actions){
       const command:PipelineCommand={action,requestId:'workflow-'+job.id+'-'+deviceId+'-'+action,channel,deviceId};
       const child:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor:job.actor,deviceIds:[deviceId],createdAt:Date.now(),updatedAt:Date.now(),state:'queued',workflowForDeploy:job.id,workflowAttempt:1};this.save(child);
     }
@@ -401,12 +407,26 @@ export class PipelineState {
   private unresolvedListenerHandoff(excludeJobId:string,continuationParentId=''):boolean {
     return [...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE jobs.id!=? AND jobs.id!=? AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND NOT EXISTS (SELECT 1 FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=jobs.id AND json_extract(successor.data,'$.listenerUpdate.state')='verified') AND (EXISTS(SELECT 1 FROM listener_handoffs h WHERE h.job_id=jobs.id) OR EXISTS(SELECT 1 FROM listener_stage_handoffs h WHERE h.job_id=jobs.id)) LIMIT 1",excludeJobId,continuationParentId)].length>0;
   }
-  private listenerBusy():string|null {
+  private listenerBusy(listener:PipelineJob):string|null {
     // Uncertain device deployments stay quarantined; they are not live listener work.
     // Native handoff separately proves both original listeners are childless.
     const active=this.executing();
+    const update=listener.listenerUpdate;
+    const platform=listener.listenerPlatform==='win'&&update?.version===3&&update.deviceId===windowsDesktopDevice&&update.physicalHost===windowsDesktopHost?'win':listener.listenerPlatform===undefined&&update?.version===2&&update.deviceId==='6274c588cc041450'&&update.physicalHost==='allens-macbook-pro.tailnet.ts.net'?'mac':null;
+    const other=platform==='mac'?'win':'mac',targets=platform?pipelineTargets().flatMap(team=>team.devices):[];
+    const independentBuild=(job:PipelineJob)=>{
+      if(!platform||job.action!=='build'||job.listenerUpdateOnly||typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||new Set(job.deviceIds).size!==job.deviceIds.length||!nativeCommandScopeMatches(job.deviceIds,other,targets))return false;
+      if(job.hostProducerAdmission===undefined)return job.deploymentTarget===undefined||job.deploymentTarget==='guest-desktop';
+      if(job.deploymentTarget!=='host-controller')return false;
+      try{
+        const admission=parseHostProducerAdmission(job.hostProducerAdmission);
+        return admission.platform===other&&admission.sourceCommit===job.sha&&job.deviceIds.every(id=>admission.deviceIds.includes(id));
+      }catch{return false;}
+    };
     if(active.some(j=>['running','dispatching'].includes(j.state)&&!['build','resource-release'].includes(j.action)&&!(j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release')))return 'original-command-busy';
-    if(active.some(j=>!j.listenerUpdateOnly&&['running','dispatching'].includes(j.state)&&['build','resource-release'].includes(j.action)))return 'original-command-busy';
+    // Opposite-platform artifacts use the other original native listener. Local
+    // PID/childless handoff proofs still protect the listener being replaced.
+    if(active.some(j=>!j.listenerUpdateOnly&&['running','dispatching'].includes(j.state)&&['build','resource-release'].includes(j.action)&&!independentBuild(j)))return 'original-command-busy';
     if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds LIMIT 1')].length||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE expires_at>? LIMIT 1',Date.now())].length)return 'original-feature-busy';
     return null;
   }
@@ -752,6 +772,18 @@ export class PipelineState {
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const hostVisible=new Map<string,PipelineJob>();
         for(const device of pipelineTargets().flatMap(team=>team.devices)){
+          // Keep the latest original guest deployment and its reusable release
+          // visible after routine workflow jobs move it outside recent history.
+          const guestRow=[...this.ctx.storage.sql.exec<{data:string}>('SELECT jobs.data FROM desktop_cd_deployment_devices d JOIN jobs ON jobs.id=d.job_id WHERE d.device_id=? ORDER BY d.created_at DESC,d.job_id DESC LIMIT 1',device.deviceId)][0];
+          if(guestRow){
+            const guest=JSON.parse(guestRow.data) as PipelineJob;visible.set(guest.id,guest);
+            const release=guest.releaseId?this.read(guest.releaseId):undefined;
+            if(release?.action==='build'&&release.deploymentTarget!=='host-controller'){
+              visible.set(release.id,release);
+              const baseline=release.baselineReleaseId?this.read(release.baselineReleaseId):undefined;
+              if(baseline?.action==='build'&&baseline.deploymentTarget!=='host-controller')visible.set(baseline.id,baseline);
+            }
+          }
           const target="json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS(SELECT 1 FROM json_each(json_extract(jobs.data,'$.deviceIds')) WHERE value=?)";
           for(const filter of ["json_extract(data,'$.action')='build'", "json_extract(data,'$.action')='build' AND state='succeeded'", "json_extract(data,'$.action') IN ('canary','promote')", "json_extract(data,'$.action') IN ('canary','promote') AND state!='cancelled'", "json_extract(data,'$.action') IN ('canary','promote') AND state='succeeded' AND json_type(data,?)='object'"]){
             const receiptPath='$.hostControllerReceipts."'+device.deviceId+'"',hasReceipt=filter.includes('json_type');
@@ -1169,7 +1201,7 @@ export class PipelineState {
             this.assertContinuationParent(job);
             if(!validNativeListenerPredecessor(update.version,kind,input.oldPid,input.initialCommandListener)||update.state!==(build?'waiting-idle':'build-ready')||handoff)throw new Conflict('Listener stage already has an owner or predecessor is unverified');
             if(this.unresolvedListenerHandoff(job.id,job.listenerContinuation?.parentJobId))throw new Conflict('Another original handoff remains unresolved');
-            const busy=this.listenerBusy();if(busy)throw new Conflict(busy);
+            const busy=this.listenerBusy(job);if(busy)throw new Conflict(busy);
             if(update.version===3){
               const profile=parseWindowsDesktopProfile(input.profile);
               if(build){if(update.profile)throw new Conflict('Original Windows publisher profile already has an owner');update.profile=profile;}
@@ -1181,7 +1213,7 @@ export class PipelineState {
           if(!handoff||input.ticket!==handoff.ticket||input.planDigest!==handoff.plan_digest)throw new Conflict('Original private handoff changed');
           if(action==='listener-status')return Response.json({listenerUpdate:update});
           if(update.state!==staging)throw new Conflict('Native handoff already attempted; inspect original outcome');
-          const busy=this.listenerBusy();if(busy)throw new Conflict(busy);
+          const busy=this.listenerBusy(job);if(busy)throw new Conflict(busy);
           update.state=attempted;update.reason='native-outcome-unconfirmed';update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({listenerUpdate:update});
         });
       }
@@ -1230,7 +1262,7 @@ export class PipelineState {
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
             job=queued.find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified);
-            if(!job)job=queued.find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
+            if(!job)job=queued.find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy(j)));
             if(!job){
               job=queued.find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(j.buildMode??'')||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
@@ -1240,7 +1272,7 @@ export class PipelineState {
         } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.queued().filter(j=>j.state==='queued'&&matchesCommandPlatform(j)&&['canary','promote'].includes(j.action)&&!this.cdBlocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.queued().filter(j => j.state === 'queued' && matchesCommandPlatform(j) && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         this.assertContinuationParent(job);
-        if(job.listenerUpdateOnly&&this.listenerBusy())return Response.json({job:null});
+        if(job.listenerUpdateOnly&&this.listenerBusy(job))return Response.json({job:null});
         if(job.action==='resource-release'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });

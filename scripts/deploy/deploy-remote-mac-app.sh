@@ -239,6 +239,30 @@ if [[ ! -f "$MANAGED_DEVICE_REGISTRY_PATH" ]]; then
   exit 1
 fi
 
+preserve_native_host_controller() {
+  local app entry source found=1
+  for app in "/Applications/Aglit AI.app" "$HOME/Applications/Aglit AI.app"; do
+    entry="$app/Contents/Resources/customer-host-entry.json"
+    if [[ ! -e "$entry" && ! -L "$entry" ]]; then continue; fi
+    # This is preservation only: a marker never grants VM or device authority.
+    # An unverified marker also forbids destructive legacy cleanup.
+    if [[ ! -d "$app" || -L "$app" || ! -f "$entry" || -L "$entry" ]] ||
+      ! /usr/bin/codesign --verify --deep --strict -R '=identifier "ai.aglit.desktop" and anchor apple generic and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"' "$app" >/dev/null 2>&1 ||
+      [[ "$(/usr/bin/plutil -extract kind raw -o - "$entry" 2>/dev/null)" != 'aglit-customer-controller-entry-v1' ]] ||
+      [[ "$(/usr/bin/plutil -extract runtimeMode raw -o - "$entry" 2>/dev/null)" != 'production' ]] ||
+      [[ "$(/usr/bin/plutil -extract modelExecution raw -o - "$entry" 2>/dev/null)" != 'guest' ]] ||
+      [[ "$(/usr/bin/plutil -extract hostTaskRuntime raw -o - "$entry" 2>/dev/null)" != 'false' ]]; then
+      echo "Host controller could not be verified; refusing legacy physical-host cleanup: $app" >&2
+      return 2
+    fi
+    source="$(/usr/bin/plutil -extract sourceCommit raw -o - "$entry" 2>/dev/null)"
+    if [[ ! "$source" =~ ^[a-f0-9]{40}$ ]]; then return 2; fi
+    echo "Preserving verified native host controller: $app"
+    found=0
+  done
+  return "$found"
+}
+
 remove_physical_host_app_copies() {
   if [[ "$(uname -s)" != "Darwin" ]]; then
     return 0
@@ -254,10 +278,14 @@ remove_physical_host_app_copies() {
     return 0
   fi
 
+  local preservation_status
+  if preserve_native_host_controller; then return 0; else preservation_status=$?; fi
+  if [[ "$preservation_status" != 1 ]]; then return "$preservation_status"; fi
+
   process_match_pattern() {
     local pattern="$1"
     if [[ "$pattern" == /* ]]; then
-      printf "[/]%s" "${pattern#/}"
+      printf "^[/]%s" "${pattern#/}"
     else
       printf "%s" "$pattern"
     fi
@@ -865,8 +893,10 @@ if (missing.length > 0) {
 
 disable_remote_physical_host_managed_runtime_for_vm_target() {
   echo "Ensuring remote physical host managed runtime is disabled for VM-only rollout..."
-  run_host_shell '
+  run_host_shell "export PATH; $(declare -f preserve_native_host_controller)"$'\n''
 set +e
+if preserve_native_host_controller; then exit 0; else preservation_status=$?; fi
+if [ "$preservation_status" != 1 ]; then exit "$preservation_status"; fi
 uid="$(id -u)"
 label="ai.aglit.desktop.managed"
 plist="$HOME/Library/LaunchAgents/$label.plist"
@@ -879,14 +909,14 @@ if [ -f "$plist" ]; then
   mv "$plist" "$backup" >/dev/null 2>&1 || true
   echo "Disabled physical host managed runtime plist: $backup"
 fi
-pkill -TERM -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-pkill -TERM -f "/Applications/Aglit AI.app/Contents/Resources/app/node_modules/cloudflared" >/dev/null 2>&1 || true
-pkill -TERM -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
+pkill -TERM -f "^/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
+pkill -TERM -f "^/Applications/Aglit AI.app/Contents/Resources/app/node_modules/cloudflared" >/dev/null 2>&1 || true
+pkill -TERM -f "^/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
 sleep 2
 if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
   echo "Warning: physical host managed runtime is still loaded after cleanup; continuing VM-only rollout." >&2
 fi
-if pgrep -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+if pgrep -f "^/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
   echo "Warning: physical host Aglit AI process is still running after cleanup; continuing VM-only rollout." >&2
 fi
 ' || echo "Warning: unable to verify physical host cleanup over SSH; continuing VM-only rollout." >&2

@@ -62,7 +62,8 @@ function Make-File($file,[byte[]]$bytes){$acl=[Security.AccessControl.FileSecuri
 function Task-Acl($task){$a=[Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7));if($a.Owner.Value -notin @('S-1-5-32-544','S-1-5-18') -or !($a.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)){throw 'Administrator-owned broker task required'};foreach($ace in $a.DiscretionaryAcl){if($ace -isnot [Security.AccessControl.CommonAce] -or $ace.AceQualifier -ne 'AccessAllowed' -or $ace.SecurityIdentifier.Value -notin @('S-1-5-32-544','S-1-5-18',$p.runtimeSid) -or ($ace.SecurityIdentifier.Value -eq $p.runtimeSid -and !(Read-OnlyRights ([long]$ace.AccessMask) 'task'))){throw 'Runtime read/run-only task required'}}}
 function Task-Binding {
  $task=$scheduler.GetFolder('\').GetTask($taskName);Task-Acl $task;$d=$task.Definition
- if($d.Principal.UserId -cne $p.runtimeSid -or $d.Principal.LogonType -ne 3 -or $d.Principal.RunLevel -ne 1 -or $d.Actions.Count -ne 1 -or $d.Actions.Item(1).Type -ne 0 -or $d.Actions.Item(1).Path -ine $launcher -or $d.Actions.Item(1).Arguments -cne $arguments -or $d.Actions.Item(1).WorkingDirectory -ine $root){throw 'Fixed original-user broker task required'}
+ try{$taskSid=if($d.Principal.UserId -cmatch '^S-1-') {([Security.Principal.SecurityIdentifier]::new($d.Principal.UserId)).Value}else{([Security.Principal.NTAccount]::new($d.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value}}catch{throw 'Resolved original broker task SID required'}
+ if($taskSid -cne $p.runtimeSid -or $d.Principal.LogonType -ne 3 -or $d.Principal.RunLevel -ne 1 -or $d.Actions.Count -ne 1 -or $d.Actions.Item(1).Type -ne 0 -or $d.Actions.Item(1).Path -ine $launcher -or $d.Actions.Item(1).Arguments -cne $arguments -or $d.Actions.Item(1).WorkingDirectory -ine $root){throw 'Fixed original-user broker task required'}
  return $task
 }
 function Scope {
@@ -91,7 +92,7 @@ try{
  if(!$module -or !$module.Path.StartsWith($moduleRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'Native Hyper-V module required'}
  for($at=$module.Path;$at;$at=Split-Path -Parent $at){$item=Get-Item -LiteralPath $at -Force;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native module required'}}
  Import-Module -Name $module.Path -ErrorAction Stop
- $vm=@(Hyper-V\Get-VM -Id ([guid]$p.vmId));if($vm.Count -ne 1 -or $vm[0].Name -cne $p.vmName){throw 'Exact original VM required'}
+ $vm=@(Hyper-V\Get-VM -ComputerName ([Environment]::MachineName) -Id ([guid]$p.vmId));if($vm.Count -ne 1 -or $vm[0].Name -cne $p.vmName){throw 'Exact original VM required'}
  $addresses=@(Hyper-V\Get-VMNetworkAdapter -VM $vm[0]|ForEach-Object {$_.IPAddresses}|ForEach-Object {$ip=$null;if([Net.IPAddress]::TryParse([string]$_,[ref]$ip)){[string]$_}}|Sort-Object -Unique)
  if($addresses.Count -gt 32){throw 'Bounded native addresses required'}
  $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
@@ -102,7 +103,7 @@ try{
 '@
  $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query));$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.WorkingDirectory=Split-Path -Parent $enrollment
  $queryTemp=if($Mode -ceq 'Serve'){Join-Path $root 'compiler-temp'}else{$system+'\Temp'}
- $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',$system+'\System32'),@('PSModulePath',$system+'\System32\WindowsPowerShell\v1.0\Modules'),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
+ $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',($system+'\System32')),@('PSModulePath',($system+'\System32\WindowsPowerShell\v1.0\Modules')),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
  $child=[Diagnostics.Process]::new();$child.StartInfo=$info;$started=$false
  try{
   if(!$child.Start()){throw 'Native read-only query unavailable'};$started=$true;$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)

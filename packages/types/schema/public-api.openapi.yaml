@@ -4951,6 +4951,11 @@ components:
           readOnly: true
           description: Exact completed host or desktop CD deployment that scheduled this post-install guest sanity check.
         workflowPolicyRevision: { type: integer, readOnly: true }
+        workflowScope:
+          type: string
+          enum: [guest-runtime, native-host-installer]
+          readOnly: true
+          description: Server-selected preflight scope. Newly prepared managed-existing-VM host installations retain guest sanity and native installer checks without starting guest disk cleanup. Existing workflows retain their original scope.
         workflowAttempt: { type: integer, minimum: 1, maximum: 10, readOnly: true }
         workflowBypasses:
           type: array
