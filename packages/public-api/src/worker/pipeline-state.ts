@@ -755,7 +755,7 @@ export class PipelineState {
         const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",prior.id)][0];
         const check=row?JSON.parse(row.data) as PipelineJob:undefined;
         if(!priorWebPublicationInspectionMatches(prior,sha,check)||priorWebPublicationIsQuarantined(prior,sha,check))continue;
-        try{this.command({action:'reconcile',targetJobId:prior.id,expectedUpdatedAt:prior.updatedAt,requestId:'cd-web-inspection-'+sha+'-'+check!.id},'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
+        try{this.command({action:'reconcile',targetJobId:prior.id,expectedUpdatedAt:prior.updatedAt,verifyLegacyController:false,requestId:'cd-web-inspection-'+sha+'-'+check!.id},'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
       }
       // Canonical atomic admission still requires fresh quarantine proof and
       // every release-window, ownership and workflow gate.
