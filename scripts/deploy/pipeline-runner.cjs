@@ -635,7 +635,7 @@ async function execute(job){
      await run('git',['merge-base','--is-ancestor',job.sha,'FETCH_HEAD'],{cwd:source,capture:true});
     }
     await installDependencies({lane:pipelineLane,job,run,authorize,stopped:()=>stopping||lostLease,log:value=>logger.log(value)});
-    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value),allowUnsignedWindows:config.allowUnsignedWindows===true}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
+    binding=host.parseHostControllerUpdate({...await producer.produce({producer:selected,job,source,workspace,run,authorize,log:value=>logger.log(value),allowUnsignedWindows:config.allowUnsignedWindows===true,dependencyRoot:config.runnerDependencyRoot||config.repo}),...(admission?{hostProducerAdmission:job.hostProducerAdmission}:{})});
    }else{
     await require('./pipeline-host-artifact-import.cjs').importHostControllerRelease({config,job,registered,run,authorize});
     binding=host.selectHostControllerUpdate(config,job,registered,config.stateDirectory);
