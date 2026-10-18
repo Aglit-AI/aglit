@@ -35,6 +35,21 @@ def validate_output(value, name):
     validate(value, rule)
 
 
+def admit_worker_source(ctx, custody, worker_commit, tooling_commit):
+    # A tooling-only correction must not relabel an existing signed compiler
+    # receipt. Admit an older worker only when every fixed versioned source is
+    # identical to the held, source-admitted current checkout and pinned digest.
+    git = ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false",
+           "-c", "safe.directory=" + str(REPO)]
+    ctx["command"](git + ["merge-base", "--is-ancestor", worker_commit, tooling_commit])
+    for name, digest in SOURCES.items():
+        current = ctx["read"](custody.hold(REPO / name, maximum=1048576), 1048576)
+        worker = ctx["command"](git + ["cat-file", "blob", worker_commit + ":" + name])
+        tooling = ctx["command"](git + ["cat-file", "blob", tooling_commit + ":" + name])
+        require(current == worker == tooling and sha(current) == digest, "source")
+    custody.stable()
+
+
 def run(argv):
     global STAGE
     require(len(argv) in (2, 4) and argv[0] == "--input" and
@@ -49,7 +64,6 @@ def run(argv):
         require(info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o600, "custody")
         input = parse(ctx["read"](initial.hold(input_path, maximum=16384), 16384))
         validate(input, parse(public_bytes(SCHEMA)))
-        require(input["workerSourceCommit"] == input["toolingSourceCommit"], "source")
         for name in ("factoryDirectory", "nativeBundleDirectory", "tartApplication"):
             require(os.path.normpath(input[name]) == input[name], "schema")
     finally:
@@ -89,6 +103,7 @@ def run(argv):
         source_closure(ctx, custody, input["toolingSourceCommit"], [
             "scripts/vm/mac/" + Path(__file__).name, "scripts/vm/mac/" + SCHEMA.name,
             *["scripts/vm/mac/" + name for name in ctx["PREPARATION_SOURCES"]]])
+        admit_worker_source(ctx, custody, input["workerSourceCommit"], input["toolingSourceCommit"])
         source = {name: sha(ctx["read"](custody.hold(REPO / name), 1048576)) for name in SOURCES}
         birth_fd = custody.hold(factory / "factory-birth.json", maximum=65536)
         preparation_fd = custody.hold(factory / "factory-preparation.json", maximum=65536)
