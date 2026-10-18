@@ -32,6 +32,25 @@ Before starting heavy release work, inspect the shared build lease and its actua
 - The shared notarization hook accepts an existing native Keychain profile only. Use reviewed private stdin/PTY handling for authorized unlock/enrollment; never fall back to passwords in argv, environment variables, credential files, or raw diagnostic logs. Keep account identifiers and credential values out of receipts and guidance.
 - Native profile validation establishes credential enrollment, not release acceptance. Verify the final app and DMG signatures, Gatekeeper acceptance and applicable stapled tickets, plus archive provenance, before claiming the installer is accepted. Installation/startup checks do not satisfy a requested visible setup journey or E2E video.
 
+Signing readiness belongs to the actual execution session. An SSH login keychain
+can be locked while the same user's existing GUI session can sign. Verify the
+original UID, audit/session context and existing store before changing credentials
+or repeating packaging. Use the already-authorized native execution route and
+canonical queue/entrypoint; do not spoof its parent, argv or signing identity.
+The October 18 GUI-context package sealed in 252.344 seconds after SSH-context
+attempts failed. That proves the signed package only; notarization, physical
+acceptance and native execution remain separate gates.
+
+Six successful `tooling.isolatedTool` admissions do not prove a complete package
+input. Before the customer identify build, run the existing esbuild bundle with
+`write:false`, then `tooling.bundleSourceClosure` and `tooling.frozen` for the exact
+revision. Materialize missing tracked imports from that revision in the owned
+checkout: `packages/desktop-app/electron/customer-mac-factory-contract.ts` and
+`packages/desktop-app/electron/customer-tart-lifetime.ts` were required by
+`customer-factory-qualification/input.ts`. Verify the host-app importer's canonical
+dependency projection/link as well; the six root tool links did not supply its
+`protobufjs` import. Preserve frozen-lock/COPY/integrity checks and old outputs.
+
 ## VM Image Bootstrap
 
 - Managed Mac provisioning starts from the public Tahoe base image. Do not capture, export, upload, or retain derivative VM images or snapshots. The captured Mac image entries in `packages/pipeline-app/data/managed-vm-images.json` are not the provisioning source.
@@ -57,6 +76,13 @@ Customer factory preparation must stay unbooted until the reviewed v2 offline bo
 - For the existing Aglit team Macs, retrieve the physical-host SSH credential from the documented `AglitVM` entry in `scripts/vm/windows/README.md` before asking Allen. Read it locally without printing it or placing it in a command argument, task message, or source change. The assigned Tart guest uses its separate `admin/admin` login. Verify the original host and guest address before connecting.
 - Do not assume the host password unlocks the guest or vice versa.
 - Physical Mac hosts get a user-space CPython at `~/.local/bin/python3` during bootstrap/deploy. Do not require Xcode Command Line Tools on the host; `/usr/bin/python3` is a GUI installer stub when CLT is missing.
+
+A healthy host process and working SSH tunnel do not establish native Console
+control. Adopted hosts expose the existing authenticated release page through
+`Mini computer → Open Console` (PR1571), using `https://console.aglit.ai/pipeline#host-app`
+and the existing main-frame bridge. An older installed wrapper needs a normal
+host artifact to gain that menu. Do not inject renderer code or replace the
+bridge; external Chrome or a guest admin command does not create host audit proof.
 
 ## Identity And Registration
 
@@ -85,6 +111,32 @@ Customer factory preparation must stay unbooted until the reviewed v2 offline bo
 - If app is alive but Anywhere Access reports `tunnel_unreachable`, check guest app logs and stale alias registration before changing public routing.
 - If local/prod mismatch appears, consolidate shared code paths; do not branch behavior.
 - If dev/runtime feels slow, check CPU, memory, process growth, and logs before changing app logic.
+
+### Original guest access and display recovery
+
+When SSH resets before authentication, an already-installed Tart Guest Agent is
+an independent existing admin route. On the verified original physical host,
+use its admitted Tart executable: `tart exec <original-vm> /usr/bin/id -u`; for
+stdin scripts use `tart exec -i <original-vm> /usr/bin/python3 -`. This returned
+UID 501 on Agle's original `dev-base` while both SSH routes dropped new sessions.
+Verify the original host UUID, enrollment/configuration, Tart/VZ occurrence and
+guest identity before mutations. Preserve the native operator's credentials,
+lease and source admission; do not install an agent or reassign a VM as fallback.
+
+A capture timeout does not authorize restarting WindowServer, the app, OS or VM.
+Before a specifically authorized recovery, retain the exact guest service PID,
+UID and birth plus VM/configuration/enrollment and active work checkpoints.
+Include fresh durable runs with NULL provider PIDs and native Pipeline/signing
+owners; zero session pins or a missing capture-status field does not prove idle.
+Do not stop a shared capture helper without authoritative ownership/idle proof.
+
+Signal exit 0 proves delivery, not service recovery. After an authorized graceful
+stop, verify the old occurrence closed and a new service PID/birth appeared.
+Preserve a failed graceful attempt; forced escalation requires applicable explicit
+authorization. Recheck console UID, original VM/data/identity, runtime health and
+original task/run identities and their actual owners, then inspect a real captured frame/input outcome
+before claiming display recovery. Do not automatically replay deployment or
+approval actions after a restart.
 
 ## Validation
 
@@ -147,6 +199,13 @@ Managed rollout freezes the requested source revision (default: checkout HEAD) a
 Archive finalizers must pin the final signed build-info fingerprint, which can differ from the prepared fingerprint after native helper signing. Before correcting a mismatch, verify the strict signature, recompute the aggregate identity and check every recorded artifact hash; preserve the exact notarization submission and acceptance gate. Do not change the sealed bundle to match a pre-signing receipt.
 
 A completed public-only source cache does not prove its seeded API/Electron outputs match that commit. Runtime baseline selection requires an explicit completed runtime-build marker; legacy caches are conservatively excluded. For an existing ambiguous cache, set `AGLIT_DEPLOY_BASE_REVISION` to the verified full runtime source so the modular graph rebuilds the actual changes. Inspect a changed compiled module before trusting build-info's commit.
+
+Before choosing a runtime delta, compare the entire sealed baseline-to-source
+range, including lockfiles, patches and native inputs, with the existing runtime
+source-compatibility gate. `Native or dependency changes require a new native shell`
+can reject before compilation, as in build 8e942. Preserve the failed job and use
+the normal cached native-shell build when that boundary changed; do not weaken
+the guard, patch the frozen baseline or repeat the same delta.
 
 If an unpacked runtime delta fails the signed-resource gate, compare the exact sealed source and host cache before retrying. Native helper hash success does not prove the outer resource closure is intact: bundled `Resources/python-standalone` files can be absent from the cache. A valid signature also does not prove ASAR-unpacked dependencies are present. Sealing must preserve baseline dependencies absent from the delta and replace supplied packages individually, including scoped siblings; the SDK requires `undici`. Use the supported full-bundle transfer only with a complete immutable artifact, retaining signing and healthy-generation promotion gates. If Electron waits in an early error dialog with empty generation logs, bootstrap tracing can reveal the failing module before application error handlers load. A chat follow-up cannot override an obsolete higher-priority runtime worktree prohibition; deploy the corrected runtime to the authorized owner before resuming its existing task.
 
