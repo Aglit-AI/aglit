@@ -800,7 +800,7 @@ const buildManagedGenerationLaunchCommand = (
 };
 
 const readProcessList = async (): Promise<
-  Array<{ pid: number; ppid: number; command: string; createdAt?: string }>
+  Array<{ pid: number; ppid: number; command: string; createdAt?: string; executablePath?: string }>
 > => {
   if (process.platform === 'win32') {
     // Ownership queries must not block the stable SDK's HTTP event loop.
@@ -834,7 +834,7 @@ public static class AglitDeploymentOwnershipPaths {
   $value=$argument.Value.Trim('"')
   if($value -match '^(?:[A-Za-z]:\\|\\\\)'){$references+=[AglitDeploymentOwnershipPaths]::LongPath($value)}
  }
- [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString()}
+ [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString();ExecutablePath=$_.ExecutablePath}
 })|ConvertTo-Json -Compress
 `,
         ],
@@ -862,6 +862,7 @@ public static class AglitDeploymentOwnershipPaths {
       ppid: Number(record.ParentProcessId),
       command: String(record.CommandLine || ''),
       createdAt: typeof record.CreatedAt === 'string' ? record.CreatedAt : undefined,
+      executablePath: typeof record.ExecutablePath === 'string' ? record.ExecutablePath : undefined,
     }));
   }
   const psPath = fs.existsSync('/bin/ps') ? '/bin/ps' : 'ps';
@@ -1028,6 +1029,49 @@ const isPidAlive = (pid: number | undefined): boolean => {
   }
 };
 
+type ProviderProcessOccurrence = { createdAt: string; executablePath: string };
+
+const readProviderProcessOccurrences = async (
+  pids: readonly number[],
+  observed?: Awaited<ReturnType<typeof readProcessList>>
+): Promise<Map<number, ProviderProcessOccurrence>> => {
+  const occurrences = new Map<number, ProviderProcessOccurrence>();
+  if (pids.length === 0) return occurrences;
+  if (process.platform === 'win32') {
+    const requested = new Set(pids);
+    for (const entry of observed ?? await parseProcessList()) {
+      if (!requested.has(entry.pid)) continue;
+      if (!entry.createdAt || !entry.executablePath)
+        throw new Error('Provider native occurrence is unavailable; preserving its owner');
+      occurrences.set(entry.pid, { createdAt: entry.createdAt, executablePath: entry.executablePath });
+    }
+    return occurrences;
+  }
+  const stdout = await new Promise<string>((resolve, reject) => {
+    execFile('/bin/ps', ['-p', pids.join(','), '-o', 'pid=,lstart=,comm='],
+      { encoding: 'utf8', timeout: 10000, maxBuffer: 16 * 1024 * 1024,
+        env: { ...process.env, LC_ALL: 'C' } }, (error, output) => {
+        // ps exits 1 when every requested process has already closed.
+        if (error && !((error as { code?: string | number }).code === 1 && !output.trim()))
+          reject(new Error('Cannot inspect provider native occurrence; preserving its owner'));
+        else resolve(output);
+      });
+  });
+  for (const line of stdout.split(/\r?\n/).filter(value => value.trim())) {
+    const match = line.match(/^\s*(\d+)\s+(.{24})\s+(.+)$/);
+    if (!match) throw new Error('Provider native occurrence is invalid; preserving its owner');
+    occurrences.set(Number(match[1]), { createdAt: match[2]!, executablePath: match[3]!.trim() });
+  }
+  return occurrences;
+};
+
+const isNativeProviderOccurrence = (occurrence: ProviderProcessOccurrence, command: string): boolean => {
+  const executable = path.posix.basename(occurrence.executablePath.replace(/\\/g, '/')).toLowerCase();
+  if (['codex', 'claude', 'copilot', 'grok', 'qwen', 'gemini'].includes(executable.replace(/\.exe$/, '')))
+    return true;
+  return ['node', 'node.exe'].includes(executable) && isProviderCliCommand(command);
+};
+
 export const countLiveProviderSessionsOwnedByGeneration = async (
   generation: Pick<RuntimeGeneration, 'pid'>,
   sessionIds?: readonly string[],
@@ -1045,11 +1089,22 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
     return options.unreadableRegistryIsActive === false ? 0 : 1;
   }
+  // A released record is durable history, not a claim on a later process that
+  // reuses its PID. Keep unknown and releasing lifecycle states conservative.
+  invocationRecords = invocationRecords.filter(({ record }) =>
+    !['released', 'stopped', 'ended'].includes(String(record.status)));
+  if (invocationRecords.length === 0) return 0;
   const requestedIds = sessionIds?.length
     ? new Set(sessionIds.map(value => value.trim()).filter(Boolean))
     : null;
-  const ownerPids = new Set(await listProcessTreePids(generation.pid));
-  const matchedStreams = new Set<string>();
+  const processList = await parseProcessList();
+  const ownerPids = new Set(await listProcessTreePids(generation.pid, processList));
+  const nativeProcesses = new Map(processList.map(entry => [entry.pid, entry]));
+  const providerPids = [...new Set(invocationRecords.map(({ record }) => Number(record.pid))
+    .filter(pid => Number.isSafeInteger(pid) && pid > 0 && nativeProcesses.has(pid)))];
+  const before = await readProviderProcessOccurrences(providerPids, processList);
+  const matchedStreams = new Map<string, number>();
+  let nativeOwnershipUnknown = false;
   for (const { filename, record } of invocationRecords) {
     try {
       const streamId = typeof record.streamId === 'string' ? record.streamId.trim() : '';
@@ -1066,19 +1121,31 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
       const ownerProcessPid = Number(record.ownerProcessPid);
       const providerPid = Number(record.pid);
       const ownerMatches = Number.isFinite(ownerProcessPid) && ownerPids.has(ownerProcessPid);
-      const providerOwned =
-        Number.isFinite(providerPid) && ownerPids.has(providerPid) && isPidAlive(providerPid);
-      if (
-        (ownerMatches && Number.isFinite(providerPid) && isPidAlive(providerPid)) ||
-        providerOwned
-      ) {
-        matchedStreams.add(streamId || sessionId || filenameId);
+      if (!ownerMatches && !ownerPids.has(providerPid)) continue;
+      const native = nativeProcesses.get(providerPid), occurrence = before.get(providerPid);
+      if (!native || !occurrence) continue;
+      if (!isNativeProviderOccurrence(occurrence, native.command)) {
+        // An active legacy record may refer to a wrapper or a reused PID. Neither
+        // is permission to declare its generation idle or terminate that process.
+        nativeOwnershipUnknown = true;
+        continue;
       }
+      matchedStreams.set(streamId || sessionId || filenameId, providerPid);
     } catch {
       // A concurrently removed or malformed record is not a live provider invocation.
     }
   }
-  return matchedStreams.size;
+  if (nativeOwnershipUnknown)
+    throw new Error('Provider native ownership is ambiguous; preserving its owner');
+  const after = await readProviderProcessOccurrences([...new Set(matchedStreams.values())]);
+  return [...matchedStreams.values()].filter(pid => {
+    const original = before.get(pid), current = after.get(pid);
+    if (!current) return false; // The observed provider actually closed.
+    if (!original || original.createdAt !== current.createdAt ||
+        original.executablePath !== current.executablePath)
+      throw new Error('Provider native occurrence changed; preserving its owner');
+    return true;
+  }).length;
 };
 
 export const shouldRetainGenerationForWebRtcReplacement = (
@@ -1124,8 +1191,11 @@ const isSameRecoveryRelease = (
     candidate.runtimeReleasePath === selected.runtimeReleasePath
   );
 
-const listProcessTreePids = async (rootPid: number): Promise<number[]> => {
-  const processList = await parseProcessList();
+const listProcessTreePids = async (
+  rootPid: number,
+  observed?: Awaited<ReturnType<typeof readProcessList>>
+): Promise<number[]> => {
+  const processList = observed ?? await parseProcessList();
   const childrenByParent = new Map<number, number[]>();
   for (const processEntry of processList) {
     const children = childrenByParent.get(processEntry.ppid) ?? [];
