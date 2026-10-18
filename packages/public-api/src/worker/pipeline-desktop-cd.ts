@@ -29,6 +29,7 @@ export class PipelineDesktopCd{
   ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS desktop_cd_desired(id INTEGER PRIMARY KEY CHECK(id=1),source TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS desktop_cd_rollouts(platform TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS desktop_cd_history(id TEXT PRIMARY KEY,data TEXT NOT NULL);
+   CREATE INDEX IF NOT EXISTS desktop_cd_verified_history ON desktop_cd_history(json_extract(data,'$.platform'),json_extract(data,'$.state'),json_extract(data,'$.updatedAt') DESC);
    CREATE TABLE IF NOT EXISTS desktop_cd_sequence(platform TEXT PRIMARY KEY,value INTEGER NOT NULL CHECK(value>0));
    CREATE TABLE IF NOT EXISTS desktop_cd_waiting(platform TEXT PRIMARY KEY,reason TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS desktop_cd_source_state(id INTEGER PRIMARY KEY CHECK(id=1),source TEXT NOT NULL,native_revision INTEGER NOT NULL);
@@ -84,10 +85,12 @@ export class PipelineDesktopCd{
   return current?.source===head&&baseline!==undefined&&baseline.native_revision===current.native_revision;
  }
  private runtimeBaseline(prior:Rollout|undefined,bindings:Binding[],desired:string):PipelineJob|undefined{
-  if(prior?.state!=='verified'||JSON.stringify(prior.bindings)!==JSON.stringify(bindings))return;
-  const installed=this.hooks.read(prior.buildJobId);
+  const row=prior&&prior.state!=='verified'?[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM desktop_cd_history WHERE json_extract(data,'$.platform')=? AND json_extract(data,'$.state')='verified' ORDER BY json_extract(data,'$.updatedAt') DESC LIMIT 1",prior.platform)][0]:undefined;
+  const verified=prior?.state==='verified'?prior:row?JSON.parse(row.data) as Rollout:undefined;
+  if(!verified||JSON.stringify(verified.bindings)!==JSON.stringify(bindings))return;
+  const installed=this.hooks.read(verified.buildJobId);
   const baseline=installed?.buildMode==='managed-runtime'?this.hooks.read(installed.baselineReleaseId!):installed;
-  if(!installed||!baseline||baseline.action!=='build'||baseline.state!=='succeeded'||baseline.buildMode!=='managed-shell'||!baseline.sha||!baseline.build?.receiptDigest||baseline.build.modes[prior.platform]!=='full'||Object.keys(baseline.build.modes).length!==1||!this.runtimeCompatible(baseline.sha,desired))return;
+  if(!installed||!baseline||baseline.action!=='build'||baseline.state!=='succeeded'||baseline.buildMode!=='managed-shell'||!baseline.sha||!baseline.build?.receiptDigest||baseline.build.modes[verified.platform]!=='full'||Object.keys(baseline.build.modes).length!==1||!this.runtimeCompatible(baseline.sha,desired))return;
   if(!this.hooks.installed(installed,bindings.map(b=>b.deviceId)))throw new DesktopCdConflict('Waiting for fresh original-device inventory matching the verified signed runtime baseline');
   this.ctx.storage.sql.exec('UPDATE desktop_cd_source_points SET pinned=1 WHERE source=?',baseline.sha);
   return baseline;
