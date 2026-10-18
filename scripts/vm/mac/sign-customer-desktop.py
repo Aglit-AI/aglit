@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 """Plan-default signing of one closed three-helper compiler profile."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -17,7 +19,7 @@ import types
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SCHEMA = HERE / "customer-desktop-signing.schema.json"
-SCHEMA_SHA = "67c9956c55276712ce80c2ce14525b131a2c8883b5ef6dbcd1adfbf366f7c9f9"
+SCHEMA_SHA = "c71d5e383b7865264c406a8376e34a14cf6d9e6b2c88a52494a416eea0327642"
 SUPPORT = HERE / "sign-customer-bootstrap.py"
 SUPPORT_SHA = "abf4f7853396adbc0cfa4e3a0785666a4ba8db18ff3c11fb972c86e4e93c0bf6"
 PREREQUISITE_SHA = "34a89f331d1a4869107051f3919812f6700397636a76ed97807c64c04d4a11c5"
@@ -360,8 +362,13 @@ def sign(root, value, raw_input, contents):
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
     support.update(progress=fd, progress_path=path, progress_identity=stamp(info))
     need(stamp(os.fstat(fd)) == stamp(info), "progress")
-    unlock = held(support["UNLOCK"], 65536)
-    need(sha(unlock) == support["UNLOCK_SHA"], "source")
+    unlock_path, unlock_sha = support["UNLOCK"], support["UNLOCK_SHA"]
+    if active_profile:
+        unlock_binding = fixed(contracts["$defs"]["guardianCompilerProvenance"])["unlockSource"]
+        need(unlock_binding["path"] == "scripts/deploy/managed-macos-unlock-keychains.py", "source")
+        unlock_path, unlock_sha = REPO / unlock_binding["path"], unlock_binding["sha256"]
+    unlock = held(unlock_path, 65536)
+    need(sha(unlock) == unlock_sha, "source")
     custody.stable()
     support["ns"]["queues"](custody, 501)
     stage = "admission"
@@ -369,12 +376,38 @@ def sign(root, value, raw_input, contents):
     stage = "unlock"
     os.environ.clear()
     os.environ.update(support["ns"]["ENV"])
-    private = {"__name__": "root_approved_private_unlock", "__file__": str(support["UNLOCK"])}
-    exec(compile(unlock, str(support["UNLOCK"]), "exec"), private)
+    private = {"__name__": "root_approved_private_unlock", "__file__": str(unlock_path)}
+    exec(compile(unlock, str(unlock_path), "exec"), private)
     original_argv = sys.argv
-    sys.argv = [str(support["UNLOCK"])]
+    sys.argv = [str(unlock_path)]
     try:
-        need(private["main"]() == "existing-keychains-unlocked", "unlock")
+        if active_profile:
+            payload = bytearray(sys.stdin.buffer.read(65537))
+            original_stdin = sys.stdin
+            stream = io.BytesIO(payload)
+            input_stream = None
+            try:
+                need(len(payload) <= 65536, "unlock")
+                items = json.loads(payload)
+                expected = [str(Path.home() / "Library/Keychains" / name) for name in unlock_binding["keychainNames"]]
+                need(type(items) is list and len(items) == len(expected) and
+                     all(type(item) is dict and set(item) == {"path", "password"} for item in items) and
+                     sorted(item["path"] for item in items) == sorted(expected), "unlock")
+                input_stream = io.TextIOWrapper(stream)
+                sys.stdin = input_stream
+                with contextlib.redirect_stdout(io.StringIO()):
+                    need(private["main"]() is None, "unlock")
+            finally:
+                sys.stdin = original_stdin
+                payload[:] = b"\0" * len(payload)
+                if not stream.closed:
+                    stream.getbuffer()[:] = b"\0" * len(stream.getvalue())
+                    if input_stream is not None:
+                        input_stream.close()
+                    else:
+                        stream.close()
+        else:
+            need(private["main"]() == "existing-keychains-unlocked", "unlock")
     finally:
         sys.argv = original_argv
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):

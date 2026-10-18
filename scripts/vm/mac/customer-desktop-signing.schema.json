@@ -951,6 +951,14 @@
           "version": "Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
           "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
           "sdkVersion": "26.5"
+        },
+        "unlockSource": {
+          "path": "scripts/deploy/managed-macos-unlock-keychains.py",
+          "sha256": "8b96749f6b6e5f3caf6d9b4fc3c133cef7e2f58e69583e02a68bd1c2adea4337",
+          "keychainNames": [
+            "login.keychain-db",
+            "aglit-signing.keychain-db"
+          ]
         }
       }
     },
