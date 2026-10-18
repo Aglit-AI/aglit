@@ -174,11 +174,32 @@ export class PipelineState {
   }
   private save(job: PipelineJob) {
     job.updatedAt = Date.now();
+    const data = JSON.stringify(job);
+    // Stable identity and state need only a payload write; retain the original
+    // UPSERT for inserts, state transitions and immutable-column mismatches.
+    const updated = this.ctx.storage.sql.exec<{id:string}>(
+      'UPDATE jobs SET data=? WHERE id=? AND request_id=? AND created_at=? AND state=? RETURNING id',
+      data, job.id, job.requestId, job.createdAt, job.state);
+    if ([...updated].length) return;
     this.ctx.storage.sql.exec('INSERT INTO jobs VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET state=excluded.state, data=excluded.data',
-      job.id, job.requestId, job.createdAt, job.state, JSON.stringify(job));
+      job.id, job.requestId, job.createdAt, job.state, data);
   }
   private active(): PipelineJob[] {
     return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('queued','running','dispatching','uncertain') ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
+  }
+  /** Read lease candidates through the existing state index, without retained job payloads. */
+  private running(): PipelineJob[] {
+    return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='running' ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
+  }
+  /** Retained and queued jobs cannot satisfy live listener-busy predicates. */
+  private executing(): PipelineJob[] {
+    return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state IN ('running','dispatching') ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
+  }
+  private queued(): PipelineJob[] {
+    return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='queued' ORDER BY created_at LIMIT 100")].map(row => JSON.parse(row.data));
+  }
+  private hasQueued(): boolean {
+    return [...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1")].length > 0;
   }
   private retentionEligible(job: PipelineJob, hostIntermediates = false): boolean {
     // Failed builds cannot be promoted; preserve uncertain/recent/artifact owners.
@@ -377,8 +398,9 @@ export class PipelineState {
   private listenerBusy():string|null {
     // Uncertain device deployments stay quarantined; they are not live listener work.
     // Native handoff separately proves both original listeners are childless.
-    if(this.active().some(j=>['running','dispatching'].includes(j.state)&&!['build','resource-release'].includes(j.action)&&!(j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release')))return 'original-command-busy';
-    if(this.active().some(j=>!j.listenerUpdateOnly&&['running','dispatching'].includes(j.state)&&['build','resource-release'].includes(j.action)))return 'original-command-busy';
+    const active=this.executing();
+    if(active.some(j=>['running','dispatching'].includes(j.state)&&!['build','resource-release'].includes(j.action)&&!(j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release')))return 'original-command-busy';
+    if(active.some(j=>!j.listenerUpdateOnly&&['running','dispatching'].includes(j.state)&&['build','resource-release'].includes(j.action)))return 'original-command-busy';
     if([...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds LIMIT 1')].length||[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_leases WHERE expires_at>? LIMIT 1',Date.now())].length)return 'original-feature-busy';
     return null;
   }
@@ -606,7 +628,7 @@ export class PipelineState {
     if(result.ok && ['claim','claim-build','heartbeat','authorize'].includes(payload?.body?.action ?? '')) await this.scheduleRunnerWake();
     if (result.ok && payload && (['command','control'].includes(payload.operation ?? '') ||
         ['complete','maintenance-observe'].includes(payload.body?.action ?? '') ||
-        payload.body?.action === 'observe' && this.active().some(job => job.state === 'queued'))) {
+        payload.body?.action === 'observe' && this.hasQueued())) {
       const observedIds = payload.body?.action === 'observe'
         ? new Set([...(payload.body.results ?? []), ...(payload.body.observations ?? [])].map(value => value.deviceId))
         : undefined;
@@ -627,17 +649,17 @@ export class PipelineState {
       .flatMap(row => (JSON.parse(row.data).steps ?? []) as Array<{type:string;notBefore?:number}>)
       .filter(step => step.type==='not-before' && Number.isSafeInteger(step.notBefore) && step.notBefore!>now)
       .map(step => step.notBefore!);
-    times.push(...this.active().filter(job=>job.state==='running'&&(job.leaseExpiresAt??0)>now).map(job=>job.leaseExpiresAt!));
+    times.push(...this.running().filter(job=>(job.leaseExpiresAt??0)>now).map(job=>job.leaseExpiresAt!));
     const next=times.length?Math.min(...times):null;
     if (await this.ctx.storage.getAlarm() !== next) {
       if (next) await this.ctx.storage.setAlarm(next); else await this.ctx.storage.deleteAlarm();
     }
   }
   private expireRunnerLeases(): void {
-    for (const active of this.active()) if (active.state === 'running' && (active.leaseExpiresAt ?? 0) <= Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
+    for (const active of this.running()) if ((active.leaseExpiresAt ?? 0) <= Date.now()) { const readOnly=['inventory','sanity','reconcile'].includes(active.action);active.state=readOnly?'failed':'uncertain';active.error=active.action==='reconcile'?'Read-only inspection expired; device ownership retained':readOnly?'Read-only device check expired; rerun verification':'Runner lease expired; inspect actual device state'; this.save(active); }
   }
   private async notifyQueuedRunners(observedDeviceIds?: Set<string>): Promise<void> {
-    await this.runnerSockets.notify(pipelineWakeChannels(this.active(), Boolean(this.env.PIPELINE_GITHUB_TOKEN), observedDeviceIds));
+    await this.runnerSockets.notify(pipelineWakeChannels(this.queued(), Boolean(this.env.PIPELINE_GITHUB_TOKEN), observedDeviceIds));
   }
   private cdCursor(){return [...this.ctx.storage.sql.exec<{head_sha:string;unsupported:string}>('SELECT head_sha,unsupported FROM cd_cursor WHERE id=1')][0];}
   private cdTargets(){return [...this.ctx.storage.sql.exec<{resource_id:CdResourceId;desired_sha:string;reported_at:number}>('SELECT resource_id,desired_sha,reported_at FROM cd_targets')];}
