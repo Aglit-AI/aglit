@@ -9,6 +9,7 @@ import {
   isAllowedEmailForPatterns,
   normalizeRemoteAccessAllowedEmailPatterns,
 } from './remote-access/email-access-policy';
+import { exactLegacyRule, memberHasDevice, type LegacyAccess, type LegacyAccount } from './team-access-legacy-exact';
 
 export type TeamAccessEnv = { TEAM_ACCESS_STATE?: DurableObjectNamespace };
 /** Internal trusted-worker contract; not a public team access action. */
@@ -54,6 +55,7 @@ export type TeamMember = {
   invitedBy?: string;
   inviterName?: string;
   acceptedAt?: string;
+  legacyAccess?: LegacyAccess;
   invitationId?: string;
   conversation?: InvitationConversation;
   delivery?: 'not_sent' | 'sending' | 'sent' | 'failed' | 'uncertain';
@@ -168,7 +170,8 @@ export function applyTeamOperation(
       : {}),
   });
   if (op.action === 'authorize_notification') {
-    return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted),
+    return { authorized: Boolean(op.deviceId && team.deviceIds.includes(op.deviceId) && accepted &&
+      !Object.prototype.hasOwnProperty.call(member, 'legacyAccess')),
       ...(accepted && member?.acceptedAt ? { acceptedAt: member.acceptedAt } : {}) };
   }
   if (op.action === 'authorize_devices') {
@@ -177,13 +180,13 @@ export function applyTeamOperation(
         op.deviceIds.some(id => typeof id !== 'string' || !team.deviceIds.includes(id)) ||
         new Set(op.deviceIds).size !== op.deviceIds.length)
       throw new TeamPolicyError('Invalid device authorization batch', 400);
-    return { authorizedDeviceIds: op.deviceIds.filter(() => accepted) };
+    return { authorizedDeviceIds: op.deviceIds.filter(deviceId => memberHasDevice(member, deviceId)) };
   }
   if (op.action === 'authorize') {
     if (!op.deviceId || !team.deviceIds.includes(op.deviceId)) return { authorized: false };
     // Explicit pending/revoked records override every legacy wildcard. No static fallback after initialization.
     return {
-      authorized: accepted,
+      authorized: memberHasDevice(member, op.deviceId),
     };
   }
   if (op.action === 'mine')
@@ -533,7 +536,8 @@ export function applyInvitationConversationOperation(
 }
 /** Private team binding. Only authenticated server principals and trusted catalog seeds cross this boundary. */
 export class TeamAccessState {
-  constructor(private readonly ctx: DurableObjectState) {}
+  constructor(private readonly ctx: DurableObjectState,
+    private readonly lookupLegacyAccount?: (email: string) => Promise<LegacyAccount | null>) {}
   /** Membership comes from the policy; the caller supplies only its authenticated principal. */
   async updateRealtimeVoicePreference(
     team: TeamDefinition,
@@ -608,6 +612,30 @@ export class TeamAccessState {
         assertTeamScope(policy, body.team);
         const before = JSON.stringify(existing);
         const operation = body.operation;
+        // Restore the pre-existing literal grant, not invitation eligibility or
+        // wildcard policy. The same transaction preserves concurrent revocation.
+        if (existing && this.lookupLegacyAccount &&
+            ['authorize', 'authorize_devices'].includes(operation.action)) {
+          const email = normalizedEmail(operation.email);
+          const rule = !email.includes('*') && singleEmail(email) ? exactLegacyRule(policy, body.team, email) : null;
+          const requested = operation.action === 'authorize' ? [operation.deviceId] : operation.deviceIds;
+          const auditKey = `legacy-exact-access:v1:${email}`;
+          if (rule && Array.isArray(requested) && requested.some(id => rule.deviceIds.includes(id!)) &&
+              !await transaction.get(auditKey)) {
+            const account = await this.lookupLegacyAccount(email);
+            if (account?.email === email) {
+              const restoredAt = new Date().toISOString();
+              const legacyAccess: LegacyAccess = { kind: 'restored-exact-email-v1',
+                ruleId: rule.id, deviceIds: [...rule.deviceIds], restoredAt };
+              const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(before));
+              await transaction.put(auditKey, { kind: 'aglit-legacy-exact-access-restoration-v1',
+                companyId: body.team.companyId, teamId: body.team.teamId, account,
+                previousPolicySha256: [...new Uint8Array(hash)].map(value => value.toString(16).padStart(2, '0')).join(''),
+                originalRule: structuredClone(rule), legacyAccess });
+              policy.members.push({ email, role: 'member', status: 'accepted', legacyAccess });
+            }
+          }
+        }
         const requests = (policy.invitationRequests ??= []);
         // Cold decisions remain separately persisted. Rehydrate only the exact
         // record needed for rejection enforcement or retry idempotency.
