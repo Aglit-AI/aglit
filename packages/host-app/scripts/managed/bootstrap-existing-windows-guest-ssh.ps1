@@ -32,7 +32,7 @@ function PrivateDirectory([string]$path,[Security.Principal.SecurityIdentifier]$
 }
 function Native([string]$exe,[string]$arguments,[int]$timeout=30){
  $child=[Diagnostics.Process]::new();$child.StartInfo=[Diagnostics.ProcessStartInfo]::new($exe,$arguments);$child.StartInfo.UseShellExecute=$false;$child.StartInfo.CreateNoWindow=$true;$child.StartInfo.RedirectStandardOutput=$true;$child.StartInfo.RedirectStandardError=$true
- try{if(!$child.Start()){throw 'Native child unavailable'};$output=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null);if(!$child.WaitForExit($timeout*1000)){throw 'Native child timed out'};$text=$output.GetAwaiter().GetResult();$errors.GetAwaiter().GetResult();if($child.ExitCode -ne 0 -or $text.Length -gt 65536){throw 'Native child rejected'};return $text}
+ try{if(!$child.Start()){throw 'Native child unavailable'};$output=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null);if(!$child.WaitForExit($timeout*1000)){throw 'Native child timed out'};$text=$output.GetAwaiter().GetResult();$null=$errors.GetAwaiter().GetResult();if($child.ExitCode -ne 0 -or $text.Length -gt 65536){throw 'Native child rejected'};return $text}
  finally{if($child.Id -and !$child.HasExited){$child.Kill();$child.WaitForExit(5000)|Out-Null};$child.Dispose()}
 }
 try{
