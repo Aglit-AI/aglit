@@ -95,8 +95,9 @@ function planHostDependencies(source,revision,dependencyRoot){
  // Frozen Git verification above binds every input to this job's revision.
  // The reusable install belongs to those bytes, not to a particular commit.
  const identity=JSON.stringify({protocol:PROTOCOL,files:[...files].map(([name,bytes])=>[name,digest(bytes)])});
- const directory=path.join(source,'node_modules/.pipeline-host');
  const owner=Buffer.from(identity+'\n');
+ const projects=path.join(source,'node_modules/.pipeline-host-projects');
+ const directory=path.join(projects,digest(owner));
  const ownedDirectory=dir=>{
   if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});
   const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owned host dependency directory required');
@@ -119,7 +120,10 @@ function planHostDependencies(source,revision,dependencyRoot){
  };
  const prepare=()=>{
   const modules=path.join(source,'node_modules');ownedDirectory(modules);
-  if(fs.readdirSync(modules).some(name=>name!=='.pipeline-host'))throw Error('Host dependency root contains another installation; preserve original');
+  if(fs.readdirSync(modules).some(name=>!['.pipeline-host','.pipeline-host-projects'].includes(name)))throw Error('Host dependency root contains another installation; preserve original');
+  // A changed frozen graph gets its own install. Retain the previous projection
+  // and its pnpm store; identical bytes continue to select the same project.
+  ownedDirectory(projects);
   if(fs.existsSync(directory))sameOwner();
   else{ownedDirectory(directory);fs.writeFileSync(path.join(directory,'.inputs.json'),owner,{flag:'wx',mode:0o600});}
   for(const [name,bytes]of files){const file=path.join(directory,name);let parent=directory;for(const dir of name.split('/').slice(0,-1)){parent=path.join(parent,dir);ownedDirectory(parent);}if(fs.existsSync(file))same(file,bytes);else fs.writeFileSync(file,bytes,{flag:'wx',mode:0o600});}
@@ -129,7 +133,31 @@ function planHostDependencies(source,revision,dependencyRoot){
  const link=()=>{
   verify();const target=path.join(directory,'node_modules'),file=path.join(source,'packages/host-app/node_modules');
   if(!fs.statSync(target).isDirectory()||fs.realpathSync(target)!==target)throw Error('Canonical projected host modules required');
-  try{const s=fs.lstatSync(file);if(!s.isSymbolicLink()||fs.realpathSync(file)!==target)throw Error('Original host modules preserved');}
+  try{const s=fs.lstatSync(file);if(!s.isSymbolicLink())throw Error('Original host modules preserved');
+   const previous=fs.realpathSync(file);
+   if(previous!==target){
+    const oldDirectory=path.dirname(previous),legacy=path.join(source,'node_modules/.pipeline-host');
+    if(path.basename(previous)!=='node_modules'||oldDirectory!==legacy&&!(path.dirname(oldDirectory)===projects&&/^[a-f0-9]{64}$/.test(path.basename(oldDirectory))))throw Error('Original host modules preserved');
+    ownedDirectory(oldDirectory);
+    const receipt=path.join(oldDirectory,'.inputs.json'),stat=fs.lstatSync(receipt);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>1024**2||process.getuid&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Protected previous host dependency inputs required');
+    const bytes=fs.readFileSync(receipt),record=JSON.parse(bytes);
+    if(record.protocol!==PROTOCOL||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&digest(bytes)!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
+    for(const row of record.files){
+     if(!Array.isArray(row)||row.length!==2||typeof row[0]!=='string'||!row[0]||path.isAbsolute(row[0])||row[0].split('/').some(p=>!p||p==='.'||p==='..')||!/^[a-f0-9]{64}$/.test(row[1]))throw Error('Original host dependency receipt preserved');
+     const oldFile=path.join(oldDirectory,row[0]),oldStat=fs.lstatSync(oldFile);
+     if(!oldStat.isFile()||oldStat.isSymbolicLink()||oldStat.nlink!==1||oldStat.size>32*1024**2||fs.realpathSync(oldFile)!==oldFile||process.getuid&&(oldStat.uid!==process.getuid()||(oldStat.mode&0o077))||digest(fs.readFileSync(oldFile))!==row[1])throw Error('Original host dependency projection preserved');
+    }
+    const temporary=file+'.'+crypto.randomUUID()+'.tmp';fs.symlinkSync(target,temporary,process.platform==='win32'?'junction':'dir');
+    try{
+     if(!fs.lstatSync(file).isSymbolicLink()||fs.realpathSync(file)!==previous)throw Error('Original host modules changed');
+     // Windows cannot replace an existing junction with rename. Its target is
+     // retained and restored on a failed selection; never remove an install.
+     if(process.platform==='win32')fs.unlinkSync(file);
+     try{fs.renameSync(temporary,file);}catch(error){if(process.platform==='win32'&&!fs.existsSync(file))fs.symlinkSync(previous,file,'junction');throw error;}
+    }finally{if(fs.existsSync(temporary))fs.unlinkSync(temporary);}
+   }
+  }
   catch(error){if(error.code!=='ENOENT')throw error;fs.symlinkSync(target,file,process.platform==='win32'?'junction':'dir');}
  };
  return {protocol:PROTOCOL,directory,modules:path.join(directory,'node_modules/.modules.yaml'),fingerprint:digest(owner),prepare,verify,verifyLink,link};
