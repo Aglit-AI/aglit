@@ -3779,7 +3779,20 @@ components:
             workflowId: { type: string }
             reason: { type: string, minLength: 1, maxLength: 500 }
     PipelineListenerContinuation: {"type":"object","additionalProperties":false,"required":["parentJobId","parentUpdatedAt","parentSource","parentBuildPid","parentBuildBirthDigest","parentBuildPlanDigest","continuedAt"],"properties":{"parentJobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"parentUpdatedAt":{"type":"integer","minimum":1},"parentSource":{"type":"string","pattern":"^[a-f0-9]{40}$"},"parentBuildPid":{"type":"integer","minimum":1},"parentBuildBirthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"parentBuildPlanDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"continuedAt":{"type":"integer","minimum":1}}}
-    PipelineListenerUpdate: {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"6274c588cc041450"},"physicalHost":{"const":"allens-macbook-pro.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
+    PipelineListenerUpdate:
+      oneOf:
+        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"6274c588cc041450"},"physicalHost":{"const":"allens-macbook-pro.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
+        - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason","version"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"ecc0ab8810cb1ebf"},"physicalHost":{"const":"allens-windows.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":3},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"}}}
+    PipelineWindowsDesktopProfile:
+      description: Immutable native custody pins for the original Windows listener job. No secret paths or key material.
+      type: object
+      additionalProperties: false
+      required: [configurationDigest, publisherKeyId, physicalHardwareId, runtimeSid]
+      properties:
+        configurationDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        publisherKeyId: { type: string, pattern: '^[a-f0-9]{64}$' }
+        physicalHardwareId: { type: string, format: uuid }
+        runtimeSid: { type: string, pattern: '^S-1-5-21-(\d+-){3}\d+$' }
     PipelineCommand:
       oneOf:
         - type: object
@@ -3788,12 +3801,15 @@ components:
           allOf:
             - if: { required: [automaticPublication], properties: { automaticPublication: { const: true } } }
               then: { required: [submitForReview], properties: { submitForReview: { const: true }, flowId: { const: mobile }, resourceId: { const: testflight }, channel: { const: canary }, compileOnly: { const: false }, pairedMobileRelease: { const: false } } }
+            - if: { required: [listenerPlatform] }
+              then: { required: [listenerUpdateOnly, flowId, resourceId, channel], properties: { listenerUpdateOnly: { const: true }, flowId: { const: public-api }, resourceId: { const: public-worker }, channel: { const: production } }, not: { anyOf: [{ required: [continueListenerJobId] }, { required: [expectedListenerUpdatedAt] }] } }
             - if: { required: [continueListenerJobId] }
               then: { required: [expectedListenerUpdatedAt, listenerUpdateOnly], properties: { listenerUpdateOnly: { const: true }, resourceId: { const: public-worker }, flowId: { const: public-api }, channel: { const: production } } }
             - if: { required: [expectedListenerUpdatedAt] }
               then: { required: [continueListenerJobId] }
           properties:
             action: { type: string, const: resource-release }
+            listenerPlatform: { type: string, const: win, description: Explicit original Windows listener-only admission; never a Worker publication. }
             listenerUpdateOnly: { type: boolean, description: "Explicit guarded build-then-command listener handoff only. No Worker publication, credential change or device runtime restart." }
             continueListenerJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             expectedListenerUpdatedAt: { type: integer, minimum: 1 }
@@ -4156,21 +4172,10 @@ components:
         type: { type: string, const: native-desktop-qualification }
         proof: { $ref: '#/components/schemas/PipelineNativeDesktopQualification' }
     PipelineNativeDesktopQualification:
-      description: Authenticated socket proof from an original verified native listener pair. Contains no private paths or credentials.
-      type: object
-      additionalProperties: false
-      required: [version, platform, producer, jobId, source, configurationDigest, planDigest, pid, birthDigest, checkedAt]
-      properties:
-        version: { type: integer, const: 1 }
-        platform: { type: string, const: mac }
-        producer: { type: string, const: managed-shell-v1 }
-        jobId: { type: string, format: uuid }
-        source: { type: string, pattern: '^[a-f0-9]{40}$' }
-        configurationDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
-        planDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
-        pid: { type: integer, minimum: 1 }
-        birthDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
-        checkedAt: { type: integer, minimum: 0 }
+      description: Fresh authenticated native listener proof; Windows requires the original verified v3 paired admission and protected publisher.
+      oneOf:
+        - {"type":"object","additionalProperties":false,"required":["version","platform","producer","jobId","source","configurationDigest","planDigest","pid","birthDigest","checkedAt"],"properties":{"version":{"type":"integer","const":1},"platform":{"type":"string","const":"mac"},"producer":{"type":"string","const":"managed-shell-v1"},"jobId":{"type":"string","format":"uuid"},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configurationDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"pid":{"type":"integer","minimum":1},"birthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"checkedAt":{"type":"integer","minimum":0}}}
+        - {"type":"object","additionalProperties":false,"required":["version","platform","producer","jobId","source","configurationDigest","planDigest","pid","birthDigest","checkedAt","deviceId","physicalHost","physicalHardwareId","runtimeSid","publisherKeyId"],"properties":{"version":{"type":"integer","const":2},"platform":{"type":"string","const":"win"},"producer":{"type":"string","const":"managed-shell-v1"},"jobId":{"type":"string","format":"uuid"},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"configurationDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"pid":{"type":"integer","minimum":1},"birthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"checkedAt":{"type":"integer","minimum":0},"deviceId":{"const":"ecc0ab8810cb1ebf"},"physicalHost":{"const":"allens-windows.tailnet.ts.net"},"physicalHardwareId":{"type":"string","format":"uuid"},"runtimeSid":{"type":"string","pattern":"^S-1-5-21-(\\d+-){3}\\d+$"},"publisherKeyId":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}
     PipelineDesktopCdStatus:
       type: object
       additionalProperties: false
@@ -4188,7 +4193,7 @@ components:
               platform: { type: string, enum: [mac, win] }
               canaryEnabled: { type: boolean }
               productionEnabled: { type: boolean }
-              builder: { type: string, enum: [native-mac, unqualified] }
+              builder: { type: string, enum: [native-mac, native-win, unqualified] }
               reason: { type: string, maxLength: 400 }
         rollouts:
           type: array
@@ -4443,7 +4448,7 @@ components:
             body: { type: object, additionalProperties: true }
     PipelineRunnerRequest:
       oneOf:
-        - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","planDigest","oldPid","listenerKind"],"properties":{"action":{"const":"listener-prepare"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"oldPid":{"type":"integer","minimum":1},"listenerKind":{"enum":["build","commands"]}}}
+        - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","planDigest","oldPid","listenerKind"],"properties":{"action":{"const":"listener-prepare"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"oldPid":{"type":["integer","null"],"minimum":1},"listenerKind":{"enum":["build","commands"]},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"},"initialCommandListener":{"const":true}},"allOf":[{"if":{"required":["initialCommandListener"]},"then":{"required":["profile"],"properties":{"listenerKind":{"const":"commands"},"oldPid":{"const":null}}},"else":{"properties":{"oldPid":{"type":"integer","minimum":1}}}}]}
         - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","ticket","planDigest","listenerKind"],"properties":{"action":{"const":"listener-attempt"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"ticket":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"listenerKind":{"enum":["build","commands"]}}}
         - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","ticket","planDigest","listenerKind"],"properties":{"action":{"const":"listener-status"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"ticket":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"listenerKind":{"enum":["build","commands"]}}}
         - {"type":"object","additionalProperties":false,"required":["action","jobId","ticket","planDigest","source","pid","birthDigest","listenerKind"],"properties":{"action":{"const":"listener-ready"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"ticket":{"type":"string","pattern":"^[a-f0-9-]{36}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"pid":{"type":"integer","minimum":1},"birthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"listenerKind":{"enum":["build","commands"]}}}
@@ -4630,7 +4635,7 @@ components:
               type: string
               const: claim-build
             listenerSource: { type: string, pattern: "^[a-f0-9]{40}$", description: "Frozen source of the exact-job one-shot updater." }
-            listenerCapability: { const: guarded-listeners-v2, description: "Exact-job original-profile one-shot updater capability. Ordinary listeners never claim listener handoffs." }
+            listenerCapability: { enum: [guarded-listeners-v2, guarded-windows-listeners-v1], description: "Exact-job original-profile one-shot updater capability. Ordinary listeners never claim listener handoffs." }
             platform: { type: string, enum: [mac, win] }
             jobId:
               type: string
@@ -4800,6 +4805,7 @@ components:
         hostProducerAdmission: { allOf: [{ $ref: '#/components/schemas/PipelineHostProducerAdmission' }], readOnly: true }
         hostProducerObservedAt: { type: integer, minimum: 0, readOnly: true }
         listenerUpdateOnly: { type: boolean }
+        listenerPlatform: { type: string, const: win }
         listenerContinuedBy:
           type: object
           readOnly: true

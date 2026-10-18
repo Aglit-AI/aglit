@@ -2,6 +2,7 @@ import type { DurableObjectState, WebSocket as WorkerWebSocket } from '@cloudfla
 import { pipelineRunnerScope, runnerCredentialDigest, type PipelineRunnerScope } from './pipeline-runner-auth';
 import type { PipelineEnv } from './pipeline-state';
 import { strictObject } from './pipeline-contract';
+import {parseNativeDesktopQualification,matchingNativeDesktopPair} from './pipeline-desktop-qualification';
 import type { PipelineWakeChannel } from './pipeline-runner-wake';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 type Qualification = components['schemas']['PipelineNativeDesktopQualification'];
@@ -9,7 +10,10 @@ type Attachment = { scope: PipelineRunnerScope; credential: string; ingress: str
 /** Metadata-free wakeups and existing strict runner operations over hibernating sockets. */
 export class PipelineRunnerSockets {
   private qualifiedMacBuild: Qualification | null = null;
-  constructor(private ctx: DurableObjectState, private env: PipelineEnv, private qualifies: (proof: Qualification, channel: string, ticket?: string) => boolean) {}
+  private ctx:DurableObjectState;
+  private env:PipelineEnv;
+  private qualifies:(proof:Qualification,channel:string,ticket?:string)=>boolean;
+  constructor(ctx:DurableObjectState,env:PipelineEnv,qualifies:(proof:Qualification,channel:string,ticket?:string)=>boolean){this.ctx=ctx;this.env=env;this.qualifies=qualifies;}
   async connect(request: Request): Promise<Response> {
     const scope = await pipelineRunnerScope(request, this.env);
     const ingress = request.headers.get('x-aglit-pipeline-ingress');
@@ -26,7 +30,7 @@ export class PipelineRunnerSockets {
       credential: await runnerCredentialDigest(request.headers.get('authorization')!),
       ingress: await runnerCredentialDigest(ingress),
     } satisfies Attachment);
-    server.send(JSON.stringify({ type: 'wake', nativeDesktopQualification: 1 }));
+    server.send(JSON.stringify({ type: 'wake', nativeDesktopQualification: 1, nativeWindowsDesktopQualification: 2 }));
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
   }
   private async current(socket: WorkerWebSocket): Promise<Attachment | null> {
@@ -40,15 +44,17 @@ export class PipelineRunnerSockets {
     }
     return attachment;
   }
-  async nativeMacQualified(): Promise<boolean> {
+  async nativeMacQualified(): Promise<boolean> {return this.nativeQualified('mac');}
+  async nativeWindowsQualified(): Promise<boolean> {return this.nativeQualified('win');}
+  private async nativeQualified(platform:'mac'|'win'): Promise<boolean> {
     const proofs: { channel: string; proof: Qualification }[] = [];
     for (const socket of this.ctx.getWebSockets()) {
       const attachment = await this.current(socket), proof = attachment?.qualification;
-      if (attachment && proof && Date.now() >= proof.checkedAt && Date.now() - proof.checkedAt < 150000 && this.qualifies(proof, attachment.channel)) proofs.push({channel: attachment.channel, proof});
+      if (attachment && proof && proof.platform===platform && Date.now() >= proof.checkedAt && Date.now() - proof.checkedAt < 150000 && this.qualifies(proof, attachment.channel)) proofs.push({channel: attachment.channel, proof});
     }
-    this.qualifiedMacBuild=null;
+    if(platform==='mac')this.qualifiedMacBuild=null;
     return proofs.some(a => a.channel === 'builds' && proofs.some(b => b.channel === 'commands' &&
-      a.proof.jobId === b.proof.jobId && a.proof.source === b.proof.source && a.proof.configurationDigest === b.proof.configurationDigest && Boolean(this.qualifiedMacBuild=a.proof)));
+      matchingNativeDesktopPair(a.proof,b.proof) && (platform!=='mac'||Boolean(this.qualifiedMacBuild=a.proof))));
   }
   matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>): boolean {
     const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof]));
@@ -62,7 +68,7 @@ export class PipelineRunnerSockets {
     for (const socket of this.ctx.getWebSockets()) {
       const attachment = await this.current(socket);
       if (!attachment || !channels.has(attachment.channel as PipelineWakeChannel)) continue;
-      try { socket.send(JSON.stringify({ type: 'wake', nativeDesktopQualification: 1 })); } catch { socket.close(1011, 'Reconnect runner'); }
+      try { socket.send(JSON.stringify({ type: 'wake', nativeDesktopQualification: 1, nativeWindowsDesktopQualification: 2 })); } catch { socket.close(1011, 'Reconnect runner'); }
     }
   }
   async message(socket: WorkerWebSocket, raw: string | ArrayBuffer,
@@ -76,24 +82,8 @@ export class PipelineRunnerSockets {
       if (frame.type === 'native-desktop-qualification') {
         rejectionReason = 'Native qualification shape rejected';
         strictObject(frame, ['type','proof','ticket']);
-        const proof = frame.proof;
-        strictObject(proof, ['version','platform','producer','jobId','source','configurationDigest','planDigest','pid','birthDigest','checkedAt']);
-        if (proof.version !== 1 || proof.platform !== 'mac' || proof.producer !== 'managed-shell-v1' ||
-            typeof proof.jobId !== 'string' || !/^[a-f0-9-]{36}$/.test(proof.jobId) ||
-            typeof proof.source !== 'string' || !/^[a-f0-9]{40}$/.test(proof.source) ||
-            typeof proof.configurationDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.configurationDigest) ||
-            typeof proof.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.planDigest) ||
-            typeof proof.birthDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.birthDigest) ||
-            typeof proof.pid !== 'number' || !Number.isSafeInteger(proof.pid) || proof.pid < 1 ||
-            typeof proof.checkedAt !== 'number' || !Number.isSafeInteger(proof.checkedAt) ||
-            !['builds','commands'].includes(attachment.channel) || typeof frame.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.ticket)) throw Error('Unverified native desktop qualification');
-        if (proof.checkedAt > Date.now()) { rejectionReason = 'Native qualification timestamp future'; throw Error(rejectionReason); }
-        if (Date.now() - proof.checkedAt >= 150000) { rejectionReason = 'Native qualification timestamp expired'; throw Error(rejectionReason); }
-        const qualification: Qualification = {
-          version: proof.version, platform: proof.platform, producer: proof.producer,
-          jobId: proof.jobId, source: proof.source, configurationDigest: proof.configurationDigest,
-          planDigest: proof.planDigest, pid: proof.pid, birthDigest: proof.birthDigest, checkedAt: proof.checkedAt,
-        };
+        const qualification=parseNativeDesktopQualification(frame.proof);
+        if(!['builds','commands'].includes(attachment.channel)||typeof frame.ticket!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(frame.ticket))throw Error('Unverified native desktop qualification');
         rejectionReason = 'Native qualification custody rejected';
         if (!this.qualifies(qualification, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
         socket.serializeAttachment({...attachment, qualification});
