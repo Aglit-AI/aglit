@@ -207,13 +207,14 @@ export interface CustomerMacFirstDesktopDependencies {
   checkpoint(value: CustomerMacFirstDesktopCheckpoint): Promise<void>;
   progress(phase: 'Opening your mini computer' | 'Checking your mini computer' | 'Checking restart'): void;
 }
+export type CustomerMacDesktopRecoveryDependencies = Omit<CustomerMacFirstDesktopDependencies, 'coldRestartOriginal' | 'checkpoint'>;
 /** One continuation per native owner. No renderer-supplied proof, native path, target or credential admission. */
 export class CustomerMacFirstDesktop {
   private busy = false;
   private stopped = false;
   private readonly displays = new Set<PrivateVncSession>();
   private closing?: Promise<void>;
-  constructor(private readonly deps: CustomerMacFirstDesktopDependencies) {}
+  constructor(private readonly deps: CustomerMacFirstDesktopDependencies | CustomerMacDesktopRecoveryDependencies) {}
   private deadlineCheck(deadline: number) { if (this.stopped || this.deps.signal.aborted || performance.now() >= deadline) throw unavailable(); }
   /** Only this coordinator's original native viewer children; no persisted target or adoption. */
   closeOwnedDisplays(): Promise<void> {
@@ -290,6 +291,8 @@ export class CustomerMacFirstDesktop {
     } finally { endpoint.dispose(); await vnc.close(); this.displays.delete(vnc); }
   }
   async finish(context: CustomerMacDesktopContext): Promise<CustomerMacFirstDesktopCheckpoint> {
+    const complete = this.deps;
+    if (!('coldRestartOriginal' in complete) || !('checkpoint' in complete)) throw unavailable();
     if (this.busy || this.stopped || this.deps.signal.aborted) throw unavailable(); this.busy = true;
     // One process-local monotonic deadline spans first sign-in, observations and cold boot. Never IPC absolute clocks.
     const deadline = performance.now() + 360000;
@@ -300,13 +303,40 @@ export class CustomerMacFirstDesktop {
       this.deps.progress('Opening your mini computer');
       const first = await this.reach(context, enrolled, await this.deps.takeDisplayEndpoint(deadline), deadline);
       this.deps.progress('Checking restart');
-      const next = await this.deps.coldRestartOriginal(context, enrolled, deadline);
+      const next = await complete.coldRestartOriginal(context, enrolled, deadline);
       const cold = await this.reach(context, enrolled, next, deadline, first.observation.bootSessionUuid);
       const checkpoint: CustomerMacFirstDesktopCheckpoint = { kind: 'aglit-customer-mac-first-desktop-checkpoint-v1', binding: context.binding,
         enrolled, firstBoot: first.observation, coldBoot: cold.observation, firstDesktopFrameSha256: first.frame,
         coldDesktopFrameSha256: cold.frame, observedAtUTC: new Date().toISOString(), runtimeReady: false, modelAccountsCopied: false, distributionEligible: false };
       checkCustomerMacDesktopContract(checkpoint, 'checkpoint'); this.deadlineCheck(deadline); await this.deps.assertOriginal(context, enrolled);
-      await this.deps.checkpoint(checkpoint); this.deadlineCheck(deadline); this.deps.progress('Checking your mini computer'); return Object.freeze(checkpoint);
+      await complete.checkpoint(checkpoint); this.deadlineCheck(deadline); this.deps.progress('Checking your mini computer'); return Object.freeze(checkpoint);
     } finally { this.busy = false; }
+  }
+  /** Reopen the same enrolled desktop; never enroll again or rewrite its first-desktop checkpoint. */
+  async recover(context: CustomerMacDesktopContext, previousBoot: string, deadline: number) {
+    if (this.busy || this.stopped || this.deps.signal.aborted || !Number.isFinite(deadline) || deadline > performance.now() + 360000) throw unavailable();
+    this.busy = true;
+    try {
+      this.deadlineCheck(deadline);
+      const enrolled = await this.deps.credentialStore.load(context, () => this.deps.assertContext(context));
+      if (!exact(enrolled.binding, context.binding)) throw unavailable();
+      this.deps.progress('Opening your mini computer');
+      // Only the existing effect-free status challenge may repeat while boot finishes.
+      for (;;) {
+        try { await this.status(context, enrolled, deadline); break; }
+        catch { this.deadlineCheck(deadline); await this.deps.assertOriginal(context, enrolled);
+          await new Promise(resolve => setTimeout(resolve, Math.min(1000, Math.max(1, deadline - performance.now())))); }
+      }
+      const result = await this.reach(context, enrolled, await this.deps.takeDisplayEndpoint(deadline), deadline, previousBoot);
+      this.deadlineCheck(deadline); await this.deps.assertOriginal(context, enrolled);
+      return result;
+    } finally { this.busy = false; }
+  }
+  async verifyCurrentDesktop(context: CustomerMacDesktopContext, expectedBoot: string): Promise<void> {
+    const deadline = performance.now() + 30000; this.deadlineCheck(deadline);
+    const enrolled = await this.deps.credentialStore.load(context, () => this.deps.assertContext(context));
+    const observed = await this.observe(context, enrolled, deadline);
+    if (observed.bootSessionUuid !== expectedBoot || !this.desktop(observed, context) || observed.secureToken !== 'enabled' || observed.volumeOwner !== 'yes') throw unavailable();
+    await this.deps.assertOriginal(context, enrolled); this.deadlineCheck(deadline);
   }
 }
