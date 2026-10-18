@@ -36,6 +36,12 @@ export function changedCdResources(paths: readonly string[], previousUnsupported
   // need delivery at the observed source; mapping alone is not release proof.
   for (const name of previousUnsupported) includePackage(name);
   for (const path of paths) {
+    // The native host loads this existing shared UI from the public Worker.
+    // Publishing renderer changes does not qualify a native app or guest rollout.
+    if (/^packages\/(?:desktop-app\/(?:src|shared)\/|host-setup-shared\/src\/ui\/)/.test(path)) {
+      resources.add('public-worker');
+      continue;
+    }
     // Upload tooling and erased public API interfaces do not change installed apps.
     if(/^packages\/mobile-app\/scripts\/(?:deploy-ios\.js|asc-status\.js)$/.test(path)){resources.add('public-worker');continue;}
     if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(path)){resources.add('public-worker');continue;}
