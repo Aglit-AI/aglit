@@ -57,7 +57,8 @@ int wmain(int argc,wchar_t **argv) {
   L"if(([BitConverter]::ToString($h.ComputeHash($hb))).Replace('-','').ToLowerInvariant()-cne$p.helperSha256){throw 'Frozen source required'};"
   L"&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($hb))) -Mode Serve -PlanFile $plan -PlanSha256 '%ls' -FrozenSourcePath $helper"
   L"}finally{$h.Dispose()}}finally{$ps.Dispose();$hs.Dispose()}}catch{"
-  L"exit (0x76000000 -bor (([Math]::Min(65535,[Math]::Max(0,[int]$_.InvocationInfo.ScriptLineNumber))) -shl 8) -bor ($_.Exception.HResult -band 255))}",ROOT,argv[1],argv[1])<0)goto done;
+  L"$line=[int]$_.InvocationInfo.ScriptLineNumber;if($_.ScriptStackTrace -match ': line ([0-9]{1,5})'){$line=[int]$Matches[1]};"
+  L"exit (0x76000000 -bor (([Math]::Min(65535,[Math]::Max(0,$line))) -shl 8) -bor ($_.Exception.HResult -band 255))}",ROOT,argv[1],argv[1])<0)goto done;
  code=21;SetLastError(ERROR_SUCCESS);if(!CryptBinaryToStringW((BYTE*)script,(DWORD)(wcslen(script)*sizeof(wchar_t)),CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,NULL,&size))goto done;
  code=22;SetLastError(ERROR_SUCCESS);base64=HeapAlloc(GetProcessHeap(),0,size*sizeof(wchar_t));if(!base64)goto done;
  code=23;SetLastError(ERROR_SUCCESS);if(!CryptBinaryToStringW((BYTE*)script,(DWORD)(wcslen(script)*sizeof(wchar_t)),CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,base64,&size))goto done;
