@@ -98,6 +98,7 @@ export class PipelineState {
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
       CREATE INDEX IF NOT EXISTS jobs_action_created ON jobs(json_extract(data, '$.action'), created_at DESC);
+      CREATE INDEX IF NOT EXISTS jobs_listener_platform_created ON jobs(COALESCE(json_extract(data,'$.listenerPlatform'),'mac'),created_at DESC,id DESC) WHERE json_extract(data,'$.listenerUpdateOnly')=1;
       CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
@@ -806,6 +807,12 @@ export class PipelineState {
         const resourceChecks=active.filter(j=>j.action==='resource-release'&&['testflight','google-play','public-worker'].includes(j.resourceId??'')&&j.state==='uncertain').flatMap(j=>
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
+        // Current listener receipts must remain visible after routine jobs fill
+        // recent history; older uncertain attempts remain separate records.
+        for(const platform of ['mac','win']){
+          const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.listenerUpdateOnly')=1 AND COALESCE(json_extract(data,'$.listenerPlatform'),'mac')=? ORDER BY created_at DESC,id DESC LIMIT 1",platform)][0];
+          if(row){const job=JSON.parse(row.data) as PipelineJob;visible.set(job.id,job);}
+        }
         const hostVisible=new Map<string,PipelineJob>();
         // Rollout references must outlive the recent-history window so the
         // operator can inspect and cancel exact unstarted original attempts.
