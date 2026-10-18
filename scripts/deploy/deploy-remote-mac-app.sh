@@ -893,7 +893,7 @@ if (missing.length > 0) {
 
 disable_remote_physical_host_managed_runtime_for_vm_target() {
   echo "Ensuring remote physical host managed runtime is disabled for VM-only rollout..."
-  run_host_shell "$(declare -f preserve_native_host_controller)"$'\n''
+  run_host_shell "export PATH; $(declare -f preserve_native_host_controller)"$'\n''
 set +e
 if preserve_native_host_controller; then exit 0; else preservation_status=$?; fi
 if [ "$preservation_status" != 1 ]; then exit "$preservation_status"; fi
