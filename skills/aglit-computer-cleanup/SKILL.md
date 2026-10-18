@@ -152,6 +152,10 @@ keeps the original nice=15 policy and bounds the entire owned operation to twent
 minutes. Reserve the complete native removal timeout plus shutdown margin before
 starting deletion; insufficient time means defer and retry, never partial disposal.
 
+Keep source-fingerprint probes read-only: disable Git diff index auto-refresh,
+external diff and text conversion as well as filesystem monitors. A timed-out
+metadata probe must not strand an index lock that prevents later cleanup.
+
 For interrupted explicit dependency-only cleanup, preserve the original private
 plan and `retiring` intent. The same supported plan/recover entry point can
 revalidate and resume completed target boundaries. Never clear the intent to retry;

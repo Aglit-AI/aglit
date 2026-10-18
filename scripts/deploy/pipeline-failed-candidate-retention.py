@@ -29,6 +29,15 @@ def require(condition, reason):
         raise ValueError(reason)
 
 
+def preserved_source_diff(source):
+    # diff.autoRefreshIndex can write index.lock even during a metadata probe.
+    # Keep guard reads independent of native filesystem watchers, external diff
+    # commands and text-conversion drivers, including when the timeout fires.
+    return guards.git(source, "-c", "diff.autoRefreshIndex=false", "diff", "HEAD",
+                      "--binary", "--full-index", "--abbrev=40", "--no-ext-diff",
+                      "--no-textconv", timeout=15).stdout
+
+
 def directory(path):
     require(path.is_dir() and not path.is_symlink() and path.resolve() == path,
             "missing-or-aliased-directory")
@@ -181,7 +190,7 @@ def dependency_snapshot(source, sha, updated):
     status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
     return {"metadata": metadata, "packageInputs": manifests, "targets": targets,
             "preservedSourceStatusSha256": hashlib.sha256(status.encode()).hexdigest(),
-            "preservedSourceDiffSha256": hashlib.sha256(guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout.encode()).hexdigest()}
+            "preservedSourceDiffSha256": hashlib.sha256(preserved_source_diff(source).encode()).hexdigest()}
 
 
 def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retention"):
@@ -379,7 +388,7 @@ def private_manual_record(path):
 
 def manual_source_unchanged(source, selection):
     status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
-    diff = guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
+    diff = preserved_source_diff(source)
     require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]
             and hashlib.sha256(diff.encode()).hexdigest() == selection["preservedSourceDiffSha256"],
             "manual-preserved-source-changed")
@@ -628,7 +637,7 @@ def manual_main(args):
                     require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
                     manual_deletion_progress(intent, plan_path, None)
                 status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
-                diff = guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
+                diff = preserved_source_diff(source)
                 require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]
                         and hashlib.sha256(diff.encode()).hexdigest() == selection["preservedSourceDiffSha256"]
                         and guards.git(args.repo, "rev-parse", "--verify", selection["branch"]).stdout.strip() == sha
@@ -817,7 +826,7 @@ def main():
                     status = guards.git(Path(latest["path"]), "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
                     require(hashlib.sha256(status.encode()).hexdigest() == latest["preservedSourceStatusSha256"],
                             "preserved-source-status-changed")
-                    diff = guards.git(Path(latest["path"]), "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
+                    diff = preserved_source_diff(Path(latest["path"]))
                     require(hashlib.sha256(diff.encode()).hexdigest() == latest["preservedSourceDiffSha256"],
                             "preserved-source-content-changed")
                     record["action"] = "retired-legacy-dependencies"
