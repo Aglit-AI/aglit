@@ -12,6 +12,7 @@ import { teamManagementShell } from './team-management-shell';
 const devices = normalizeManagedDeviceRegistry(registry);
 type AccessTeam = components['schemas']['TeamManagementTeam'];
 async function inspect(env: TeamAccessEnv, team: TeamDefinition, email: string): Promise<AccessTeam> {
+  // Authorize current accepted admin membership before projecting any team metadata.
   const policy = await requestTeamPolicy<TeamPolicy>(env, team, { action: 'inspect_access', email });
   return {
     teamId: team.teamId, teamName: team.teamName, workspaceId: team.workspaceId, workspaceName: team.workspaceName, revision: policy.accessRevision ?? 0,

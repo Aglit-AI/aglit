@@ -222,6 +222,7 @@ paths:
     get:
       operationId: team_management_snapshot
       summary: Read agent access and legacy migration previews for teams administered by the authenticated user
+      description: Returns only teams where the authenticated human has a current accepted team_admin membership. Authorization is checked before returning team, workspace, agent or member metadata. Pending, revoked, legacy-only and ordinary member access do not qualify; no global directory or operator bypass is provided.
       responses:
         '200':
           description: Fresh access policies; failed team reads are explicit
@@ -5162,7 +5163,7 @@ components:
       required: [teams, partial, coverage]
       properties:
         coverage: { type: string, const: managed_teams }
-        teams: { type: array, maxItems: 100, items: { $ref: '#/components/schemas/TeamManagementTeam' } }
+        teams: { type: array, maxItems: 100, description: Only teams with a current accepted team_admin membership for the authenticated user., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
         partial: { type: boolean }
     TeamManagementTeam:
       type: object

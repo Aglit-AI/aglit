@@ -46,7 +46,7 @@ export async function teamManagementBrowser() {
     const query = document.querySelector<HTMLInputElement>('[aria-label="Find access"]')?.value ?? '';
     root.replaceChildren();
     const back = el('a', 'Open Console'); back.href = 'https://console.aglit.ai'; back.className = 'back';
-    const intro = el('p', 'Team membership gives access to every agent in that team. Access starts when the invitation is accepted.');
+    const intro = el('p', 'Only teams you administer are shown. Team membership gives access to every agent in that team after the invitation is accepted.');
     const search = el('input'); search.type = 'search'; search.placeholder = 'Find a person, team or agent'; search.setAttribute('aria-label', 'Find access'); search.value = query;
     const coverage = el('p', 'Centrally registered managed teams. Customer installations are not synchronized yet.'); coverage.className = 'muted';
     append(root, back, intro, coverage, search);

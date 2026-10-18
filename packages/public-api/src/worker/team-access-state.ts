@@ -225,6 +225,9 @@ export function applyTeamOperation(
         request => administrator || request.requestedBy === email
       ),
     };
+  // Revision-bound portal writes must never fall through to member invitation requests.
+  if (op.expectedRevision !== undefined && !administrator)
+    throw new TeamPolicyError('Accepted team administrator required');
   const value = normalizedEmail(op.value ?? '');
   if (op.action === 'invite' && !administrator) {
     if (!singleEmail(value)) throw new TeamPolicyError('A single email address is required', 400);
