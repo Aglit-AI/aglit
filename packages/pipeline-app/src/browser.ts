@@ -10,7 +10,10 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   const message=document.querySelector('#message')!;
   const sourceRoot=document.querySelector('#source')!;
   const { element, append, actionButton, dialogFrame, dialogActions, statusBadge } = management();
-  const button = (label: string, run: () => Promise<void>) => actionButton(label, run, {
+  let activeActions=0;
+  const button = (label: string, run: () => Promise<void>) => actionButton(label, async()=>{
+    activeActions++;try{await run();}finally{activeActions--;}
+  }, {
     before: () => { message.textContent = ''; },
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Request failed'; const dialogError = document.querySelector('.dialog-error'); if (dialogError) dialogError.textContent = message.textContent; },
   });
@@ -604,10 +607,19 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     dialog.showModal();
   }
   const showError=(error:unknown)=>{refreshError=error instanceof Error?error.message:'Request failed';message.textContent=refreshError;};
-  // Snapshots are fetched only on opening the view, navigation, operator refresh or mutation.
+  const refreshVisible=()=>{
+    if(document.visibilityState!=='visible'||activeActions||refreshPending||document.querySelector('dialog[open]'))return;
+    void refresh().catch(showError);
+  };
+  let refreshTimer:number|undefined;
+  const startRefresh=()=>{if(refreshTimer===undefined)refreshTimer=window.setInterval(refreshVisible,5000);refreshVisible();};
+  document.addEventListener('visibilitychange',refreshVisible);
+  window.addEventListener('pageshow',startRefresh);
+  window.addEventListener('pagehide',()=>{window.clearInterval(refreshTimer);refreshTimer=undefined;});
   const navigate=()=>{canonicalize();void refresh().catch(showError);};
   window.addEventListener('hashchange',navigate);window.addEventListener('popstate',navigate);
   document.addEventListener('click',event=>{if(!cleanPaths||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;const link=event.target instanceof Element?event.target.closest('a'):null;if(!link||link.target||link.hasAttribute('download'))return;const url=new URL(link.href,location.href);if(url.origin!==location.origin||url.hash||url.pathname!=='/'&&!pageRoutes.some(page=>page.path===url.pathname))return;event.preventDefault();history.pushState(null,'',url.pathname+url.search);navigate();});
   append(document.querySelector('#refresh')!,button('Refresh',()=>refresh(true)));
   void refresh().catch(showError);
+  startRefresh();
 }
