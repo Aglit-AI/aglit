@@ -95,4 +95,9 @@ below the factory owner's actual `~/.aglit-ai/purgeable-artifacts/` root. Its
 closed bundle layout, native publisher, code prefixes, source and compilation
 receipt bindings remain mandatory. This does not move a private signing key or
 allow a caller-selected home to authorize access. Transporting the bundle does
-not qualify the factory, and a source revision mismatch remains a rejection.
+not qualify the factory. The signed bundle keeps its actual worker revision.
+Offline tooling may use an ancestor worker revision only after all six fixed
+versioned worker/schema blobs match the current admitted checkout byte for byte
+and retain their pinned hashes. Changed sources, unrelated revisions or changed
+compiler receipts reject before disk effects. Tooling receipts identify the
+actual tooling revision; signed worker receipts are never rewritten.
