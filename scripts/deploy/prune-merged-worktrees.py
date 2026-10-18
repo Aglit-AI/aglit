@@ -6,6 +6,9 @@ This operates on source worktrees only, never managed app generations or user da
 """
 
 import argparse
+import ctypes
+import socket
+import struct
 import bisect
 import fcntl
 import hashlib
@@ -30,7 +33,7 @@ def run(argv, *, timeout=30, check=True):
 # Keep every metadata/merge check bounded without treating that load as dirty
 # state or preventing the installer from reaching its guarded configuration.
 def git(repo, *args, timeout=15, check=True):
-    return run(["git", "--no-optional-locks", "-C", str(repo), *args], timeout=timeout, check=check)
+    return run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(repo), *args], timeout=timeout, check=check)
 
 
 def worktrees(repo):
@@ -131,11 +134,265 @@ def runtime_references():
     ps = native_inventory(["/bin/ps", "-axo", "args="], "native-ps", 3)
     # Large interactive hosts need a bounded window for a complete inventory.
     # Partial/error inventories still defer every deletion.
-    lsof = native_inventory(["/usr/sbin/lsof", "-nP", "-Fpn"], "native-lsof", 45)
+    lsof = native_inventory(["/usr/sbin/lsof", "-nP", "-Fpcftn"], "native-lsof", 45)
     if lsof.stderr.strip():
         raise ReferenceInventoryUnavailable({"stage": "native-lsof",
             "category": "incomplete-output", "timeoutSeconds": 45})
-    return ps.stdout + "\n" + lsof.stdout
+    return NativeReferences(ps.stdout, lsof.stdout)
+
+
+class NativeReferences(str):
+    def __new__(cls, processes, files):
+        value = super().__new__(cls, processes + "\n" + files)
+        value.processes = processes
+        value.files = files
+        return value
+
+
+class WatchmanProtected(RuntimeError):
+    pass
+
+
+def watchman_require(value, reason):
+    if not value:
+        raise WatchmanProtected(reason)
+
+
+def cached_watchman_reference(refs, path):
+    """Recognize only directory handles belonging to one existing Watchman."""
+    if sys.platform != "darwin" or not isinstance(refs, NativeReferences):
+        return None
+    aliases = {str(path)}
+    if str(path).startswith("/private/"):
+        aliases.add(str(path).removeprefix("/private"))
+    if any(alias in refs.processes for alias in aliases):
+        return None
+    pid = command = kind = descriptor = None
+    matching, sockets, blocks = [], {}, {}
+    for line in refs.files.splitlines():
+        if line.startswith("p") and line[1:].isdigit():
+            pid, command, kind, descriptor = int(line[1:]), None, None, None
+            blocks.setdefault(pid, [])
+        if pid is None:
+            continue
+        blocks[pid].append(line)
+        if line.startswith("c"):
+            command = line[1:]
+        elif line.startswith("f"):
+            descriptor, kind = line[1:], None
+        elif line.startswith("t"):
+            kind = line[1:]
+        elif line.startswith("n"):
+            name = line[1:]
+            if command == "watchman" and kind == "unix" and name.startswith("/") and Path(name).name == "sock":
+                sockets.setdefault(pid, set()).add(name)
+            if any(alias in name for alias in aliases):
+                if (command != "watchman" or kind != "DIR" or not descriptor or not descriptor.isdigit() or
+                        not any(name == alias or name.startswith(alias + "/") for alias in aliases)):
+                    return None
+                matching.append(pid)
+    if not matching or len(set(matching)) != 1:
+        return None
+    pid = matching[0]
+    if len(sockets.get(pid, ())) != 1:
+        return None
+    identity = run(["/bin/ps", "-p", str(pid), "-o", "uid=,comm="], timeout=3).stdout.strip().split(None, 1)
+    if len(identity) != 2 or identity[0] != str(os.getuid()) or Path(identity[1]).name != "watchman":
+        return None
+    filtered = "\n".join(line for owner, lines in blocks.items() if owner != pid for line in lines)
+    return {"pid": pid, "socket": Path(next(iter(sockets[pid]))),
+            "references": NativeReferences(refs.processes, filtered)}
+
+
+class ExistingWatchman:
+    """JSON socket client; never execute, spawn, stop or restart the daemon."""
+    def __init__(self, candidate):
+        self.candidate = candidate
+        self.connection = self.reader = None
+        self.expires = time.monotonic() + 20
+
+    def __enter__(self):
+        path = self.candidate["socket"]
+        before = path.lstat()
+        watchman_require(stat.S_ISSOCK(before.st_mode) and before.st_uid == os.getuid()
+                         and stat.S_IMODE(before.st_mode) == 0o600 and path.resolve() == path,
+                         "watchman-socket-identity-unavailable")
+        self.connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.connection.settimeout(3)
+        try:
+            self.connection.connect(str(path))
+            # Native macOS sys/un.h: SOL_LOCAL=0, LOCAL_PEERPID=2.
+            peer = struct.unpack("i", self.connection.getsockopt(0, 2, 4))[0]
+            uid, gid = ctypes.c_uint(), ctypes.c_uint()
+            native = ctypes.CDLL(None, use_errno=True).getpeereid
+            native.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint)]
+            native.restype = ctypes.c_int
+            watchman_require(native(self.connection.fileno(), ctypes.byref(uid), ctypes.byref(gid)) == 0
+                             and uid.value == os.getuid() and peer == self.candidate["pid"],
+                             "watchman-peer-identity-unavailable")
+            after = path.lstat()
+            watchman_require((before.st_dev, before.st_ino, before.st_mode, before.st_uid) ==
+                             (after.st_dev, after.st_ino, after.st_mode, after.st_uid),
+                             "watchman-socket-changed")
+            self.reader = self.connection.makefile("rb")
+            return self
+        except BaseException:
+            self.connection.close()
+            raise
+
+    def __exit__(self, *_):
+        if self.reader:
+            self.reader.close()
+        if self.connection:
+            self.connection.close()
+
+    def request(self, command):
+        remaining = self.expires - time.monotonic()
+        watchman_require(remaining > 0, "watchman-inspection-window-exhausted")
+        self.connection.settimeout(min(3, remaining))
+        self.connection.sendall(json.dumps(command, separators=(",", ":")).encode() + b"\n")
+        data = self.reader.readline(4 * 1024**2 + 1)
+        watchman_require(data.endswith(b"\n") and len(data) <= 4 * 1024**2,
+                         "watchman-inventory-incomplete")
+        result = json.loads(data)
+        watchman_require(isinstance(result, dict) and not any(k in result for k in ("error", "warning", "unilateral")),
+                         "watchman-inventory-unavailable")
+        return result
+
+    def require_idle(self, path):
+        capabilities = self.request(["list-capabilities"])
+        needed = {"cmd-watch-list", "cmd-watch-del", "cmd-trigger-list",
+                  "cmd-debug-get-subscriptions", "cmd-debug-get-asserted-states"}
+        watchman_require(isinstance(capabilities.get("capabilities"), list)
+                         and all(isinstance(v, str) for v in capabilities["capabilities"])
+                         and needed <= set(capabilities["capabilities"]), "watchman-idle-proof-unsupported")
+        watches = self.request(["watch-list"])
+        roots = watches.get("roots")
+        watchman_require(isinstance(roots, list) and len(roots) <= 10000
+                         and all(isinstance(v, str) and v.startswith("/") for v in roots),
+                         "watchman-root-inventory-unavailable")
+        aliases = {path, Path(str(path).removeprefix("/private"))} if str(path).startswith("/private/") else {path}
+        for root in roots:
+            if root == str(path):
+                continue
+            variants = {Path(root)}
+            if root.startswith("/private/"):
+                variants.add(Path(root.removeprefix("/private")))
+            folded_aliases = {Path(str(v).casefold()) for v in aliases}
+            folded_variants = {Path(str(v).casefold()) for v in variants}
+            watchman_require(not any(a == b or a in b.parents or b in a.parents
+                                     for a in folded_aliases for b in folded_variants),
+                             "watchman-overlapping-watch-protected")
+        # watch-del can leave directory descriptors cached after the watch itself
+        # is gone. No watched ancestor/descendant may borrow that descriptor.
+        if str(path) not in roots:
+            return False
+        subscriptions = self.request(["debug-get-subscriptions", str(path)])
+        watchman_require(set(subscriptions) <= {"version", "subscriptions", "subscribers", "items", "next_serial"}
+                         and all(subscriptions.get(k) == [] for k in ("subscriptions", "subscribers", "items")),
+                         "watchman-active-or-unknown-subscribers")
+        triggers = self.request(["trigger-list", str(path)])
+        watchman_require(set(triggers) <= {"version", "triggers"} and triggers.get("triggers") == [],
+                         "watchman-active-or-unknown-triggers")
+        states = self.request(["debug-get-asserted-states", str(path)])
+        watchman_require(set(states) <= {"version", "root", "states"} and states.get("root") == str(path)
+                         and states.get("states") == [], "watchman-active-or-unknown-states")
+        return True
+
+
+def watchman_evidence(path, value):
+    root = Path('/private/var/tmp') / ('aglit-worktree-maintenance-' + str(os.getuid()))
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    watchman_require(stat.S_ISDIR(info.st_mode) and root.resolve() == root
+                     and info.st_uid == os.getuid() and not info.st_mode & 0o077
+                     and not any((parent / ".git").exists() for parent in root.parents),
+                     "watchman-private-evidence-unavailable")
+    target = root / path
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as output:
+        json.dump(value, output, sort_keys=True)
+        output.flush()
+        os.fsync(output.fileno())
+    directory = os.open(root, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return str(target)
+
+
+def inspect_idle_watchman(repo, path, entry, allowed_roots, refs, original, apply, deadline, maintenance_deadline):
+    """Release only a proven idle cache watch; ordinary removal still rechecks everything."""
+    try:
+        candidate = cached_watchman_reference(refs, path)
+        if candidate is None:
+            return original
+        provisional = inspect(repo, path, entry, allowed_roots=allowed_roots,
+                              min_age_seconds=0, refs=candidate["references"])
+        if provisional["action"] != "would-remove":
+            original["watchmanRetentionReason"] = provisional.get("reason", "source-protected")
+            return original
+        with ExistingWatchman(candidate) as client:
+            client.require_idle(path)
+            fresh_refs = runtime_references()
+            fresh = cached_watchman_reference(fresh_refs, path)
+            watchman_require(fresh is not None and fresh["pid"] == candidate["pid"]
+                             and fresh["socket"] == candidate["socket"], "watchman-native-references-changed")
+            current = next((v for v in worktrees(repo) if v["worktree"] == str(path)), None)
+            watchman_require(current == entry, "watchman-registration-changed")
+            latest = inspect(repo, path, current, allowed_roots=allowed_roots,
+                             min_age_seconds=0, refs=fresh["references"])
+            watchman_require(latest["action"] == "would-remove" and latest.get("head") == provisional.get("head"),
+                             "watchman-source-protection-changed")
+            watched = client.require_idle(path)
+            latest["idleWatchman"] = {"action": "would-release" if watched else "would-retire-stale-directory-handle",
+                                      "pid": candidate["pid"]}
+            if not apply:
+                return latest
+            watchman_require(time.monotonic() < deadline, "watchman-scan-window-exhausted")
+            watchman_require(not maintenance_deadline or time.time() + 630 < maintenance_deadline,
+                             "maintenance-window-insufficient-for-removal")
+            name = 'watchman-' + str(time.time_ns()) + '-' + hashlib.sha256(os.fsencode(path)).hexdigest()[:20] + '.json'
+            intent = watchman_evidence(name, {"kind": "idle-watchman-release", "state": "releasing",
+                "path": str(path), "head": latest["head"], "daemonPid": candidate["pid"],
+                "socket": str(candidate["socket"]), "subscriptions": 0, "triggers": 0,
+                "assertedStates": 0, "watchPresent": watched, "observedAt": time.time()})
+            if watched:
+                result = client.request(["watch-del", str(path)])
+                watchman_require(result.get("watch-del") is True and result.get("root") == str(path),
+                                 "watchman-release-outcome-unconfirmed")
+            watchman_require(client.require_idle(path) is False, "watchman-release-not-complete")
+            receipt = watchman_evidence(name + '.receipt.json', {"kind": "idle-watchman-release",
+                "state": "completed", "intent": intent, "path": str(path), "head": latest["head"],
+                "daemonPid": candidate["pid"], "watchReleased": watched, "observedAt": time.time()})
+            latest["idleWatchman"] = {"action": "released" if watched else "verified-unwatched",
+                                      "receipt": receipt, "pid": candidate["pid"]}
+            return latest
+    except WatchmanProtected as error:
+        original["watchmanRetentionReason"] = str(error)
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        original["watchmanRetentionReason"] = "watchman-inspection-unavailable"
+    return original
+
+
+def references_after_idle_watch(refs, path, proof):
+    """A dangling DIR handle is not a live consumer after authenticated unwatch.
+
+    Every other process, argument, regular/mapped file and overlapping watch
+    stays in the final native guard. Never exempt Watchman globally.
+    """
+    if proof.get("action") not in ("released", "verified-unwatched"):
+        return refs
+    try:
+        candidate = cached_watchman_reference(refs, path)
+        if candidate is None or candidate["pid"] != proof.get("pid"):
+            return refs
+        with ExistingWatchman(candidate) as client:
+            watchman_require(client.require_idle(path) is False, "watchman-root-watched-again")
+        return candidate["references"]
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+        return refs
 
 
 def is_referenced(refs, path):
@@ -405,6 +662,11 @@ def main():
             else:
                 record = inspect(repo, path, entry, allowed_roots=allowed_roots,
                                  min_age_seconds=0, refs=refs)
+            if not reason and record.get("reason") == "live-process-or-open-file":
+                record = inspect_idle_watchman(repo, path, entry, allowed_roots, refs, record,
+                                                args.apply, deadline, maintenance_deadline)
+                if record.get("watchmanRetentionReason") == "maintenance-window-insufficient-for-removal":
+                    window_deferred = True
             if args.apply and record["action"] == "would-remove":
                 # Re-read registration, Git state and native references immediately
                 # before non-force removal. A new lock, branch, commit or user file wins.
@@ -413,9 +675,13 @@ def main():
                     if current != entry or time.monotonic() >= deadline:
                         latest = {"path": str(path), "action": "keep", "reason": "registration-changed-or-budget-exhausted"}
                     else:
+                        current_refs = runtime_references()
+                        if "idleWatchman" in record:
+                            current_refs = references_after_idle_watch(current_refs, path, record["idleWatchman"])
                         latest = inspect(repo, path, current, allowed_roots=allowed_roots,
-                                         min_age_seconds=0,
-                                         refs=runtime_references())
+                                         min_age_seconds=0, refs=current_refs)
+                    if "idleWatchman" in record:
+                        latest["idleWatchman"] = record["idleWatchman"]
                     # Reserve the full 600-second native removal window plus
                     # shutdown margin before making a checkout partially absent.
                     if (latest["action"] == "would-remove" and maintenance_deadline

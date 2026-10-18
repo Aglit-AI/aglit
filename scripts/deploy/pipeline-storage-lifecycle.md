@@ -214,3 +214,27 @@ it is not a 15-second local metadata query. Agle's installed pass completed all
 old 15-second limit. A failed fetch still preserves every checkout, exits 75
 and uses the same throttled retry. The twenty-minute outer limit and complete
 native-removal time reservation continue to apply.
+
+On macOS a Watchman directory handle can remain after its clients have gone.
+The collector may release an exact cached watch only when it is the sole native
+reference to an otherwise clean, unlocked, allowed, merged checkout. It verifies
+the existing daemon's PID, same-user private Unix socket and peer credentials;
+requires explicit support for the inspected commands; and requires empty
+subscriptions/subscribers/items, triggers and asserted states. It rechecks native
+references, registration, HEAD and source protections before releasing that one
+watch, with outside-Git intent and completion receipts. Read-only mode only
+reports the proposed release. Full native/registration/content checks still run
+before ordinary non-force Git removal. Active, locked, dirty, unmerged, unknown
+and unsupported roots remain protected. No daemon spawn/restart, broad unwatch
+or CLI repair is performed. This also works when Homebrew's Watchman CLI cannot
+load its fbthrift library. Git guard queries disable fsmonitor per invocation so
+inspection cannot recreate a watch; repository configuration stays intact.
+
+Watchman can retain dangling DIR descriptors even after watch-del succeeds.
+A descriptor may be treated as stale only after fresh native inventory proves
+that the same authenticated daemon is its sole owner, with no process argument,
+regular/mapped file or other process reference, and the daemon confirms the
+checkout and every overlapping ancestor/descendant are unwatched. This proof
+is repeated immediately before non-force removal; any new watch or other native
+reference protects the checkout. Keep the outside-Git proof receipts. Never
+exempt Watchman globally or stop its active daemon to close these descriptors.
