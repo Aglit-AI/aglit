@@ -120,7 +120,11 @@ It requires explicit cleanup authorization; it is not enrolled in automatic rete
 
 Invoke the wrapper through the same source's absolute `with-heavy-deploy-lease.js`
 path under the existing runner config, with zero wait. The wrapper holds the canonical
-machine heavy lease, nonwaiting shared package-store lease and idle-lane admission.
+machine heavy lease and nonwaiting shared package-store lease. This explicit manual
+scope does not require unrelated target lanes to be idle: it never removes their
+sources, installations, locks, outputs or shared-store data. An installer still
+excludes collection through the same store lease. The historical store-job label
+is retained so existing exact plans and interrupted-intent custody remain compatible.
 The Python collector additionally verifies original linked-worktree administration,
 unlocked exact registration, durable merged branch/HEAD, configured runtime pins,
 closed pnpm producer metadata, committed byte-matching install inputs and project
@@ -144,7 +148,7 @@ metadata and install-input hashes, target directory identities and timestamps, a
 preserved Git status/diff hashes. Review that saved plan before the matching
 `--recover-manual-dependencies --worktree <same-path> --expected-head <same-SHA>` action.
 Apply reruns every guard, requires equality with the original plan, writes a durable
-intent before mutation, and rechecks idle/native/identity guards before each exact
+intent before mutation, and rechecks heavy/store/native/identity guards before each exact
 root or package `node_modules` removal. Interrupted intents remain protected for
 review. Every other tracked, staged, untracked and ignored path stays outside the
 removal targets, including build outputs and authored mobile changes. Original source
@@ -158,7 +162,7 @@ requires matching private intent/plan bytes, the original merged source and bran
 unchanged source status/diff and frozen package inputs, and unchanged inode/times
 for every surviving target. Missing targets must form the original deletion prefix.
 Changed or partially removed directories remain protected; unrelated leftovers are
-never adopted. Current runtime pins, idle lanes, store/heavy custody and scoped
+never adopted. Current runtime pins, store/heavy custody and scoped
 native process/cwd/open-file guards still apply before each remaining removal.
 Recovery preserves the original intent bytes in a private backup and fsyncs a
 separate progress receipt. Each removal also journals its exact target before
@@ -166,12 +170,13 @@ separate progress receipt. Each removal also journals its exact target before
 directory changed. Legacy intents without that journal require an original terminal
 guard-failure result proving a completed removal boundary. Killed or failed removals
 are not adopted from directory timestamps alone. Completion is recorded only after every original target
-is absent and source/recovery checks pass again. An occupied lane can defer
-recovery again without requiring an operator to clear the original intent.
+is absent and source/recovery checks pass again. A selected source reference,
+changed target or occupied shared store can defer recovery without requiring an
+operator to clear the original intent. Unrelated warm lane activity does not.
 
 ```mermaid
 flowchart LR
-  A[Explicit path and merged HEAD] --> B[Heavy, store and idle guards]
+  A[Explicit path and merged HEAD] --> B[Heavy and store guards]
   B --> C[Pnpm provenance and scoped native guards]
   C --> D[Saved exact plan reviewed]
   D --> E[Fresh identical plan and durable intent]

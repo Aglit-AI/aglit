@@ -185,7 +185,10 @@ def dependency_snapshot(source, sha, updated):
 
 
 def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retention"):
-    """Only the canonical idle heavy/store owner may invoke this new mode."""
+    """Require original heavy/store custody; legacy failed jobs also need idle lanes."""
+    require(store_job in ("idle-legacy-failed-dependency-retention",
+                          "idle-manual-worktree-dependency-retention"),
+            "unknown-retention-store-custody")
     owner = json.loads((Path.home() / ".aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json").read_text())
     require(owner.get("pid") == int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))
             and owner.get("family") == "build", "canonical-heavy-lease-required")
@@ -200,6 +203,12 @@ def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retenti
     store = json.loads((root / "shared/.package-store-lock/owner.json").read_text())
     require(store.get("pid") == os.getppid() and store.get("jobId") == store_job,
             "original-legacy-store-lease-required")
+    # Explicit manual scope never removes a lane, its dependency installation,
+    # or store content. Its exact registered sibling worktree, configured pins,
+    # pnpm provenance and scoped native references are independently revalidated
+    # before each removal. An unrelated warm lane must not starve that cleanup.
+    if store_job == "idle-manual-worktree-dependency-retention":
+        return
     node = guards.run(["/bin/ps", "-p", str(os.getppid()), "-o", "comm="], timeout=5).stdout.strip()
     idle = guards.run([node, "-e", "require(process.argv[1]).assertIdleLanes(process.argv[2])",
                        str(Path(__file__).with_name("pipeline-package-store.cjs")), str(root)],
