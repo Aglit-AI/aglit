@@ -13,6 +13,7 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 
@@ -401,7 +402,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     Boolean(streamId);
   const remoteRuntimeState = getRemoteRuntime();
   const canAttachDedicatedWebRtcViewer =
-    remoteRuntimeState.enabled || shouldReconnectScopedRemoteDesktop;
+    remoteRuntimeState.enabled || isCustomerHostGuestView() || shouldReconnectScopedRemoteDesktop;
   const shouldAttachDedicatedWebRtc =
     canAttachDedicatedWebRtcViewer &&
     shouldUseDedicatedWebRtc &&
