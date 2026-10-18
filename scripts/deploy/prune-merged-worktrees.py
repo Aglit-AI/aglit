@@ -149,7 +149,7 @@ def is_referenced(refs, path):
 
 def merged(repo, head):
     # Local master may contain unpublished commits and is not release authority.
-    if git(repo, "merge-base", "--is-ancestor", head, "origin/master", timeout=5, check=False).returncode == 0:
+    if git(repo, "merge-base", "--is-ancestor", head, "origin/master", timeout=15, check=False).returncode == 0:
         return "origin/master"
     return None
 
@@ -194,7 +194,7 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
         record["reason"] = "live-process-or-open-file"
         return record
     try:
-        head = git(path, "rev-parse", "HEAD", timeout=5).stdout.strip()
+        head = git(path, "rev-parse", "HEAD", timeout=15).stdout.strip()
         record["head"] = head
         merged_into = merged(repo, head)
         if not merged_into:
@@ -203,10 +203,10 @@ def inspect(repo, path, entry, *, allowed_roots, min_age_seconds, refs):
         # Any untracked directory already blocks removal; enumerating every file
         # beneath it adds IO without changing eligibility. Git still reports
         # tracked/staged changes and untracked files at the checkout root.
-        if git(path, "status", "--porcelain=v1", "--untracked-files=normal", timeout=5).stdout:
+        if git(path, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout:
             record["reason"] = "dirty-or-untracked"
             return record
-        ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", timeout=5).stdout.split("\0")
+        ignored = git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z", timeout=15).stdout.split("\0")
         ignored = [name for name in ignored if name]
         protected = [name for name in ignored if not disposable_ignored(name, path)]
         if protected:
