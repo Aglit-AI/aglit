@@ -216,6 +216,13 @@ Keep new worktrees sparse and dependency-free until a focused install is require
 Store generated output and proof in the owning session or external artifact storage.
 Never traverse all user data or caches to make a cleanup total.
 
+For the explicitly selected manual-worktree dependency operation, retain its
+canonical heavy/store custody and every selected-source pin, provenance, registration
+and scoped native guard. Unrelated warm target lanes do not consume or mutate that
+installation and must not indefinitely starve its retirement. This exception does
+not change automatic cleanup, legacy failed-job, store-prune, Gradle or tooling
+retirement admission; their existing idle requirements remain in force.
+
 Existing dependency installs need their own owner-aware disposition: sparse new trees
 do not reclaim retained `node_modules` in old checkouts. Census exact registered roots
 first, distinguish symlinks/junctions from real directories, and measure only selected
