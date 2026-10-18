@@ -283,7 +283,8 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // completed-but-unadmitted install for a cache hit during listener handoff.
   const durableInstall = job.deploymentTarget === 'host-controller';
   const pendingLane = durableInstall ? resolveLanePaths({ repo: lane.source, releasePipelineDirectory: lane.root }, job) : null;
-  if (durableInstall && (path.basename(lane.lane)!==`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v4` || lane.lane !== pendingLane.lane || lane.source !== pendingLane.source)) throw Error('Isolated pending-install protocol lane required');
+  const pendingLaneName = process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24' ? 'h' : `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v4`;
+  if (durableInstall && (path.basename(lane.lane)!==pendingLaneName || lane.lane !== pendingLane.lane || lane.source !== pendingLane.source)) throw Error('Isolated pending-install protocol lane required');
   const pendingReceipt = path.join(path.dirname(lane.source), 'dependencies-pending-capacity.json');
   let pending, pendingStat;
   if (durableInstall) try { pendingStat = fs.lstatSync(pendingReceipt); } catch (error) { if (error.code !== 'ENOENT') throw error; }
