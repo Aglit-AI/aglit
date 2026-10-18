@@ -1,5 +1,5 @@
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
-import {nativePlatformDeviceIds,nativePendingQuery} from './pipeline-native-command-routing';
+import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
 import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
 import { latestCdJob } from './pipeline-cd-job-query';
@@ -876,12 +876,12 @@ export class PipelineState {
         });await this.runnerSockets.notify(new Set(['commands']));return Response.json(result);
       }
       if(operation==='runner'&&['host-feature-pending','host-feature-claim','host-feature-observe','host-feature-block'].includes(String((body as {action?:string})?.action))){
-        const input=body as Record<string,unknown>,action=input.action;strictObject(input,action==='host-feature-pending'?['action','platform']:action==='host-feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='host-feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
+        const input=body as Record<string,unknown>,action=input.action;strictObject(input,action==='host-feature-pending'?['action','platform','nativeDeviceId']:action==='host-feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='host-feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
         return this.ctx.storage.transactionSync(()=>{
           if(action==='host-feature-pending'){
             const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM host_feature_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
             type Row={created_at:number;job_id:string;device_id:string;data:string};
-            const ids=input.platform===undefined?undefined:nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
+            const ids=nativeCommandDeviceIds(input.platform,input.nativeDeviceId,pipelineTargets().flatMap(team=>team.devices));
             const read=(direction:'after'|'through',limit:number)=>{const query=nativePendingQuery('host',ids,cursor,direction,limit);return query?[...this.ctx.storage.sql.exec<Row>(query.sql,...query.params)]:[];};
             const rows=read('after',4);if(rows.length<4)rows.push(...read('through',4-rows.length));const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO host_feature_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);return Response.json({checks:rows.flatMap(r=>{const check=(JSON.parse(r.data) as PipelineJob).hostAcceptance?.[r.device_id];return check?.requested?[check]:[];})});
           }
@@ -934,12 +934,12 @@ export class PipelineState {
       }
       if(operation==='runner'&&['feature-pending','feature-claim','feature-attempt','feature-observe','feature-block'].includes(String((body as {action?:string})?.action))){
         const input=body as Record<string,unknown>,action=input.action;
-        strictObject(input,action==='feature-pending'?['action','platform']:action==='feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='feature-attempt'?['action','deploymentId','deviceId','expectedRevision','lease','step']:action==='feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
+        strictObject(input,action==='feature-pending'?['action','platform','nativeDeviceId']:action==='feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='feature-attempt'?['action','deploymentId','deviceId','expectedRevision','lease','step']:action==='feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
         if(action==='feature-pending'){
           return this.ctx.storage.transactionSync(()=>{
             const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM feature_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
             type Row={created_at:number;job_id:string;device_id:string;data:string};
-            const ids=input.platform===undefined?undefined:nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
+            const ids=nativeCommandDeviceIds(input.platform,input.nativeDeviceId,pipelineTargets().flatMap(team=>team.devices));
             const read=(direction:'after'|'through',limit:number)=>{const query=nativePendingQuery('guest',ids,cursor,direction,limit);return query?[...this.ctx.storage.sql.exec<Row>(query.sql,...query.params)]:[];};
             const rows=read('after',4);if(rows.length<4)rows.push(...read('through',4-rows.length));
             const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO feature_poll_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);
@@ -1247,15 +1247,17 @@ export class PipelineState {
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
-        strictObject(body, body.action === 'claim' ? ['action','platform'] : ['action', 'jobId', 'platform','listenerCapability','listenerSource']);
+        strictObject(body, body.action === 'claim' ? ['action','platform','nativeDeviceId'] : ['action', 'jobId', 'platform','listenerCapability','listenerSource']);
         if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
         const windowsListenerClaim=body.listenerCapability==='guarded-windows-listeners-v1';
         const listenerClaim=body.listenerCapability==='guarded-listeners-v2'||windowsListenerClaim;
         if(body.listenerCapability!==undefined&&(!listenerClaim||body.action!=='claim-build'||typeof body.jobId!=='string'||body.platform!==(windowsListenerClaim?'win':'mac')||typeof body.listenerSource!=='string'||!/^[a-f0-9]{40}$/.test(body.listenerSource)))throw Error('Exact original listener updater capability required');
         if(body.listenerSource!==undefined&&!listenerClaim)throw Error('Listener source requires exact updater capability');
         const nativePlatform=body.platform??'mac';
-        const commandTargets=body.action==='claim'&&body.platform!==undefined?pipelineTargets().flatMap(team=>team.devices):[];
-        const matchesCommandPlatform=(candidate:PipelineJob)=>nativeCommandScopeMatches(candidate.deviceIds,body.platform,commandTargets);
+        const allCommandTargets=body.action==='claim'?pipelineTargets().flatMap(team=>team.devices):[];
+        const commandDeviceIds=body.action==='claim'?nativeCommandDeviceIds(body.platform,body.nativeDeviceId,allCommandTargets):undefined;
+        const commandTargets=commandDeviceIds===undefined?allCommandTargets:allCommandTargets.filter(t=>commandDeviceIds.includes(t.deviceId));
+        const matchesCommandPlatform=(candidate:PipelineJob)=>nativeCommandScopeMatches(candidate.deviceIds,body.platform,commandTargets)&&(body.platform!=='win'||nativeLocalWindowsCommandSupported(candidate));
         const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&(candidate.reconciliationTargetAction==='resource-release'||candidate.reconciliationTargetAction==='build'&&candidate.deploymentTarget==='host-controller');
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
         const matchesPlatform=(candidate:PipelineJob)=>candidate.listenerUpdateOnly?nativePlatform===(candidate.listenerPlatform??'mac'):candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
