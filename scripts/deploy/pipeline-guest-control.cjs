@@ -180,7 +180,7 @@ async function control(input) {
   async function maintenanceTool(args,reason){
     const id=crypto.randomUUID(),response=await fetch(new URL('/agents/'+encodeURIComponent(maintenanceScope.agentId)+'/tools/execute',origin),{method:'POST',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:JSON.stringify({jsonrpc:'2.0',id,method:'tools/call',params:{name:'p1_task',arguments:{...args,x_aglit_ai_tool_reason:reason,x_aglit_ai_risk_score:0}},context:{agentId:maintenanceScope.agentId,sessionId:maintenanceScope.sessionId},_meta:{sessionId:maintenanceScope.sessionId,conversationSessionId:maintenanceScope.sessionId,requestedToolExecutionId:id,useDesktopApprovals:true}}),signal:AbortSignal.timeout(30000)});
     const output=await response.json(),value=output.result?._meta?.result;
-    if(!response.ok||output.result?.isError||value?.success!==true){const phase=['list','get','get_run','create','run','continue'].includes(args.action)?args.action:'request';throw Error('Device cleanup task '+phase+' failed ('+response.status+')');}
+    if(!response.ok||output.result?.isError||value?.success!==true){const phase=['list','list_runs','get','get_run','create','run','continue'].includes(args.action)?args.action:'request';throw Error('Device cleanup task '+phase+' failed ('+response.status+')');}
     return value;
   }
   if(input.action==='maintenance-status'){
@@ -284,6 +284,21 @@ async function control(input) {
         const prior=JSON.parse(fs.readFileSync(filename,'utf8')),receipt=prior.receipt;
         if(prior.deviceId===input.deviceId&&name===prior.jobId+'.json'&&receipt?.deviceId===input.deviceId&&receipt.state==='requested'&&receipt.minimumFreeBytes===50e9&&receipt.taskId===task.id&&/^[A-Za-z0-9._-]{1,128}$/.test(receipt.runId)&&Number.isSafeInteger(receipt.requestedAt))priorRuns.push({jobId:prior.jobId,receipt});
       }
+      // The scheduler can retain an original run whose Pipeline request never
+      // wrote a receipt. Resolve it through the authorized task API, not IDs or
+      // a new cleanup task. An ambiguous, paused or live provider stays protected.
+      if(task.latestRunStatus==='running'){
+        const listed=await tool({action:'list_runs',taskId:task.id}),runs=listed.runs;
+        if(listed.taskId!==task.id||!Array.isArray(runs)||runs.length>100||runs.some(run=>run?.taskId!==task.id||! /^[A-Za-z0-9._-]{1,128}$/.test(run.id))||new Set(runs.map(run=>run.id)).size!==runs.length)throw Error('Existing cleanup owner is unconfirmed; preserve it');
+        const open=runs.filter(run=>!['completed','succeeded','failed','cancelled','canceled'].includes(run.status));
+        if(open.length!==1||open[0].status!=='running'||open[0].chatSessionId!==task.chatTarget.sessionId||task.latestRunId&&task.latestRunId!==open[0].id)throw Error('Existing cleanup owner is unconfirmed; preserve it');
+        const current=open[0];
+        if(!priorRuns.some(prior=>prior.receipt.runId===current.id)){
+          const startedAt=Date.parse(current.startedAt);
+          if(!Number.isSafeInteger(startedAt)||startedAt<0||startedAt>Date.now()+120000)throw Error('Existing cleanup owner is unconfirmed; preserve it');
+          priorRuns.unshift({reconciled:true,receipt:{deviceId:input.deviceId,taskId:task.id,runId:current.id,sessionId:current.chatSessionId,requestedAt:Date.now(),state:'requested',minimumFreeBytes:50e9}});
+        }
+      }
       priorRuns.sort((a,b)=>b.receipt.requestedAt-a.receipt.requestedAt);
       for(const prior of priorRuns.slice(0,3)){
         if(task.latestRunId&&task.latestRunId!==prior.receipt.runId)continue;
@@ -291,6 +306,10 @@ async function control(input) {
         if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
         if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
         const durable=value.durable_state;
+        if(prior.reconciled){
+          const observedAt=Date.parse(value.activity?.observed_at);
+          if(!Number.isSafeInteger(observedAt)||observedAt>Date.now()+120000||Date.now()-observedAt>120000||value.activity?.provider_owner_present!==false||durable?.status!=='running'||durable.wait_reason!==null||durable.wait_condition!==null)throw Error('Existing cleanup owner is unconfirmed; preserve it');
+        }
         // A null wait reason does not distinguish a completed provider turn
         // from an explicit user pause. Cleanup never resumes a paused durable
         // run, including a standalone builds-only request. Native resume remains
@@ -302,11 +321,14 @@ async function control(input) {
             if(sessionId!==task.chatTarget.sessionId||value.activity?.session_id!==sessionId)throw Error('Existing cleanup session binding changed');
             // Continuation preserves this session's existing approval policy.
             // A cleanup request is not permission to approve every future tool.
+            const refreshed=(await tool({action:'get',taskId:task.id})).task;
+            if(refreshed?.id!==task.id||refreshed.status!=='active'||refreshed.latestRunStatus!=='running'||refreshed.isSystemTask!==true||refreshed.systemTaskKey!==key||JSON.stringify(refreshed.chatTarget)!==JSON.stringify(task.chatTarget)||JSON.stringify(refreshed.sequence)!==JSON.stringify(task.sequence)||JSON.stringify(refreshed.trigger)!==JSON.stringify(task.trigger)||refreshed.latestRunId&&refreshed.latestRunId!==prior.receipt.runId)throw Error('Existing cleanup owner is unconfirmed; preserve it');
+            writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,runId:prior.receipt.runId,sessionId,phase:'continuing',reconciledOriginalRun:prior.reconciled===true,requestedAt:Date.now()});
             const continued=await tool({action:'continue',objective:runObjective,employee_instructions:runObjective,task_id:task.id,run_id:prior.receipt.runId,session_id:sessionId,send_follow_up:true,focus:false});
             if(continued.decision!=='continued'||continued.selectedTaskId!==task.id||continued.selectedChatSessionId!==sessionId||continued.followUpQueued!==true)throw Error('Build cleanup follow-up was not confirmed');
           }
           const metrics=await computerMetrics();const receipt={...prior.receipt,requestedAt:Date.now(),diskFreeBytesBefore:metrics.diskFreeBytes};
-          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',reusedFromJobId:prior.jobId,receipt});return receipt;
+          writeJournal({deviceId:input.deviceId,jobId:input.jobId,taskId:task.id,scope:input.buildsOnly?'builds':'capacity',...(prior.jobId?{reusedFromJobId:prior.jobId}:{reconciledFromRunId:prior.receipt.runId}),receipt});return receipt;
         }
         if(!['completed','succeeded','failed','cancelled','canceled'].includes(value.run.status))throw Error('Existing cleanup owner is unconfirmed; preserve it');
       }

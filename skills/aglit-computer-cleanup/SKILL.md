@@ -11,6 +11,15 @@ resume a deleted daily task. For daily maintenance, retain the existing daily sy
 task. Do not create an OS cron or another task. The task scheduler owns cadence, missed wakes and durable admission.
 Keep each operation on the owning device, in the background, with native approvals.
 
+A running canonical cleanup may be absent from the private Pipeline receipt journal.
+Iris retained its original October 18 run while only three older failed runs had
+receipts; treating that task as merely busy stranded cleanup. Resolve a single
+open run through the authenticated original task's list/get APIs, require its
+existing canonical chat and fresh running durable state, no wait/blocker or live
+provider, and recheck the unchanged active task immediately before continuation.
+Persist a private continuation intent before dispatch. Preserve ambiguous owners,
+pauses and interrupted intents; never create a substitute task or grant access.
+
 Measure free filesystem bytes, CPU, swap and the relevant failing operation before and
 after. Inspect fresh canonical task/run/provider state and user/pending interaction.
 Exclude only this maintenance run from the idle decision. Unknown or stale state is
