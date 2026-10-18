@@ -85,13 +85,18 @@ $s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__SCOPE__'))|Con
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($sid -cne $s.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $s.guestHardwareId){throw 'Original guest native identity differs'}
 $n=$s.guestNodePath
+$nodeItem=Get-Item -LiteralPath $n -Force;if($nodeItem.PSIsContainer -or ($nodeItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original admitted guest Node required'}
 if((Get-FileHash -LiteralPath $n -Algorithm SHA256).Hash.ToLowerInvariant() -cne $s.guestNodeSha256){throw 'Original enrolled guest Node differs'}
-foreach($file in @($n,(Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI\app-rsa-key.pem'))){
- for($at=$file;$at;$at=Split-Path -Parent $at){$st=Get-Item -LiteralPath $at -Force;if($st.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical enrolled guest path required'}}
+for($at=Split-Path -Parent $n;$at;$at=Split-Path -Parent $at){$d=Get-Item -LiteralPath $at -Force;if(!$d.PSIsContainer -or ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical enrolled guest path required'}}
+function PrivateGuestFile([string]$file,[int]$limit){
+ $item=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file
+ if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $item.Length -lt 1 -or $item.Length -gt $limit -or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original private guest resource required'}
+ foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){throw 'Original private guest resource required'}}
+ for($at=Split-Path -Parent $file;$at;$at=Split-Path -Parent $at){$dir=Get-Item -LiteralPath $at -Force;if(!$dir.PSIsContainer -or ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical original guest resource required'}}
 }
-$key=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI\app-rsa-key.pem';$acl=Get-Acl -LiteralPath $key
-if($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original guest key owner differs'}
-foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -ne 'Allow' -or $rule.IdentityReference.Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){throw 'Original guest key ACL differs'}}
+$profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI'
+PrivateGuestFile (Join-Path $profile 'app-rsa-key.pem') 16384
+PrivateGuestFile (Join-Path $profile 'ipc\sdk-ipc.json') 16384
 `;
 function guestCommand(scope,body){
  const t=scope.enrollment.transport,publicScope={guestSid:t.guestSid,guestHardwareId:t.guestHardwareId,guestNodePath:t.guestNodePath,guestNodeSha256:t.guestNodeSha256};
@@ -101,7 +106,7 @@ function guestCommand(scope,body){
  // and runtime archive still travel separately on encrypted SSH stdin.
  if(Buffer.byteLength(script)>16384)throw Error('Bounded original guest bootstrap required');
  const packed=require('node:zlib').gzipSync(Buffer.from(script)).toString('base64');
- const bootstrap="$m=[IO.MemoryStream]::new([Convert]::FromBase64String('"+packed+"'));$g=[IO.Compression.GZipStream]::new($m,[IO.Compression.CompressionMode]::Decompress);$r=[IO.StreamReader]::new($g,[Text.Encoding]::UTF8);try{&([ScriptBlock]::Create($r.ReadToEnd()))}finally{$r.Dispose();$g.Dispose();$m.Dispose()}";
+ const bootstrap="$r=[IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('"+packed+"')),[IO.Compression.CompressionMode]::Decompress));try{&([ScriptBlock]::Create($r.ReadToEnd()))}finally{$r.Dispose()}";
  const command='powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
  if(command.length>7900)throw Error('Original local guest bootstrap exceeds native bound');return command;
 }
@@ -123,7 +128,18 @@ async function captureLocalWindowsGuest(deviceId,device){
 }
 async function executeLocalWindowsGuest(scope,script,run,{timeout=45000}={}){
  scope.assert();if(typeof script!=='string'||Buffer.byteLength(script)>128000)throw Error('Bounded original guest control required');
- const text=await run(scope.executable,sshArgs(scope,guestCommand(scope,'\n& $n -\nexit $LASTEXITCODE\n')),{capture:true,input:script,env:env(),timeout});scope.assert();return text;
+ if(![45000,180000,240000].includes(timeout))throw Error('Closed original guest execution deadline required');
+ const body=String.raw`
+$code=[Console]::In.ReadToEnd();if([Text.Encoding]::UTF8.GetByteCount($code) -gt 128000){throw 'Bounded guest control required'}
+$i=[Diagnostics.ProcessStartInfo]::new();$i.FileName=$n;$i.Arguments='-';$i.UseShellExecute=$false;$i.CreateNoWindow=$true;$i.RedirectStandardInput=$true;$i.RedirectStandardOutput=$true;$i.RedirectStandardError=$true
+$i.EnvironmentVariables.Clear()
+foreach($name in @('SystemRoot','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE')){if([Environment]::GetEnvironmentVariable($name)){$i.EnvironmentVariables[$name]=[Environment]::GetEnvironmentVariable($name)}}
+$i.EnvironmentVariables['APPDATA']=[Environment]::GetFolderPath('ApplicationData')
+$c=[Diagnostics.Process]::new();$c.StartInfo=$i;$started=$false
+try{if(!$c.Start()){throw 'Original guest control unavailable'};$started=$true;$o=$c.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput());$e=$c.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError());$c.StandardInput.Write($code);$c.StandardInput.Close();if(!$c.WaitForExit(__WAIT__)){throw 'Original guest control deadline'};$null=$o.GetAwaiter().GetResult();$null=$e.GetAwaiter().GetResult();exit $c.ExitCode}
+finally{if($started -and !$c.HasExited){$c.Kill();$c.WaitForExit(5000)|Out-Null};$c.Dispose()}
+`.replace('__WAIT__',()=>String(timeout-7000));
+ const text=await run(scope.executable,sshArgs(scope,guestCommand(scope,body)),{capture:true,input:script,env:env(),timeout});scope.assert();return text;
 }
 async function transferLocalWindowsRuntime(scope,job,run){
  if(typeof job.id!=='string'||!/^[a-f0-9-]{36}$/.test(job.id)||!job.runtimeArtifact||!/^[a-f0-9]{64}$/.test(job.runtimeArtifact.sha256))throw Error('Exact admitted runtime transfer required');
