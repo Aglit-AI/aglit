@@ -174,7 +174,7 @@ try{
    $holds[$active.ToLowerInvariant()].Dispose();$holds.Remove($active.ToLowerInvariant());Protected $active $false
    if((Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash.ToLowerInvariant() -cne (Hash-Bytes $previousBytes)){throw 'Concurrent broker occurrence preserved'};[IO.File]::Move($active,$backup)
   }
-  $pa=[Security.AccessControl.PipeSecurity]::new();$pa.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12008b;;;'+$p.runtimeSid+')')
+  $pa=[IO.Pipes.PipeSecurity]::new();$pa.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12008b;;;'+$p.runtimeSid+')')
   $pipe=[AglitOriginalVmPipe]::Server($endpoint,$pa.GetSecurityDescriptorBinaryForm())
   Make-File $active ([Text.Encoding]::UTF8.GetBytes((@{kind='aglit-original-vm-inspection-owner-v1';pid=$PID;creationFileTime=$birth;planSha256=$PlanSha256;helperSha256=$p.helperSha256;taskXmlSha256=$receipt.taskXmlSha256;endpoint=$endpoint}|ConvertTo-Json -Compress)))
   while($true){
@@ -185,6 +185,8 @@ try{
     $result=Native-Inspect;$result.kind='aglit-original-vm-inspection-v1';$result.nonce=$request.nonce;$result.checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$result.planSha256=$PlanSha256
     $null=Task-Binding;$writer=[IO.StreamWriter]::new($pipe,[Text.UTF8Encoding]::new($false),4096,$true);try{$writer.WriteLine(($result|ConvertTo-Json -Depth 3 -Compress));$writer.Flush()}finally{$writer.Dispose()}
    }catch{# One failed request returns no metadata and performs no retry.
+    $failureFile=Join-Path $root 'request-failure.json'
+    if(!(Test-Path -LiteralPath $failureFile)){try{$failureLine=[int]$_.InvocationInfo.ScriptLineNumber;if($_.ScriptStackTrace -match ': line ([0-9]{1,5})'){$failureLine=[int]$Matches[1]};Make-File $failureFile ([Text.Encoding]::UTF8.GetBytes((@{kind='aglit-original-vm-inspection-request-failure-v1';line=[Math]::Min(65535,[Math]::Max(0,$failureLine));category=[int]$_.CategoryInfo.Category;hresultLow16=($_.Exception.HResult -band 65535)}|ConvertTo-Json -Compress)))}catch{}}
    }finally{if($pipe.IsConnected){$pipe.Disconnect()}}
   }
  }
