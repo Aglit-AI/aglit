@@ -83,6 +83,9 @@ $defs:
       selectedTaskId:
         type: string
         description: Existing task id selected when decision is continued.
+      selectedTaskName:
+        type: string
+        description: Backend-resolved display name of the selected task.
       selectedTicketId:
         type: string
         description: Existing workspace ticket id selected when available.
@@ -92,6 +95,22 @@ $defs:
       followUpQueued:
         type: boolean
         description: Whether a follow-up message was queued into an existing task chat.
+      followUpMessageSent:
+        type: string
+        description: Director-visible summary of the accepted follow-up, when queued.
+      durableRunId:
+        type: string
+        description: Existing durable run selected for the accepted continuation.
+      execution:
+        type: object
+        additionalProperties: false
+        required: [taskId, runId, sessionId]
+        description: Backend-resolved task, run and original chat binding for the accepted continuation.
+        properties:
+          taskId: { type: string }
+          runId: { type: string }
+          sessionId: { type: string }
+          agentId: { type: string }
       relatedCompletedTasks:
         type: array
         description: Related completed tasks to use as scope guardrails, not continuation targets.
