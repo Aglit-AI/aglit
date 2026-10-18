@@ -24,15 +24,31 @@ import { readCustomerManagedWindowsHyperV, detachCustomerManagedWindowsHyperVVie
 import { mountCustomerHostUpdateCustody } from './customer-host-update-custody';
 import type { CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 
+let startupPhase = 'package-admission', startupFailureRecorded = false;
+function recordStartupFailure(error: unknown) {
+  if (startupFailureRecorded) return; startupFailureRecorded = true;
+  const failure = error as { name?: unknown; code?: unknown; message?: unknown } | null;
+  const classes = ['Error','TypeError','ReferenceError','SyntaxError','AggregateError'];
+  const codes = ['EACCES','EPERM','ENOENT','EEXIST','EADDRINUSE','ENAMETOOLONG','ETIMEDOUT','ECONNREFUSED','EPIPE','AGLIT_CUSTOMER_PROFILE_DENIED','ERR_ABORTED','ERR_FAILED','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CERT_AUTHORITY_INVALID','ERR_TIMED_OUT'];
+  const messages = ['Installed customer controller required','Original private controller profile required','Native controller ownership changed','This signed host artifact requires existing administrator-enrolled original VM','Original private host profile required','Native profile ownership changed','Local owner directory must be private and owned','Local owner identity must be private and owned','Invalid local owner identity','Invalid native local OS principal','Native runtime is not a recognized physical Mac','Native physical-host binding unavailable','Original managed host native verification failed','Existing official Tart application required for managed adoption','Original managed enrollment custody required','Managed host enrollment revoked','Original managed VM configuration changed','Managed device identity verification failed','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy','Native adopted host update handoff unavailable'];
+  try { const name=failure?.name, code=failure?.code, message=failure?.message;
+    console.error(JSON.stringify({kind:'aglit-host-startup-failure-v1',phase:startupPhase,
+      errorClass:typeof name==='string'&&classes.includes(name)?name:'unknown',
+      nativeCode:typeof code==='string'&&codes.includes(code)?code:null,
+      category:typeof message==='string'&&messages.includes(message)?message:'unclassified'})); } catch { /* Diagnostics cannot replace cleanup or the original dialog. */ }
+}
+
 /** Fixed signed host controller. The guest supervisor owns application/provider code.
  * Static setup HTML is deliberately public and carries no identity or user metadata. */
 async function startController() {
   if (!app.isPackaged || app.isReady() || process.env.NODE_ENV && process.env.NODE_ENV !== 'production' ||
       !isCustomerControllerPackage(process.resourcesPath)) throw new Error('Installed customer controller required');
   process.env.NODE_ENV = 'production';
+  startupPhase = 'private-profile';
   if (!configureCustomerHostProfile(app)) throw new Error('Original private controller profile required');
   if (!app.requestSingleInstanceLock()) { app.exit(0); return; }
   const assertRuntime = () => { if (!isCustomerHostRuntime()) throw new Error('Native controller ownership changed'); };
+  startupPhase = 'native-ready';
   await app.whenReady(); assertRuntime();
   const assets = new Map<string, { path: string; type: string }>([
     ['/setup/local-employee', { path: 'index.html', type: 'text/html; charset=utf-8' }],
@@ -61,6 +77,7 @@ async function startController() {
   window.webContents.on('will-navigate', (event, target) => { try { if (target !== entry && new URL(target).origin !== CUSTOMER_HOST_CONSOLE_ORIGIN && new URL(target).origin !== productOrigin()) event.preventDefault(); } catch { event.preventDefault(); } });
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
+  startupPhase = 'managed-enrollment';
   const managed = ManagedMacGuestAuthority.open(assertRuntime);
   const managedWindows = process.platform === 'win32' ? await readCustomerManagedWindowsHyperV() : null;
   const adopted = Boolean(managed || managedWindows);
@@ -97,6 +114,7 @@ async function startController() {
     })().finally(() => { managedWindowsOpening = undefined; });
     return managedWindowsOpening;
   };
+  startupPhase = 'local-os-owner';
   const localPrincipal=process.platform==='darwin'?createCustomerLocalOsOwner(app.getPath('userData'),assertRuntime):undefined;
   const originalPrincipal=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
   const assertHostOwner=async()=>{
@@ -115,6 +133,7 @@ async function startController() {
       try{return{deviceId:current.enrollment.deviceId,deviceFingerprint:current.enrollment.publicKeyFingerprint,
         vmId:current.enrollment.vmId,hostBinding:current.enrollment.hostBinding,enrollmentSha256:createHash('sha256').update(bytes).digest('hex')};}finally{bytes.fill(0);}
     };
+  startupPhase = 'native-sdk-mount';
   const bridgeAudit=adopted?createCustomerHostBridgeAudit({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,assertOwner:assertHostOwner,identity:chatIdentity}):undefined;
   const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,identity:adopted?chatIdentity:undefined,
     currentConnection:()=>product??null,connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
@@ -150,7 +169,9 @@ async function startController() {
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating)throw new Error('Host update already preparing');
     invalidateChat();nativeSdk.invalidateChat();
+    startupPhase = 'guest-connection';
     const active=await controller.start(options);product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{chatInvalidations.add(listener);return()=>{chatInvalidations.delete(listener);};}};
+    startupPhase = 'console-presentation';
     await showPrimary();return{success:true,...active.status};
   };
   if (process.platform === 'darwin' && !managed) {
@@ -201,6 +222,7 @@ async function startController() {
     if (managed) await openGuest(managed.options);
     else if (managedWindows) { if (!await openManagedWindows()) { await cleanup(); quitting = true; app.quit(); return; } }
     else { await showPrimary(true); if(setup&&'openReadyProductUi' in setup){const resumed=await setup.openReadyProductUi();if(resumed){product=resumed;await showPrimary();}} }
+    startupPhase = 'native-update-owner';
     if (adopted) updateCustody = await mountCustomerHostUpdateCustody({
       profile: app.getPath('userData'), appData: app.getPath('appData'), resourcesPath: process.resourcesPath,
       adopted, assertRuntime,
@@ -220,6 +242,6 @@ async function startController() {
       exitAfterAcknowledgement: async () => { quitting = true; app.quit(); },
     });
   }
-  catch { await cleanup(); throw new Error('Local setup could not open'); }
+  catch (error) { recordStartupFailure(error); await cleanup(); throw new Error('Local setup could not open'); }
 }
-void startController().catch(() => { dialog.showErrorBox('Aglit setup unavailable', 'The installed controller or its verified guest baseline could not be opened.'); app.exit(1); });
+void startController().catch(error => { recordStartupFailure(error); dialog.showErrorBox('Aglit setup unavailable', 'The installed controller or its verified guest baseline could not be opened.'); app.exit(1); });
