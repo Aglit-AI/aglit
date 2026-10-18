@@ -69,7 +69,7 @@
     },
     "nativeBundleDirectory": {
       "type": "string",
-      "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-shared-admin-native-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/AglitSharedAdminNative\\.bundle$"
+      "pattern": "^/[^\\u0000-\\u001f]+/\\.aglit-ai/purgeable-artifacts/customer-shared-admin-native-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/AglitSharedAdminNative\\.bundle$"
     },
     "nativeCompilationManifestSha256": {
       "type": "string",
