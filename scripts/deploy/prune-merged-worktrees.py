@@ -374,10 +374,10 @@ def main():
         blocker_detail = None
         if args.fetch:
             try:
-                git(repo, "fetch", "--quiet", "origin", "refs/heads/master:refs/remotes/origin/master", timeout=15)
+                git(repo, "fetch", "--quiet", "origin", "refs/heads/master:refs/remotes/origin/master", timeout=120)
             except (RuntimeError, subprocess.TimeoutExpired) as error:
                 blocker = "master-fetch-failed"
-                blocker_detail = deferred_detail("git-fetch", error, 15)
+                blocker_detail = deferred_detail("git-fetch", error, 120)
         try:
             refs = "" if blocker else runtime_references()
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
