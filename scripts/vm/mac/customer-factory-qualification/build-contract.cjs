@@ -132,8 +132,8 @@ function native(executable, args, timeout = 30000) {
 }
 // Reuse the existing compiled-code binding, not a timestamp-dependent signed hash.
 // A valid historical publisher signature alone cannot admit the old argc5 relay.
-function currentTransportCode(bytes) {
-  const binding = desktopSigningSchema.$defs.compileBindings.properties['customer-tart-channel'].properties;
+function compiledHelperCode(bytes, codePrefixSha256) {
+  need(typeof codePrefixSha256 === 'string' && /^[a-f0-9]{64}$/.test(codePrefixSha256));
   need(bytes.length >= 32 && bytes.length <= 1048576 && bytes.readUInt32LE(0) === 0xfeedfacf &&
     bytes.readUInt32LE(4) === 16777228 && bytes.readUInt32LE(8) === 0 && bytes.readUInt32LE(12) === 2);
   const count = bytes.readUInt32LE(16); const length = bytes.readUInt32LE(20);
@@ -155,11 +155,10 @@ function currentTransportCode(bytes) {
       at += size;
     }
     need(at === 32 + length && signature !== undefined && linkedit &&
-      sha(normalized.subarray(0, signature)) === binding.codePrefixSha256.const);
+      sha(normalized.subarray(0, signature)) === codePrefixSha256);
   } finally { normalized.fill(0); }
 }
-function signedHelper(file, noEntitlements = false) {
-  if (path.basename(file) === 'customer-tart-channel') {
+function signedCompiledHelper(file, codePrefixSha256) {
     const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const bytes = Buffer.alloc(1048577);
     try {
@@ -167,10 +166,21 @@ function signedHelper(file, noEntitlements = false) {
       let at = 0; let count;
       while (at < bytes.length && (count = fs.readSync(fd, bytes, at, bytes.length - at, at)) > 0) at += count;
       need(at === before.size && stamp(fs.fstatSync(fd)) === stamp(before) && stamp(fs.lstatSync(file)) === stamp(before));
-      currentTransportCode(bytes.subarray(0, at)); noEntitlements = true;
+      compiledHelperCode(bytes.subarray(0, at), codePrefixSha256);
     } finally { bytes.fill(0); fs.closeSync(fd); }
+}
+function signedHelper(file, noEntitlements = false) {
+  if (path.basename(file) === 'customer-tart-channel') {
+    signedCompiledHelper(file, desktopSigningSchema.$defs.compileBindings.properties['customer-tart-channel'].properties.codePrefixSha256.const);
+    noEntitlements = true;
   }
   signedPublisherHelper(file, noEntitlements);
+}
+function signedCurrentLifetimeHelper(file) {
+  need(path.basename(file) === 'customer-tart-lifetime');
+  const binding = require('./identify-recovery/build-input.schema.json').$defs.currentLifetimeCompileBinding.const;
+  need(binding !== null); // An uncompiled/unreviewed current guardian never admits.
+  signedCompiledHelper(file, binding.codePrefixSha256); signedPublisherHelper(file, true);
 }
 // Read-only historical app admission; current package helpers use signedHelper.
 function signedPublisherHelper(file, noEntitlements = false) {
@@ -190,4 +200,4 @@ function signedPublisherHelper(file, noEntitlements = false) {
   }
 }
 // Closed build-only consumers supply checked-in schemas; no runtime admission API.
-module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedPublisherHelper, publisher };
+module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedCurrentLifetimeHelper, signedPublisherHelper, publisher };

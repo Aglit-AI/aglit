@@ -12,7 +12,8 @@
     "originalAcceptanceReceiptSha256",
     "materialSha256",
     "recoveryInputSha256",
-    "transportHelperFile"
+    "transportHelperFile",
+    "lifetimeHelperFile"
   ],
   "properties": {
     "kind": {
@@ -52,6 +53,11 @@
     "transportHelperFile": {
       "type": "string",
       "pattern": "^/[^\\u0000\\r\\n]+/customer-tart-channel$",
+      "maxLength": 4096
+    },
+    "lifetimeHelperFile": {
+      "type": "string",
+      "pattern": "^/[^\\u0000\\r\\n]+/customer-tart-lifetime$",
       "maxLength": 4096
     }
   },
@@ -282,6 +288,10 @@
           "const": false
         }
       }
+    },
+    "currentLifetimeCompileBinding": {
+      "description": "Unadmitted until an actual canonical compiler receipt and exact frozen corrected guardian source/output/code-prefix binding are reviewed. Historical 8988 bindings above remain unchanged.",
+      "const": null
     }
   }
 }
