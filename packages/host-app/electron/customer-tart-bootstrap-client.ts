@@ -42,8 +42,10 @@ function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit
   }
   return responses.decode(bytes) as ReturnType<typeof closedResponse>;
 }
-export type CustomerTartBootstrapPhase = 'helper-launch' | 'native-admission' | 'grpc-request' | 'grpc-headers' |
-  'grpc-trailers' | 'worker-started' | 'worker-output' | 'worker-exit' | 'native-close';
+export type CustomerTartBootstrapPhase = 'helper-launch' | 'helper-error' | 'native-admission' | 'native-exit' | 'native-close' |
+  'http2-startup' | 'http2-ready' | 'http2-error' | 'http2-close' | 'http2-goaway' |
+  'relay-error' | 'relay-eof' | 'relay-close' | 'request-error' | 'request-aborted' | 'request-close' |
+  'grpc-request' | 'grpc-headers' | 'grpc-trailers' | 'worker-started' | 'worker-output' | 'worker-exit';
 export interface CustomerTartBootstrapOptions {
   /** All paths/PIDs are derived by original native custody; never renderer fields. */
   helper: string; cloneDirectory: string; vmChild: ChildProcess; tartPid: number; input: Buffer;
@@ -85,15 +87,43 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     // Deadline/cancellation must wake pending pipe/stream/close waits even when
     // an unresponsive native child never emits another event after a signal.
     interrupt(failed());
-    request?.close(http2.constants.NGHTTP2_CANCEL); session?.destroy(); relay?.destroy(); child.stdin?.end();
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
-    killTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
+    try { request?.close(http2.constants.NGHTTP2_CANCEL); } catch { /* continue exact child cleanup */ }
+    try { session?.destroy(); } catch { /* continue exact child cleanup */ }
+    try { relay?.destroy(); } catch { /* continue exact child cleanup */ }
+    child.stdin?.destroy(); child.stdout?.destroy(); (child.stdio[3] as Readable | null)?.destroy();
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
+    }
   };
+  // Fixed phases only: never expose native errors, traffic or peer data. A
+  // diagnostic callback must not throw out of a native stream event handler.
+  const observe = (phase: CustomerTartBootstrapPhase, code?: number) => {
+    try { options.onPhase?.(phase, code); } catch { terminate(); }
+  };
+  const unfinished = (phase: CustomerTartBootstrapPhase) => {
+    if (completed || stopped) return;
+    observe(phase); terminate();
+  };
+  child.once('exit', code => {
+    observe('native-exit', code ?? undefined);
+    // 'exit' can precede 'close' indefinitely while a stdio handle is retained.
+    // No more bytes are needed after the RPC is validated, and unfinished calls
+    // fail closed. Release paused stdio too: HTTP/2 may have stopped reading it
+    // after a valid terminal response, preventing the child's 'close' event.
+    child.stdin?.destroy(); child.stdout?.destroy(); (child.stdio[3] as Readable | null)?.destroy();
+    if (!completed) terminate();
+  });
+  child.once('close', code => {
+    observe('native-close', code ?? undefined);
+    if (!completed) terminate();
+  });
   options.signal.addEventListener('abort', terminate, { once: true });
   if (options.signal.aborted) terminate();
   const timeout = setTimeout(terminate, Math.max(1, options.deadline - performance.now()));
   const frames: Buffer[] = []; const output: Buffer[] = []; let buffered = Buffer.alloc(0);
-  child.on('error', terminate); child.stdin?.on('error', terminate);
+  child.on('error', () => unfinished('helper-error'));
+  child.stdin?.on('error', () => unfinished('relay-error'));
   try {
     options.onOwnedChild?.(child);
     const admission = await bounded(new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -113,11 +143,25 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     void admission; options.onPhase?.('native-admission'); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     relay = Duplex.from({ readable: child.stdout!, writable: child.stdin! });
+    relay.on('error', () => unfinished('relay-error'));
+    relay.once('end', () => unfinished('relay-eof'));
+    relay.once('close', () => unfinished('relay-close'));
+    options.onPhase?.('http2-startup');
     // createConnection is mandatory and returns this relay once; authority never opens DNS/TCP.
     session = http2.connect('http://aglit-bootstrap.invalid', { createConnection: () => relay!,
       settings: { enablePush: false, maxHeaderListSize: 4096 }, maxSessionMemory: 4 });
-    session.on('error', terminate); session.on('goaway', () => { if (!completed) terminate(); }); session.on('stream', terminate);
-    options.onPhase?.('grpc-request');
+    session.on('error', () => unfinished('http2-error'));
+    session.once('close', () => unfinished('http2-close'));
+    session.on('goaway', () => unfinished('http2-goaway')); session.on('stream', terminate);
+    // Native Unix peer admission attests Tart, not its guest RPC listener.
+    // Wait for the server's HTTP/2 SETTINGS on this SAME retained connection,
+    // within the original startup deadline, before sending any RPC request or
+    // command/stdin bytes. There is no reconnect or replay, even before payload.
+    await bounded(new Promise<void>(resolve => session!.once('remoteSettings', () => resolve())));
+    await bounded(options.assertLive());
+    if (stopped || options.signal.aborted || session.closed || session.destroyed ||
+        child.exitCode !== null || child.signalCode !== null || performance.now() >= options.deadline) throw failed();
+    options.onPhase?.('http2-ready');
     request = session.request({ ':method': 'POST', ':path': wire.servicePath, 'content-type': 'application/grpc',
       te: 'trailers', 'grpc-encoding': 'identity', 'grpc-timeout': `${Math.max(1, Math.floor(options.deadline - performance.now()))}m` });
     const result = new Promise<void>((resolve, reject) => {
@@ -145,13 +189,16 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
           }
         } catch { terminate(); reject(failed()); }
       });
-      request!.once('error', () => reject(failed())); request!.once('aborted', () => reject(failed()));
+      request!.once('error', () => { unfinished('request-error'); reject(failed()); });
+      request!.once('aborted', () => { unfinished('request-aborted'); reject(failed()); });
+      request!.once('close', () => unfinished('request-close'));
       request!.once('end', () => {
         completed = headers && status === '0' && exit === 0 && buffered.length === 0 && !stopped;
         completed ? resolve() : reject(failed());
       });
     });
     void result.catch(() => {}); // Preserve controlled rejection while request writes are pending.
+    options.onPhase?.('grpc-request');
     frames.push(frame({ command: { name: wire.workerCommand, args: wire.workerArgs, interactive: true, tty: false } }));
     frames.push(frame({ standardInput: { data: options.input } })); frames.push(frame({ standardInput: {} }));
     for (const body of frames) {
@@ -161,7 +208,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     request.end(); await bounded(result); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     session.close(); relay.end();
-    const native = await bounded(close); options.onPhase?.('native-close', native.code ?? undefined);
+    const native = await bounded(close);
     if (native.code !== 0 || native.signal !== null || stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     await bounded(options.assertLive());
     const bytes = Buffer.concat(output); if (bytes.length > 65536) { bytes.fill(0); throw failed(); }
