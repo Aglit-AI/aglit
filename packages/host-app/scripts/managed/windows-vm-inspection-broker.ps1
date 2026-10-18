@@ -62,7 +62,8 @@ function Make-File($file,[byte[]]$bytes){$acl=[Security.AccessControl.FileSecuri
 function Task-Acl($task){$a=[Security.AccessControl.RawSecurityDescriptor]::new($task.GetSecurityDescriptor(7));if($a.Owner.Value -notin @('S-1-5-32-544','S-1-5-18') -or !($a.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)){throw 'Administrator-owned broker task required'};foreach($ace in $a.DiscretionaryAcl){if($ace -isnot [Security.AccessControl.CommonAce] -or $ace.AceQualifier -ne 'AccessAllowed' -or $ace.SecurityIdentifier.Value -notin @('S-1-5-32-544','S-1-5-18',$p.runtimeSid) -or ($ace.SecurityIdentifier.Value -eq $p.runtimeSid -and !(Read-OnlyRights ([long]$ace.AccessMask) 'task'))){throw 'Runtime read/run-only task required'}}}
 function Task-Binding {
  $task=$scheduler.GetFolder('\').GetTask($taskName);Task-Acl $task;$d=$task.Definition
- if($d.Principal.UserId -cne $p.runtimeSid -or $d.Principal.LogonType -ne 3 -or $d.Principal.RunLevel -ne 1 -or $d.Actions.Count -ne 1 -or $d.Actions.Item(1).Type -ne 0 -or $d.Actions.Item(1).Path -ine $launcher -or $d.Actions.Item(1).Arguments -cne $arguments -or $d.Actions.Item(1).WorkingDirectory -ine $root){throw 'Fixed original-user broker task required'}
+ try{$taskSid=if($d.Principal.UserId -cmatch '^S-1-') {([Security.Principal.SecurityIdentifier]::new($d.Principal.UserId)).Value}else{([Security.Principal.NTAccount]::new($d.Principal.UserId)).Translate([Security.Principal.SecurityIdentifier]).Value}}catch{throw 'Resolved original broker task SID required'}
+ if($taskSid -cne $p.runtimeSid -or $d.Principal.LogonType -ne 3 -or $d.Principal.RunLevel -ne 1 -or $d.Actions.Count -ne 1 -or $d.Actions.Item(1).Type -ne 0 -or $d.Actions.Item(1).Path -ine $launcher -or $d.Actions.Item(1).Arguments -cne $arguments -or $d.Actions.Item(1).WorkingDirectory -ine $root){throw 'Fixed original-user broker task required'}
  return $task
 }
 function Scope {
