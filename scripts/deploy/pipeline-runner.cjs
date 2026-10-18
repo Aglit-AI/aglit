@@ -153,7 +153,7 @@ async function deviceInventory(id,job){
  const input={action:['feature-check','host-feature-check'].includes(job?.action)?job.action:job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['feature-check','host-feature-check'].includes(job?.action)?{check:job.check,context:config.featureAcceptanceContexts?.[id]??null,step:job.step??null,packageSha256:job.packageSha256,physicalHost:device.rolloutHostDns||device.dns}:{}),
   ...(job?.action==='managed-runtime'?{jobId:job.id,source:job.sha,archiveSha256:job.runtimeArtifact.sha256,baselineFingerprint:job.runtimeArtifact.baseline.fingerprint}:{}),
-  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
+  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id,context:config.featureAcceptanceContexts?.[id]?Object.fromEntries(['agentId','taskId','sessionId'].map(key=>[key,config.featureAcceptanceContexts[id][key]])):null}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(path.resolve(__dirname,'../..'))}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
