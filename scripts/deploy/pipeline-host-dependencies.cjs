@@ -4,7 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
-const PROTOCOL='aglit-host-dependencies-v2';
+const PROTOCOL='aglit-host-dependencies-v3-copy';
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function planHostDependencies(source,revision,dependencyRoot){
  if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
@@ -142,7 +142,7 @@ function planHostDependencies(source,revision,dependencyRoot){
     const receipt=path.join(oldDirectory,'.inputs.json'),stat=fs.lstatSync(receipt);
     if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size<1||stat.size>1024**2||process.getuid&&(stat.uid!==process.getuid()||(stat.mode&0o077)))throw Error('Protected previous host dependency inputs required');
     const bytes=fs.readFileSync(receipt),record=JSON.parse(bytes);
-    if(record.protocol!==PROTOCOL||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&digest(bytes)!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
+    if(!['aglit-host-dependencies-v2',PROTOCOL].includes(record.protocol)||!['files,protocol','files,protocol,source'].includes(Object.keys(record).sort().join(','))||record.source!==undefined&&!/^[a-f0-9]{40}$/.test(record.source)||!Array.isArray(record.files)||record.files.length<4||record.files.length>64||oldDirectory!==legacy&&digest(bytes)!==path.basename(oldDirectory))throw Error('Original host dependency receipt preserved');
     for(const row of record.files){
      if(!Array.isArray(row)||row.length!==2||typeof row[0]!=='string'||!row[0]||path.isAbsolute(row[0])||row[0].split('/').some(p=>!p||p==='.'||p==='..')||!/^[a-f0-9]{64}$/.test(row[1]))throw Error('Original host dependency receipt preserved');
      const oldFile=path.join(oldDirectory,row[0]),oldStat=fs.lstatSync(oldFile);
