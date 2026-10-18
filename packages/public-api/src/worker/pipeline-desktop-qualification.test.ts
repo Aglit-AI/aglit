@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parsePipelineCommand} from './pipeline-contract';
-import {parseNativeDesktopQualification,matchingNativeDesktopPair,parseWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor} from './pipeline-desktop-qualification';
+import {parseNativeDesktopQualification,matchingNativeDesktopPair,parseWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor} from './pipeline-desktop-qualification';
 import {PipelineRunnerSockets} from './pipeline-runner-sockets';
 import {runnerCredentialDigest} from './pipeline-runner-auth';
 
@@ -47,6 +47,16 @@ test('first command listener admission is explicit, Windows-only and cannot inve
  assert.equal(validNativeListenerPredecessor(3,'build',123,undefined),true);
  assert.equal(validNativeListenerPredecessor(2,'commands',123,undefined),true);
  for(const [v,k,p,i] of [[2,'commands',null,true],[3,'build',null,true],[3,'commands',123,true],[3,'commands',null,undefined],[3,'commands',123,false],[3,'commands',0,undefined]])assert.equal(validNativeListenerPredecessor(v as number,k,p,i),false);
+});
+test('initial Windows command admission persists a null predecessor rather than PID zero',()=>{
+ const update:any={version:3,state:'build-ready',source:sha,deviceId:windows.deviceId,physicalHost:windows.physicalHost,profile,oldPid:null,buildOldPid:123,buildNewPid:456};
+ recordNativeListenerPredecessor(update,'commands',null,true);
+ const persisted=JSON.parse(JSON.stringify({listenerUpdate:update}));
+ assert.equal(persisted.listenerUpdate.oldPid,null);
+ assert.equal(persisted.listenerUpdate.buildOldPid,123);
+ recordNativeListenerPredecessor(update,'build',789,undefined);
+ assert.equal(JSON.parse(JSON.stringify(update)).buildOldPid,789);
+ assert.throws(()=>recordNativeListenerPredecessor({...update,version:2},'commands',null,true));
 });
 async function fixture(){
  const env={PIPELINE_BUILD_TOKEN:'build-private',PIPELINE_RUNNER_TOKEN:'command-private',PIPELINE_INGRESS_TOKEN:'ingress-private'};

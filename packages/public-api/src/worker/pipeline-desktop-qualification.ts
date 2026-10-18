@@ -18,6 +18,11 @@ export function validNativeListenerPredecessor(version:number|undefined,kind:unk
  if(initial!==undefined)return initial===true&&version===3&&kind==='commands'&&pid===null;
  return Number.isSafeInteger(pid)&&Number(pid)>0;
 }
+export function recordNativeListenerPredecessor(update:NonNullable<PipelineJob['listenerUpdate']>,kind:'build'|'commands',pid:unknown,initial:unknown):void{
+ if(!validNativeListenerPredecessor(update.version,kind,pid,initial))throw Error('Original native listener predecessor required');
+ if(kind==='build')update.buildOldPid=Number(pid);
+ else update.oldPid=pid===null?null:Number(pid);
+}
 export function parseNativeDesktopQualification(value:unknown,now=Date.now()):NativeDesktopQualification{
  const common=['version','platform','producer','jobId','source','configurationDigest','planDigest','pid','birthDigest','checkedAt'];
  strictObject(value,[...common,...(value&&typeof value==='object'&&'platform' in value&&value.platform==='win'?['deviceId','physicalHost','physicalHardwareId','runtimeSid','publisherKeyId']:[])]);

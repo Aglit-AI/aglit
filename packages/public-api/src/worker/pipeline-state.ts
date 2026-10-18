@@ -1,4 +1,4 @@
-import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,windowsDesktopDevice,windowsDesktopHost} from './pipeline-desktop-qualification';
+import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor,windowsDesktopDevice,windowsDesktopHost} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
 import { latestCdJob } from './pipeline-cd-job-query';
 import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
@@ -1163,7 +1163,7 @@ export class PipelineState {
               else if(!update.profile||!sameWindowsDesktopProfile(update.profile,profile))throw new Conflict('Original Windows publisher or native configuration changed');
             }
             const ticket=crypto.randomUUID();this.ctx.storage.sql.exec('INSERT INTO listener_stage_handoffs VALUES (?,?,?,?)',job.id,kind,ticket,input.planDigest);
-            update.state=staging;if(build)update.buildOldPid=Number(input.oldPid);else update.oldPid=Number(input.oldPid);update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({ticket,listenerUpdate:update});
+            update.state=staging;recordNativeListenerPredecessor(update,kind as 'build'|'commands',input.oldPid,input.initialCommandListener);update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({ticket,listenerUpdate:update});
           }
           if(!handoff||input.ticket!==handoff.ticket||input.planDigest!==handoff.plan_digest)throw new Conflict('Original private handoff changed');
           if(action==='listener-status')return Response.json({listenerUpdate:update});
