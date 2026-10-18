@@ -35,7 +35,8 @@ def reuse_fresh_generated_inputs(repo, destination, head):
     def local_git(*args):
         p = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(destination), *args],
                            capture_output=True, text=True, timeout=5,
-                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"})
+                           env={**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1",
+                                "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"})
         if p.returncode: raise ValueError("Local fresh-input metadata unavailable")
         return p.stdout.strip()
     def stamp(path):
@@ -44,11 +45,11 @@ def reuse_fresh_generated_inputs(repo, destination, head):
                 or s.st_uid != os.getuid() or s.st_mode & 0o022 or getattr(s, "st_flags", 0)):
             raise ValueError("Unknown fresh input custody")
         return (s.st_dev, s.st_ino, s.st_size, s.st_mode, s.st_uid, s.st_gid, s.st_mtime_ns, s.st_ctime_ns)
-    def blob(path):
+    def blob(path, enforce_budget=True):
         before = stamp(path); h = hashlib.sha1(("blob " + str(before[2]) + "\0").encode())
         with path.open("rb") as f:
             for block in iter(lambda: f.read(1048576), b""):
-                if time.monotonic() > deadline: raise ValueError("Fresh input reuse budget exhausted")
+                if enforce_budget and time.monotonic() > deadline: raise ValueError("Fresh input reuse budget exhausted")
                 h.update(block)
         if stamp(path) != before: raise ValueError("Fresh input changed during hashing")
         return h.hexdigest()
@@ -99,7 +100,7 @@ def reuse_fresh_generated_inputs(repo, destination, head):
                 fd = os.open(target.parent, os.O_RDONLY)
                 try: os.fsync(fd)
                 finally: os.close(fd)
-                if blob(target) != expected: raise RuntimeError("Fresh shared input readback failed")
+                if blob(target, enforce_budget=False) != expected: raise RuntimeError("Fresh shared input readback failed")
                 result["sharedFiles"] += 1; result["sharedLogicalBytes"] += before[2]
             except (ValueError, OSError, subprocess.SubprocessError):
                 result["skippedFiles"] += 1

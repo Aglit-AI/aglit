@@ -43,3 +43,11 @@ index/HEAD, original bytes, native attributes and ACLs, has a bounded hashing
 budget, preserves a full original copy on an unavailable donor/clone, and reports
 actual shared/skipped counts. Native creator adoption is a separate acceptance
 check from manual recovery.
+
+Native checks on original Agle: a seven-file manual pilot completed in 37.9s,
+with unchanged source index hashes and free bytes 77,583,347,712 to
+77,968,474,112 during the interval. A real fresh sparse task checkout completed
+in 5.18s: four inputs (110,865,065 logical bytes) reported shared; the native
+allocation census confirmed zero private bytes for all four. Three inputs with
+no matching original-source content were retained as full originals. The new
+checkout had clean native Git status. The 200 GB recovery goal remains unmet.
