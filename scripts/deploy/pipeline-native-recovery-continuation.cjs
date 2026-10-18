@@ -1,7 +1,7 @@
 'use strict';
 // A publication continuation owns a fresh attempt. Its uncertain predecessors
 // remain byte-for-byte evidence and never become replayable or terminal here.
-const path=require('node:path'),{execFileSync}=require('node:child_process');
+const fs=require('node:fs'),path=require('node:path'),{execFileSync}=require('node:child_process');
 const {read,hash}=require('./pipeline-native-recovery-store.cjs');
 const {validate}=require('./pipeline-native-recovery-contract.cjs');
 const schema=require('../../packages/types/schema/pipeline-native-recovery-checkpoint.schema.json');
@@ -55,6 +55,35 @@ function resolvedPredecessor(store,old){
  }catch{/* Uncertain or malformed ancestry never releases ownership. */}
  return false;
 }
+// This releases no publication/dispatch authority and rewrites no historical
+// record. It permits source-only consumer replacement after a published worker
+// closed before a listener dispatch was recorded. Runtime ownership additionally
+// requires a fresh complete authenticated cloud snapshot below.
+function closedPublishedListenerClaim(store,job,config,source){
+ try{
+  const e=job.workerExecution;
+  if(typeof source!=='string'||!/^[a-f0-9]{40}$/.test(source)||job.state!=='listeners-claiming'||job.publicationContinuation||!job.publication||job.listenerJobId!==undefined||job.listenerExecution!==undefined||job.deviceId!=='6274c588cc041450'||job.physicalHost!=='allens-macbook-pro.tailnet.ts.net'||!Number.isSafeInteger(job.updatedAt)||Date.now()-job.updatedAt<600000||!e||e.exitCode!==0||e.signal!==null||!Number.isSafeInteger(e.closedAt)||e.closedAt<e.startedAt||e.closedAt>job.updatedAt||!Number.isSafeInteger(e.pid)||e.pid<1)return false;
+  try{process.kill(e.pid,0);return false;}catch(error){if(error.code!=='ESRCH')return false;}
+  if(fs.existsSync(path.join(store.root,job.id,'listeners.log'))||job.credentialDigests.length!==3||['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].some((key,i)=>hash(read(config[key],32768))!==job.credentialDigests[i]))return false;
+  const expected=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(config),'release-tooling','runner-'+job.source,'source');
+  if(job.sourceRoot!==expected||fs.realpathSync(expected)!==expected)return false;
+  const git=args=>execFileSync('git',['-C',expected,...args],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','pipe']}).trim();
+  if(git(['rev-parse','HEAD'])!==job.source||git(['rev-parse','HEAD^{tree}'])!==job.sourceTree)return false;git(['merge-base','--is-ancestor',job.source,source]);
+  const owner=JSON.parse(read(path.join(path.dirname(expected),'source-owner.json')));
+  if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,expected,owner))return false;
+  const proof=require('./pipeline-native-recovery-publication.cjs').readProof(path.join(store.root,job.id,'publication.json'),{root:expected,jobId:job.id,source:job.source});
+  return JSON.stringify(proof)===JSON.stringify(job.publication);
+ }catch{return false;}
+}
+function unownedPublishedListenerClaim(store,job,config,fresh,source){
+ if(!fresh?.actor||job.actor.userId!==fresh.actor.userId||!Number.isFinite(fresh.snapshotObservedAt)||performance.now()-fresh.snapshotObservedAt<0||performance.now()-fresh.snapshotObservedAt>=30000||!Array.isArray(fresh.snapshot?.jobs))return false;
+ const active=fresh.snapshot.jobs.filter(j=>['queued','running','dispatching','uncertain'].includes(j.state));
+ // snapshot's authoritative active query is oldest-first LIMIT100. A smaller
+ // complete set proves no CURRENT owner; it never proves a claim never existed.
+ if(active.length>=100||active.some(j=>typeof j.requestId!=='string'||!j.requestId||j.requestId==='native-listeners-'+job.id))return false;
+ const closed=closedPublishedListenerClaim(store,job,config,source),age=performance.now()-fresh.snapshotObservedAt;
+ return closed&&age>=0&&age<30000;
+}
 function offeredContinuations(input){
  const {store,snapshot,actor}=input,offers=[];
  for(const old of store.list()){
@@ -69,4 +98,4 @@ function offeredContinuations(input){
  }
  return offers;
 }
-module.exports={verifyCheckpoint,offeredContinuations,resolvedPredecessor};
+module.exports={verifyCheckpoint,offeredContinuations,resolvedPredecessor,closedPublishedListenerClaim,unownedPublishedListenerClaim};
