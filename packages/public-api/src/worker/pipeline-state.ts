@@ -831,7 +831,7 @@ export class PipelineState {
           if(action==='host-feature-pending'){
             const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM host_feature_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
             type Row={created_at:number;job_id:string;device_id:string;data:string};
-            const ids=nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
+            const ids=input.platform===undefined?undefined:nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
             const read=(direction:'after'|'through',limit:number)=>{const query=nativePendingQuery('host',ids,cursor,direction,limit);return query?[...this.ctx.storage.sql.exec<Row>(query.sql,...query.params)]:[];};
             const rows=read('after',4);if(rows.length<4)rows.push(...read('through',4-rows.length));const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO host_feature_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);return Response.json({checks:rows.flatMap(r=>{const check=(JSON.parse(r.data) as PipelineJob).hostAcceptance?.[r.device_id];return check?.requested?[check]:[];})});
           }
@@ -889,7 +889,7 @@ export class PipelineState {
           return this.ctx.storage.transactionSync(()=>{
             const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM feature_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
             type Row={created_at:number;job_id:string;device_id:string;data:string};
-            const ids=nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
+            const ids=input.platform===undefined?undefined:nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
             const read=(direction:'after'|'through',limit:number)=>{const query=nativePendingQuery('guest',ids,cursor,direction,limit);return query?[...this.ctx.storage.sql.exec<Row>(query.sql,...query.params)]:[];};
             const rows=read('after',4);if(rows.length<4)rows.push(...read('through',4-rows.length));
             const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO feature_poll_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);
