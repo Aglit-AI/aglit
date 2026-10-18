@@ -83,7 +83,7 @@ if($record.transport){
  }
 }
 [pscustomobject]@{enrollment=$record;power=$power}|ConvertTo-Json -Compress -Depth 4
-`.replace('__ORIGINAL_VM_INSPECTION_BROKER__',managedWindowsVmInspectionClient);
+`.replace('__ORIGINAL_VM_INSPECTION_BROKER__',()=>managedWindowsVmInspectionClient);
 const recordKeys='deviceId,hostBinding,kind,originalHostDns,publicKeyFingerprint,registrySha256,runtimeSid,vmId,vmName';
 const transportKeys='devicePublicKey,guestAddress,guestHardwareId,guestNodePath,guestNodeSha256,guestSid,kind,sshHostKeyAlias,sshIdentityFile,sshIdentitySha256,sshKnownHostsFile,sshKnownHostsSha256,sshUser';
 export function validateCustomerManagedWindowsTransport(value:unknown,fingerprint:string):Readonly<CustomerManagedWindowsGuestTransport>{
