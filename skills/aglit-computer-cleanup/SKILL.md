@@ -141,6 +141,15 @@ Any changed source, selector, process or configuration defers the migration.
 
 ## Build accumulation prevention
 
+The seven original failed Agle TestFlight jobs retain compiler modules even
+after their generated dependencies retire. Use the explicit
+`scripts/deploy/retire-legacy-ios-modules.cjs` recovery and its adjacent runbook
+for a fresh canonical observation, native preview and reviewed apply. It selects
+only individual original `.pcm` and `.swiftmodule` cache files. Never treat a
+failed resource as failed-build authority, settle publication, or purge its
+products/archives. Keep the source and every unselected file; record actual free
+bytes separately from the module size total and preserve interrupted intents.
+
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create
 an unbounded replacement pool while leaving the previous pool outside retention.
