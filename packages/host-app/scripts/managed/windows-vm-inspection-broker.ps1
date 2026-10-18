@@ -174,7 +174,7 @@ try{
    $holds[$active.ToLowerInvariant()].Dispose();$holds.Remove($active.ToLowerInvariant());Protected $active $false
    if((Get-FileHash -LiteralPath $active -Algorithm SHA256).Hash.ToLowerInvariant() -cne (Hash-Bytes $previousBytes)){throw 'Concurrent broker occurrence preserved'};[IO.File]::Move($active,$backup)
   }
-  $pa=[Security.AccessControl.PipeSecurity]::new();$pa.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12008b;;;'+$p.runtimeSid+')')
+  $pa=[IO.Pipes.PipeSecurity]::new();$pa.SetSecurityDescriptorSddlForm('O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x12008b;;;'+$p.runtimeSid+')')
   $pipe=[AglitOriginalVmPipe]::Server($endpoint,$pa.GetSecurityDescriptorBinaryForm())
   Make-File $active ([Text.Encoding]::UTF8.GetBytes((@{kind='aglit-original-vm-inspection-owner-v1';pid=$PID;creationFileTime=$birth;planSha256=$PlanSha256;helperSha256=$p.helperSha256;taskXmlSha256=$receipt.taskXmlSha256;endpoint=$endpoint}|ConvertTo-Json -Compress)))
   while($true){
