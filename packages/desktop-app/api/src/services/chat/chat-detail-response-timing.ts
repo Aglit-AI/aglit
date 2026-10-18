@@ -6,6 +6,10 @@ export function sendTimedChatDetailResponse(
   startedAtMs: number,
   conversation: unknown
 ): Response {
+  // Authenticated SDK/IPC responses serialize JSON without HTTP lifecycle hooks.
+  if (!res.locals || typeof res.once !== 'function' || typeof res.getHeader !== 'function') {
+    return res.json({ success: true, conversation });
+  }
   const hydratedAtMs = Date.now();
   const traceId = `${sessionId.slice(0, 8)}-${startedAtMs}`;
   res.locals.chatDetailTraceId = traceId;
