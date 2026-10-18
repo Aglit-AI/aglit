@@ -41,6 +41,7 @@ public static class AglitOriginalVmPipe {
  // Individual data/read/attribute rights exclude FILE_CREATE_PIPE_INSTANCE (4).
  public static NamedPipeClientStream Client(string name){var h=CreateFile(name,0x12008b,0,IntPtr.Zero,3,0x40110000,IntPtr.Zero);if(h.IsInvalid){h.Dispose();throw new IOException();}return new NamedPipeClientStream(PipeDirection.InOut,true,true,h);}
  public static string ClientSid(NamedPipeServerStream p){string sid=null;p.RunAsClient(()=>{sid=WindowsIdentity.GetCurrent().User.Value;});if(sid==null)throw new IOException();return sid;}
+ public static async System.Threading.Tasks.Task ClientClosed(PipeStream p){using(var cancel=new System.Threading.CancellationTokenSource(5000)){var one=new byte[1];try{if(await p.ReadAsync(one,0,1,cancel.Token)!=0)throw new IOException();}catch(IOException ex){int error=ex.HResult&65535;if(error!=109&&error!=232&&error!=233)throw;}}}
  public static async System.Threading.Tasks.Task<string> Read(PipeStream p){var bytes=new System.Collections.Generic.List<byte>();var one=new byte[1];while(await p.ReadAsync(one,0,1)>0){if(one[0]==10)return new UTF8Encoding(false,true).GetString(bytes.ToArray());if(bytes.Count>=4096)throw new IOException();bytes.Add(one[0]);}throw new IOException();}
  public sealed class Peer:IDisposable {
   IntPtr handle;public uint pid;public long birth;public string image,sid;public bool elevated;
@@ -184,10 +185,13 @@ try{
     if([AglitOriginalVmPipe]::ClientSid($pipe) -cne $p.runtimeSid){throw 'Actual original pipe client required'}
     $result=Native-Inspect;$result.kind='aglit-original-vm-inspection-v1';$result.nonce=$request.nonce;$result.checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$result.planSha256=$PlanSha256
     $null=Task-Binding;$writer=[IO.StreamWriter]::new($pipe,[Text.UTF8Encoding]::new($false),4096,$true);try{$writer.WriteLine(($result|ConvertTo-Json -Depth 3 -Compress));$writer.Flush()}finally{$writer.Dispose()}
+    # DisconnectNamedPipe discards unread output. Await the authenticated client
+    # closing after validation; the native asynchronous read cancels at five seconds.
+    $closed=[AglitOriginalVmPipe]::ClientClosed($pipe);$null=$closed.GetAwaiter().GetResult()
    }catch{# One failed request returns no metadata and performs no retry.
     $failureFile=Join-Path $root 'request-failure.json'
     if(!(Test-Path -LiteralPath $failureFile)){try{$failureLine=[int]$_.InvocationInfo.ScriptLineNumber;if($_.ScriptStackTrace -match ': line ([0-9]{1,5})'){$failureLine=[int]$Matches[1]};Make-File $failureFile ([Text.Encoding]::UTF8.GetBytes((@{kind='aglit-original-vm-inspection-request-failure-v1';line=[Math]::Min(65535,[Math]::Max(0,$failureLine));category=[int]$_.CategoryInfo.Category;hresultLow16=($_.Exception.HResult -band 65535)}|ConvertTo-Json -Compress)))}catch{}}
-   }finally{if($pipe.IsConnected){$pipe.Disconnect()}}
+   }finally{$pipe.Disconnect()}
   }
  }
  $owner=[Text.Encoding]::UTF8.GetString((Bytes $active 4096 $true))|ConvertFrom-Json;Closed $owner 'creationFileTime,endpoint,helperSha256,kind,pid,planSha256,taskXmlSha256'
