@@ -70,9 +70,11 @@ export class PipelineRunnerSockets {
     if (typeof raw !== 'string' || new TextEncoder().encode(raw).length > 128000) { socket.close(1008, 'Invalid runner frame'); return; }
     const attachment = await this.current(socket); if (!attachment) return;
     let id: string | undefined;
+    let rejectionReason = 'Invalid runner frame';
     try {
       const frame = JSON.parse(raw);
       if (frame.type === 'native-desktop-qualification') {
+        rejectionReason = 'Native qualification shape rejected';
         strictObject(frame, ['type','proof','ticket']);
         const proof = frame.proof;
         strictObject(proof, ['version','platform','producer','jobId','source','configurationDigest','planDigest','pid','birthDigest','checkedAt']);
@@ -83,13 +85,16 @@ export class PipelineRunnerSockets {
             typeof proof.planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.planDigest) ||
             typeof proof.birthDigest !== 'string' || !/^[a-f0-9]{64}$/.test(proof.birthDigest) ||
             typeof proof.pid !== 'number' || !Number.isSafeInteger(proof.pid) || proof.pid < 1 ||
-            typeof proof.checkedAt !== 'number' || !Number.isSafeInteger(proof.checkedAt) || proof.checkedAt > Date.now() || Date.now() - proof.checkedAt >= 150000 ||
+            typeof proof.checkedAt !== 'number' || !Number.isSafeInteger(proof.checkedAt) ||
             !['builds','commands'].includes(attachment.channel) || typeof frame.ticket !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.ticket)) throw Error('Unverified native desktop qualification');
+        if (proof.checkedAt > Date.now()) { rejectionReason = 'Native qualification timestamp future'; throw Error(rejectionReason); }
+        if (Date.now() - proof.checkedAt >= 150000) { rejectionReason = 'Native qualification timestamp expired'; throw Error(rejectionReason); }
         const qualification: Qualification = {
           version: proof.version, platform: proof.platform, producer: proof.producer,
           jobId: proof.jobId, source: proof.source, configurationDigest: proof.configurationDigest,
           planDigest: proof.planDigest, pid: proof.pid, birthDigest: proof.birthDigest, checkedAt: proof.checkedAt,
         };
+        rejectionReason = 'Native qualification custody rejected';
         if (!this.qualifies(qualification, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
         socket.serializeAttachment({...attachment, qualification});
         return;
@@ -101,7 +106,7 @@ export class PipelineRunnerSockets {
       socket.send(JSON.stringify({ type: 'response', id, status: result.status, body: await result.json() }));
     } catch {
       if (id) socket.send(JSON.stringify({ type: 'response', id, status: 400, body: { error: 'Invalid runner request' } }));
-      else socket.close(1008, 'Invalid runner frame');
+      else socket.close(1008, rejectionReason);
     }
   }
 }
