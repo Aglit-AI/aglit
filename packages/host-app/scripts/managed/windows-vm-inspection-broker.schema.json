@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Administrator-owned original Windows VM inspection broker",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "transactionId", "sourceCommit", "helperSha256", "launcherSha256", "launcherSourceSha256", "enrollmentSha256", "deviceId", "publicKeyFingerprint", "registrySha256", "hostBinding", "physicalHardwareId", "runtimeSid", "vmId", "vmName"],
+  "properties": {
+    "kind": {"const": "aglit-original-windows-vm-inspection-plan-v1"},
+    "transactionId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "helperSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "launcherSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "launcherSourceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "enrollmentSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
+    "publicKeyFingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "registrySha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "hostBinding": {"type": "string", "pattern": "^customer-windows:[a-f0-9]{64}$"},
+    "physicalHardwareId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "runtimeSid": {"type": "string", "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"},
+    "vmId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+    "vmName": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"}
+  },
+  "$defs": {
+    "response": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "nonce", "checkedAt", "planSha256", "deviceId", "enrollmentSha256", "hostBinding", "runtimeSid", "vmId", "vmName", "power", "guestAddresses"],
+      "properties": {
+        "kind": {"const": "aglit-original-vm-inspection-v1"},
+        "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "checkedAt": {"type": "integer", "minimum": 1},
+        "planSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "deviceId": {"type": "string", "pattern": "^[a-f0-9]{16}$"},
+        "enrollmentSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "hostBinding": {"type": "string", "pattern": "^customer-windows:[a-f0-9]{64}$"},
+        "runtimeSid": {"type": "string", "pattern": "^S-1-5-21-(\\d+-){3}\\d+$"},
+        "vmId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
+        "vmName": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}$"},
+        "power": {"enum": ["running", "stopped", "other"]},
+        "guestAddresses": {"type": "array", "maxItems": 32, "uniqueItems": true, "items": {"type": "string", "minLength": 2, "maxLength": 45}}
+      }
+    },
+    "request": {
+      "type": "object", "additionalProperties": false,
+      "required": ["action", "nonce", "issuedAt"],
+      "properties": {
+        "action": {"const": "inspect"},
+        "nonce": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "issuedAt": {"type": "integer", "minimum": 1}
+      }
+    }
+  },
+  "description": "Read-only scope for the already enrolled original VM. The actual kernel pipe peer SID is authority; request IDs and claimed metadata never grant access. No VM mutation, credential access, account/group grant or generic elevated execution."
+}
