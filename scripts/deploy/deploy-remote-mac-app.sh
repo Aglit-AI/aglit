@@ -120,6 +120,7 @@ if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
   echo "Managed macOS TCC repair script not found: $MANAGED_MACOS_TCC_SCRIPT_PATH" >&2
   exit 1
 fi
+MANAGED_CHROME_POLICY_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/install-managed-chrome-file-url-policy.sh" | tr -d '\n')"
 MANAGED_MACOS_TCC_SCRIPT_B64="$(base64 < "$MANAGED_MACOS_TCC_SCRIPT_PATH" | tr -d '\n')"
 MANAGED_MACOS_RETENTION_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" | tr -d '\n')"
 MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-replayd-watchdog.py" | tr -d '\n')"
@@ -2380,7 +2381,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_CHROME_POLICY_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -2403,6 +2404,7 @@ remote_env_cmd="$(
     "$GUEST_LOCK_TTL_SECONDS" \
     "$PROMOTE_TIMEOUT_SECONDS" \
     "$GUEST_METADATA_TIMEOUT_SECONDS" \
+    "$MANAGED_CHROME_POLICY_SCRIPT_B64" \
     "$MANAGED_MACOS_TCC_SCRIPT_B64" \
     "$MANAGED_MACOS_RETENTION_SCRIPT_B64" \
     "$MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64" \
@@ -2441,6 +2443,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_GUEST_LOCK_TTL_SECONDS="$GUEST_LOCK_TTL_SECONDS" \
     HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS="$PROMOTE_TIMEOUT_SECONDS" \
     HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS="$GUEST_METADATA_TIMEOUT_SECONDS" \
+    HOST_FANOUT_MANAGED_CHROME_POLICY_SCRIPT_B64="$MANAGED_CHROME_POLICY_SCRIPT_B64" \
     HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64="$MANAGED_MACOS_TCC_SCRIPT_B64" \
     HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64="$MANAGED_MACOS_RETENTION_SCRIPT_B64" \
     HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64="$MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64" \
@@ -2500,6 +2503,7 @@ skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
+managed_chrome_policy_script = base64.b64decode(os.environ['HOST_FANOUT_MANAGED_CHROME_POLICY_SCRIPT_B64'])
 managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
 managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64']
 managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
@@ -3321,7 +3325,11 @@ def ensure_vm_display(vm_name):
             f'{current_display or "<unknown>"} -> {capture_display}'
         )
         run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
-    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+    config_path = os.path.join(os.path.expanduser(os.environ.get('TART_HOME', '~/.tart')), 'vms', vm_name, 'config.json')
+    with open(config_path, encoding='utf-8') as handle:
+        display_refit = json.load(handle).get('displayRefit')
+    if display_refit is not False:
+        run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
 
 def ensure_vm_launcher_display(vm_name):
     launcher_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
@@ -3403,7 +3411,10 @@ while true; do
   if [[ -n "$vm_display" ]]; then
     "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
-  "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  display_refit="$(python3 -c 'import json,os,sys; p=os.path.join(os.path.expanduser(os.environ.get("TART_HOME", "~/.tart")), "vms", sys.argv[1], "config.json"); print("false" if json.load(open(p)).get("displayRefit") is False else "required")' "$vm_name")"
+  if [[ "$display_refit" != "false" ]]; then
+    "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
   if [[ "$(uname -s)" == "Darwin" ]]; then
     open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
@@ -6234,14 +6245,7 @@ def verify_guest_chrome_extension(vm_name):
     script = r'''
 import json
 import pathlib
-import plistlib
 extension_id = 'hehggadaopoacecdllhhajmbjkdcmajg'
-policy_path = pathlib.Path('/Library/Managed Preferences/com.google.Chrome.plist')
-with policy_path.open('rb') as handle:
-    policy = plistlib.load(handle)
-record = (policy.get('ExtensionSettings') or {}).get(extension_id) or {}
-if record.get('installation_mode') != 'force_installed':
-    raise RuntimeError('Native Codex mandatory extension policy is missing')
 import subprocess
 import time
 chrome_root = pathlib.Path.home() / 'Library/Application Support/Google/Chrome'
@@ -6296,215 +6300,11 @@ print(json.dumps({'ready': ready, 'extensionId': extension_id, 'installed': inst
     print(f'  native Codex Chrome extension enabled for {vm_name}; actual control acceptance remains required')
 
 def install_chrome_file_url_policy(vm_name):
-    tart_shell(
-        vm_name,
-        r'''
-set -e
-tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
-	cat >"$tmp_script" <<-'AGLIT_CHROME_FILE_POLICY_PY'
-import json
-import os
-import plistlib
-import socket
-import subprocess
-import sys
-
-known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
-
-def discover_ids():
-    roots = [
-        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
-        os.path.expanduser("~/Library/Application Support/Chromium"),
-    ]
-    ids = []
-    for root in roots:
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _, filenames in os.walk(root):
-            if "Preferences" not in filenames:
-                continue
-            try:
-                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
-                    prefs = json.load(handle)
-            except Exception:
-                continue
-            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
-            if not isinstance(settings, dict):
-                continue
-            for extension_id, record in settings.items():
-                if not isinstance(record, dict):
-                    continue
-                manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
-                path_value = record.get("path")
-                if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
-                    isinstance(path_value, str) and "chrome-extension" in path_value
-                ):
-                    ids.append(extension_id)
-    return ids
-
-# Resolve the existing per-device Aglit identity without walking browser data.
-managed_ids_from_metadata = []
-policy_home = os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~")
-metadata_support = "Library/Application Support/Aglit AI" if os.uname().sysname == "Darwin" else ".config/Aglit AI"
-metadata_file = os.path.join(policy_home, metadata_support, "deploy", "chrome-extension-managed", "metadata.json")
-try:
-    if not os.path.islink(metadata_file) and os.path.getsize(metadata_file) <= 4096:
-        with open(metadata_file, encoding="utf-8") as handle:
-            managed_metadata = json.load(handle)
-        managed_id = managed_metadata.get("extensionId") if isinstance(managed_metadata, dict) else None
-        if isinstance(managed_id, str) and len(managed_id) == 32 and all(char in "abcdefghijklmnop" for char in managed_id):
-            managed_ids_from_metadata.append(managed_id)
-except (OSError, ValueError):
-    pass
-
-# Keep native Codex IDs separate from legacy Aglit retirement candidates.
-codex_ids = {"hehggadaopoacecdllhhajmbjkdcmajg", "odlomjlbamekndcpllcnffbgeohgkmjh"}
-extension_ids = sorted({*known_ids, *managed_ids_from_metadata, *codex_ids})
-policy_path = "/Library/Preferences/com.google.Chrome.plist"
-payload = {}
-if os.path.exists(policy_path):
-    try:
-        with open(policy_path, "rb") as handle:
-            loaded = plistlib.load(handle)
-        if isinstance(loaded, dict):
-            payload = loaded
-    except Exception:
-        payload = {}
-settings = payload.get("ExtensionSettings")
-if not isinstance(settings, dict):
-    settings = {}
-for extension_id in extension_ids:
-    record = settings.get(extension_id)
-    if not isinstance(record, dict):
-        record = {}
-    record["file_url_navigation_allowed"] = True
-    settings[extension_id] = record
-payload["ExtensionSettings"] = settings
-# Third-party Store defaults remain separate from Aglit/Codex file URL grants.
-# Official identity/permission review: docs/managed-default-chrome-extensions.md.
-replacement_ready = False
-try:
-    support = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"
-    user_root = os.path.join(os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~"), support)
-    receipt_path = os.path.join(user_root, "webauthn-proxy", "replacement-accepted.json")
-    metadata_path = os.path.join(user_root, "deploy", "chrome-extension-managed", "metadata.json")
-    if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
-        with open(receipt_path, "r", encoding="utf-8") as handle:
-            receipt = json.load(handle)
-        with open(metadata_path, "r", encoding="utf-8") as handle:
-            metadata = json.load(handle)
-        replacement_ready = isinstance(receipt, dict) and isinstance(metadata, dict) and receipt.get("version") == metadata.get("version") and receipt.get("extensionId") == metadata.get("extensionId") and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
-except (OSError, ValueError):
-    pass
-default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
-force_list = payload.get("ExtensionInstallForcelist", [])
-if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
-    raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
-force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
-for default_store_id in default_store_ids:
-    if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
-        force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-payload["ExtensionInstallForcelist"] = force_list
-
-# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
-# values are recommended and Chrome rejects recommended force-install policies.
-managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
-managed_payload = {}
-if os.path.exists(managed_policy_path):
-    with open(managed_policy_path, "rb") as handle:
-        managed_payload = plistlib.load(handle)
-    if not isinstance(managed_payload, dict):
-        raise ValueError("Existing managed Chrome preferences must be an object")
-managed_before = plistlib.dumps(managed_payload, sort_keys=True)
-managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
-if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
-    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
-managed_force_list[:] = [entry for entry in managed_force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
-for default_store_id in default_store_ids:
-    if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
-        managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-native_settings = managed_payload.setdefault("ExtensionSettings", {})
-if not isinstance(native_settings, dict):
-    raise ValueError("Existing mandatory ExtensionSettings must be an object")
-# Put file navigation grants in the effective mandatory layer as well.
-for extension_id in extension_ids:
-    file_record = native_settings.setdefault(extension_id, {})
-    if not isinstance(file_record, dict):
-        raise ValueError("Existing extension setting must be an object")
-    file_record["file_url_navigation_allowed"] = True
-native_record = native_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-if not isinstance(native_record, dict):
-    raise ValueError("Existing native Codex extension setting must be an object")
-native_record.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
-managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
-with open(managed_tmp_path, "wb") as handle:
-    plistlib.dump(managed_payload, handle, sort_keys=True)
-subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
-subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
-subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
-subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
-
-# A previously managed profile can override machine-level extension policy.
-# Create the per-user mandatory layer on fresh installs and preserve existing settings.
-import pwd
-import tempfile
-policy_user = pwd.getpwuid(os.getuid()).pw_name
-policy_changed = managed_before != plistlib.dumps(managed_payload, sort_keys=True)
-user_policy_path = os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist")
-user_payload = {}
-if os.path.isfile(user_policy_path):
-    with open(user_policy_path, "rb") as handle:
-        user_payload = plistlib.load(handle)
-if not isinstance(user_payload, dict):
-    raise ValueError("Existing per-user Chrome preferences must be an object")
-user_before = plistlib.dumps(user_payload, sort_keys=True)
-user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
-if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
-    raise ValueError("Existing per-user force-install policy must be a list of strings")
-for default_store_id in default_store_ids:
-    if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
-        user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-user_settings = user_payload.setdefault("ExtensionSettings", {})
-if not isinstance(user_settings, dict):
-    raise ValueError("Existing per-user ExtensionSettings must be an object")
-# Put file navigation grants in the effective mandatory layer as well.
-for extension_id in extension_ids:
-    file_record = user_settings.setdefault(extension_id, {})
-    if not isinstance(file_record, dict):
-        raise ValueError("Existing extension setting must be an object")
-    file_record["file_url_navigation_allowed"] = True
-user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-if not isinstance(user_native, dict):
-    raise ValueError("Existing per-user Codex setting must be an object")
-user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
-subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(user_policy_path)], check=True)
-with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
-    plistlib.dump(user_payload, temporary)
-    temporary.flush()
-    subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
-policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
-if policy_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
-    for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"], ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
-        result = subprocess.run(command, capture_output=True, timeout=10)
-        if result.returncode not in (0, 1):
-            raise RuntimeError("Managed Chrome preference cache refresh failed")
-
-
-
-tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
-with open(tmp_path, "wb") as handle:
-    plistlib.dump(payload, handle, sort_keys=True)
-subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
-subprocess.run(["sudo", "-n", "cp", tmp_path, policy_path], check=True)
-subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
-subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
-print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
-	AGLIT_CHROME_FILE_POLICY_PY
-/usr/bin/python3 "$tmp_script" || echo "Skipping Chrome file URL policy install; policy maintenance is non-fatal" >&2
-rm -f "$tmp_script"
-''',
-        timeout=20,
-    )
+    # Reuse the canonical bootstrap and retain its actual failure, rather than
+    # silently skipping setup and failing later on a missing policy file.
+    result = tart_shell(vm_name, '/bin/bash -s -- --native-codex-only',
+                        input_bytes=managed_chrome_policy_script, timeout=30)
+    print(result.stdout.decode(errors='replace').strip())
 
 def verify_guest_model_gateway(vm_name):
     # Run before touching serving runtime/configuration. Liveness is not readiness:
@@ -7917,6 +7717,7 @@ skip_desktop_capture_ready_gate = (
     os.environ.get('HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE') == '1'
 )
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
+managed_chrome_policy_script = base64.b64decode(os.environ['HOST_FANOUT_MANAGED_CHROME_POLICY_SCRIPT_B64'])
 managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
 managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64']
 managed_macos_replayd_watchdog_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64']
@@ -8733,7 +8534,11 @@ def ensure_vm_display(vm_name):
             f'{current_display or "<unknown>"} -> {capture_display}'
         )
         run([tart, 'set', vm_name, '--display', capture_display], timeout=60)
-    run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
+    config_path = os.path.join(os.path.expanduser(os.environ.get('TART_HOME', '~/.tart')), 'vms', vm_name, 'config.json')
+    with open(config_path, encoding='utf-8') as handle:
+        display_refit = json.load(handle).get('displayRefit')
+    if display_refit is not False:
+        run([tart, 'set', vm_name, '--no-display-refit'], timeout=60, check=False)
 
 def ensure_vm_launcher_display(vm_name):
     launcher_dir = os.path.expanduser('~/Library/Application Support/Aglit AI')
@@ -8815,7 +8620,10 @@ while true; do
   if [[ -n "$vm_display" ]]; then
     "$tart_bin" set "$vm_name" --display "$vm_display" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
-  "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  display_refit="$(python3 -c 'import json,os,sys; p=os.path.join(os.path.expanduser(os.environ.get("TART_HOME", "~/.tart")), "vms", sys.argv[1], "config.json"); print("false" if json.load(open(p)).get("displayRefit") is False else "required")' "$vm_name")"
+  if [[ "$display_refit" != "false" ]]; then
+    "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
   if [[ "$(uname -s)" == "Darwin" ]]; then
     open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
@@ -11638,14 +11446,7 @@ def verify_guest_chrome_extension(vm_name):
     script = r'''
 import json
 import pathlib
-import plistlib
 extension_id = 'hehggadaopoacecdllhhajmbjkdcmajg'
-policy_path = pathlib.Path('/Library/Managed Preferences/com.google.Chrome.plist')
-with policy_path.open('rb') as handle:
-    policy = plistlib.load(handle)
-record = (policy.get('ExtensionSettings') or {}).get(extension_id) or {}
-if record.get('installation_mode') != 'force_installed':
-    raise RuntimeError('Native Codex mandatory extension policy is missing')
 import subprocess
 import time
 chrome_root = pathlib.Path.home() / 'Library/Application Support/Google/Chrome'
@@ -11700,213 +11501,11 @@ print(json.dumps({'ready': ready, 'extensionId': extension_id, 'installed': inst
     print(f'  native Codex Chrome extension enabled for {vm_name}; actual control acceptance remains required')
 
 def install_chrome_file_url_policy(vm_name):
-    tart_shell(
-        vm_name,
-        r'''
-set -e
-tmp_script="$(mktemp /tmp/aglit-chrome-file-policy.XXXXXX)"
-	cat >"$tmp_script" <<-'AGLIT_CHROME_FILE_POLICY_PY'
-import json
-import os
-import plistlib
-import subprocess
-
-known_ids = ["bbobmchijgohbkajmidhccpdgmdfinno", "eachkimkigjndnpfnaonddkfhpmahpkf", "iofbnhmcehcinljmjnjgmneadmpjchag"]
-
-def discover_ids():
-    roots = [
-        os.path.expanduser("~/Library/Application Support/Google/Chrome"),
-        os.path.expanduser("~/Library/Application Support/Chromium"),
-    ]
-    ids = []
-    for root in roots:
-        if not os.path.isdir(root):
-            continue
-        for dirpath, _, filenames in os.walk(root):
-            if "Preferences" not in filenames:
-                continue
-            try:
-                with open(os.path.join(dirpath, "Preferences"), "r", encoding="utf-8") as handle:
-                    prefs = json.load(handle)
-            except Exception:
-                continue
-            settings = (((prefs.get("extensions") or {}).get("settings")) or {})
-            if not isinstance(settings, dict):
-                continue
-            for extension_id, record in settings.items():
-                if not isinstance(record, dict):
-                    continue
-                manifest = record.get("manifest") if isinstance(record.get("manifest"), dict) else {}
-                path_value = record.get("path")
-                if manifest.get("name") in {"Aglit AI", "Aglit AI (Dev)"} or (
-                    isinstance(path_value, str) and "chrome-extension" in path_value
-                ):
-                    ids.append(extension_id)
-    return ids
-
-# Resolve the existing per-device Aglit identity without walking browser data.
-managed_ids_from_metadata = []
-policy_home = os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~")
-metadata_support = "Library/Application Support/Aglit AI" if os.uname().sysname == "Darwin" else ".config/Aglit AI"
-metadata_file = os.path.join(policy_home, metadata_support, "deploy", "chrome-extension-managed", "metadata.json")
-try:
-    if not os.path.islink(metadata_file) and os.path.getsize(metadata_file) <= 4096:
-        with open(metadata_file, encoding="utf-8") as handle:
-            managed_metadata = json.load(handle)
-        managed_id = managed_metadata.get("extensionId") if isinstance(managed_metadata, dict) else None
-        if isinstance(managed_id, str) and len(managed_id) == 32 and all(char in "abcdefghijklmnop" for char in managed_id):
-            managed_ids_from_metadata.append(managed_id)
-except (OSError, ValueError):
-    pass
-
-# Keep native Codex IDs separate from legacy Aglit retirement candidates.
-codex_ids = {"hehggadaopoacecdllhhajmbjkdcmajg", "odlomjlbamekndcpllcnffbgeohgkmjh"}
-extension_ids = sorted({*known_ids, *managed_ids_from_metadata, *codex_ids})
-policy_path = "/Library/Preferences/com.google.Chrome.plist"
-payload = {}
-if os.path.exists(policy_path):
-    try:
-        with open(policy_path, "rb") as handle:
-            loaded = plistlib.load(handle)
-        if isinstance(loaded, dict):
-            payload = loaded
-    except Exception:
-        payload = {}
-settings = payload.get("ExtensionSettings")
-if not isinstance(settings, dict):
-    settings = {}
-for extension_id in extension_ids:
-    record = settings.get(extension_id)
-    if not isinstance(record, dict):
-        record = {}
-    record["file_url_navigation_allowed"] = True
-    settings[extension_id] = record
-payload["ExtensionSettings"] = settings
-# Third-party Store defaults remain separate from Aglit/Codex file URL grants.
-# Official identity/permission review: docs/managed-default-chrome-extensions.md.
-replacement_ready = False
-try:
-    support = "Library/Application Support/Aglit AI" if sys.platform == "darwin" else ".config/Aglit AI"
-    user_root = os.path.join(os.environ.get("AGLIT_POLICY_USER_HOME") or os.path.expanduser("~"), support)
-    receipt_path = os.path.join(user_root, "webauthn-proxy", "replacement-accepted.json")
-    metadata_path = os.path.join(user_root, "deploy", "chrome-extension-managed", "metadata.json")
-    if not os.path.islink(receipt_path) and os.path.getsize(receipt_path) <= 4096:
-        with open(receipt_path, "r", encoding="utf-8") as handle:
-            receipt = json.load(handle)
-        with open(metadata_path, "r", encoding="utf-8") as handle:
-            metadata = json.load(handle)
-        replacement_ready = isinstance(receipt, dict) and isinstance(metadata, dict) and receipt.get("version") == metadata.get("version") and receipt.get("extensionId") == metadata.get("extensionId") and receipt.get("features") == ["userScripts", "webAuthenticationProxy"]
-except (OSError, ValueError):
-    pass
-default_store_ids = ["hehggadaopoacecdllhhajmbjkdcmajg", "dknlfmjaanfblgfdfebhijalfmhmjjjo"]
-force_list = payload.get("ExtensionInstallForcelist", [])
-if not isinstance(force_list, list) or not all(isinstance(entry, str) for entry in force_list):
-    raise ValueError("Existing ExtensionInstallForcelist must be a list of strings")
-force_list[:] = [entry for entry in force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
-for default_store_id in default_store_ids:
-    if not any(entry.split(";", 1)[0] == default_store_id for entry in force_list):
-        force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-payload["ExtensionInstallForcelist"] = force_list
-
-# Force installation must be mandatory on macOS. Ordinary /Library/Preferences
-# values are recommended and Chrome rejects recommended force-install policies.
-managed_policy_path = "/Library/Managed Preferences/com.google.Chrome.plist"
-managed_payload = {}
-if os.path.exists(managed_policy_path):
-    with open(managed_policy_path, "rb") as handle:
-        managed_payload = plistlib.load(handle)
-    if not isinstance(managed_payload, dict):
-        raise ValueError("Existing managed Chrome preferences must be an object")
-managed_before = plistlib.dumps(managed_payload, sort_keys=True)
-managed_force_list = managed_payload.setdefault("ExtensionInstallForcelist", [])
-if not isinstance(managed_force_list, list) or not all(isinstance(entry, str) for entry in managed_force_list):
-    raise ValueError("Existing managed ExtensionInstallForcelist must be a list of strings")
-managed_force_list[:] = [entry for entry in managed_force_list if not replacement_ready or entry != "dhdgffkkebhmkfjojejmpbldmpobfkfo;https://clients2.google.com/service/update2/crx"]
-for default_store_id in default_store_ids:
-    if not any(entry.split(";", 1)[0] == default_store_id for entry in managed_force_list):
-        managed_force_list.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-native_settings = managed_payload.setdefault("ExtensionSettings", {})
-if not isinstance(native_settings, dict):
-    raise ValueError("Existing mandatory ExtensionSettings must be an object")
-# Put file navigation grants in the effective mandatory layer as well.
-for extension_id in extension_ids:
-    file_record = native_settings.setdefault(extension_id, {})
-    if not isinstance(file_record, dict):
-        raise ValueError("Existing extension setting must be an object")
-    file_record["file_url_navigation_allowed"] = True
-native_record = native_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-if not isinstance(native_record, dict):
-    raise ValueError("Existing native Codex extension setting must be an object")
-native_record.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
-managed_tmp_path = "/tmp/com.google.Chrome.aglit-nopecha-policy.plist"
-with open(managed_tmp_path, "wb") as handle:
-    plistlib.dump(managed_payload, handle, sort_keys=True)
-subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(managed_policy_path)], check=True)
-subprocess.run(["sudo", "-n", "cp", managed_tmp_path, managed_policy_path], check=True)
-subprocess.run(["sudo", "-n", "chmod", "644", managed_policy_path], check=True)
-subprocess.run(["sudo", "-n", "chown", "root:wheel", managed_policy_path], check=False)
-
-# A previously managed profile can override machine-level extension policy.
-# Create the per-user mandatory layer on fresh installs and preserve existing settings.
-import pwd
-import tempfile
-policy_user = pwd.getpwuid(os.getuid()).pw_name
-policy_changed = managed_before != plistlib.dumps(managed_payload, sort_keys=True)
-user_policy_path = os.path.join("/Library/Managed Preferences", policy_user, "com.google.Chrome.plist")
-user_payload = {}
-if os.path.isfile(user_policy_path):
-    with open(user_policy_path, "rb") as handle:
-        user_payload = plistlib.load(handle)
-if not isinstance(user_payload, dict):
-    raise ValueError("Existing per-user Chrome preferences must be an object")
-user_before = plistlib.dumps(user_payload, sort_keys=True)
-user_force = user_payload.setdefault("ExtensionInstallForcelist", [])
-if not isinstance(user_force, list) or not all(isinstance(entry, str) for entry in user_force):
-    raise ValueError("Existing per-user force-install policy must be a list of strings")
-for default_store_id in default_store_ids:
-    if not any(entry.split(";", 1)[0] == default_store_id for entry in user_force):
-        user_force.append(default_store_id + ";https://clients2.google.com/service/update2/crx")
-user_settings = user_payload.setdefault("ExtensionSettings", {})
-if not isinstance(user_settings, dict):
-    raise ValueError("Existing per-user ExtensionSettings must be an object")
-# Put file navigation grants in the effective mandatory layer as well.
-for extension_id in extension_ids:
-    file_record = user_settings.setdefault(extension_id, {})
-    if not isinstance(file_record, dict):
-        raise ValueError("Existing extension setting must be an object")
-    file_record["file_url_navigation_allowed"] = True
-user_native = user_settings.setdefault("hehggadaopoacecdllhhajmbjkdcmajg", {})
-if not isinstance(user_native, dict):
-    raise ValueError("Existing per-user Codex setting must be an object")
-user_native.update(installation_mode="force_installed", update_url="https://clients2.google.com/service/update2/crx")
-subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(user_policy_path)], check=True)
-with tempfile.NamedTemporaryFile(prefix="aglit-chrome-user-policy-", suffix=".plist") as temporary:
-    plistlib.dump(user_payload, temporary)
-    temporary.flush()
-    subprocess.run(["sudo", "-n", "install", "-o", "root", "-g", "wheel", "-m", "644", temporary.name, user_policy_path], check=True)
-policy_changed = policy_changed or user_before != plistlib.dumps(user_payload, sort_keys=True)
-if policy_changed and os.environ.get("AGLIT_CHROME_REFRESH_PREFERENCE_CACHE", "1") != "0":
-    for command in (["/usr/bin/killall", "-u", policy_user, "cfprefsd"], ["sudo", "-n", "/usr/bin/killall", "-u", "root", "cfprefsd"]):
-        result = subprocess.run(command, capture_output=True, timeout=10)
-        if result.returncode not in (0, 1):
-            raise RuntimeError("Managed Chrome preference cache refresh failed")
-
-
-
-tmp_path = "/tmp/com.google.Chrome.aglit-file-url-policy.plist"
-with open(tmp_path, "wb") as handle:
-    plistlib.dump(payload, handle, sort_keys=True)
-subprocess.run(["sudo", "-n", "mkdir", "-p", os.path.dirname(policy_path)], check=True)
-subprocess.run(["sudo", "-n", "cp", tmp_path, policy_path], check=True)
-subprocess.run(["sudo", "-n", "chmod", "644", policy_path], check=True)
-subprocess.run(["sudo", "-n", "chown", "root:wheel", policy_path], check=False)
-print("Installed Chrome file URL policy for extension ids: " + ", ".join(extension_ids))
-	AGLIT_CHROME_FILE_POLICY_PY
-/usr/bin/python3 "$tmp_script" || echo "Skipping Chrome file URL policy install; policy maintenance is non-fatal" >&2
-rm -f "$tmp_script"
-''',
-        timeout=20,
-    )
+    # Reuse the canonical bootstrap and retain its actual failure, rather than
+    # silently skipping setup and failing later on a missing policy file.
+    result = tart_shell(vm_name, '/bin/bash -s -- --native-codex-only',
+                        input_bytes=managed_chrome_policy_script, timeout=30)
+    print(result.stdout.decode(errors='replace').strip())
 
 def verify_guest_model_gateway(vm_name):
     # Run before touching serving runtime/configuration. Liveness is not readiness:
