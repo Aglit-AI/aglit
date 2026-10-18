@@ -1,0 +1,228 @@
+# Original Windows desktop CD qualification
+
+This is a private native Windows listener handoff and qualification contract, not
+an installer, task updater or source-observation admission. It is inactive until
+the original Windows owner wires the new async functions into the existing
+runner and performs an explicitly queued Pipeline listener update. Mac v2 and
+ordinary public Worker release behavior are unchanged.
+
+## Authority and owner boundaries
+
+The only admitted physical host is `allens-windows.tailnet.ts.net`, original
+Eglit device `ecc0ab8810cb1ebf`, physical UUID
+`89a8789a-a446-7914-ad3d-d843ae4e4089`, runtime SID
+`S-1-5-21-1778931381-4266543411-850914771-1001`. These constants constrain an
+already authenticated operation; they are never credentials. Native token and
+hardware reads must match. No VM inspection/control, enrollment, guest credential,
+account/group change, publisher generation or access grant occurs here.
+
+The Windows release owner alone owns config, original build task, source
+preparation, task replacement, job claims and native packaging. The new helper
+never registers, starts or stops a task. It returns immutable-stage wrappers
+which the owner must write through the existing protected atomic writer. The
+parent backend owns the versioned public API. Do not edit its existing runner,
+lease, custody or native probe modules to adopt these files outside that owner.
+
+## Existing protected publisher setup
+
+The runtime publisher is Ed25519, distinct from Windows Authenticode. A publisher
+is required even when the previously approved managed internal installer policy
+allows unsigned NSIS. `runtimeRelease.signingKeyPath` must name the existing
+private publisher for the original physical Windows builder. Missing key/config
+means `existing protected Windows runtime publisher setup required`, with no
+fallback key, claimed key ID, macOS signer or GitHub job.
+
+The known original Windows profile currently has no `runtimeRelease`. Its first
+publisher setup is therefore a concrete local-owner gate, not a search for a
+missing Authenticode certificate. The reviewed provision sequence is:
+
+1. Freeze the existing original `configurationPath` bytes/SHA256, actual physical
+   UUID/runtime SID and canonical `stateDirectory`; preserve every existing field,
+   especially `allowUnsignedWindows`, device mappings and build/ingress credentials.
+   Use `<stateDirectory>\runtime-publisher\ed25519.pem`. The newly created
+   `runtime-publisher` directory and key must be owned by the original runtime SID,
+   with protected DACL containing exactly original SID and SYSTEM FullControl.
+   Reject reparse ancestors, alternate streams, noncanonical final paths and any
+   existing key or unknown directory. Never overwrite or rotate an existing key.
+2. Only the authorized native provisioner creates the first Ed25519 PKCS8 PEM
+   using an exclusive private file handle, write-through/fsync and held-handle
+   readback. Require one link, original final path/owner/exact protected ACL and
+   compute the public SPKI key ID. Keep this new private key in that namespace;
+   no command-line/environment/console key material, AppRSA change or guest copy.
+   An uncertain partial create remains preserved for explicit inspection.
+3. Back up the original private config, recheck its exact old SHA, then atomically
+   update only `runtimeRelease: {signingKeyPath: <above canonical key path>}`.
+   Preserve the configured existing `buildCredentialPath`,
+   `ingressCredentialPath` and `stateDirectory`. A `commandCredentialPath` must be
+   provisioned through the existing authorized minimum command-runner enrollment
+   workflow, not synthesized from the build token. If no canonical command-role
+   credential exists, that is a separate local-owner provisioning gate. Its private
+   path is `<stateDirectory>\credentials\commands.token`; never replace an
+   existing configured command path or unknown file. Freeze the resulting config
+   digest only after all three role paths pass existing native custody.
+4. Build/admit a canonical managed-shell baseline with
+   `AGLIT_RUNTIME_RELEASE_PUBLIC_KEY` supplied from that public key through the
+   existing protected native build environment. Verify actual baseline
+   `runtimeReleaseKeyId` equals this key ID before deploying it or enabling
+   managed-runtime updates. A runtime-only job cannot bootstrap its own trust.
+5. Freeze exact next Task XML for both original native listener tasks, whose
+   launcher environment selects the unchanged `AGLIT_PIPELINE_RUNNER_CONFIG` and
+   the per-kind `AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF` paths described below.
+   Paths may appear there; tokens/private key material may not. The native owner
+   must preserve the original Limited interactive runtime, not create SYSTEM or
+   administrator runtime tasks. Only the explicitly authorized Windowsv3 job may
+   apply those selectors and acknowledge their actual processes.
+
+These are setup design instructions for the local Windows owner; this source
+change does not execute any of them or grant a new backend role.
+
+`inspectWindowsRuntimePublisher({configurationPath,configurationDigest})` is
+read-only. Native NTFS custody must admit config and key as canonical regular
+single-link files under protected original SID/SYSTEM custody, then the key must
+actually sign and verify a fresh random challenge in the fixed
+`aglit-windows-runtime-publisher-v1` domain. The returned public proof grants no
+backend/device authority and cannot sign caller-selected release payloads. The
+helper re-admits unchanged bytes after a native snapshot. Secret buffers are
+cleared; worker output is hashes only.
+
+The local owner must resolve the existing publisher through documented protected
+custody. If first-baseline publisher enrollment is needed, that is a separate
+reviewed canonical managed-shell setup action: native shell admission must pin the
+same public key ID before runtime updates. Do not create a key here or treat a
+challenge as baseline enrollment. Protect the minimum existing build, command and
+ingress role files under the same original native custody before handoff; none of
+these helpers provisions credentials. Configured signer/publisher identity remains
+strict and cannot downgrade.
+
+## Versioned lifecycle and integration API
+
+```mermaid
+sequenceDiagram
+  participant UI as Authorized Pipeline job
+  participant O as Native Windows owner
+  participant B as Authenticated backend
+  participant S as Actual successor process
+  UI->>B: resource-release / public-api / public-worker / production<br/>listenerUpdateOnly:true, listenerPlatform:win
+  O->>B: claim platform:win, guarded-windows-listeners-v1, exact source
+  O->>O: Frozen source/config/publisher/actual old build task and PID
+  O->>B: listener-prepare(build, profile, planDigest, oldPid)
+  B-->>O: Private build ticket; staging-build
+  O->>B: listener-attempt(build, ticket)
+  B-->>O: handoff-build
+  O->>S: Existing owner replaces original native build task
+  S->>B: Actual task/source/PIDbirth checked; listener-ready(build)
+  B-->>S: build-ready
+  O->>B: prepare/attempt commands; same immutable profile
+  O->>S: Existing owner replaces or initially creates command task
+  S->>B: Actual task/source/PIDbirth checked; listener-ready(commands)
+  B-->>S: verified
+  S->>B: Both fresh authenticated sockets carry per-kind proof v2
+```
+
+The existing explicit job creates `listenerUpdate.version:3`. It is not a public
+Worker deployment. A build-only listener/source summary is never guest-CD ready.
+The backend must advertise `nativeWindowsDesktopQualification:2`; the existing
+Mac `nativeDesktopQualification:1` flag does not authorize this proof.
+
+The existing integration owner must wire `pipeline-runner.cjs` bootstrap (currently
+Mac acknowledgement/pair polling) and `pipeline-runner-connection.cjs` qualification
+refresh/wake. Do not call the async Windows helper as the current synchronous Mac
+probe. Keep a single in-flight refresh per actual socket, keep heartbeats active,
+and discard a result if that socket closed/replaced while awaiting. Clear Windows
+capability on every connection; require that same authenticated wake to advertise
+Windows version 2. The deployed Worker must include PR1467 merge
+`524554a19852532f122a2a8e3dde8fe94658db18`; an older generic capability or Worker
+source label is insufficient. Persist the returned verified wrapper through the
+owner's protected writer before pair readiness. These existing files remain the
+exclusive owner's integration work, not part of this source change.
+
+New module: `pipeline-windows-listener-handoff.cjs`. All native/backend methods
+are **async**. Existing owner wiring must await them while continuing lease and
+socket heartbeats; it must not synchronously block those protocols.
+
+- `captureWindowsListenerProfile({configurationPath})` observes actual original
+  Windows identity and existing publisher, returning the four-field profile and
+  public publisher challenge. This is a preflight, not backend admission.
+- `prepareWindowsListenerHandoff(input)` accepts the exact closed input documented
+  in the private schema: config path, listener kind/job/source/sourceRoot,
+  `nextTaskXmlSha256`, original old PID/birth/script/current task XML hash, Node
+  executable/hash, and `initialCommandListener`. It re-reads actual native source,
+  task, PID, identity and idle state before one authenticated prepare request.
+  Result is `{handoff,file}`. Persist this `prepared` wrapper privately before
+  attempting any selector change. Private stage tickets are UUIDs, not hashes.
+- `attemptWindowsListenerHandoff(wrapperBytes)` rechecks the original idle owner
+  and all frozen custody before a one-shot attempt. Persist the returned
+  `attempted` wrapper before changing the task. On timeout/uncertainty, inspect
+  with `windowsListenerHandoffStatus(wrapperBytes)`; never automatically replay.
+- The owner alone uses its existing canonical updater to apply the exact frozen
+  next Task XML, including `AGLIT_PIPELINE_RUNNER_CONFIG` and
+  `AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF` in the selected launcher environment.
+  Wrapper path is
+  `<stateDirectory>\windows-listener-handoffs\<jobId>-<build|commands>.json`.
+  Task names are `Aglit-Pipeline-Windows-Build` and
+  `Aglit-Pipeline-Windows-Commands`. Validate these names with the live owner before
+  adoption; do not silently alias another task.
+- Actual successor calls `acknowledgeWindowsListenerStartup()` once. It validates
+  current Node argv, image/hash, actual token SID/PIDbirth, canonical source and
+  task XML/running instance ancestry, config/three credentials and publisher;
+  ready uses its own build or command plus ingress credentials and **no release
+  lease field**. It returns the `verified` wrapper for protected persistence.
+  A module-local occurrence is recorded only after the backend ready receipt and
+  a second actual native occurrence read. Later process restart remains
+  authenticated but unqualified until a newly authorized handoff acknowledgement.
+- `windowsHandoffPairReady()` is filesystem-only polling while either wrapper is
+  absent/unverified. No native/Git subprocesses or ordinary runner work should be
+  started before this bootstrap gate. Both plans must have identical immutable
+  profile/source/config/three credential digests.
+- `nativeWindowsDesktopQualification(channel,{supportedVersion:2})` returns
+  `{ticket,proof}` only for `builds`/`commands`, the actually acknowledged current
+  process and the fresh verified pair. It re-admits both private wrapper files
+  and original source/config/credentials/publisher/native process. Both separate
+  authenticated sockets must be accepted by the backend, which checks Windowsv3
+  profile/job/source/per-kind ticket/PIDbirth. Files alone cannot qualify.
+
+Prepare/attempt/status require the unchanged private
+`AGLIT_PIPELINE_RELEASE_AUTHORIZATION` with `{jobId,lease,configPath}` and matching
+`AGLIT_PIPELINE_RESOURCE_JOB_ID`. Successor ready never reads that lease file.
+The original task/source/config and publisher are frozen across stages. The
+backend uses one immutable closed profile:
+`{configurationDigest,publisherKeyId,physicalHardwareId,runtimeSid}`.
+
+## Initial command listener
+
+Absence must be proved, not represented by a fake PID. For a first command task,
+`initialCommandListener:true` is permitted only for `commands`. `oldPid`,
+`oldBirthDigest`, `oldScript`, `oldScriptSha256`, and current `taskXmlSha256` must all be null. The
+read-only probe requires the canonical task to be genuinely not found (other
+COM errors fail closed), and no original-SID Node command listener. The absence
+check is repeated before attempt. The backend permits this only after the same
+job's build-ready stage. The next task XML hash remains required. Actual new task,
+process, native identity and source are checked normally at successor ready.
+Ordinary build/commands updates require all original owner fields.
+
+## Native proof and remaining adoption gates
+
+The new PowerShell source is frozen and admitted before its bytes are passed via
+EncodedCommand; all request data travels over bounded stdin, never interpolation.
+It uses canonical Windows PowerShell/PSModulePath, fixed imports, native process
+handles, exact token SID/image/creation time, parsed actual command lines and
+registered task XML/principal/instance lineage. WMI queries have per-operation
+timeouts, output and owned-child lifetimes are bounded. It runs no caller script,
+task operation or VM query. The public Git source must be clean at the selected
+SHA/tree and retain the existing original private source-owner record.
+
+Source-only contract checks and syntax checks do **not** establish live Windows
+qualification. Local owner gates remain: native PowerShell 5.1/C# parsing,
+actual build task running-instance ancestry/XML roundtrip, protected publisher and
+minimum role provisioning, canonical paired owner wiring/atomic persistence,
+first command-task absence/setup, explicitly queued listenerUpdate v3 job and
+both live authenticated sockets receiving the backend v2 proof. No native action
+or ready claim is performed by this source change.
+
+Historical physical identity anchor: task-owned public receipt
+`/private/tmp/aglit-windows-public-readiness-retry-observed-20261017.json`, SHA256
+`002514a5983d460aa6f446098fb0554c47091be4d7aebd49460dfd9d22fa4937`,
+records actual `hostUuid` above and passed native Scope/Token checks. Its separate
+DPAPI failure is not replayed or generalized. This source still rechecks actual
+hardware/token before admitting a handoff; a historical receipt alone cannot
+qualify a live listener.
