@@ -2169,6 +2169,11 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
         Invoke-Command -VMName $vmName -Credential $credential -ArgumentList $targetDevicePrivateKeyBase64,$targetRuntimeUser -ScriptBlock {
           param($KeyBase64, $RuntimeUser)
           $bytes = [Convert]::FromBase64String($KeyBase64)
+          $runtimeSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+          if (-not [string]::IsNullOrWhiteSpace($RuntimeUser)) {
+            $expectedSid = ([Security.Principal.NTAccount]::new([Environment]::MachineName, $RuntimeUser)).Translate([Security.Principal.SecurityIdentifier])
+            if ($runtimeSid.Value -cne $expectedSid.Value) { throw 'Original runtime user session required for identity enrollment' }
+          }
           $targets = New-Object System.Collections.Generic.List[string]
           if ($env:APPDATA) {
             $targets.Add((Join-Path $env:APPDATA 'Aglit AI\app-rsa-key.pem'))
@@ -2184,6 +2189,16 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
             $parent = Split-Path -Parent $keyPath
             New-Item -ItemType Directory -Path $parent -Force | Out-Null
             [System.IO.File]::WriteAllBytes($keyPath, $bytes)
+            # An elevated runtime user's default token owner can be Administrators.
+            # Preserve access rules; the enrolled runtime SID owns its new identity.
+            $keyAcl = Get-Acl -LiteralPath $keyPath
+            $keyAccess = $keyAcl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access)
+            $keyAcl.SetOwner($runtimeSid)
+            Set-Acl -LiteralPath $keyPath -AclObject $keyAcl
+            $writtenAcl = Get-Acl -LiteralPath $keyPath
+            if ($writtenAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $runtimeSid.Value -or $writtenAcl.GetSecurityDescriptorSddlForm([Security.AccessControl.AccessControlSections]::Access) -cne $keyAccess) {
+              throw 'Original runtime identity owner or access rules differ after enrollment'
+            }
             if ((Get-Item -LiteralPath $keyPath -ErrorAction Stop).Length -le 0) {
               throw "Managed device identity key is empty after write: $keyPath"
             }
