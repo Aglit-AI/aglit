@@ -156,8 +156,8 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
     }),
     readResources:() => exclusive(async () => custody.readResources()),
     saveResources:(value:unknown) => exclusive(async () => custody.saveResources(value)),
-    stopForResources:() => exclusive(async signal => {
-      await custody.stop(); const deadline=Date.now()+75000;
+    stopForResources:(disconnect?:() => Promise<unknown>) => exclusive(async signal => {
+      await custody.stop(disconnect); const deadline=Date.now()+75000;
       for(;;){if(signal.aborted)throw new Error('Original VM stop cancelled');
         const state=await custody.readResources();if(state.stopped)return state;
         if(Date.now()>=deadline)throw new Error('Original graceful VM stop remains unconfirmed');

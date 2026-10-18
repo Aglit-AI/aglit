@@ -144,7 +144,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
     if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
     if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
-    if (fields.action === 'stop-for-resources') { await deps.onGuestDisconnected?.(); const state = await setup.stopForResources(); assertWindow(); return state; }
+    if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
     if (fields.action === 'state') {
       let state = await setup.getState();
       const draft = await choices.read();

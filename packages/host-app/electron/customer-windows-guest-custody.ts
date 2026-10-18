@@ -512,10 +512,14 @@ export class CustomerWindowsGuestCustody {
     } finally { this.busy = false; }
     return this.readResources();
   }
-  async stop(): Promise<void> {
+  async stop(beforeStop?: () => Promise<unknown>): Promise<void> {
     const record = await this.record();
     if (!record || record.phase !== 'setup' || await this.verifyVm(record) !== 'running') throw new Error('Running enrolled mini computer required');
     await this.deps.assertConsent('stop-mini-computer', record.vmId);
+    if (beforeStop) {
+      await beforeStop();
+      if (JSON.stringify(await this.record()) !== JSON.stringify(record) || await this.verifyVm(record) !== 'running') throw new Error('Original VM changed before stop');
+    }
     await this.run(['controlvm',record.vmId,'acpipowerbutton']);
   }
 }

@@ -513,7 +513,8 @@ export class CustomerMacFactoryConsumer {
         ownedChild.stdout!.once('error', () => { capture.dispose(); void this.revokePending(); });
         ownedChild.once('close', (code, signal) => {
           const transition = this.transition;
-          if (transition?.phase === 'waiting' && transition.oldChild === ownedChild && this.child === ownedChild && code === 0 && signal === null) transition.closed = true;
+          if ((transition?.phase === 'waiting' || (transition?.phase === 'requesting' && this.resourceStopAuthorized)) &&
+              transition.oldChild === ownedChild && this.child === ownedChild && code === 0 && signal === null) transition.closed = true;
           else if (this.child === ownedChild && this.pending) void this.revokePending();
         });
         await lifetime.assertLive();
@@ -613,13 +614,18 @@ export class CustomerMacFactoryConsumer {
           if (transition.phase !== 'settings' && performance.now() >= transition.deadline) throw new Error('Original cold-start deadline expired');
           if (transition.phase === 'requesting') {
             if (this.child !== transition.oldChild) throw new Error('Original shutdown process changed');
-            await channel();
+            if (this.resourceStopAuthorized) {
+              if (transition.newChild || transition.oldChild.signalCode !== null ||
+                  (transition.oldChild.exitCode !== null && transition.oldChild.exitCode !== 0)) throw new Error('Original resource shutdown failed');
+            } else await channel();
           } else if (transition.phase === 'waiting') {
             if (this.child !== transition.oldChild || transition.newChild) throw new Error('Unexpected process during original shutdown');
             // After acknowledged shutdown, socket closure is expected. No new
             // private operation is allowed; the original live child must still
             // hold this exact clone until its own close event is observed.
-            if (!transition.closed && transition.oldChild.exitCode === null && transition.oldChild.signalCode === null) await ownedProcess(transition.deadline);
+            if (this.resourceStopAuthorized) {
+              if (transition.oldChild.signalCode !== null || (transition.oldChild.exitCode !== null && transition.oldChild.exitCode !== 0)) throw new Error('Original resource shutdown failed');
+            } else if (!transition.closed && transition.oldChild.exitCode === null && transition.oldChild.signalCode === null) await ownedProcess(transition.deadline);
           } else if (transition.phase === 'settings') {
             if (!this.resourcePaused || !transition.closed || this.child || this.display) throw new Error('Original stopped resource capability changed');
           } else {
