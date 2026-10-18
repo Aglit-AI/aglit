@@ -44,3 +44,11 @@ or reuse it to modify an existing snapshot. Historical recovery remains the
 separate guarded `share-tooling-inputs.py` operation. A merge, read-only preview
 or earlier manual APFS recovery does not prove that the installed next fresh
 registration adopted this producer path; retain that acceptance gate.
+
+The retention catalog distinguishes materialized sources from preserved audit-only
+parents. The native qualification observed 99 parent entries, 69 source entries and 30
+parents without a source. Unknown source entries still count. The existing
+128-source bound remains; absent sources keep all audit files without consuming
+that bound or contributing stale Git-object references. A separate 4,096-entry
+metadata bound and all original source/native/runtime/recovery guards remain.
+This does not adopt an unknown owner or create new source admission capacity.
