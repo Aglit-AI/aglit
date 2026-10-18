@@ -2,7 +2,7 @@
 // Packaging must verify every authoritative input SHA below before compiling.
 export const MANAGED_VIEWER_POLICY_INPUT_SHA256 = {
   "packages/types/schema/api.openapi.yaml": "c8cc0ece2433542f24e80008c2ca9981d52725750b2275824fffe68efff51f09",
-  "packages/types/schema/runtime-api.openapi.yaml": "9d8bae91e839c1e28bd99af8ec79a73fe97ed5fde08fb3b62805b84567cb4764",
+  "packages/types/schema/runtime-api.openapi.yaml": "86357fa8e154e2777ec6eee6672cd84f39261b8ffcac672dca97acb4ab0d8da5",
   "packages/types/schema/remote-api.openapi.yaml": "9050ca168a08a266250f379e771b7a5d5590bc9093a795fba729a741372912a3",
   "scripts/sync/sync-runtime-api.js": "cbb782258e6c10efd1f7ad1f45aeeb9d5c50200e21240e7f54ed1dda420281ac",
   "scripts/sync/boolean-schema-type.js": "f43974b52d1808f50f437dbd032373775a995450867d7d875778684334d0791d",
@@ -497,7 +497,7 @@ const routes = [
     "method": "POST",
     "expressPath": "/chats/remote-desktop/webrtc/connect",
     "params": [],
-    "sdkSecured": false
+    "sdkSecured": true
   },
   {
     "operationId": "createRemoteDesktopWebRtcSession",

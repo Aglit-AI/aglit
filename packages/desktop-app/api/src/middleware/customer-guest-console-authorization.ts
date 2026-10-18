@@ -17,8 +17,9 @@ import { validateGeneratedToolInput } from '../services/tool/tool-input-schema-v
 import { managedRuntimeRegistry } from '../services/core/managed-runtime-data';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
+import { nativeDesktopSessionId } from '../services/core/desktop/remote-desktop-host-service';
 import { getLocalSessionDeviceId } from '../services/chat/session-config-utils';
-import { TOOL_SCHEMAS, type Task } from '@aglit-ai/types';
+import { RUNTIME_API_ROUTE_DEFS, TOOL_SCHEMAS, type Task } from '@aglit-ai/types';
 
 // These operations are explicitly declared localSdk in runtime-api.openapi.yaml.
 // Routing values only locate records after the private SDK and OS enrollment checks.
@@ -27,12 +28,17 @@ const operations = new Set([
   'updateAgentMode','updateVoiceMode','getPendingMessage','queuePendingMessage',
   'sessionEventsStream',
   'getSessionProactiveExamplePhrases',
-  'startDesktopLiveStream','stopDesktopLiveStream','createRemoteDesktopWebRtcSession',
+  'startDesktopLiveStream','stopDesktopLiveStream','createRemoteDesktopWebRtcSession','connectRemoteDesktopWebRtcHost',
   'getRegisteredDeviceWebRtcVideo','getRegisteredDeviceWebRtcFrame',
   'submitRemoteDesktopWebRtcInput','getRemoteDesktopWebRtcClipboard','setRemoteDesktopWebRtcOffer',
   'setRemoteDesktopWebRtcAnswer','addRemoteDesktopWebRtcIceCandidate','getRemoteDesktopWebRtcEvents',
   'getRemoteDesktopWebRtcSession','deleteRemoteDesktopWebRtcSession','getLiveStreamState',
   'getAgentSessionAsset','getSessionAsset',
+]);
+const nativeDesktopRtcOperations = new Set([
+  'setRemoteDesktopWebRtcOffer','setRemoteDesktopWebRtcAnswer','addRemoteDesktopWebRtcIceCandidate',
+  'getRemoteDesktopWebRtcEvents','getRemoteDesktopWebRtcSession','deleteRemoteDesktopWebRtcSession',
+  'submitRemoteDesktopWebRtcInput',
 ]);
 /** Consolidated enrolled-customer boundary, before route handlers or metadata delivery.
  * Managed runtimes use their existing key-bound employee assignment; they never acquire
@@ -52,6 +58,8 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   if(local && (!owner || !matchesCustomerGuestLocalConfigurationReceipt(configuration,owner)))throw Error('Configured guest owner required');
   if(!local && !managed)throw Error('Key-bound managed guest required');
   const receipt=local?configuration as {agentId:string}:managed!;
+  const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
+  const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   const snapshot=JSON.stringify(local?configuration:managed);
   const canReadTask=(task:Task):boolean=>{
     if(getTaskDefinitionAgentId(task)!==receipt.agentId)return false;
@@ -110,6 +118,21 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       if(typeof source[key]!=='string'||!/^[A-Za-z0-9][A-Za-z0-9_-]{0,255}$/.test(source[key] as string))throw Error('Stored guest chat required');
       sessions.add(source[key] as string);
     }
+  }
+  if(nativeConnect){
+    const fields=RUNTIME_API_ROUTE_DEFS.connectRemoteDesktopWebRtcHost.requestBodySchema?.properties as Record<string,{type?:string;enum?:unknown[]}>|undefined;
+    if(!fields || !req.body || Object.entries(req.body).some(([key,value])=>{
+      if(!Object.hasOwn(fields,key))return true;
+      const rule=fields[key];
+      if(rule.enum&&!rule.enum.includes(value))return true;
+      return rule.type==='integer'?!Number.isSafeInteger(value):rule.type!==undefined&&typeof value!==rule.type;
+    }))throw Error('Closed native desktop connect input required');
+    if(Object.keys(req.query).some(key=>!RUNTIME_API_ROUTE_DEFS.connectRemoteDesktopWebRtcHost.queryParams.includes(key)))throw Error('Closed native desktop query required');
+    if(typeof req.body.sessionId!=='string'||!req.body.sessionId.startsWith('stream-only-')||req.body.streamType!=='desktop')throw Error('Native desktop stream required');
+    sessions.delete(req.body.sessionId);
+    req.body.sessionId=desktopSessionId;
+    req.body.agentId=receipt.agentId;
+    sessions.add(desktopSessionId);
   }
   const tasks=new Set<string>(),approvals=new Set<string>();
   const harnessPaths:Array<{value:string;allowed:string[]}>=[];
@@ -193,8 +216,15 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     if(delegatedTeamSnapshot&&(!managed||JSON.stringify(await getManagedWorkspaceDeviceAssignments(storage,managed.workspaceId,deviceId))!==delegatedTeamSnapshot))throw Error('Authenticated teammate scope changed');
     const current=local?await storage.get('customer-local-guest-configuration-v1','agent'):await resolveKeyBoundEmployeeScope(storage,deviceId);
     if(JSON.stringify(current)!==snapshot || JSON.stringify(readCustomerGuestLocalOwner())!==JSON.stringify(owner))throw Error('Guest authority changed');
-    for(const sessionId of sessions)assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
-      authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
+    const selectedRtcId=params.webrtcSessionId ?? (req.body?.target && req.body.target.webrtcSessionId);
+    const selectedRtc=typeof selectedRtcId==='string'?container.resolve(RemoteDesktopWebRtcService).getSession(selectedRtcId):null;
+    const nativeRtc=nativeDesktopRtcOperations.has(operationId) && selectedRtc?.chatSessionId===desktopSessionId &&
+      selectedRtc.agentId===receipt.agentId && params.sessionId===desktopSessionId;
+    for(const sessionId of sessions){
+      if(sessionId===desktopSessionId&&(nativeConnect||nativeRtc))continue;
+      assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId,
+        authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:getLocalSessionDeviceId()});
+    }
     if(['startRemoteCamera','uploadRemoteCameraFrame','stopRemoteCamera'].includes(operationId)){
       if(typeof req.body?.streamId!=='string'||!params.sessionId)throw Error('Original camera stream required');
       const camera=container.resolve(RemoteCameraService).getStream(req.body.streamId);
@@ -217,10 +247,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
       assertCanonicalChatScope({userDataPath:storage.userDataPath,sessionId:pending.sessionId,authorizedAgentId:receipt.agentId,requirePersistedScope:true,authorizedDeviceId:deviceId});
       if(sessions.size && !sessions.has(pending.sessionId))throw Error('Original approval chat required');
     }
-    const selectedRtcId=params.webrtcSessionId ?? (req.body?.target && req.body.target.webrtcSessionId);
     if(selectedRtcId!==undefined){
       if(typeof selectedRtcId!=='string'||!params.sessionId)throw Error('Original signaling session required');
-      const rtc=container.resolve(RemoteDesktopWebRtcService).getSession(selectedRtcId);
+      const rtc=selectedRtc;
       if(!rtc || rtc.chatSessionId!==params.sessionId || rtc.agentId!==receipt.agentId ||
           rtc.target?.registeredDeviceId && rtc.target.registeredDeviceId!==deviceId ||
           rtc.target?.primaryLaptopDeviceId && rtc.target.primaryLaptopDeviceId!==deviceId ||
