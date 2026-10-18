@@ -79,6 +79,13 @@ signing, final signing and all options. PR1568 passed a controlled native proof
 with unchanged compiled inputs, then normal build fb8fd5e7 sealed the installer
 and closed all owned children. A private diagnostic output is never a release.
 
+If packaging reports `spawn UNKNOWN`, correlate the exact intermediate hash/path
+with native Code Integrity events before retrying. A real build was blocked by
+`VerifiedAndReputableDesktop` on its unsigned uninstaller-builder. The pinned
+vendor reader can extract that embedded uninstaller without executing the stub;
+keep uninstaller/final signing and fail closed on parser failure. Reader success
+does not establish publisher trust or native acceptance of the final installer.
+
 A captured runner command can discard the actual installer error and retain only
 `Runner command failed (1)`. Before retrying, inspect the original canonical job
 receipts, exact staged installer/manifest/adapter hashes, installed entry source,
