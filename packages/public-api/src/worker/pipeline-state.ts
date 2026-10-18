@@ -21,7 +21,9 @@ import { pipelineFlows } from './pipeline-catalog';
 import { changedCdResources, cdResourceIds, carryPendingCdTargetsSql, isMobileCdResource, retainMobileCapabilities, retainPinnedMobileSources, mobileCdRetryAllowed, type CdResourceId } from './pipeline-cd';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
+import registry from '../../../pipeline/data/managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -1172,7 +1174,7 @@ export class PipelineState {
           update.state=attempted;update.reason='native-outcome-unconfirmed';update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({listenerUpdate:update});
         });
       }
-      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
+      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'maintenanceCapacity', 'resourceReceipt', 'hostControllerReceipts']);
       if(body.action==='claim-resource-inspection'){
         strictObject(body,['action','platform']);
         if(operation!=='build-runner'||body.platform!=='mac')throw new Conflict('Resource inspection requires the native Mac build credential');
@@ -1230,7 +1232,7 @@ export class PipelineState {
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }
-      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','resourceReceipt','hostControllerReceipts'] : ['action','jobId','lease']);
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','maintenanceCapacity','resourceReceipt','hostControllerReceipts'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
       const resourceReconciliation=job?.action==='reconcile'&&(job.reconciliationTargetAction==='resource-release'||job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller');
@@ -1325,8 +1327,18 @@ export class PipelineState {
       const maintenance=body.maintenance===undefined?[]:body.maintenance;
       if(!Array.isArray(maintenance)||maintenance.length>20)throw Error('Invalid maintenance request count');
       const requests=maintenance.map(parseMaintenanceRequest);
+      if(body.maintenanceCapacity!==undefined&&job.action!=='maintenance')throw Error('Only deploy maintenance reports native capacity');
+      const rawCapacity=body.maintenanceCapacity===undefined?[]:body.maintenanceCapacity;
+      if(!Array.isArray(rawCapacity)||rawCapacity.length>20)throw Error('Invalid native capacity receipt count');
+      const capacities=rawCapacity.map(parseMaintenanceCapacity),capacityParent=job.workflowForDeploy?this.read(job.workflowForDeploy):undefined;
+      if(capacities.length&&(!body.success||requests.length||job.maintenance||job.maintenanceCompletion||job.deviceIds.length!==1||!capacityParent||!['canary','promote'].includes(capacityParent.action)||capacityParent.state!=='queued'||!job.deviceIds.every(id=>capacityParent.deviceIds.includes(id))))throw Error('Native capacity requires the original queued deploy workflow without a prior task receipt');
+      const registeredCapacity=normalizeManagedDeviceRegistry(registry);
+      if(new Set(capacities.map(r=>r.deviceId)).size!==capacities.length||capacities.some(receipt=>{
+        const matches=registeredCapacity.filter(device=>device.deviceId===receipt.deviceId&&device.rolloutEnabled&&device.runtimeTarget!=='host');
+        return !job.deviceIds.includes(receipt.deviceId)||matches.length!==1||receipt.physicalHost!==(matches[0].rolloutHostDns||matches[0].dns)||receipt.deviceFingerprint!==matches[0].deviceIdentity?.publicKeyFingerprint||receipt.checkedAt<job.createdAt-120000;
+      }))throw Error('Native capacity differs from the original registered guest');
       if(new Set(requests.map(r=>r.deviceId)).size!==requests.length||requests.some(r=>!job.deviceIds.includes(r.deviceId)||r.requestedAt<job.createdAt-120000))throw Error('Unexpected maintenance request device');
-      if(body.success&&job.action==='maintenance'&&!job.deviceIds.every(id=>requests.some(r=>r.deviceId===id)))throw new Conflict('Accepted task launch required for every maintenance target');
+      if(body.success&&job.action==='maintenance'&&!job.deviceIds.every(id=>requests.some(r=>r.deviceId===id)||capacities.some(r=>r.deviceId===id)))throw new Conflict('Accepted task launch required for every maintenance target');
       const hostReceipts=body.hostControllerReceipts===undefined?[]:body.hostControllerReceipts;
       if(!Array.isArray(hostReceipts)||hostReceipts.length>20)throw Error('Invalid host installer result count');
       if(hostReceipts.length&&(job.deploymentTarget!=='host-controller'||!['canary','promote'].includes(job.action)))throw Error('Host receipts require an explicit host deployment');
@@ -1350,6 +1362,7 @@ export class PipelineState {
       return this.ctx.storage.transactionSync(()=>{
       for (const inventory of parsed) this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data', inventory.deviceId, JSON.stringify(inventory));
       if(requests.length){job.maintenance=Object.fromEntries(requests.map(r=>[r.deviceId,r]));if(body.success)this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);}
+      if(capacities.length)job.maintenanceCapacity=Object.fromEntries(capacities.map(receipt=>[receipt.deviceId,receipt]));
       if(parsedHosts.length)job.hostControllerReceipts=Object.fromEntries(parsedHosts.map(receipt=>[receipt.deviceId,receipt]));
       // A current authenticated listener-only preparation that never obtained
       // a handoff ticket cannot have changed the installed selector. Keep its

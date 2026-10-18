@@ -153,7 +153,7 @@ async function deviceInventory(id,job){
  const input={action:['feature-check','host-feature-check'].includes(job?.action)?job.action:job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['feature-check','host-feature-check'].includes(job?.action)?{check:job.check,context:config.featureAcceptanceContexts?.[id]??null,step:job.step??null,packageSha256:job.packageSha256,physicalHost:device.rolloutHostDns||device.dns}:{}),
   ...(job?.action==='managed-runtime'?{jobId:job.id,source:job.sha,archiveSha256:job.runtimeArtifact.sha256,baselineFingerprint:job.runtimeArtifact.baseline.fingerprint}:{}),
-  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id,context:config.featureAcceptanceContexts?.[id]?Object.fromEntries(['agentId','taskId','sessionId'].map(key=>[key,config.featureAcceptanceContexts[id][key]])):null}:{}),
+  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id,physicalHost:device.rolloutHostDns||device.dns,context:config.featureAcceptanceContexts?.[id]?Object.fromEntries(['agentId','taskId','sessionId'].map(key=>[key,config.featureAcceptanceContexts[id][key]])):null}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(path.resolve(__dirname,'../..'))}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
@@ -605,6 +605,12 @@ async function execute(job,supervision=null){
    if(job.deviceIds.length!==1)throw Error('Maintenance requires one explicit registered device');
    await authorize();
    const receipt=await deviceInventory(job.deviceIds[0],job);
+   if(receipt?.kind==='aglit-native-deploy-capacity-v1'){
+    const fields=['kind','state','deviceId','physicalHost','deviceFingerprint','checkedAt','diskFreeBytes','minimumFreeBytes'],device=registered[job.deviceIds[0]];
+    if(!job.workflowForDeploy||Object.keys(receipt).length!==fields.length||Object.keys(receipt).some(key=>!fields.includes(key))||receipt.state!=='capacity-satisfied'||receipt.deviceId!==job.deviceIds[0]||receipt.physicalHost!==(device.rolloutHostDns||device.dns)||receipt.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint||!Number.isSafeInteger(receipt.checkedAt)||receipt.checkedAt<job.createdAt-120000||Math.abs(Date.now()-receipt.checkedAt)>120000||receipt.minimumFreeBytes!==50e9||!Number.isSafeInteger(receipt.diskFreeBytes)||receipt.diskFreeBytes<50e9)throw Error('Invalid original deploy capacity receipt');
+    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenanceCapacity:[receipt]});
+    return;
+   }
    const fields=['deviceId','taskId','runId','sessionId','requestedAt','state','diskFreeBytesBefore','minimumFreeBytes'];
    if(!receipt||Object.keys(receipt).some(key=>!fields.includes(key))||receipt.deviceId!==job.deviceIds[0]||receipt.state!=='requested'||receipt.minimumFreeBytes!==50000000000||!Number.isSafeInteger(receipt.requestedAt)||receipt.requestedAt<job.createdAt-120000||receipt.requestedAt>Date.now()+120000||!(receipt.diskFreeBytesBefore===null||Number.isSafeInteger(receipt.diskFreeBytesBefore)&&receipt.diskFreeBytesBefore>=0))throw Error('Invalid maintenance launch receipt');
    for(const key of ['taskId','runId','sessionId'])if(!(key==='sessionId'&&receipt[key]===undefined)&&(typeof receipt[key]!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(receipt[key])))throw Error('Invalid maintenance task binding');

@@ -1,5 +1,26 @@
 # Aglit guidance
 
+## Native deploy capacity
+
+Deploy maintenance first measures original-guest filesystem free bytes through its
+authenticated native collector. A fresh sample at or above exactly 50 decimal GB
+returns a closed `capacity-satisfied` receipt with the original host and device key
+fingerprint. It creates no cleanup task/run and changes no existing task, approval,
+journal or provider. Backend admission accepts it only for its original queued
+deployment workflow and registered identity. The UI shows measured capacity rather
+than claiming cleanup completion. Unknown/low capacity uses the existing guarded
+cleanup workflow; explicit builds-only cleanup always requires that real workflow.
+Installer capacity remains a separate admission check.
+
+```mermaid
+flowchart LR
+  Deploy[Queued original deployment] --> Native[Native guest filesystem counters]
+  Native -->|Fresh and at least 50 GB| Receipt[Capacity satisfied receipt]
+  Native -->|Low or unknown| Cleanup[Existing guarded cleanup task]
+  Receipt --> Identity[Backend verifies original workflow and identity]
+  Cleanup --> Completion[Real original task completion]
+```
+
 ## Managed employee chat acceptance
 
 Pipeline chat acceptance uses the authenticated composer and recent-chat controllers,

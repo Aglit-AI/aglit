@@ -3998,6 +3998,20 @@ components:
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
             channel: { type: string, enum: [canary, production] }
             deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+    PipelineMaintenanceCapacityReceipt:
+      description: Fresh native original-guest capacity already satisfies a deploy workflow. No cleanup task is started or claimed complete.
+      type: object
+      additionalProperties: false
+      required: [kind, state, deviceId, physicalHost, deviceFingerprint, checkedAt, diskFreeBytes, minimumFreeBytes]
+      properties:
+        kind: { type: string, const: aglit-native-deploy-capacity-v1 }
+        state: { type: string, const: capacity-satisfied }
+        deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
+        physicalHost: { type: string, pattern: '^[a-z0-9-]+\.tailnet\.ts\.net$' }
+        deviceFingerprint: { type: string, pattern: '^[a-f0-9]{64}$' }
+        checkedAt: { type: integer, minimum: 1 }
+        diskFreeBytes: { type: integer, minimum: 50000000000 }
+        minimumFreeBytes: { type: integer, const: 50000000000 }
     PipelineMaintenanceRequest:
       type: object
       additionalProperties: false
@@ -4603,6 +4617,10 @@ components:
               type: array
               maxItems: 20
               items: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
+            maintenanceCapacity:
+              type: array
+              maxItems: 20
+              items: { $ref: '#/components/schemas/PipelineMaintenanceCapacityReceipt' }
             results:
               type: array
               maxItems: 20
@@ -4856,6 +4874,9 @@ components:
         maintenance:
           type: object
           additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceRequest' }
+        maintenanceCapacity:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/PipelineMaintenanceCapacityReceipt' }
         reconciledDeviceIds:
           type: array
           readOnly: true

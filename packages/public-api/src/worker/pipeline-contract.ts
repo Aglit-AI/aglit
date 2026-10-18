@@ -22,8 +22,13 @@ export function parseMaintenanceCompletion(value:unknown):components['schemas'][
 }
 // The old guest classified a completed task as failed only because it missed the
 // cleanup target. Recognize that exact bound outcome without rewriting history.
-// This proves cleanup completion, never that an installer has enough disk space.
+// A separate native deploy-capacity receipt satisfies this workflow without
+// claiming cleanup or task completion. Installer admission still checks its own capacity.
 export function pipelineCleanupCompleted(job: components['schemas']['PipelineJob'], deviceId: string): boolean {
+  const capacity=job.maintenanceCapacity?.[deviceId];
+  if(capacity)return job.action==='maintenance'&&job.state==='succeeded'&&Boolean(job.workflowForDeploy)&&job.deviceIds.includes(deviceId)&&
+    !job.maintenance?.[deviceId]&&!job.maintenanceCompletion?.[deviceId]&&capacity.kind==='aglit-native-deploy-capacity-v1'&&capacity.state==='capacity-satisfied'&&capacity.deviceId===deviceId&&
+    capacity.minimumFreeBytes===50e9&&Number.isSafeInteger(capacity.diskFreeBytes)&&capacity.diskFreeBytes>=50e9&&Number.isSafeInteger(capacity.checkedAt)&&capacity.checkedAt>=job.createdAt-120000;
   const launch=job.maintenance?.[deviceId],completion=job.maintenanceCompletion?.[deviceId];
   if(job.action!=='maintenance'||job.state!=='succeeded'||!job.deviceIds.includes(deviceId)||
     !launch||launch.state!=='requested'||launch.deviceId!==deviceId||launch.minimumFreeBytes!==50e9||
@@ -161,6 +166,16 @@ export function parseMaintenanceRequest(value:unknown): components['schemas']['P
   if(typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||value.state!=='requested'||value.minimumFreeBytes!==50e9||!Number.isSafeInteger(value.requestedAt)||Number(value.requestedAt)<1||Number(value.requestedAt)>Date.now()+120000||!(value.diskFreeBytesBefore===null||Number.isSafeInteger(value.diskFreeBytesBefore)&&Number(value.diskFreeBytesBefore)>=0))throw Error('Invalid maintenance request');
   for(const key of ['taskId','runId','sessionId'])if(!(key==='sessionId'&&value[key]===undefined)&&(typeof value[key]!=='string'||!idPattern.test(value[key] as string)))throw Error('Invalid maintenance task binding');
   return value as components['schemas']['PipelineMaintenanceRequest'];
+}
+
+export function parseMaintenanceCapacity(value:unknown):components['schemas']['PipelineMaintenanceCapacityReceipt'] {
+  const keys=['kind','state','deviceId','physicalHost','deviceFingerprint','checkedAt','diskFreeBytes','minimumFreeBytes'];
+  strictObject(value,keys);
+  if(Object.keys(value).length!==keys.length||value.kind!=='aglit-native-deploy-capacity-v1'||value.state!=='capacity-satisfied'||
+    typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||
+    typeof value.deviceFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(value.deviceFingerprint)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||
+    value.minimumFreeBytes!==50e9||!Number.isSafeInteger(value.diskFreeBytes)||Number(value.diskFreeBytes)<50e9)throw Error('Fresh native deploy capacity required');
+  return value as components['schemas']['PipelineMaintenanceCapacityReceipt'];
 }
 
 /** Runner-authenticated installation evidence; never a guest generation or model proof. */
