@@ -27,6 +27,7 @@ test('scoped acceptance reads filter before limits, use device indexes, and wrap
   db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY,data TEXT);CREATE TABLE feature_waiters(created_at INTEGER,job_id TEXT,device_id TEXT,PRIMARY KEY(job_id,device_id));CREATE TABLE host_feature_waiters(created_at INTEGER,job_id TEXT,device_id TEXT,PRIMARY KEY(job_id,device_id));CREATE INDEX feature_native_cursor ON feature_waiters(device_id,created_at,job_id);CREATE INDEX host_feature_native_cursor ON host_feature_waiters(device_id,created_at,job_id);');
   const macId='1'.repeat(16),winId='2'.repeat(16),otherWinId='3'.repeat(16);db.exec('BEGIN');
   for(let n=0;n<1010;n++){const id='job-'+String(n).padStart(4,'0'),device=n<1000?macId:n%2?otherWinId:winId;db.prepare('INSERT INTO jobs VALUES (?,?)').run(id,'{}');for(const table of ['feature_waiters','host_feature_waiters'])db.prepare('INSERT INTO '+table+' VALUES (?,?,?)').run(n,id,device);}
+  for(const table of ['feature_waiters','host_feature_waiters'])for(let n=1;n<10;n++)db.prepare('INSERT INTO '+table+' VALUES (?,?,?)').run(n,'orphan-'+n,winId);
   db.exec('COMMIT');
   const ids=nativePlatformDeviceIds('win',[{deviceId:macId,platform:'mac'},{deviceId:winId,platform:'win'},{deviceId:otherWinId,platform:'win'}]);
   for(const kind of ['guest','host'] as const){

@@ -16,6 +16,6 @@ export function nativePendingQuery(kind:'guest'|'host',ids:readonly string[]|und
  // Share the cursor/limit bindings: at most 36 parameters for 32 devices,
  // beneath Durable Object SQLite's 100-parameter limit.
  const boundary='(SELECT created_at FROM bounds),(SELECT job_id FROM bounds),(SELECT device_id FROM bounds)',maximum='(SELECT maximum FROM bounds)';
- const selects=ids.map(()=>`SELECT * FROM (SELECT ${order} FROM ${table} WHERE device_id=? AND (created_at,job_id,device_id) ${comparison} (${boundary}) ORDER BY ${order} LIMIT ${maximum})`);
+ const selects=ids.map(()=>`SELECT * FROM (SELECT ${order} FROM ${table} WHERE device_id=? AND (created_at,job_id,device_id) ${comparison} (${boundary}) AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id=${table}.job_id) ORDER BY ${order} LIMIT ${maximum})`);
  return {sql:`WITH bounds(created_at,job_id,device_id,maximum) AS (VALUES (?,?,?,?)) SELECT s.created_at,s.job_id,s.device_id,jobs.data FROM (${selects.join(' UNION ALL ')}) s JOIN jobs ON jobs.id=s.job_id ORDER BY s.created_at,s.job_id,s.device_id LIMIT ${maximum}`,params:[cursor.created_at,cursor.job_id,cursor.device_id,limit,...ids]};
 }
