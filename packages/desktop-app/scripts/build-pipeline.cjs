@@ -4,12 +4,15 @@ const path = require('node:path');
 const { spawnSync, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../../..');
 const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
+const { pipelinePackageRoot } = require('../../../scripts/deploy/pipeline-package-root.cjs');
 const { startStage } = require('../../../scripts/deploy/build-stage.cjs');
 const { prepareManagedMacSigningKeychain } = require('./utils/managed-macos-signing-keychain');
 const sha = process.env.AGLIT_DEPLOY_SOURCE_REVISION;
 if (!process.env.AGLIT_PIPELINE_BUILD_LANE || process.env.AGLIT_PIPELINE_DEPENDENCIES_READY !== '1' ||
     !/^[a-f0-9]{40}$/.test(sha || '') || execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim() !== sha) throw Error('Prepared exact-source Pipeline build required');
-require('../../pipeline-app/scripts/workspaces.cjs').ensureSelfReference();
+const pipelineRoot = pipelinePackageRoot(root);
+const pipelineProject = require(path.join(pipelineRoot, 'package.json')).name;
+require(path.join(pipelineRoot, 'scripts/workspaces.cjs')).ensureSelfReference();
 const pm = nativePackageManager('pnpm');
 const env = { ...process.env, NX_DAEMON: 'false', NX_SKIP_NX_CACHE: 'false', NODE_ENV: 'production' };
 function run(args, stage) {
@@ -21,7 +24,10 @@ function run(args, stage) {
 function nx(project, target) { run(['exec', 'nx', 'run', project + ':' + target, '--excludeTaskDependencies', '--outputStyle=static'], project === '@aglit-ai/desktop-app' ? target : 'dependency-' + project.split('/')[1]); }
 // Generated source is needed even if remote Nx restores a dependency's dist.
 run(['--filter', '@aglit-ai/types', 'run', 'generate:interfaces'], 'contracts');
-for (const project of ['types', 'crypto', 'public-api-client', 'sdk', 'pipeline']) nx('@aglit-ai/' + project, 'build');
+for (const project of ['types', 'crypto', 'public-api-client', 'sdk']) nx('@aglit-ai/' + project, 'build');
+// Pipeline's UI imports the compiled management module and its declarations.
+run(['--filter', '@aglit-ai/shared-ui', 'run', 'build:management'], 'dependency-shared-ui-management');
+nx(pipelineProject, 'build');
 if (process.platform === 'darwin' && env.SKIP_CODE_SIGNING !== '1') {
   const keychainPath = prepareManagedMacSigningKeychain();
   if (keychainPath) env.CSC_KEYCHAIN = keychainPath;
