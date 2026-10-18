@@ -23,6 +23,19 @@ spec.loader.exec_module(guards)
 MARKER = "packages/public-api/remote-access-dist/.metadata_never_index"
 MARKER_BYTES = b"Aglit deploy/generated artifacts are intentionally excluded from Spotlight indexing.\n"
 
+# Original Agle resource checkouts observed in authenticated PipelineState storage.
+# This is an exact manual dependency-only cohort, never failed-build authority or
+# publication settlement. Source, recovery refs and all release outputs stay put.
+LEGACY_RESOURCE_DEPENDENCY_HEADS = {
+    "2823564c-8fe2-4885-8e73-22f6032187d6": "f3e9a8008dd726eb82ce2c9190db54a65406e97e",
+    "32a0d570-d732-419b-99f7-e98db39d8bdf": "b2bd99c9c6aaf4b17da23964f2db4fe78bbd2413",
+    "36e170ac-5bf0-4006-bf5f-ba491640d3b9": "ed4498f1159c7bcd0497c0412ac3f974a8598b63",
+    "a713f5b7-9805-4c21-b94d-6bccd4cc9cc9": "f3c083ca33dd39c4f838a41007475c600b96bceb",
+    "ba16e591-2262-4908-b6bd-b805714ac98f": "700a33060782120804d6abdce4d21ea1009f3cd7",
+    "ca9ccb07-aa05-4516-9ec8-a73175472a5e": "f1b507e8b689f3bedc7686259841c3fb78321ea6",
+    "cedd63ec-19eb-4950-ae99-34796ef0719d": "dfa9843aa4825160d6442e74120e972e81051e96",
+}
+
 
 def require(condition, reason):
     if not condition:
@@ -227,7 +240,9 @@ def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retenti
 
 def scoped_manual_references(source):
     """Native queries are restricted to the exact operator-selected checkout."""
-    pattern = re.escape(str(source))
+    # Legacy resource children can advertise their original job UUID before
+    # entering its checkout. Keep that occurrence protected as well as paths.
+    pattern = re.escape(source.name if source.name in LEGACY_RESOURCE_DEPENDENCY_HEADS else str(source))
     found = guards.run(["/usr/bin/pgrep", "-f", pattern], timeout=10, check=False)
     require(found.returncode in (0, 1) and not found.stderr.strip(), "manual-scoped-pgrep-unavailable")
     allowed = {os.getpid(), os.getppid(), int(os.environ.get("AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID", "0"))}
@@ -245,13 +260,23 @@ def manual_source_identity(repo, source, sha):
     common = Path(guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     directory(common)
     require(common.name == ".git", "manual-original-main-git-administration-required")
+    require(guards.configured_source_disposition(source) is None,
+            "manual-configured-source-pin-or-inventory-unavailable")
+    config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
     allowed = common.parent.parent / "aglit-task-worktrees"
-    require(source.parent == allowed and source != repo, "manual-worktree-outside-exact-owning-parent")
+    legacy_parent = Path(config["stateDirectory"]).parent / "pipeline-sources"
+    legacy_resource = (source.parent == legacy_parent
+                       and LEGACY_RESOURCE_DEPENDENCY_HEADS.get(source.name) == sha)
+    require((source.parent == allowed or legacy_resource) and source != repo,
+            "manual-worktree-outside-exact-owning-parent-or-legacy-cohort")
     entry = next((row for row in guards.worktrees(repo) if row["worktree"] == str(source)), None)
     require(entry and "locked" not in entry and "prunable" not in entry and entry.get("HEAD") == sha
             and entry.get("branch", "").startswith("refs/heads/")
             and entry.get("branch") != "refs/heads/master", "manual-registration-head-or-lock-changed")
     branch = entry["branch"]
+    if legacy_resource:
+        require(branch == "refs/heads/codex/pipeline-resource-" + source.name,
+                "manual-legacy-resource-recovery-branch-changed")
     require((source / ".git").is_file() and not (source / ".git").is_symlink(), "manual-linked-worktree-required")
     require(guards.git(source, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
             == guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip(),
@@ -259,12 +284,6 @@ def manual_source_identity(repo, source, sha):
     require(guards.git(repo, "rev-parse", "--verify", branch).stdout.strip() == sha
             and guards.git(source, "rev-parse", "HEAD").stdout.strip() == sha
             and guards.merged(repo, sha) == "origin/master", "manual-merged-recovery-reference-changed")
-    config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
-    for selected in (config.get("repo"), config.get("runnerDependencyRoot"),
-                     config.get("modelProxyCompilerRoot"), config.get("operatorConfigRoot")):
-        if selected:
-            target = Path(selected).resolve()
-            require(target != source and source not in target.parents, "manual-configured-runtime-root-pin")
     scoped_manual_references(source)
     return branch
 
@@ -741,6 +760,10 @@ def main():
                         help="Retire only proven generated dependencies in the original legacy source; preserve dirty source")
     args = parser.parse_args()
     require(sys.platform == "darwin", "complete-native-guards-currently-require-macos")
+    # Bound native queries without inheriting launchd's stalled background I/O
+    # role; retain (or lower) this collector's own CPU scheduling priority.
+    os.setpriority(os.PRIO_PROCESS, 0, max(15, os.getpriority(os.PRIO_PROCESS, 0)))
+    os.setpriority(4, 0, 0)
     for p in (args.repo, args.state_directory):
         require(p.is_absolute(), "absolute-path-required")
         directory(p)
