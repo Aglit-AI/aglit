@@ -62,22 +62,38 @@ function createNativeRecovery({config,configPath,root}){
   require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint:job.publicationContinuation,config,configPath,root,store,source:job.source,snapshot:fresh.snapshot,actor:fresh.actor,targetJobId:job.targetJobId,successorJobId:job.id});
  }
  const secretEqual=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);};
+ function recordAuthorizationDenial(jobId,phase,error){
+  try{
+   if(typeof jobId!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId)||!['active-occurrence','verify-profile','authority','operator','policy','continuation'].includes(phase))return;
+   const message=typeof error?.message==='string'?error.message:'',reason=typeof error?.nativeRecoveryReason==='string'?error.nativeRecoveryReason:'';
+   const git=error?.syscall==='spawnSync git'||message.startsWith('Command failed: git ');
+   const category=phase==='verify-profile'?(message.includes('still owns native work')?'native-role-busy':git?'source-git':'verify-profile'):phase==='authority'?(['login-required','operator-denied','authority-invalid'].includes(reason)?'authority-denied':'authority-transport'):phase==='continuation'?'policy':phase;
+   const parent=config.stateDirectory,file=path.join(parent,'proxy.log'),directory=fs.lstatSync(parent),named=fs.lstatSync(file),held=fs.fstatSync(2);
+   if(fs.realpathSync(parent)!==parent||!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid()||(directory.mode&0o077)||fs.realpathSync(file)!==file||!named.isFile()||named.isSymbolicLink()||named.nlink!==1||named.uid!==process.getuid()||held.dev!==named.dev||held.ino!==named.ino||held.uid!==named.uid||!held.isFile())return;
+   fs.writeSync(2,JSON.stringify({nativeRepairAuthorizationDenial:{jobId,phase,category}})+'\n');
+  }catch{/* Diagnostics never replace or relax the original denial. */}
+ }
  async function authorizeChild(body,secret){
-  if(!body||Object.keys(body).sort().join(',')!=='jobId,source'||typeof body.jobId!=='string')throw Error('Closed native child authorization required');
-  const deadline=Date.now()+5000;
-  for(;;){
-   const active=live.get(body.jobId),job=store.get(body.jobId);
-   if(!active||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
-   try{
-    verifyJob(job);const fresh=await authority(active.headers);if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');policy(fresh.snapshot,job);verifyPublicationContinuation(job,fresh);
-    return{authorized:true,kind:'native-pipeline-recovery',jobId:job.id,sourceSha:job.source};
-   }catch(error){
-    // A brief listener-owned housekeeping child can settle while this publisher
-    // holds the heavy lease. Retry proof only; never replay publication or claim.
-    if(!String(error.message).includes('still owns native work')||Date.now()>=deadline)throw error;
-    await new Promise(resolve=>setTimeout(resolve,250));
+  let phase='active-occurrence';
+  try{
+   if(!body||Object.keys(body).sort().join(',')!=='jobId,source'||typeof body.jobId!=='string')throw Error('Closed native child authorization required');
+   const deadline=Date.now()+5000;
+   for(;;){
+    phase='active-occurrence';const active=live.get(body.jobId),job=store.get(body.jobId);
+    if(!active||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
+    try{
+     phase='verify-profile';verifyJob(job);phase='authority';const fresh=await authority(active.headers);
+     phase='operator';if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');
+     phase='policy';policy(fresh.snapshot,job);phase='continuation';verifyPublicationContinuation(job,fresh);
+     return{authorized:true,kind:'native-pipeline-recovery',jobId:job.id,sourceSha:job.source};
+    }catch(error){
+     // A brief listener-owned housekeeping child can settle while this publisher
+     // holds the heavy lease. Retry proof only; never replay publication or claim.
+     if(!String(error.message).includes('still owns native work')||Date.now()>=deadline)throw error;
+     await new Promise(resolve=>setTimeout(resolve,250));
+    }
    }
-  }
+  }catch(error){recordAuthorizationDenial(body?.jobId,phase,error);throw error;}
  }
  function executeWorker(job,headers){
   const workspace=path.join(store.root,job.id);fs.mkdirSync(workspace,{mode:0o700});
