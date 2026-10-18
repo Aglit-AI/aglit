@@ -25,6 +25,15 @@ function heavy() {
     heavy(); policy.assertIdleLanes(root);
     const child = spawnSync('python3', [path.join(__dirname, 'retire-legacy-ios-modules.py'), ...args], { encoding: 'utf8', timeout: 600000, maxBuffer: 65536 });
     process.stdout.write(child.stdout || '');
+    if (child.error || child.status !== 0) {
+      // Diagnose native admission without exposing exception text or command inputs.
+      const frames = Array.from((child.stderr || '').matchAll(/File "([^"]+)", line (\d+)/g))
+        .filter(match => ['retire-legacy-ios-modules.py', 'pipeline-failed-candidate-retention.py', 'prune-merged-worktrees.py'].includes(path.basename(match[1])))
+        .map(match => ({ file: path.basename(match[1]), line: Number(match[2]) }));
+      const errorClass = (child.stderr || '').match(/^([A-Za-z]{1,48}(?:Error|Exception)):/m)?.[1];
+      console.error(JSON.stringify({ legacyIosModuleFailure: { exit: child.status, signal: child.signal, errorClass, frames,
+        spawnError: ['ENOENT', 'ETIMEDOUT', 'ENOBUFS', 'EACCES'].includes(child.error?.code) ? child.error.code : undefined } }));
+    }
     if (child.error || child.status !== 0) throw Error('Legacy compiler recovery deferred; original evidence preserved');
   } finally { close(); }
 })().catch(error => { console.error(error.message); process.exitCode = 1; });
