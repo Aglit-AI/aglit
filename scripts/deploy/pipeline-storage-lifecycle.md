@@ -175,3 +175,7 @@ their commit, and installed bundle hashes and native service selection are
 read back before recording adoption. A changed/unknown selector or bundle is
 protected; installation failures restore the original selection. A successful
 installation is separate from a completed cleanup pass and measured free bytes.
+
+Worktree Git metadata checks allow 15 seconds: native Agle installation
+exceeded the old five-second rev-parse limit under load. The scan deadline,
+failed-inventory protection and non-force removal checks remain enforced.
