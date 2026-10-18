@@ -70,10 +70,11 @@ function assertHostControllerReceipt(receipt,job,id,device,artifact){
  const keys=['kind','jobId','deviceId','physicalHost','sourceCommit','installerSha256','installedVersion','nativeSignatureAdmitted','hostEntryAdmitted','enrollmentPreserved','vmPreserved','guestRuntimeModified','desktopVerified','modelAccountsVerified','checkedAt','platform'];closed(receipt,keys);
  if(receipt.kind!=='aglit-host-controller-install-receipt-v1'||receipt.platform!==device.platform||!Number.isSafeInteger(receipt.checkedAt)||Math.abs(Date.now()-receipt.checkedAt)>120000||receipt.checkedAt<job.createdAt-120000||receipt.jobId!==job.id||receipt.deviceId!==id||receipt.physicalHost!==(device.rolloutHostDns||device.dns)||receipt.sourceCommit!==artifact.manifest.sourceCommit||receipt.installerSha256!==artifact.manifest.sha256||receipt.installedVersion!==artifact.manifest.version||receipt.nativeSignatureAdmitted!==(device.platform==='mac'?'notarized-developer-id':artifact.manifest.signed?'authenticode-windows':'explicit-unsigned-windows')||receipt.hostEntryAdmitted!==true||receipt.enrollmentPreserved!==true||receipt.vmPreserved!==true||receipt.guestRuntimeModified!==false||receipt.desktopVerified!==false||receipt.modelAccountsVerified!==false)throw Error('Unverified host installer outcome; guest readiness is not host evidence');return receipt;
 }
-async function sealHostControllerRelease(stateDirectory,job,binding,admitted,allowUnsignedWindows){
+async function sealHostControllerRelease(config,job,binding,admitted,registered,allowUnsignedWindows){
+ const stateDirectory=config.stateDirectory;
  const directory=path.join(stateDirectory,'host-controller-releases');if(!fs.existsSync(directory))fs.mkdirSync(directory,{mode:0o700});
  const st=fs.lstatSync(directory);if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Private host release state required');
- const size=Object.values(admitted).reduce((sum,value)=>sum+value.manifest.size,0);require('./pipeline-host-retention.cjs').assertSealedCapacity(directory,size);
+ const size=Object.values(admitted).reduce((sum,value)=>sum+value.manifest.size,0);await require('./pipeline-host-retention.cjs').assertSealedCapacity(config,registered,size);
  const output=path.join(directory,job.id);fs.mkdirSync(output,{mode:0o700});
  const disk=fs.statfsSync(output);if(disk.bavail*disk.bsize<size+2*1024**3)throw Error('Free space required to retain immutable shared host installers');
  const installers={};

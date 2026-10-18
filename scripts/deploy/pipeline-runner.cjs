@@ -675,7 +675,7 @@ async function execute(job,supervision=null){
    // Native publisher/OS admission runs on the original host before replacement.
    const admitted={};for(const platform of Object.keys(binding.installers))admitted[platform]=await host.admitHostControllerInstaller(binding,platform,config.allowUnsignedWindows===true);
    if(job.action==='build'){
-    const sealed=await host.sealHostControllerRelease(config.stateDirectory,job,binding,admitted,config.allowUnsignedWindows===true);await authorize();
+    const sealed=await host.sealHostControllerRelease(config,job,binding,admitted,registered,config.allowUnsignedWindows===true);await authorize();
     if(activeBuild){const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now(),receiptDigest:sealed.receiptDigest,hostOwnedOutputs:require('./pipeline-host-retention.cjs').recordOutputs(config,job,pipelineLane.source)});}
     const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version,...(binding.installers[platform].hostInputSha256?{requestedSourceCommit:job.sha,hostInputSha256:binding.installers[platform].hostInputSha256}:{})}]));
     build={receiptDigest:sealed.receiptDigest,...(job.hostProducerAdmission?{hostProducerAdmissionSha256:job.hostProducerAdmission.admissionSha256}:{}),packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
