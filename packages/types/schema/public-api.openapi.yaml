@@ -5108,6 +5108,21 @@ components:
               status: { type: string, enum: [pending, accepted, revoked] }
               invitedBy: { type: string }
               acceptedAt: { type: string }
+              legacyAccess:
+                type: object
+                additionalProperties: false
+                required: [kind, ruleId, deviceIds, restoredAt]
+                description: Preserved prior exact-email access, limited to its original devices; does not authorize notifications or administrator actions.
+                properties:
+                  kind: { type: string, const: restored-exact-email-v1 }
+                  ruleId: { type: string, maxLength: 261 }
+                  deviceIds:
+                    type: array
+                    minItems: 1
+                    maxItems: 50
+                    uniqueItems: true
+                    items: { type: string, pattern: '^[a-f0-9]{16}$' }
+                  restoredAt: { type: string, format: date-time }
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
               deliveryError: { type: string }
         patterns:

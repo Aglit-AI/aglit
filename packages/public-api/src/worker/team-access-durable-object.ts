@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import { DurableObject } from 'cloudflare:workers';
 import type { TeamDefinition } from './team-access-catalog';
+import { existingLegacyAccount, type LegacyAccountBindings } from './team-access-legacy-exact';
 import {
   TeamAccessState,
   TeamPolicyError,
@@ -13,7 +14,8 @@ export class TeamAccessDurableObject extends DurableObject {
   // The Workers RPC base and the original policy use different declaration packages
   // for the same runtime context. Keep that compatibility adaptation at this boundary.
   private readonly policyState = new TeamAccessState(
-    this.ctx as unknown as ConstructorParameters<typeof TeamAccessState>[0]
+    this.ctx as unknown as ConstructorParameters<typeof TeamAccessState>[0],
+    email => existingLegacyAccount(this.env as LegacyAccountBindings, email)
   );
 
   fetch(request: Request) {
