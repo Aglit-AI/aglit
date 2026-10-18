@@ -1,5 +1,5 @@
 import type { CustomerHostProductConnection } from './customer-host-sdk';
-import { isCustomerHostSetupEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
 import { createCustomerWindowsSetup } from './customer-windows-setup';
 import { createCustomerWindowsSetupStorage } from './customer-windows-setup-storage';
@@ -31,7 +31,7 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const assertWindow = () => {
     assertRuntime();
     const window = deps.window();
-    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupEntry(window.webContents.getURL(), entry))
+    if (!window || window.isDestroyed() || window.webContents.isDestroyed() || !(isCustomerHostSetupEntry(window.webContents.getURL(), entry) || isCustomerHostVmSettingsEntry(window.webContents.getURL())))
       throw new Error('Open local setup to continue');
     return window;
   };
@@ -130,8 +130,9 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   };
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
     const window = assertWindow();
+    const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame ||
-        !isCustomerHostSetupEntry(event.senderFrame.url, entry) || !request || typeof request !== 'object' || Array.isArray(request))
+        !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
       throw new Error('Native setup requires its own main frame');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
