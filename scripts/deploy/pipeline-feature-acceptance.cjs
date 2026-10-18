@@ -31,7 +31,7 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
  function assertReceiptPrivacy(file){
   if(process.platform!=='win32')return;
   const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=Get-Acl -LiteralPath $env:AGLIT_FEATURE_RECEIPT;if(([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){exit 1};foreach($r in $acl.Access){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){exit 1}};[Console]::Out.Write('private')";
-  if(require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_FEATURE_RECEIPT:file},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true})!=='private')throw Error('Private feature evidence unavailable');
+  if(require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_FEATURE_RECEIPT:file},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true})!=='private')throw Error('Private feature evidence unavailable');
  }
  function writeExclusive(file,value){
   const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);try{fs.writeFileSync(fd,JSON.stringify(value));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}assertReceiptPrivacy(file);

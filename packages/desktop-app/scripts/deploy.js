@@ -10122,6 +10122,37 @@ const COMMITTED_SOURCE_CACHE_LOCK_WAIT_MS = 10 * 60 * 1000;
 // the active stage is retained separately below while its rollout is running.
 const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 1;
 
+async function acquireNativeRecoveryDependencyStore(sourceCommit) {
+  const authorizationFile = process.env.AGLIT_PIPELINE_NATIVE_RECOVERY_AUTHORIZATION;
+  if (!authorizationFile) return null;
+  const { authorizeNativeRecovery } = require('../../../scripts/deploy/pipeline-release-authorize.cjs');
+  const { read } = require('../../../scripts/deploy/pipeline-native-recovery-store.cjs');
+  const authorization = await authorizeNativeRecovery();
+  const binding = JSON.parse(read(authorizationFile, 32768));
+  if (authorization.sourceSha !== sourceCommit || binding.configPath !== process.env.AGLIT_PIPELINE_RUNNER_CONFIG) {
+    throw new Error('Original native dependency-store authorization required');
+  }
+  const config = JSON.parse(read(binding.configPath));
+  const root = require('../../../scripts/deploy/pipeline-build-lane.cjs').pipelineRoot(config);
+  const stat = fs.lstatSync(root);
+  if (!stat.isDirectory() || stat.isSymbolicLink() || fs.realpathSync(root) !== root ||
+      (stat.mode & 0o077) || process.getuid && stat.uid !== process.getuid()) {
+    throw new Error('Original private Pipeline package-store root required');
+  }
+  const store = path.join(root, 'shared', 'package-store');
+  assertGeneratedOutputsExcludedFromGit([store]);
+  const { acquireStore, assertCapacity } = require('../../../scripts/deploy/pipeline-package-store.cjs');
+  const authorize = async () => {
+    const current = await authorizeNativeRecovery();
+    if (current.jobId !== authorization.jobId || current.sourceSha !== sourceCommit) {
+      throw new Error('Original native dependency-store owner changed');
+    }
+  };
+  const close = await acquireStore({ store, jobId: authorization.jobId, authorize });
+  try { await assertCapacity(store); await authorize(); return { store, close }; }
+  catch (error) { close(); throw error; }
+}
+
 function findReusableCommittedSourceDependencies({
   committedSourceRoot,
   sourceLockfileSha256,
@@ -10974,9 +11005,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     // The default exporters and demo specialization need their own workspace links;
     // a root node_modules tree alone does not prove that this build closure is installed.
     if (reusedDependencyTree) {
-      const defaultExporterPackages = ['pipeline'];
-      reusedDependencyTree = defaultExporterPackages.every(packageDirectory => {
-        const packageRoot = path.join(sourceRoot, 'packages', packageDirectory);
+      const defaultExporterRoots = [require('../../../scripts/deploy/pipeline-package-root.cjs').pipelinePackageRoot(sourceRoot)];
+      reusedDependencyTree = defaultExporterRoots.every(packageRoot => {
         const definition = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
         return Object.entries(definition.dependencies || {}).every(([name, version]) =>
           !String(version).startsWith('workspace:') ||
@@ -10993,13 +11023,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       log('Reusing completed same-lockfile dependencies for the committed source.');
     } else {
       log(`Installing committed-source dependencies for ${process.platform}-${process.arch}.`);
-      // Keep cold-install downloads out of the user's shared pnpm store. pnpm can fetch optional
-      // artifacts for incompatible platforms while resolving this large filtered workspace; the
-      // shared store previously retained more than 10 GiB of those unused artifacts indefinitely.
-      // Installed files are hard-linked into node_modules, so removing this disposable store after
-      // the frozen install preserves the dependency tree while bounding persistent disk usage.
-      const disposableStoreRoot = path.join(stageRoot, '.pnpm-install-store');
-      fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
+      // Native recovery reuses the existing protected download CAS under its
+      // normal store lease. Installed modules remain copies in this source tree.
+      const persistentStore = publicApiOnly ? await acquireNativeRecoveryDependencyStore(sourceCommit) : null;
+      const installStoreRoot = persistentStore?.store || path.join(stageRoot, '.pnpm-install-store');
+      if (!persistentStore) fs.rmSync(installStoreRoot, { recursive: true, force: true });
       try {
         execFileSync(
           pnpm.executable,
@@ -11011,6 +11039,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             // Public API publication builds the shared renderer from this package,
             // but must not run its native/Electron install lifecycle.
             ...(publicApiOnly ? ['--ignore-scripts'] : []),
+            ...(persistentStore ? ['--package-import-method=copy', '--verify-store-integrity=true'] : []),
             '--filter',
             '@aglit-ai/desktop-app...',
             '--filter',
@@ -11021,7 +11050,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             '@aglit-ai/pipeline-app...',
             ...installPlatformArgs,
             '--store-dir',
-            disposableStoreRoot,
+            installStoreRoot,
             '--network-concurrency',
             '4',
           ],
@@ -11032,7 +11061,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
           }
         );
       } finally {
-        fs.rmSync(disposableStoreRoot, { recursive: true, force: true });
+        if (persistentStore) persistentStore.close();
+        else fs.rmSync(installStoreRoot, { recursive: true, force: true });
       }
     }
     manifest.dependenciesStatus = 'completed';

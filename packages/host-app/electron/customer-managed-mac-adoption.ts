@@ -193,12 +193,38 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
         const signature = await new Promise<Buffer>((resolve, reject) => {
           const child = spawn('/usr/bin/ssh', [...sshArgs, destination,
             '/usr/bin/openssl dgst -sha256 -sign "$HOME/Library/Application Support/Aglit AI/app-rsa-key.pem"'],
-          { stdio: ['pipe', 'pipe', 'ignore'], signal });
-          const chunks: Buffer[] = []; let size = 0;
-          const timer = setTimeout(() => child.kill(), 12000);
+          { stdio: ['pipe', 'pipe', 'pipe'], signal });
+          const chunks: Buffer[] = []; let size = 0, stderrSize = 0, timedOut = false;
+          const stderr = Buffer.alloc(8192);
+          const failure = (details: object) => Object.assign(new Error('Managed device identity verification failed'), details);
+          const timer = setTimeout(() => { timedOut = true; child.kill(); }, 12000);
           child.stdout.on('data', (chunk: Buffer) => { size += chunk.length; if (size > 8192) child.kill(); else chunks.push(chunk); });
-          child.once('error', () => { clearTimeout(timer); reject(new Error('Managed device identity verification failed')); });
-          child.once('close', code => { clearTimeout(timer); code === 0 && size <= 8192 ? resolve(Buffer.concat(chunks)) : reject(new Error('Managed device identity verification failed')); });
+          child.stderr.on('data', (chunk: Buffer) => {
+            const available = Math.max(0, stderr.length - stderrSize);
+            chunk.copy(stderr, Math.min(stderrSize, stderr.length), 0, Math.min(chunk.length, available));
+            stderrSize += Math.min(chunk.length, available);
+          });
+          child.once('error', error => {
+            clearTimeout(timer); stderr.fill(0);
+            reject(failure({code: (error as NodeJS.ErrnoException).code, sshTermination: 'spawn-error'}));
+          });
+          child.once('close', (code, signal) => {
+            clearTimeout(timer);
+            try {
+              if (code === 0 && size <= 8192) { resolve(Buffer.concat(chunks)); return; }
+              const text = stderr.subarray(0, Math.min(stderrSize, stderr.length)).toString('utf8').toLowerCase();
+              const categories = [
+                ['host-key', /host key verification failed|remote host identification has changed/],
+                ['key-load', /load key|bad permissions|unprotected private key|identity file.*not accessible/],
+                ['permission', /permission denied|operation not permitted/],
+                ['network', /no route to host|network is unreachable|connection refused|connection timed out/],
+                ['connection-closed', /connection closed|connection reset|broken pipe/],
+              ] as const;
+              reject(failure({sshExitCode: code, sshSignal: signal,
+                sshTermination: timedOut ? 'timeout' : size > 8192 ? 'output-limit' : signal ? 'signal' : 'exit',
+                sshStderrCategory: categories.find(([, pattern]) => pattern.test(text))?.[0] ?? 'unclassified'}));
+            } finally { stderr.fill(0); }
+          });
           child.stdin.on('error', () => {}); child.stdin.end(challenge);
         });
         if (!verify('RSA-SHA256', challenge, this.enrollment.devicePublicKey, signature))

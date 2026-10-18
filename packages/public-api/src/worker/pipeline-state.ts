@@ -1,4 +1,5 @@
-import {nativePlatformDeviceIds,nativePendingQuery} from './pipeline-native-command-routing';
+import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
+import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
 import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
 import { latestCdJob } from './pipeline-cd-job-query';
@@ -61,17 +62,19 @@ function priorTestFlightUploadIsQuarantined(job: PipelineJob, nextSha: string, c
 // A stopped web build can retain output without a verifiable publication
 // manifest. Preserve its outcome and artifacts, but allow a distinct source
 // once a fresh exact-job inspection proves no runner is still publishing it.
-function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+function priorWebPublicationInspectionMatches(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
   const proof=check?.reconciliation, resource=proof?.resource;
   return job.action==='resource-release' && job.resourceId==='public-worker' &&
     job.state==='uncertain' && job.sha!==nextSha && !job.resourceReceipt &&
     check?.action==='reconcile' && check.state==='succeeded' && check.targetJobId===job.id &&
     proof?.targetJobId===job.id && proof.expectedUpdatedAt===job.updatedAt &&
     proof.outcome==='unknown' && proof.runnerState==='idle' &&
-    Number.isSafeInteger(proof.checkedAt) && Date.now()>=proof.checkedAt &&
-    Date.now()-proof.checkedAt<120000 && resource?.resourceId==='public-worker' &&
+    Number.isSafeInteger(proof.checkedAt) && Date.now()>=proof.checkedAt && resource?.resourceId==='public-worker' &&
     resource.sha===job.sha && resource.publicationState==='unknown' &&
     ['present','unknown'].includes(resource.preparationState);
+}
+function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, check: PipelineJob | undefined): boolean {
+  return priorWebPublicationInspectionMatches(job,nextSha,check)&&Date.now()-check!.reconciliation!.checkedAt<120000;
 }
 export class PipelineState {
   private policies:PipelinePolicies;
@@ -95,6 +98,7 @@ export class PipelineState {
       CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created_at);
       CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created_at DESC);
       CREATE INDEX IF NOT EXISTS jobs_action_created ON jobs(json_extract(data, '$.action'), created_at DESC);
+      CREATE INDEX IF NOT EXISTS jobs_listener_platform_created ON jobs(COALESCE(json_extract(data,'$.listenerPlatform'),'mac'),created_at DESC,id DESC) WHERE json_extract(data,'$.listenerUpdateOnly')=1;
       CREATE TABLE IF NOT EXISTS inventory (device_id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS observations (device_id TEXT PRIMARY KEY, checked_at INTEGER NOT NULL, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS health_failures (device_id TEXT PRIMARY KEY, generation_id TEXT NOT NULL, first_at INTEGER NOT NULL, last_at INTEGER NOT NULL);
@@ -118,6 +122,14 @@ export class PipelineState {
     this.featureHostProof=new PipelineFeatureHostProof(ctx,id=>this.read(id));
     this.hostCd=new PipelineHostCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),
+      closed:job=>{
+        const now=Date.now();
+        if(!['succeeded','failed','cancelled'].includes(job.state)||(job.leaseExpiresAt??0)>=now)return false;
+        for(const reference of ['workflowForDeploy','postDeployForJobId']){
+          if([...ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE json_extract(data,'$."+reference+"')=? AND (state NOT IN ('succeeded','failed','cancelled') OR COALESCE(json_extract(data,'$.leaseExpiresAt'),0)>=?) LIMIT 1",job.id,now)].length)return false;
+        }
+        return ![...ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE job_id=? UNION ALL SELECT 1 FROM feature_leases WHERE job_id=? AND expires_at>=? LIMIT 1',job.id,job.id,now)].length;
+      },
       enqueue:(command,actor)=>{try{return this.command(command,actor,true).job;}catch(error){if(error instanceof Conflict)throw new HostCdConflict(error.message);throw error;}},
       promotionBlocker:(release,devices)=>this.policies.read('desktop','production').deployEnabled?this.hostPromotionBlocking(release,devices):'Production deployments are disabled',
       acceptanceBlocker:(deployment,release,device)=>this.hostDeploymentBlocking(deployment,release,device),
@@ -381,7 +393,7 @@ export class PipelineState {
   private listenerFence():boolean {
     // Historical no-ticket preparation failures never hide a later admitted
     // handoff. This authoritative existence check has no result-page cutoff.
-    if([...this.ctx.storage.sql.exec("SELECT 1 FROM jobs LEFT JOIN listener_handoffs ON listener_handoffs.job_id=jobs.id LEFT JOIN listener_stage_handoffs ON listener_stage_handoffs.job_id=jobs.id WHERE NOT EXISTS (SELECT 1 FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=jobs.id AND json_extract(successor.data,'$.listenerUpdate.state')='verified') AND json_extract(jobs.data,'$.listenerUpdateOnly')=1 AND jobs.state NOT IN ('queued','cancelled') AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND (jobs.state IN ('running','dispatching') OR COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='waiting-idle' OR listener_handoffs.job_id IS NOT NULL OR listener_stage_handoffs.job_id IS NOT NULL) LIMIT 1")].length)return true;
+    if([...this.ctx.storage.sql.exec("SELECT 1 FROM jobs LEFT JOIN listener_handoffs ON listener_handoffs.job_id=jobs.id LEFT JOIN listener_stage_handoffs ON listener_stage_handoffs.job_id=jobs.id WHERE NOT EXISTS (SELECT 1 FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=jobs.id AND json_extract(successor.data,'$.listenerUpdate.state')='verified') AND json_extract(jobs.data,'$.listenerUpdateOnly')=1 AND json_extract(jobs.data,'$.listenerHandoffInspection.kind') IS NULL AND jobs.state NOT IN ('queued','cancelled') AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND (jobs.state IN ('running','dispatching') OR COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='waiting-idle' OR listener_handoffs.job_id IS NOT NULL OR listener_stage_handoffs.job_id IS NOT NULL) LIMIT 1")].length)return true;
     return [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE state='queued' AND json_extract(data,'$.listenerUpdateOnly')=1 AND COALESCE(json_extract(data,'$.listenerUpdate.state'),'unknown')!='verified'")].some(row=>!this.policies.blocking(JSON.parse(row.data) as PipelineJob));
   }
   private listenerContinuation(command:PipelineCommand):PipelineJob['listenerContinuation'] {
@@ -405,7 +417,13 @@ export class PipelineState {
     return [...this.ctx.storage.sql.exec("SELECT 1 FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=? AND json_extract(successor.data,'$.listenerUpdate.state')='verified' LIMIT 1",parentJobId)].length>0;
   }
   private unresolvedListenerHandoff(excludeJobId:string,continuationParentId=''):boolean {
-    return [...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE jobs.id!=? AND jobs.id!=? AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND NOT EXISTS (SELECT 1 FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=jobs.id AND json_extract(successor.data,'$.listenerUpdate.state')='verified') AND (EXISTS(SELECT 1 FROM listener_handoffs h WHERE h.job_id=jobs.id) OR EXISTS(SELECT 1 FROM listener_stage_handoffs h WHERE h.job_id=jobs.id)) LIMIT 1",excludeJobId,continuationParentId)].length>0;
+    return [...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE jobs.id!=? AND jobs.id!=? AND json_extract(jobs.data,'$.listenerHandoffInspection.kind') IS NULL AND COALESCE(json_extract(jobs.data,'$.listenerUpdate.state'),'unknown')!='verified' AND NOT EXISTS (SELECT 1 FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=jobs.id AND json_extract(successor.data,'$.listenerUpdate.state')='verified') AND (EXISTS(SELECT 1 FROM listener_handoffs h WHERE h.job_id=jobs.id) OR EXISTS(SELECT 1 FROM listener_stage_handoffs h WHERE h.job_id=jobs.id)) LIMIT 1",excludeJobId,continuationParentId)].length>0;
+  }
+  private listenerInspectionStage(target:PipelineJob|undefined,expectedUpdatedAt:number):{ticket:string;plan_digest:string} {
+    if(!unmutatedListenerTarget(target,expectedUpdatedAt))throw new Conflict('Exact expired unchanged-candidate listener attempt required');
+    const stages=[...this.ctx.storage.sql.exec<{kind:string;ticket:string;plan_digest:string}>('SELECT kind,ticket,plan_digest FROM listener_stage_handoffs WHERE job_id=?',target.id)];
+    if(stages.length!==1||stages[0].kind!=='build'||!/^[a-f0-9]{64}$/.test(stages[0].plan_digest)||[...this.ctx.storage.sql.exec('SELECT 1 FROM listener_handoffs WHERE job_id=? UNION ALL SELECT 1 FROM listener_continuations WHERE parent_job_id=? OR successor_job_id=? LIMIT 1',target.id,target.id,target.id)].length)throw new Conflict('Original listener stage acquired another owner');
+    return stages[0];
   }
   private listenerBusy(listener:PipelineJob):string|null {
     // Uncertain device deployments stay quarantined; they are not live listener work.
@@ -507,6 +525,15 @@ export class PipelineState {
         if(this.active().length>=20)throw new Conflict('Command queue is full');
         const target=this.read(command.targetJobId);
         if(!target||!(target.state==='uncertain'||target.state==='failed'&&target.reconciliation?.resource?.preparationState==='unsigned')||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
+        if(command.listenerInspectionOnly){
+          this.listenerInspectionStage(target,command.expectedUpdatedAt);
+          const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];
+          if(!master||master.head_sha!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||command.sha===target.sha)throw new Conflict('Refresh the reviewed current inspector source');
+          if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
+          const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:[],reconciliationTargetAction:'resource-release',flowId:'public-api',resourceId:'public-worker',channel:'production',createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+          this.save(job);return {job,created:true};
+        }
+        if(target.listenerUpdateOnly)throw new Conflict('Listener attempts require their explicit read-only inspection');
         if(target.action==='resource-release'&&(!['testflight','google-play','public-worker','website','web-app'].includes(target.resourceId??'')||target.resourceReceipt||!this.env.PIPELINE_BUILD_TOKEN))throw new Conflict('Only unconfirmed supported resource releases can be reconciled');
         if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
         const hostInstallTarget=target.deploymentTarget==='host-controller'&&['canary','promote'].includes(target.action);
@@ -721,8 +748,18 @@ export class PipelineState {
       const previous=previousRow?JSON.parse(previousRow.data) as PipelineJob:undefined;
       if(previous&&!mobileCdRetryAllowed(previous))continue;
       const requestId=previous?rootRequestId+'-retry-'+previous.id:rootRequestId;
-      // Use canonical atomic admission for ownership and fresh quarantine proof.
-      // Preserve uncertain jobs; CD never reconciles them or bypasses workflow gates.
+      // Refresh only an unchanged web attempt already inspected as idle/unknown.
+      // The ordinary read-only runner must produce fresh proof; no old outcome
+      // or publication is reclassified and uninspected attempts remain held.
+      if(resourceId==='public-worker')for(const prior of this.active()){
+        if(prior.action!=='resource-release'||prior.resourceId!=='public-worker'||prior.listenerUpdateOnly||prior.state!=='uncertain'||prior.sha===sha||prior.resourceReceipt)continue;
+        const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",prior.id)][0];
+        const check=row?JSON.parse(row.data) as PipelineJob:undefined;
+        if(!priorWebPublicationInspectionMatches(prior,sha,check)||priorWebPublicationIsQuarantined(prior,sha,check))continue;
+        try{this.command({action:'reconcile',targetJobId:prior.id,expectedUpdatedAt:prior.updatedAt,verifyLegacyController:false,requestId:'cd-web-inspection-'+sha+'-'+check!.id},'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
+      }
+      // Canonical atomic admission still requires fresh quarantine proof and
+      // every release-window, ownership and workflow gate.
       const production=this.policies.read('mobile','production'),commit=source.commits.find(c=>c.sha===sha);
       const automaticPublication=resourceId==='testflight'&&commit?.iosReviewSubmission===true&&commit.iosAutomaticPublication===true&&production.deployEnabled&&production.autoDeployEnabled&&production.steps.length===0;
       const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{}),...(automaticPublication?{submitForReview:true,automaticPublication:true}:{})};
@@ -770,7 +807,22 @@ export class PipelineState {
         const resourceChecks=active.filter(j=>j.action==='resource-release'&&['testflight','google-play','public-worker'].includes(j.resourceId??'')&&j.state==='uncertain').flatMap(j=>
           [...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)].map(r=>JSON.parse(r.data) as PipelineJob));
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
+        // Current listener receipts must remain visible after routine jobs fill
+        // recent history; older uncertain attempts remain separate records.
+        for(const platform of ['mac','win']){
+          const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data,'$.listenerUpdateOnly')=1 AND COALESCE(json_extract(data,'$.listenerPlatform'),'mac')=? ORDER BY created_at DESC,id DESC LIMIT 1",platform)][0];
+          if(row){const job=JSON.parse(row.data) as PipelineJob;visible.set(job.id,job);}
+        }
         const hostVisible=new Map<string,PipelineJob>();
+        // Rollout references must outlive the recent-history window so the
+        // operator can inspect and cancel exact unstarted original attempts.
+        for(const rollout of this.hostCd.status().rollouts){
+          for(const id of [rollout.buildJobId,...rollout.canaryJobIds,...rollout.productionJobIds]){
+            const job=this.read(id);if(!job)continue;
+            hostVisible.set(job.id,job);visible.set(job.id,job);
+            for(const child of this.workflows(job))visible.set(child.id,child);
+          }
+        }
         for(const device of pipelineTargets().flatMap(team=>team.devices)){
           // Keep the latest original guest deployment and its reusable release
           // visible after routine workflow jobs move it outside recent history.
@@ -860,12 +912,12 @@ export class PipelineState {
         });await this.runnerSockets.notify(new Set(['commands']));return Response.json(result);
       }
       if(operation==='runner'&&['host-feature-pending','host-feature-claim','host-feature-observe','host-feature-block'].includes(String((body as {action?:string})?.action))){
-        const input=body as Record<string,unknown>,action=input.action;strictObject(input,action==='host-feature-pending'?['action','platform']:action==='host-feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='host-feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
+        const input=body as Record<string,unknown>,action=input.action;strictObject(input,action==='host-feature-pending'?['action','platform','nativeDeviceId']:action==='host-feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='host-feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
         return this.ctx.storage.transactionSync(()=>{
           if(action==='host-feature-pending'){
             const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM host_feature_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
             type Row={created_at:number;job_id:string;device_id:string;data:string};
-            const ids=input.platform===undefined?undefined:nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
+            const ids=nativeCommandDeviceIds(input.platform,input.nativeDeviceId,pipelineTargets().flatMap(team=>team.devices));
             const read=(direction:'after'|'through',limit:number)=>{const query=nativePendingQuery('host',ids,cursor,direction,limit);return query?[...this.ctx.storage.sql.exec<Row>(query.sql,...query.params)]:[];};
             const rows=read('after',4);if(rows.length<4)rows.push(...read('through',4-rows.length));const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO host_feature_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);return Response.json({checks:rows.flatMap(r=>{const check=(JSON.parse(r.data) as PipelineJob).hostAcceptance?.[r.device_id];return check?.requested?[check]:[];})});
           }
@@ -918,12 +970,12 @@ export class PipelineState {
       }
       if(operation==='runner'&&['feature-pending','feature-claim','feature-attempt','feature-observe','feature-block'].includes(String((body as {action?:string})?.action))){
         const input=body as Record<string,unknown>,action=input.action;
-        strictObject(input,action==='feature-pending'?['action','platform']:action==='feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='feature-attempt'?['action','deploymentId','deviceId','expectedRevision','lease','step']:action==='feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
+        strictObject(input,action==='feature-pending'?['action','platform','nativeDeviceId']:action==='feature-claim'?['action','deploymentId','deviceId','expectedRevision']:action==='feature-attempt'?['action','deploymentId','deviceId','expectedRevision','lease','step']:action==='feature-block'?['action','deploymentId','deviceId','expectedRevision','lease','reason']:['action','deploymentId','deviceId','expectedRevision','lease','observation']);
         if(action==='feature-pending'){
           return this.ctx.storage.transactionSync(()=>{
             const cursor=[...this.ctx.storage.sql.exec<{created_at:number;job_id:string;device_id:string}>('SELECT created_at,job_id,device_id FROM feature_poll_cursor WHERE id=1')][0]??{created_at:0,job_id:'',device_id:''};
             type Row={created_at:number;job_id:string;device_id:string;data:string};
-            const ids=input.platform===undefined?undefined:nativePlatformDeviceIds(input.platform,pipelineTargets().flatMap(team=>team.devices));
+            const ids=nativeCommandDeviceIds(input.platform,input.nativeDeviceId,pipelineTargets().flatMap(team=>team.devices));
             const read=(direction:'after'|'through',limit:number)=>{const query=nativePendingQuery('guest',ids,cursor,direction,limit);return query?[...this.ctx.storage.sql.exec<Row>(query.sql,...query.params)]:[];};
             const rows=read('after',4);if(rows.length<4)rows.push(...read('through',4-rows.length));
             const last=rows.at(-1);if(last)this.ctx.storage.sql.exec('INSERT INTO feature_poll_cursor VALUES (1,?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id,device_id=excluded.device_id',last.created_at,last.job_id,last.device_id);
@@ -1184,7 +1236,7 @@ export class PipelineState {
         if(!['build','commands'].includes(String(kind))||typeof input.jobId!=='string'||!idPattern.test(input.jobId)||typeof input.planDigest!=='string'||!/^[a-f0-9]{64}$/.test(input.planDigest))throw Error('Original listener plan required');
         return this.ctx.storage.transactionSync(()=>{
           const job=this.read(input.jobId as string),update=job?.listenerUpdate;
-          if(!job||job.action!=='resource-release'||job.resourceId!=='public-worker'||!job.listenerUpdateOnly||!(update?.version===2&&job.listenerPlatform===undefined||update?.version===3&&job.listenerPlatform==='win'))throw new Conflict('Original versioned listener-only workflow required');
+          if(!job||job.listenerHandoffInspection||job.action!=='resource-release'||job.resourceId!=='public-worker'||!job.listenerUpdateOnly||!(update?.version===2&&job.listenerPlatform===undefined||update?.version===3&&job.listenerPlatform==='win'))throw new Conflict('Original versioned listener-only workflow required');
           if(input.profile!==undefined&&(action!=='listener-prepare'||update.version!==3))throw Error('Windows profile is preparation-only');
           const build=kind==='build',staging=build?'staging-build':'staging',attempted=build?'handoff-build':'handoff',ready=build?'build-ready':'verified';
           const handoff=[...this.ctx.storage.sql.exec<{ticket:string;plan_digest:string}>('SELECT ticket,plan_digest FROM listener_stage_handoffs WHERE job_id=? AND kind=?',job.id,kind)][0];
@@ -1217,13 +1269,13 @@ export class PipelineState {
           update.state=attempted;update.reason='native-outcome-unconfirmed';update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({listenerUpdate:update});
         });
       }
-      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'maintenanceCapacity', 'resourceReceipt', 'hostControllerReceipts']);
+      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'maintenanceCapacity', 'resourceReceipt', 'hostControllerReceipts','listenerHandoffInspection']);
       if(body.action==='claim-resource-inspection'){
         strictObject(body,['action','platform']);
         if(operation!=='build-runner'||body.platform!=='mac')throw new Conflict('Resource inspection requires the native Mac build credential');
         if(this.listenerFence())return Response.json({job:null});
         this.expireRunnerLeases();
-        const job=this.queued().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&j.state==='queued');
+        const job=this.queued().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&!j.listenerInspectionOnly&&j.state==='queued');
         if(!job)return Response.json({job:null});
         job.state='running';job.lease=crypto.randomUUID();job.leaseExpiresAt=Date.now()+90000;this.save(job);
         return Response.json({job});
@@ -1231,15 +1283,17 @@ export class PipelineState {
       if (operation === 'build-runner' && body.action === 'claim') throw new Conflict('Build credential cannot claim device commands');
       if (operation === 'runner' && body.action === 'claim-build') throw new Conflict('Use the separate build credential');
       if (body.action === 'claim' || body.action === 'claim-build') {
-        strictObject(body, body.action === 'claim' ? ['action','platform'] : ['action', 'jobId', 'platform','listenerCapability','listenerSource']);
+        strictObject(body, body.action === 'claim' ? ['action','platform','nativeDeviceId'] : ['action', 'jobId', 'platform','listenerCapability','listenerSource']);
         if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
         const windowsListenerClaim=body.listenerCapability==='guarded-windows-listeners-v1';
         const listenerClaim=body.listenerCapability==='guarded-listeners-v2'||windowsListenerClaim;
         if(body.listenerCapability!==undefined&&(!listenerClaim||body.action!=='claim-build'||typeof body.jobId!=='string'||body.platform!==(windowsListenerClaim?'win':'mac')||typeof body.listenerSource!=='string'||!/^[a-f0-9]{40}$/.test(body.listenerSource)))throw Error('Exact original listener updater capability required');
         if(body.listenerSource!==undefined&&!listenerClaim)throw Error('Listener source requires exact updater capability');
         const nativePlatform=body.platform??'mac';
-        const commandTargets=body.action==='claim'&&body.platform!==undefined?pipelineTargets().flatMap(team=>team.devices):[];
-        const matchesCommandPlatform=(candidate:PipelineJob)=>nativeCommandScopeMatches(candidate.deviceIds,body.platform,commandTargets);
+        const allCommandTargets=body.action==='claim'?pipelineTargets().flatMap(team=>team.devices):[];
+        const commandDeviceIds=body.action==='claim'?nativeCommandDeviceIds(body.platform,body.nativeDeviceId,allCommandTargets):undefined;
+        const commandTargets=commandDeviceIds===undefined?allCommandTargets:allCommandTargets.filter(t=>commandDeviceIds.includes(t.deviceId));
+        const matchesCommandPlatform=(candidate:PipelineJob)=>nativeCommandScopeMatches(candidate.deviceIds,body.platform,commandTargets)&&(body.platform!=='win'||nativeLocalWindowsCommandSupported(candidate));
         const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&(candidate.reconciliationTargetAction==='resource-release'||candidate.reconciliationTargetAction==='build'&&candidate.deploymentTarget==='host-controller');
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
         const matchesPlatform=(candidate:PipelineJob)=>candidate.listenerUpdateOnly?nativePlatform===(candidate.listenerPlatform??'mac'):candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
@@ -1254,14 +1308,14 @@ export class PipelineState {
             if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
             const hostCdBlocked=this.cdBlocking(job);if(hostCdBlocked)throw new Conflict(hostCdBlocked);
-            if(Boolean(job.listenerUpdateOnly)!==listenerClaim||listenerClaim&&(job.listenerUpdate?.version!==(windowsListenerClaim?3:2)||job.sha!==body.listenerSource))throw new Conflict('Original one-shot listener updater required');
+            if(Boolean(job.listenerUpdateOnly||job.listenerInspectionOnly)!==listenerClaim||listenerClaim&&(job.sha!==body.listenerSource||(job.listenerInspectionOnly?windowsListenerClaim:job.listenerUpdate?.version!==(windowsListenerClaim?3:2))))throw new Conflict('Original one-shot listener updater required');
           }else{
             // One fresh queued snapshot for this synchronous selection. Retained
             // publications and running leases cannot be claim candidates.
             const queued=this.queued();
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
-            job=queued.find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified);
+            job=queued.find(j=>j.action==='reconcile'&&!j.listenerInspectionOnly&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified);
             if(!job)job=queued.find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy(j)));
             if(!job){
               job=queued.find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(j.buildMode??'')||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
@@ -1272,12 +1326,13 @@ export class PipelineState {
         } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.queued().filter(j=>j.state==='queued'&&matchesCommandPlatform(j)&&['canary','promote'].includes(j.action)&&!this.cdBlocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.queued().filter(j => j.state === 'queued' && matchesCommandPlatform(j) && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         this.assertContinuationParent(job);
+        if(job.listenerInspectionOnly)this.listenerInspectionStage(this.read(job.targetJobId!),job.expectedUpdatedAt!);
         if(job.listenerUpdateOnly&&this.listenerBusy(job))return Response.json({job:null});
         if(job.action==='resource-release'){const blocked=this.policies.blocking(job);if(blocked)throw new Conflict(blocked);}
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }
-      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','maintenanceCapacity','resourceReceipt','hostControllerReceipts'] : ['action','jobId','lease']);
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','maintenanceCapacity','resourceReceipt','hostControllerReceipts','listenerHandoffInspection'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
       const resourceReconciliation=job?.action==='reconcile'&&(job.reconciliationTargetAction==='resource-release'||job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller');
@@ -1287,11 +1342,25 @@ export class PipelineState {
       if (!job || job.state !== 'running' || job.lease !== body.lease || (job.leaseExpiresAt ?? 0) < Date.now()) throw new Conflict('Stale runner lease');
       if(body.action==='authorize'){const blocked=this.policies.blocking(job)??this.workflowBlocking(job);if(blocked)throw new Conflict(blocked);}
       this.assertContinuationParent(job);
-      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{authorized:!job.listenerUpdateOnly,listenerUpdateOnly:job.listenerUpdateOnly===true,...(job.listenerUpdateOnly?{listenerPreparationAuthorized:!this.policies.blocking(job),listenerUpdate:job.listenerUpdate,...(job.listenerContinuation?{listenerContinuation:job.listenerContinuation,continuationParentVerified:true}:{})}:{}),pairedMobileRelease:job.pairedMobileRelease===true,submitForReview:job.submitForReview===true,automaticPublication:job.automaticPublication===true,compileOnly:job.compileOnly===true,sourceSha:job.sha,flowId:job.flowId,resourceId:job.resourceId}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
+      if (body.action !== 'complete') { job.leaseExpiresAt = Date.now() + 90_000; this.save(job); return Response.json({ authorized: true,...(body.action==='authorize'?{authorized:!job.listenerUpdateOnly&&!job.listenerInspectionOnly,listenerInspectionOnly:job.listenerInspectionOnly===true,listenerUpdateOnly:job.listenerUpdateOnly===true,...(job.listenerUpdateOnly?{listenerPreparationAuthorized:!this.policies.blocking(job),listenerUpdate:job.listenerUpdate,...(job.listenerContinuation?{listenerContinuation:job.listenerContinuation,continuationParentVerified:true}:{})}:{}),pairedMobileRelease:job.pairedMobileRelease===true,submitForReview:job.submitForReview===true,automaticPublication:job.automaticPublication===true,compileOnly:job.compileOnly===true,sourceSha:job.sha,flowId:job.flowId,resourceId:job.resourceId}:{}),...(body.action==='authorize'&&job.resourceResume?{resume:job.resourceResume}:{}) }); }
       if(job.action==='reconcile' && body.success===false){
         if(typeof body.error!=='string'||body.error.length>500)throw Error('Invalid reconciliation failure');
         job.state='failed';job.error=body.error;this.save(job);return Response.json({job,ownershipRetained:true});
       }
+      if(job.listenerInspectionOnly){
+        if(job.action!=='reconcile'||body.success!==true||!Array.isArray(body.results)||body.results.length||Object.keys(body).some(k=>!['action','jobId','lease','success','results','listenerHandoffInspection'].includes(k)))throw Error('Closed read-only listener completion required');
+        const proof=parseListenerInspection(body.listenerHandoffInspection),target=this.read(job.targetJobId!);
+        const original=this.listenerInspectionStage(target,job.expectedUpdatedAt!);
+        const ticketSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original.ticket)))).map(v=>v.toString(16).padStart(2,'0')).join('');
+        return this.ctx.storage.transactionSync(()=>{
+          const current=this.read(job.id),fresh=this.read(job.targetJobId!),stage=this.listenerInspectionStage(fresh,job.expectedUpdatedAt!);
+          if(current?.state!=='running'||current.lease!==job.lease||(current.leaseExpiresAt??0)<Date.now()||stage.ticket!==original.ticket||stage.plan_digest!==original.plan_digest||proof.ticketSha256!==ticketSha256||proof.planDigest!==stage.plan_digest||proof.targetJobId!==fresh!.id||proof.targetUpdatedAt!==fresh!.updatedAt||proof.source!==fresh!.sha||proof.oldPid!==fresh!.listenerUpdate!.buildOldPid||proof.checkedAt<job.createdAt||Date.now()-proof.checkedAt>120000)throw new Conflict('Original listener inspection ownership changed');
+          const retired:PipelineJob={...fresh!,state:'failed',listenerHandoffInspection:proof,error:'Reconciled: original selector and listener remain unchanged; no successor was started. Preserved attempt and ticket are retired.'};this.save(retired);
+          const inspected:PipelineJob={...job,state:'succeeded',listenerHandoffInspection:proof,results:{}};this.save(inspected);
+          return Response.json({job:inspected,listenerHandoffInspection:proof,ownershipRetained:false});
+        });
+      }
+      if(body.listenerHandoffInspection!==undefined)throw Error('Listener proof requires its exact inspection job');
       if(job.action==='reconcile'){
         if(body.success!==true||!Array.isArray(body.results)||body.results.length>20)throw Error('Invalid reconciliation completion');
         const results=body.results.map(parseInventory);

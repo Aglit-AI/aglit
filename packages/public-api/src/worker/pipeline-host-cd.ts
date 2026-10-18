@@ -16,6 +16,7 @@ type Hooks={
  read:(id:string)=>PipelineJob|undefined;
  enqueue:(command:PipelineCommand,actor:string)=>PipelineJob;
  save:(job:PipelineJob)=>void;
+ closed:(job:PipelineJob)=>boolean;
  promotionBlocker:(release:PipelineJob,deviceIds:string[])=>string|null;
  acceptanceBlocker:(deployment:PipelineJob,release:PipelineJob,deviceId:string)=>string|null;
 };
@@ -183,6 +184,16 @@ export class PipelineHostCd{
   const failure=this.closedFailure(release);if(failure){if(release&&['failed','cancelled'].includes(release.state)){r.state='failed';r.reason=failure;this.store(r);}else this.invalid(r,failure);return;}
   if(release!.state!=='succeeded'){r.state='building';delete r.reason;this.store(r);return;}
   if(release!.deploymentTarget!=='host-controller'||release!.sha!==r.source||!release!.build?.receiptDigest||release!.hostProducerAdmission?.admissionSha256!==r.admissionSha256){this.invalid(r,'Original sealed host build does not match its admitted rollout');return;}
+  // A newer requested source may follow a completely closed failed rollout.
+  // Never replay its original jobs or retire uncertain/native worker ownership.
+  const deployments=[...r.canaryJobIds,...r.productionJobIds].map(id=>this.hooks.read(id));
+  const desired=this.desired(platform);
+  if(desired&&desired!==r.source&&deployments.some(j=>j&&['failed','cancelled'].includes(j.state))&&
+     r.canaryDeviceIds.every(deviceId=>deployments.some(j=>j?.action==='canary'&&j.deviceIds.includes(deviceId)))&&
+     this.hooks.closed(release!)&&deployments.every(j=>j&&j.hostCdRolloutId===r.id&&j.releaseId===release!.id&&j.sha===r.source&&
+       j.deploymentTarget==='host-controller'&&['canary','promote'].includes(j.action)&&this.hooks.closed(j))){
+   r.state='failed';r.reason='Closed failed original rollout preserved; a newer requested source may proceed';this.store(r);return;
+  }
   try{
    for(const deviceId of r.canaryDeviceIds){
     if(r.canaryJobIds.some(id=>this.hooks.read(id)?.deviceIds.includes(deviceId)))continue;

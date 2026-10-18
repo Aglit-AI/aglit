@@ -22,7 +22,7 @@ if(config.allowUnsignedWindows!==undefined&&typeof config.allowUnsignedWindows!=
 if(config.runnerDependencyRoot!==undefined&&!path.isAbsolute(config.runnerDependencyRoot))throw Error('Invalid runner dependency root');
 if(config.buildDirectory!==undefined&&(typeof config.buildDirectory!=='string'||!path.isAbsolute(config.buildDirectory)))throw Error('Invalid build directory');
 const artifacts=artifactRoot(config);
-const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds','execute-build','update-listeners'].includes(process.argv[2])?'build':'commands';
+const role=process.argv[2]==='watch'?'inventory':process.argv[2]==='inspect'?'inspect':['build','listen-builds','execute-build','update-listeners','inspect-listeners'].includes(process.argv[2])?'build':'commands';
 const runnerLog=role==='inspect'?process.stderr:boundedLog(path.join(artifacts,'logs',role+'.log'));
 if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
@@ -37,15 +37,17 @@ function recordChild(pid,add){
 }
 function releaseState(releaseId){return fs.existsSync(path.join(artifacts,'candidates',releaseId))?artifacts:config.stateDirectory;}
 const updatingListeners=process.argv[2]==='update-listeners';
+const inspectingListeners=process.argv[2]==='inspect-listeners';
 const oneShotBuild=process.argv[2]==='build';
 const executingBuild=process.argv[2]==='execute-build'||oneShotBuild;
-const buildMode=['build','listen-builds','execute-build','update-listeners'].includes(process.argv[2]);
+const executingCommand=process.argv[2]==='execute-command';
+const buildMode=['build','listen-builds','execute-build','update-listeners','inspect-listeners'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
 const watching=process.argv[2]==='watch';
 const inspecting=process.argv[2]==='inspect';
 const credentialPath=buildMode?config.buildCredentialPath:config.commandCredentialPath;
-const token=inspecting?'':(!updatingListeners&&(buildMode?process.env.PIPELINE_BUILD_TOKEN:process.env.PIPELINE_RUNNER_TOKEN))||(credentialPath&&fs.readFileSync(credentialPath,'utf8').trim());
+const token=inspecting?'':(!updatingListeners&&!inspectingListeners&&(buildMode?process.env.PIPELINE_BUILD_TOKEN:process.env.PIPELINE_RUNNER_TOKEN))||(credentialPath&&fs.readFileSync(credentialPath,'utf8').trim());
 if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
@@ -160,7 +162,17 @@ async function deviceInventory(id,job){
  const safeGuestErrors=['Original SDK transport unavailable','Original SDK endpoint unavailable','Original SDK authentication denied','Original serving generation changed','Device identity mismatch','Explicit bounded original source fixture required','Canonical bounded search fixture required','Existing cleanup run is paused; preserve it','Existing cleanup owner is unconfirmed; preserve it','Existing cleanup run is busy or unconfirmed','Existing cleanup session is unavailable; preserve the run','Build cleanup follow-up was not confirmed','Existing cleanup tools changed','Unsafe cleanup tools directory','Pipeline cleanup task is paused, changed or outside this device'];
  const proofCollection=['feature-check','host-feature-check'].includes(input.action);
  const collector=input.action==='host-feature-check'?require('./pipeline-host-guest-evidence.cjs').collectHostGuestEvidence:input.action==='feature-check'?collectFeatureAcceptance:control;
- const script=proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')'+(input.action==='feature-check'?',('+require('./pipeline-feature-proxy.cjs').probeProxyEvidence.toString()+'),('+require('./pipeline-feature-delegation.cjs').probeDelegationEvidence.toString()+'),('+require('./pipeline-feature-product-chat.cjs').probeProductChat.toString()+')':'')+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ const guestScript=()=>proofCollection?'('+collector.toString()+')('+JSON.stringify(input)+',('+require('./pipeline-guest-authority.cjs').openGuestAuthority.toString()+')'+(input.action==='feature-check'?',('+require('./pipeline-feature-proxy.cjs').probeProxyEvidence.toString()+'),('+require('./pipeline-feature-delegation.cjs').probeDelegationEvidence.toString()+'),('+require('./pipeline-feature-product-chat.cjs').probeProductChat.toString()+')':'')+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>process.stdout.write(JSON.stringify({deviceId:'+JSON.stringify(id)+',featureFailure:('+classifyFeatureFailure.toString()+')(String(error.message))})))':'('+collector.toString()+')('+JSON.stringify(input)+').then(r=>process.stdout.write(JSON.stringify(r))).catch(error=>{const message=String(error.message);process.stderr.write(('+JSON.stringify(safeGuestErrors)+').includes(message)||/^(Device identity mismatch|Guest SDK credential unavailable|SDK control must remain loopback|Supervisor [a-z/0-9._-]+ failed: [0-9]{3}|Guest device binding mismatch)$/.test(message)?message:"Guest pipeline control failed");process.exitCode=1;})';
+ if(process.platform==='win32'&&device.connection.transport==='hyper-v'){
+  const local=require('./pipeline-local-windows-guest.cjs'),scope=await local.captureLocalWindowsGuest(id,device);
+  try{
+   if(input.action==='managed-runtime')await local.transferLocalWindowsRuntime(scope,job,run);
+   const text=await local.executeLocalWindowsGuest(scope,guestScript(),run,{timeout:proofCollection?180000:['managed-runtime','rollback','maintenance'].includes(input.action)?240000:45000});
+   let result;try{result=JSON.parse(text);}catch{throw Error('Guest transport returned an invalid control result');}
+   if(result.deviceId!==id)throw Error('Device result mismatch');if(result.featureFailure){const error=Error('Original feature collection blocked');error.featureReason=result.featureFailure;throw error;}return proofCollection?result:verifyPublicAlias(id,result);
+  }finally{scope.close();}
+ }
+ const script=guestScript();
  const encoded=Buffer.from(script).toString('base64');
  const evalScript='eval(Buffer.from("'+encoded+'","base64").toString())';
  const exe=device.connection.nodeExecutable;
@@ -292,7 +304,7 @@ async function observeDevice(id){
 }
 const ownedFeatureChecks=new Map();
 async function observeFeatureAcceptance(){
- const {checks}=await api({action:'feature-pending',...(process.platform==='win32'?{platform:'win'}:{})});
+ const {checks}=await api({action:'feature-pending',...(process.platform==='win32'?{platform:'win',nativeDeviceId:'ecc0ab8810cb1ebf'}:{})});
  if(!Array.isArray(checks)||checks.length>20)throw Error('Invalid pending feature workflow list');
  const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response','delegation-check'];
  for(const proposed of checks.slice(0,4)){
@@ -334,19 +346,24 @@ async function observeFeatureAcceptance(){
 }
 const hostAcceptanceArtifacts=new Map();
 async function observeHostAcceptance(){
- const {checks}=await api({action:'host-feature-pending',...(process.platform==='win32'?{platform:'win'}:{})});if(!Array.isArray(checks)||checks.length>4)throw Error('Invalid host acceptance list');const devices=trustedDevices();
+ const {checks}=await api({action:'host-feature-pending',...(process.platform==='win32'?{platform:'win',nativeDeviceId:'ecc0ab8810cb1ebf'}:{})});if(!Array.isArray(checks)||checks.length>4)throw Error('Invalid host acceptance list');const devices=trustedDevices();
  for(const proposed of checks){let check;try{
   const device=devices[proposed.deviceId];if(!device?.connection||proposed.physicalHost!==(device.rolloutHostDns||device.dns)||proposed.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint)throw Error('Original host acceptance identity differs');
   check=(await api({action:'host-feature-claim',deploymentId:proposed.deploymentId,deviceId:proposed.deviceId,expectedRevision:proposed.revision})).check;
   const host=require('./pipeline-host-controller-update.cjs'),binding=host.selectHostControllerAcceptance(config,check,devices,config.stateDirectory);
-  const artifactKey=check.releaseId+':'+device.platform+':'+check.releaseReceiptDigest;let artifact=hostAcceptanceArtifacts.get(artifactKey);if(!artifact){artifact=await host.admitHostControllerInstaller(binding,device.platform,false);if(hostAcceptanceArtifacts.size>=16)hostAcceptanceArtifacts.delete(hostAcceptanceArtifacts.keys().next().value);hostAcceptanceArtifacts.set(artifactKey,artifact);}artifact.assertUnchanged();
+  const windowsUnsignedAdmission=host.unsignedHostControllerAcceptance(config,check,devices,binding,config.stateDirectory);
+  const artifactKey=check.releaseId+':'+device.platform+':'+check.releaseReceiptDigest;let artifact=hostAcceptanceArtifacts.get(artifactKey);if(!artifact){artifact=await host.admitHostControllerInstaller(binding,device.platform,windowsUnsignedAdmission!==null);if(hostAcceptanceArtifacts.size>=16)hostAcceptanceArtifacts.delete(hostAcceptanceArtifacts.keys().next().value);hostAcceptanceArtifacts.set(artifactKey,artifact);}artifact.assertUnchanged();
   if(artifact.manifest.sha256!==check.installerSha256||artifact.manifest.sourceCommit!==check.hostSource)throw Error('Exact installed package binding differs');
   const guest=await deviceInventory(check.deviceId,{action:'host-feature-check',check,packageSha256:null});
   const executable=config.hostAcceptanceNodeExecutables?.[check.deviceId];
-  const physicalUser=require('./pipeline-host-controller-transport.cjs').hostSshUser(device.connection),input={deviceId:check.deviceId,physicalHost:check.physicalHost,deviceFingerprint:check.deviceFingerprint,hostSource:check.hostSource,installerSha256:check.installerSha256,windowsPublisher:artifact.windowsPublisher??null,executionIds:Object.values(check.steps).map(s=>s.executionId)};
+  const physicalUser=require('./pipeline-host-controller-transport.cjs').hostSshUser(device.connection),input={deviceId:check.deviceId,physicalHost:check.physicalHost,deviceFingerprint:check.deviceFingerprint,hostSource:check.hostSource,installerSha256:check.installerSha256,windowsPublisher:artifact.windowsPublisher??null,windowsUnsignedAdmission,executionIds:Object.values(check.steps).map(s=>s.executionId)};
   const script='Promise.resolve(('+require('./pipeline-host-bridge-evidence.cjs').collectHostBridgeEvidence.toString()+')('+JSON.stringify(input)+')).then(r=>process.stdout.write(JSON.stringify(r))).catch(()=>{process.stderr.write("Original host bridge evidence unavailable");process.exitCode=1;})';
-  const runtime=require('./pipeline-host-bridge-runtime.cjs'),command=runtime.hostBridgeCommand({platform:device.platform,executable,hostSource:check.hostSource,script});
-  artifact.assertUnchanged();const text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',physicalUser+'@'+check.physicalHost,command],{capture:true,input:runtime.hostBridgeInput({platform:device.platform,script}),timeout:120000}),observed=JSON.parse(text);
+  const runtime=require('./pipeline-host-bridge-runtime.cjs'),command=process.platform==='win32'?null:runtime.hostBridgeCommand({platform:device.platform,executable,hostSource:check.hostSource,script});
+  artifact.assertUnchanged();let text;
+  if(process.platform==='win32'){
+   const scope=await require('./pipeline-local-windows-guest.cjs').captureLocalWindowsGuest(check.deviceId,device);
+   try{text=await run(process.execPath,['-'],{capture:true,input:script,timeout:120000});scope.assert();}finally{scope.close();}
+  }else text=await run('ssh',['-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ConnectTimeout=10',physicalUser+'@'+check.physicalHost,command],{capture:true,input:runtime.hostBridgeInput({platform:device.platform,script}),timeout:120000});const observed=JSON.parse(text);
   // Re-read current authenticated guest after physical host inspection; an old
   // generation snapshot cannot be returned with a fresh host timestamp.
   const fresh=await deviceInventory(check.deviceId,{action:'host-feature-check',check,packageSha256:null});if(fresh.pid!==guest.pid||fresh.sourceCommit!==guest.sourceCommit||fresh.generationId!==guest.generationId)throw Error('Original serving generation changed');
@@ -359,6 +376,7 @@ async function observeMaintenance(probe=deviceInventory){
  const devices=trustedDevices();
  for(const job of jobs){
   if(stopping)break;
+  if(process.platform==='win32'&&Array.isArray(job?.deviceIds)&&(job.deviceIds.length!==1||job.deviceIds[0]!=='ecc0ab8810cb1ebf'))continue;
   if(!job||typeof job.id!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(job.id)||!Array.isArray(job.deviceIds)||job.deviceIds.length>20||new Set(job.deviceIds).size!==job.deviceIds.length||job.deviceIds.some(id=>!devices[id]||!job.maintenance?.[id]))throw Error('Invalid pending cleanup binding');
   const outcomes=await Promise.allSettled(job.deviceIds.map(id=>probe(id,{action:'maintenance-status',id:job.id})));
   const completions=[];
@@ -373,7 +391,7 @@ async function observeMaintenance(probe=deviceInventory){
  }
 }
 async function watchDevices(){
- const deviceIds=Object.keys(trustedDevices());
+ const deviceIds=Object.keys(trustedDevices()).filter(id=>process.platform!=='win32'||id==='ecc0ab8810cb1ebf');
  const queues=new Map(deviceIds.map(id=>[id,Promise.resolve()]));
  // Inventory and cleanup completion share one probe slot per registered device.
  // A slow device or cleanup batch cannot delay another device's next observation.
@@ -541,6 +559,10 @@ async function execute(job,supervision=null){
   if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;if(!supervision?.managesCapacity)closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
+  if(job.listenerInspectionOnly===true){
+   const listenerHandoffInspection=await require('./pipeline-listener-update.cjs').inspectUnmutatedListenerHandoff({config,configPath,job,authorize});
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],listenerHandoffInspection});return;
+  }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'){
    if(buildPlatform!=='mac')throw Error('Stopped host build inspection requires the canonical Mac listener');
    await authorize();
@@ -675,7 +697,7 @@ async function execute(job,supervision=null){
    // Native publisher/OS admission runs on the original host before replacement.
    const admitted={};for(const platform of Object.keys(binding.installers))admitted[platform]=await host.admitHostControllerInstaller(binding,platform,config.allowUnsignedWindows===true);
    if(job.action==='build'){
-    const sealed=await host.sealHostControllerRelease(config.stateDirectory,job,binding,admitted,config.allowUnsignedWindows===true);await authorize();
+    const sealed=await host.sealHostControllerRelease(config,job,binding,admitted,registered,config.allowUnsignedWindows===true);await authorize();
     if(activeBuild){const manifest=JSON.parse(fs.readFileSync(activeBuild.manifest,'utf8'));saveManifest(activeBuild,{...manifest,state:'admitted',admittedAt:Date.now(),receiptDigest:sealed.receiptDigest,hostOwnedOutputs:require('./pipeline-host-retention.cjs').recordOutputs(config,job,pipelineLane.source)});}
     const hostControllerInstallers=Object.fromEntries(Object.entries(admitted).map(([platform,artifact])=>[platform,{sourceCommit:artifact.manifest.sourceCommit,installerSha256:artifact.manifest.sha256,installedVersion:artifact.manifest.version,...(binding.installers[platform].hostInputSha256?{requestedSourceCommit:job.sha,hostInputSha256:binding.installers[platform].hostInputSha256}:{})}]));
     build={receiptDigest:sealed.receiptDigest,...(job.hostProducerAdmission?{hostProducerAdmissionSha256:job.hostProducerAdmission.admissionSha256}:{}),packages:[],modes:Object.fromEntries(Object.keys(admitted).map(platform=>[platform,'full'])),hostControllerInstallers};
@@ -889,6 +911,13 @@ async function execute(job,supervision=null){
  // Explicit original-profile bootstrap only: invoke the frozen selected runner
  // with `update-listeners <exact UI job UUID>` after separately authorized native
  // execution. This mode creates no daemon, credentials, config or build lane.
+ if(inspectingListeners){
+   const jobId=process.argv[3];if(process.argv.length!==4||buildPlatform!=='mac'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||''))throw Error('Exact original listener inspection job required');
+   let inspectorSource;await require('./pipeline-listener-update.cjs').stableListenerIdle(()=>{inspectorSource=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:path.resolve(__dirname,'../..'),config,configPath});});
+   const {job}=await api({action:'claim-build',jobId,platform:'mac',listenerCapability:'guarded-listeners-v2',listenerSource:inspectorSource});
+   if(!job||job.id!==jobId||job.sha!==inspectorSource||job.listenerInspectionOnly!==true||job.action!=='reconcile')throw Error('Original read-only listener inspection admission unconfirmed');
+   await execute(job);return;
+ }
  if(updatingListeners){
   const jobId=process.argv[3];if(process.argv.length!==4||buildPlatform!=='mac'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||''))throw Error('Exact original listener job required');
   const updaterSource=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:path.resolve(__dirname,'../..'),config,configPath});
@@ -918,6 +947,15 @@ async function execute(job,supervision=null){
   if(!['build','resource-release'].includes(job.action)&&!resourceInspection&&!hostBuildInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
   const supervision=process.env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID?await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job):null;
   try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision?.close();}return;
+ }
+ if(executingCommand){
+  const input=fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Command assignment exceeds limit');
+  const job=JSON.parse(input);
+  if(process.argv.length!==3||!['canary','promote'].includes(job.action)||job.listenerUpdateOnly||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed capacity command assignment');
+  // Keep the command credential and exact claimed job; the existing private
+  // guardian must admit a fresh capacity frame before this worker can act.
+  const supervision=await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job);
+  try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision.close();}return;
  }
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
@@ -993,11 +1031,16 @@ async function execute(job,supervision=null){
       break;
      }
     }
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim',...(process.platform==='win32'?{platform:'win'}:{})});claimed=Boolean(job);
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim',...(process.platform==='win32'?{platform:'win',nativeDeviceId:'ecc0ab8810cb1ebf'}:{})});claimed=Boolean(job);
     if(job&&listeningBuilds&&(['build','resource-release'].includes(job.action)||job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller')){
      const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
      buildWorkers.add(worker);
-    }else if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}
+    }else if(job){runnerBusy=true;try{
+     // Await one command worker at a time. Synchronous source/cleanup work in
+     // that worker cannot pause its claimant's capacity stream or lease timer.
+     if(['canary','promote'].includes(job.action)&&!job.listenerUpdateOnly)await run(process.execPath,[__filename,'execute-command'],{input:JSON.stringify(job),superviseLease:job});
+     else await execute(job);
+    }catch(error){logger.error(error.message);}finally{runnerBusy=false;}}
     else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){logger.error(String(error.message).slice(0,500));}

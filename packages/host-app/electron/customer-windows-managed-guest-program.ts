@@ -70,4 +70,4 @@ try{
  $fromGuest.GetAwaiter().GetResult();if($child.ExitCode -ne 0){throw 'Original guest relay failed'}
 }catch{[Console]::Error.WriteLine('Original managed guest transport unavailable');exit 1}
 finally{if($child){if(!$child.HasExited){$child.Kill();$child.WaitForExit(5000)|Out-Null};$child.Dispose()}}
-`.replace('__ADMISSION__',managedWindowsGuestAdmission);
+`.replace('__ADMISSION__',()=>managedWindowsGuestAdmission);

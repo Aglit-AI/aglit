@@ -49,12 +49,129 @@ function selectorState(selector,kind){
  if(!command.includes(plist.ProgramArguments[1])||!command.includes(plist.ProgramArguments[0]))throw Error('Original command listener PID binding changed');
  return{original,plist,pid,birthDigest:birth(pid)};
 }
+// Read only the bounded native argc/argv prefix. Never emit environment or
+// raw arguments, including source text carried by Python/ssh/node -e audits.
+function nativeRunnerModes(rows){
+ const candidates=rows.filter(m=>m[3].includes('scripts/deploy/pipeline-runner.cjs'));
+ if(candidates.length>128)throw Error('Native Pipeline runner inventory exceeded its bound');
+ const program=String.raw`
+import ctypes,errno,json,os,struct,sys
+request=json.load(sys.stdin);result=[]
+libc=ctypes.CDLL(None,use_errno=True);libproc=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True)
+expected=os.path.realpath(request['node'])
+def script(value):return value=='scripts/deploy/pipeline-runner.cjs' or value.endswith('/scripts/deploy/pipeline-runner.cjs')
+for pid in request['pids']:
+ mib=(ctypes.c_int*3)(1,49,pid);size=ctypes.c_size_t()
+ if libc.sysctl(mib,3,None,ctypes.byref(size),None,0):
+  if ctypes.get_errno()==errno.ESRCH:continue
+  raise RuntimeError('Native Pipeline argv unavailable')
+ if not 4<=size.value<=1048576:raise RuntimeError('Native Pipeline argv exceeds bound')
+ data=ctypes.create_string_buffer(size.value)
+ try:
+  if libc.sysctl(mib,3,data,ctypes.byref(size),None,0):
+   if ctypes.get_errno()==errno.ESRCH:continue
+   raise RuntimeError('Native Pipeline argv changed')
+  view=memoryview(data).cast('B');argc=struct.unpack_from('i',view,0)[0];at=4
+  if not 1<=argc<=256:raise RuntimeError('Native Pipeline argc exceeds bound')
+  def text():
+   global at
+   begin=at
+   while at<size.value and view[at]:at+=1
+   if at>=size.value:raise RuntimeError('Incomplete native Pipeline argv')
+   value=bytes(view[begin:at]).decode('utf-8');at+=1;return value
+  text()
+  while at<size.value and not view[at]:at+=1
+  argv=[text() for _ in range(argc)]
+  executable=ctypes.create_string_buffer(4096)
+  if libproc.proc_pidpath(pid,executable,4096)<=0:
+   if ctypes.get_errno()==errno.ESRCH:continue
+   raise RuntimeError('Native Pipeline executable unavailable')
+  exe=os.path.realpath(executable.value.decode('utf-8'));args=argv[1:]
+  if not args:continue
+  node=exe==expected or os.path.basename(exe).lower() in ('node','nodejs','electron')
+  if not node:
+   if script(args[0]):raise RuntimeError('Unknown native Pipeline executable')
+   continue
+  if any(a in ('-e','--eval','-p','--print') or a.startswith(('--eval=','--print=')) or a.startswith(('-e','-p')) and not a.startswith('--') and len(a)>2 for a in args[:1]):continue
+  atarg=0;ambiguous=False
+  values=('-r','--require','--import','--loader','--experimental-loader','-C','--conditions','--input-type','--max-old-space-size','--stack-size','--title','--icu-data-dir','--openssl-config','--redirect-warnings','--diagnostic-dir','--env-file','--env-file-if-exists')
+  while atarg<len(args) and args[atarg].startswith('-'):
+   flag=args[atarg]
+   if 'scripts/deploy/pipeline-runner.cjs' in flag:raise RuntimeError('Pipeline preload or option scope is not a canonical runner')
+   if flag=='--':atarg+=1;break
+   if flag in ('-e','--eval','-p','--print') or flag.startswith(('--eval=','--print=')):atarg=len(args);break
+   ambiguous=True
+   if flag in values:
+    if atarg+1<len(args) and script(args[atarg+1]):raise RuntimeError('Pipeline preload or option scope is not a canonical runner')
+    atarg+=2
+   else:ambiguous=True;atarg+=1
+  if atarg>=len(args) or not script(args[atarg]):
+   if ambiguous and any(script(a) for a in args[atarg:]):raise RuntimeError('Ambiguous native Pipeline script position')
+   continue
+  if ambiguous:raise RuntimeError('Native Pipeline runner options are not canonical')
+  if exe!=expected:raise RuntimeError('Unknown native Pipeline executable')
+  mode=args[atarg+1] if atarg+1<len(args) else 'commands'
+  allowed=('execute-build','listen-builds','watch','inspect','inspect-listeners','build','update-listeners')
+  result.append({'pid':pid,'mode':mode if mode in allowed else 'commands'})
+ finally:ctypes.memset(data,0,len(data))
+print(json.dumps(result))
+`;
+ const result=JSON.parse(native('/usr/bin/python3',['-c',program],JSON.stringify({node:process.execPath,pids:candidates.map(m=>Number(m[1]))})));
+ if(!Array.isArray(result)||result.length>candidates.length||result.some(r=>Object.keys(r).sort().join(',')!=='mode,pid'||!candidates.some(m=>Number(m[1])===r.pid)||!['commands','execute-build','listen-builds','watch','inspect','inspect-listeners','build','update-listeners'].includes(r.mode)))throw Error('Closed native Pipeline runner modes required');
+ return result;
+}
 function childless(pid,oldScript,kind){
  const rows=native('/bin/ps',['-axo','pid=,ppid=,command=']).split('\n').map(line=>line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean);
- const runners=rows.filter(m=>m[3].includes('/scripts/deploy/pipeline-runner.cjs'));
- const commands=kind==='build'?runners.filter(m=>/pipeline-runner\.cjs\s+listen-builds(?:\s|$)/.test(m[3])):runners.filter(m=>!/pipeline-runner\.cjs\s+(?:execute-build|listen-builds|watch|inspect|build|update-listeners)(?:\s|$)/.test(m[3]));
- if(kind==='build'&&runners.some(m=>/pipeline-runner\.cjs\s+execute-build(?:\s|$)/.test(m[3])))throw Error('Original build listener still owns native work');
- if(rows.some(m=>Number(m[2])===pid)||commands.length!==1||Number(commands[0][1])!==pid||!commands[0][3].includes(oldScript))throw Error('Original command listener still owns native work');
+ const runners=nativeRunnerModes(rows),commands=runners.filter(r=>r.mode===(kind==='build'?'listen-builds':'commands'));
+ if(kind==='build'&&runners.some(r=>r.mode==='execute-build'))throw Error('Original build listener still owns native work');
+ if(rows.some(m=>Number(m[2])===pid)||commands.length!==1||commands[0].pid!==pid||!rows.some(m=>Number(m[1])===pid&&m[3].includes(oldScript)))throw Error('Original command listener still owns native work');
+}
+// Two fresh idle proofs, boundedly waiting only for legitimate owned work to
+// settle. Identity/custody failures never become retryable and no child is stopped.
+async function stableListenerIdle(assertIdle){
+ const deadline=performance.now()+15000;let settled=0;
+ while(true){
+  if(performance.now()>=deadline)throw Error('Original listener still owns native work');
+  try{assertIdle();if(performance.now()>=deadline)throw Error('Original listener idle proof exceeded its budget');if(++settled===2)return;}
+  catch(error){if(!/still owns native work/.test(error.message))throw error;settled=0;}
+  await new Promise(resolve=>setTimeout(resolve,250));
+ }
+}
+async function inspectUnmutatedListenerHandoff({config,configPath,job,authorize}){
+ const startedAt=performance.now();
+ if(job.listenerInspectionOnly!==true||job.listenerUpdateOnly===true||!/^[a-f0-9]{40}$/.test(job.sha)||job.id===job.targetJobId||job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.resourceId!=='public-worker'||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||job.expectedUpdatedAt<1||!Number.isSafeInteger(job.updatedAt)||job.updatedAt<1)throw Error('Exact read-only listener inspection required');
+ await authorize();
+ const directory=path.join(config.stateDirectory,'listener-handoffs');privateDirectory(directory);
+ const file=path.join(directory,job.targetJobId+'-build.json'),handoff=readHandoff(file),p=handoff.plan;
+ if(handoff.phase!=='attempted'||p.listenerKind!=='build'||p.jobId!==job.targetJobId||p.configurationPath!==configPath||p.oldPid===process.pid||p.selector!==path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.build.plist')||!/^[a-f0-9]{40}$/.test(p.source))throw Error('One attempted unmutated build handoff required');
+ for(const name of ['-commands.json','-commands-original.plist','-commands-next.plist'])if(fs.existsSync(path.join(directory,job.targetJobId+name)))throw Error('Command handoff evidence must remain untouched');
+ const originalFile=path.join(directory,job.targetJobId+'-build-original.plist'),nextFile=path.join(directory,job.targetJobId+'-build-next.plist');
+ const original=regular(originalFile),next=regular(nextFile),configuration=regular(configPath),credentials=credentialFiles(config);
+ const oldSource=path.resolve(path.dirname(p.oldScript),'../..');
+ const oldCommit=native('git',['-C',oldSource,'rev-parse','HEAD']);
+ if(hash(original.bytes)!==p.selectorSha256||hash(configuration.bytes)!==p.configurationSha256||credentials.length!==p.credentials.length||credentials.some((c,i)=>c.file!==p.credentials[i].file||JSON.stringify(c.stat)!==JSON.stringify(p.credentials[i].stat))||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||p.newScript!==path.join(p.sourceRoot,'scripts/deploy/pipeline-runner.cjs')||p.oldScript!==path.join(oldSource,'scripts/deploy/pipeline-runner.cjs'))throw Error('Original listener inspection custody changed');
+ sourceIdentity(config,oldSource,oldCommit);assertOriginalDevice(p.sourceRoot,config);
+ if(native('git',['-C',config.repo,'merge-base','--is-ancestor',p.source,job.sha])!=='')throw Error('Reviewed inspector source ancestry unavailable');
+ const before=selectorState(p.selector,'build'),priorPath=before.plist.EnvironmentVariables?.PATH;
+ if(typeof priorPath!=='string'||!priorPath||priorPath.length>8192||/[\r\n]/.test(priorPath))throw Error('Original listener PATH required');
+ const nativePath=[...new Set([...priorPath.split(':'),'/usr/sbin','/sbin'])].join(':');
+ const expected={...before.plist,ProgramArguments:[p.nodeExecutable,p.newScript,'listen-builds'],EnvironmentVariables:{...before.plist.EnvironmentVariables,PATH:nativePath,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
+ const expectedNext=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(expected))+'\n');
+ if(!next.bytes.equals(expectedNext))throw Error('Prepared next listener selector differs from its original plan');
+ const assertUnmutated=()=>{
+  if(fs.existsSync(path.join(directory,'.owner'))||!regular(file).bytes.equals(Buffer.from(JSON.stringify(handoff)+'\n'))||!regular(originalFile).bytes.equals(original.bytes)||!regular(nextFile).bytes.equals(next.bytes)||!regular(configPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener inspection owner or evidence changed');
+  const current=selectorState(p.selector,'build');
+  if(current.pid!==p.oldPid||current.birthDigest!==p.oldBirthDigest||current.plist.ProgramArguments[0]!==p.nodeExecutable||current.plist.ProgramArguments[1]!==p.oldScript||!current.original.bytes.equals(original.bytes)||hash(current.original.bytes)!==p.selectorSha256)throw Error('Original listener selection changed; mutation cannot be excluded');
+  const commandSelector=path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.commands.plist'),command=selectorState(commandSelector,'commands');
+  for(const role of ['-commands.json','-commands-original.plist','-commands-next.plist'])if(fs.existsSync(path.join(directory,job.targetJobId+role)))throw Error('Command handoff started during inspection');
+  const rows=native('/bin/ps',['-axo','pid=,ppid=,command=']).split('\n');
+  if(rows.some(line=>line.includes(p.newScript)))throw Error('Original successor occurrence remains unresolved');
+  childless(command.pid,command.plist.ProgramArguments[1],'commands');childless(current.pid,p.oldScript,'build');
+ };
+ await stableListenerIdle(assertUnmutated);await authorize();assertUnmutated();
+ if(sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||sourceIdentity(config,oldSource,oldCommit)!==native('git',['-C',oldSource,'rev-parse',oldCommit+'^{tree}']))throw Error('Original listener source changed');
+ if(performance.now()-startedAt>=75000)throw Error('Original listener inspection exceeded its authenticated clock budget');
+ return {kind:'aglit-listener-handoff-unmutated-v1',targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:hash(handoff.ticket),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.selectorSha256,configurationSha256:p.configurationSha256,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:true,noSuccessor:true,ownedWorkIdle:true,checkedAt:job.updatedAt};
 }
 function credentialFiles(config){
  const files=['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].map(k=>config[k]);
@@ -191,7 +308,7 @@ async function updateOneListener({root,output,jobId,source,authorization,kind}){
   const bytes=Buffer.from(native('/usr/bin/plutil',['-convert','xml1','-o','-','-'],JSON.stringify(next))+'\n');
   fs.writeFileSync(path.join(directory,jobId+'-'+kind+'-original.plist'),old.original.bytes,{flag:'wx',mode:0o600});
   const temporary=path.join(directory,jobId+'-'+kind+'-next.plist');fs.writeFileSync(temporary,bytes,{flag:'wx',mode:0o600});
-  assertUnchanged();fs.renameSync(temporary,selector);
+  await stableListenerIdle(()=>{assertUnchanged();childless(old.pid,plan.oldScript,kind);});fs.renameSync(temporary,selector);
   native('/bin/launchctl',['bootout','gui/'+process.getuid()+'/'+label]);
   const stopDeadline=Date.now()+5000;while(processExists(old.pid)&&Date.now()<stopDeadline)await new Promise(resolve=>setTimeout(resolve,100));
   if(stopping||processExists(old.pid)||fs.existsSync(path.join(config.stateDirectory,lockName))||!regular(configurationPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener stop unconfirmed; handoff not replayed');
@@ -257,4 +374,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};

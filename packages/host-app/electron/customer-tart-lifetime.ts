@@ -6,7 +6,7 @@ import schema from './customer-tart-lifetime.schema.json';
 import diagnosticSchema from './customer-tart-lifetime-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 
-type LifetimeDiagnostic={kind:'aglit-customer-tart-lifetime-diagnostic-v1';phase:typeof diagnosticSchema.properties.phase.enum[number];errorClass:'guard'};
+export type LifetimeDiagnostic={kind:'aglit-customer-tart-lifetime-diagnostic-v1';phase:typeof diagnosticSchema.properties.phase.enum[number];errorClass:'guard'};
 const unavailable = (diagnostic?:LifetimeDiagnostic) => {
   const error=new Error('Original mini computer lifetime owner unavailable; its setup is preserved');
   if(diagnostic)Object.defineProperty(error,'nativeLifetimeDiagnostic',{value:diagnostic,enumerable:false});
@@ -19,9 +19,13 @@ interface Admission {
   kind: 'aglit-customer-tart-lifetime-admitted-v1'; nonce: string; guardianPid: number; parentPid: number;
   tartPid: number; uid: number; tartStartSeconds: number; tartStartMicros: number; configurationSha256: string;
 }
+export type CustomerTartLifetimeObservation = Readonly<Pick<Admission, 'guardianPid' | 'tartPid' | 'tartStartSeconds' | 'tartStartMicros'>>;
 export interface CustomerTartLifetimeOptions {
   helper: string; tartExecutable: string; cloneDirectory: string; configurationSha256: string; vmId: string;
   signal: AbortSignal; assertLive(): Promise<void>; onOwnedChild(child: ChildProcess): void;
+  /** Main-only observations, never an authority/caller-selected launch input. No nonce or guardian birth. */
+  onAdmission?(value: CustomerTartLifetimeObservation): void;
+  onDiagnostic?(value: Readonly<LifetimeDiagnostic>): void;
 }
 /** In-memory original native-child capability, never a serialized PID/owner claim. */
 export class CustomerTartLifetime {
@@ -65,6 +69,7 @@ export class CustomerTartLifetime {
         const input=value as LifetimeDiagnostic;
         diagnostic=Object.freeze({kind:input.kind,phase:input.phase,errorClass:input.errorClass});
         process.stderr.write(JSON.stringify(diagnostic)+'\n');
+        options.onDiagnostic?.(diagnostic);
       }catch{/* No native/error text is eligible for diagnostics. */}
       finally{bytes.fill(0);if(diagnosticClosed){diagnosticBytes.fill(0);diagnosticBytes=Buffer.alloc(0);}}
     };
@@ -98,7 +103,9 @@ export class CustomerTartLifetime {
       });
       if (lifetime.stopping || options.signal.aborted || child.exitCode !== null || child.signalCode !== null) throw unavailable();
       child.stdin!.write(Buffer.from(JSON.stringify(input) + '\n'));
-      await received; await lifetime.assertLive();
+      const actual = await received; await lifetime.assertLive();
+      options.onAdmission?.(Object.freeze({ guardianPid: actual.guardianPid, tartPid: actual.tartPid,
+        tartStartSeconds: actual.tartStartSeconds, tartStartMicros: actual.tartStartMicros }));
       lifetime.lease = setInterval(() => {
         if (lifetime.checking || lifetime.stopping || lifetime.closed) return;
         lifetime.checking = true;

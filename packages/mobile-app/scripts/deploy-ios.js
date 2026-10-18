@@ -175,7 +175,8 @@ function rerunUnderHeavyDeployLease(args) {
 }
 
 function shouldCleanIosBuild(args) {
-  return !args.includes('--skip-clean');
+  if (args.includes('--clean') && args.includes('--skip-clean')) throw new Error('Select either --clean or --skip-clean');
+  return args.includes('--clean');
 }
 
 function requestHeavyDeployLeaseRelease(
@@ -1064,17 +1065,13 @@ function syncIosAppIcon() {
   success('Native iOS app icon synchronized');
 }
 
-function cleanBuild() {
-  if (process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1') {
-    log('Using exclusively reserved archive, products and intermediates; preserving prior build directories.');
-    return;
-  }
+function cleanBuild(derived) {
   log('Cleaning previous builds...');
   // Use the installed iPhoneOS SDK; some Xcode installs reject generic iOS destinations.
   run(
     withLowResourceXcode(
       xcodebuildCommand(
-        `clean -workspace ${WORKSPACE} -scheme ${SCHEME} -configuration Release -sdk iphoneos`
+        `clean ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? '-project AglitAI.xcodeproj -target AglitAI' : `-workspace ${WORKSPACE} -scheme ${SCHEME}`} -configuration Release -sdk iphoneos ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? projectArchiveBuildPaths(derived) : `-derivedDataPath ${quoteShellArg(derived)}`}`
       )
     ),
     {
@@ -1129,7 +1126,7 @@ function assertNotificationKeychainAccess({ appPrefix, extensionPrefix, appEntit
   }
 }
 
-function buildArchiveCommand(archivePath, signingConfig, mode) {
+function buildArchiveCommand(archivePath, signingConfig, mode, derived) {
   const xcodeAuthArgs = buildXcodeAuthenticationArgs();
   const quotedArchivePath = quoteShellArg(archivePath);
   // Metro indexes canonical paths; Xcode can resolve /private/tmp through /tmp.
@@ -1140,7 +1137,7 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
       ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? '-project AglitAI.xcodeproj -target AglitAI' : `-workspace ${WORKSPACE} -scheme ${SCHEME}`} \
       -configuration Release \
       -archivePath ${quotedArchivePath} \
-      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? projectArchiveBuildPaths(path.dirname(archivePath)) : `-derivedDataPath ${quoteShellArg(path.join(path.dirname(archivePath), 'DerivedData'))}`} \
+      ${process.env.AGLIT_IOS_PROJECT_ARCHIVE === '1' ? projectArchiveBuildPaths(derived) : `-derivedDataPath ${quoteShellArg(derived)}`} \
       -sdk iphoneos \
       COMPILER_INDEX_STORE_ENABLE=NO \
       CLANG_INDEX_STORE_ENABLE=NO \
@@ -1164,14 +1161,30 @@ function buildArchiveCommand(archivePath, signingConfig, mode) {
       ${xcodeAuthArgs}`;
 }
 
-function projectArchiveBuildPaths(output) {
-  const derived = path.join(output, 'DerivedData');
+function projectArchiveBuildPaths(derived) {
   // Pods append their own module directory to CONFIGURATION_BUILD_DIR. A global
   // override flattens it and breaks Expo's generated module-map search paths.
   return `SYMROOT=${quoteShellArg(path.join(derived, 'Build', 'Products'))} OBJROOT=${quoteShellArg(path.join(derived, 'Build', 'Intermediates.noindex'))} ARCHS=arm64 ONLY_ACTIVE_ARCH=NO`;
 }
 
-function buildArchive(exportPath, signingConfig) {
+function buildArchive(exportPath, signingConfig, { clean = false } = {}) {
+  if (fs.readdirSync(exportPath).some(name => name !== '.aglit-release-output.json')) {
+    throw new Error('Archive output is not empty; select a new --output-dir');
+  }
+  const cache = require('./ios-native-compiler-cache.cjs').acquireCompilerCache(IOS_PROJECT_PATH);
+  try {
+    syncIosAppIcon();
+    if (clean) cleanBuild(cache.directory);
+    const archive = buildArchiveWithCache(exportPath, signingConfig, cache.directory);
+    cache.close();
+    return archive;
+  } catch (error) {
+    try { cache.closeAfterFailure(); } catch (guard) { console.error(guard.message); }
+    throw error;
+  }
+}
+
+function buildArchiveWithCache(exportPath, signingConfig, derived) {
   log('Building iOS archive...');
   log('This may take several minutes...');
 
@@ -1186,13 +1199,13 @@ function buildArchive(exportPath, signingConfig) {
     // A project target uses the installed device SDK without scheme destination
     // discovery. Build the workspace's CocoaPods aggregate into the exact same
     // product directory first; no simulator platform or runtime is installed.
-    run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(exportPath)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
+    run(withLowResourceXcode(xcodebuildCommand(`build -project Pods/Pods.xcodeproj -target Pods-AglitAI -configuration Release -sdk iphoneos ${projectArchiveBuildPaths(derived)} COMPILER_INDEX_STORE_ENABLE=NO CLANG_INDEX_STORE_ENABLE=NO`)), { cwd: IOS_PROJECT_PATH });
   }
 
   // Try the normal signed archive first. If Xcode hits a keychain CodeSign failure,
   // retry with an unsigned archive and let exportArchive perform App Store signing.
   const signedResult = runWithLog(
-    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'signed')),
+    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'signed', derived)),
     {
       cwd: IOS_PROJECT_PATH,
       logPath: path.join(logsDir, 'archive-signed.log'),
@@ -1218,7 +1231,7 @@ function buildArchive(exportPath, signingConfig) {
   }
 
   const unsignedResult = runWithLog(
-    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'unsigned')),
+    withLowResourceXcode(buildArchiveCommand(archivePath, signingConfig, 'unsigned', derived)),
     {
       cwd: IOS_PROJECT_PATH,
       logPath: path.join(logsDir, 'archive-unsigned.log'),
@@ -3154,6 +3167,8 @@ Options:
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload from an explicitly selected output directory
   --output-dir <path> - Durable archive/export directory (AGLIT_IOS_OUTPUT_DIR)
+  --clean            - Explicitly clean the selected compiler cache before building
+  --skip-clean       - Preserve compiler outputs (the default)
   --submit-only      - Submit current version/build without rebuilding or uploading
   --automatic-publication - Publish after Apple approval; requires review submission
   --clear-superseded-releases - Clear only superseded pending App Store releases
@@ -3180,7 +3195,7 @@ Examples:
 This command will:
 1. Bump the version in package.json and app.json
 2. Increment the build number in Info.plist
-3. Clean and build iOS archive with Xcode
+3. Build iOS archive with Xcode, reusing the selected compiler cache
 4. Export IPA for App Store distribution
 5. Upload to App Store Connect (unless --build-only)
 6. Commit and push the version bump
@@ -3391,7 +3406,7 @@ async function main() {
       );
 
       if (!uploadOnly) {
-        log('Would clean previous builds');
+        if (!skipClean && !importedArchive) log('Would clean the selected compiler cache');
         log('Would create iOS archive');
         log('Would export IPA for App Store');
       }
@@ -3443,15 +3458,11 @@ async function main() {
       log(`Durable release output: ${exportPath}`);
 
 
-      if (!importedArchive) syncIosAppIcon();
-      if (!importedArchive && !skipClean) {
-        cleanBuild();
-      }
       let archivePath;
       if (importedArchive) {
         archivePath = await validateImportedUnsignedArchive(importedArchive,exportPath,newVersion,newBuild);
         await authorizePipelineRelease();
-      } else archivePath = buildArchive(exportPath, signingConfig);
+      } else archivePath = buildArchive(exportPath, signingConfig, { clean: !skipClean });
       if (importedArchive) signImportedArchive(archivePath, exportPath, signingConfig);
       ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else if (uploadOnly) {

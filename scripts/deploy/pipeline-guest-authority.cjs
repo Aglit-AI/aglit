@@ -24,7 +24,7 @@ async function openGuestAuthority(input){
  }
  if(process.platform==='win32'){
   const script="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;foreach($p in @($env:AGLIT_FEATURE_IPC,$env:AGLIT_FEATURE_CONFIG)){$acl=Get-Acl -LiteralPath $p;if(([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){exit 1};foreach($r in $acl.Access){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){exit 1}}};[Console]::Out.Write('private')";
-  const proof=require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_FEATURE_IPC:ipcDir,AGLIT_FEATURE_CONFIG:configFile},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true});
+  const proof=require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_FEATURE_IPC:ipcDir,AGLIT_FEATURE_CONFIG:configFile},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true});
   if(proof!=='private')throw Error('Original private SDK authority unavailable');
  }
  const configBytes=readPrivate(configFile,16384),sdk=JSON.parse(configBytes);
@@ -62,7 +62,7 @@ async function openGuestAuthority(input){
    if(!proof.split('\n').includes('n'+sdk.endpoint))throw Error('Original active SDK owner differs');
   }else{
    const script=`$ErrorActionPreference="Stop";Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;public static class AglitFeaturePipePeer{[DllImport("kernel32.dll",SetLastError=true)] public static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint pid);}';$p=[IO.Pipes.NamedPipeClientStream]::new(".",$env:AGLIT_FEATURE_PIPE,[IO.Pipes.PipeDirection]::InOut);try{$p.Connect(3000);[uint32]$serverPid=0;if(![AglitFeaturePipePeer]::GetNamedPipeServerProcessId($p.SafePipeHandle,[ref]$serverPid)){exit 1};[Console]::Out.Write($serverPid)}finally{$p.Dispose()}`;
-   const proof=cp.execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_FEATURE_PIPE:sdk.endpoint.slice("\\\\.\\pipe\\".length)},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true});
+   const proof=cp.execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_FEATURE_PIPE:sdk.endpoint.slice("\\\\.\\pipe\\".length)},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true});
    if(proof!==String(generation.pid))throw Error('Original active SDK owner differs');
   }
  }

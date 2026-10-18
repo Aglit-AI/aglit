@@ -15,7 +15,7 @@ async function probeProxyEvidence(input,authority,dispatch=false){
  const receiptPrivacy=file=>{
   if(process.platform!=='win32')return;
   const command="$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$acl=Get-Acl -LiteralPath $env:AGLIT_FEATURE_PROXY_RECEIPT;if(([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){exit 1};foreach($r in $acl.Access){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){exit 1}};[Console]::Out.Write('private')";
-  if(require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true,env:{...process.env,AGLIT_FEATURE_PROXY_RECEIPT:file}})!=='private')throw Error('Original private proxy receipt required');
+  if(require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true,env:{...process.env,AGLIT_FEATURE_PROXY_RECEIPT:file}})!=='private')throw Error('Original private proxy receipt required');
  };
  const exclusive=(file,value)=>{const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|(fs.constants.O_NOFOLLOW||0),0o600);try{fs.writeFileSync(fd,JSON.stringify(value));fs.fsyncSync(fd);}finally{fs.closeSync(fd);}receiptPrivacy(file);readPrivate(file,524288);};
  async function bounded(response,maxBytes){
@@ -29,7 +29,7 @@ async function probeProxyEvidence(input,authority,dispatch=false){
   const child=require('node:child_process');let signerPid;
   if(process.platform==='win32'){
    const command="$ErrorActionPreference='Stop';$ids=@(Get-NetTCPConnection -LocalPort $env:AGLIT_FEATURE_PROXY_PORT -State Listen | Select-Object -ExpandProperty OwningProcess -Unique);if($ids.Count -ne 1){exit 1};$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$ids[0]);[ordered]@{pid=[int]$ids[0];executable=$p.ExecutablePath;command=$p.CommandLine}|ConvertTo-Json -Compress";
-   const owner=JSON.parse(child.execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:10000,maxBuffer:16384,windowsHide:true,env:{...process.env,AGLIT_FEATURE_PROXY_PORT:String(scope.proxyPort)}}));
+   const owner=JSON.parse(child.execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8',timeout:10000,maxBuffer:16384,windowsHide:true,env:{...process.env,AGLIT_FEATURE_PROXY_PORT:String(scope.proxyPort)}}));
    if(typeof owner.executable!=='string'||path.basename(owner.executable).toLowerCase()!=='node.exe'||typeof owner.command!=='string')throw Error('Original installed model signer process differs');
    const programs=['"'+owner.executable+'"','node','node.exe',...(/\s/.test(owner.executable)?[]:[owner.executable])],scripts=['"'+signerFile+'"',...(/\s/.test(signerFile)?[]:[signerFile])];
    if(!programs.some(program=>scripts.some(script=>(program+' '+script).toLowerCase()===owner.command.trim().toLowerCase())))throw Error('Exact installed model signer argv required');signerPid=owner.pid;

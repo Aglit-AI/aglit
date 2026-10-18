@@ -39,10 +39,10 @@ function createNativeRecovery({config,configPath,root}){
  async function authority(headers){
   // Both requests enter the original consolidated cloud middleware. In
   // particular /api/pipeline rejects impersonation and non-operator sources.
-  const snapshot=await cloud(headers,'/api/pipeline');
+  const snapshot=await cloud(headers,'/api/pipeline'),snapshotObservedAt=performance.now();
   const profile=await cloud(headers,'/api/users/me');const actor=profile.user;
   if(typeof actor?.id!=='string'||!actor.id||typeof actor.email!=='string'||!operators.includes(actor.email.trim().toLowerCase())){const error=Error('Verified Pipeline principal required');error.nativeRecoveryStatus=403;error.nativeRecoveryReason='authority-invalid';throw error;}
-  return{snapshot,actor:{userId:actor.id,email:actor.email.trim().toLowerCase()}};
+  return{snapshot,snapshotObservedAt,actor:{userId:actor.id,email:actor.email.trim().toLowerCase()}};
  }
  function policy(snapshot,job){
   if(!snapshot.policies?.some(p=>p.flowId==='public-api'&&p.channel==='production'&&p.deployEnabled===true))throw Error('Deploys disabled for this transition');
@@ -55,29 +55,45 @@ function createNativeRecovery({config,configPath,root}){
   // dispatch; current cloud publishers of this same resource also exclude it.
   if(snapshot.jobs.some(j=>j.id!==target.id&&j.action==='resource-release'&&j.resourceId==='public-worker'&&['queued','running','dispatching'].includes(j.state)))throw Error('Another public Worker workflow owns publication');
  }
- const publicState=fresh=>({version:1,installed:true,source:installed.source,deviceId,physicalHost,canRequestRepair:!store.list().some(j=>!['verified','failed'].includes(j.state)&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,j)),jobs:store.list().filter(j=>j.actor.userId===fresh.actor.userId).map(store.publicJob),publicationContinuations:require('./pipeline-native-recovery-continuation.cjs').offeredContinuations({config,configPath,root,store,source:installed.source,snapshot:fresh.snapshot,actor:fresh.actor})});
+ const publicState=fresh=>({version:1,installed:true,source:installed.source,deviceId,physicalHost,canRequestRepair:!store.list().some(j=>!['verified','failed'].includes(j.state)&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,j)&&!require('./pipeline-native-recovery-continuation.cjs').unownedPublishedListenerClaim(store,j,config,fresh,installed.source)&&!require('./pipeline-native-recovery-continuation.cjs').unownedFailedPublisher(store,j,config,fresh,installed.source)),jobs:store.list().filter(j=>j.actor.userId===fresh.actor.userId).map(store.publicJob),publicationContinuations:require('./pipeline-native-recovery-continuation.cjs').offeredContinuations({config,configPath,root,store,source:installed.source,snapshot:fresh.snapshot,actor:fresh.actor})});
  function verifyJob(job){if(!sameCustody(installed,original(config,configPath,root))||!sameCustody(job,installed)||job.deviceId!==deviceId||job.physicalHost!==physicalHost)throw Error('Original native repair custody changed');}
  function verifyPublicationContinuation(job,fresh){
   if(!job.publicationContinuation)return;
   require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint:job.publicationContinuation,config,configPath,root,store,source:job.source,snapshot:fresh.snapshot,actor:fresh.actor,targetJobId:job.targetJobId,successorJobId:job.id});
  }
  const secretEqual=(a,b)=>{const x=Buffer.from(a||''),y=Buffer.from(b||'');return x.length===y.length&&crypto.timingSafeEqual(x,y);};
+ function recordAuthorizationDenial(jobId,phase,error){
+  try{
+   if(typeof jobId!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId)||!['active-occurrence','verify-profile','authority','operator','policy','continuation'].includes(phase))return;
+   const message=typeof error?.message==='string'?error.message:'',reason=typeof error?.nativeRecoveryReason==='string'?error.nativeRecoveryReason:'';
+   const git=error?.syscall==='spawnSync git'||message.startsWith('Command failed: git ');
+   const category=phase==='verify-profile'?(message.includes('still owns native work')?'native-role-busy':git?'source-git':'verify-profile'):phase==='authority'?(['login-required','operator-denied','authority-invalid'].includes(reason)?'authority-denied':'authority-transport'):phase==='continuation'?'policy':phase;
+   const parent=config.stateDirectory,file=path.join(parent,'proxy.log'),directory=fs.lstatSync(parent),named=fs.lstatSync(file),held=fs.fstatSync(2);
+   if(fs.realpathSync(parent)!==parent||!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==process.getuid()||(directory.mode&0o077)||fs.realpathSync(file)!==file||!named.isFile()||named.isSymbolicLink()||named.nlink!==1||named.uid!==process.getuid()||held.dev!==named.dev||held.ino!==named.ino||held.uid!==named.uid||!held.isFile())return;
+   fs.writeSync(2,JSON.stringify({nativeRepairAuthorizationDenial:{jobId,phase,category}})+'\n');
+  }catch{/* Diagnostics never replace or relax the original denial. */}
+ }
  async function authorizeChild(body,secret){
-  if(!body||Object.keys(body).sort().join(',')!=='jobId,source'||typeof body.jobId!=='string')throw Error('Closed native child authorization required');
-  const deadline=Date.now()+5000;
-  for(;;){
-   const active=live.get(body.jobId),job=store.get(body.jobId);
-   if(!active||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
-   try{
-    verifyJob(job);const fresh=await authority(active.headers);if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');policy(fresh.snapshot,job);verifyPublicationContinuation(job,fresh);
-    return{authorized:true,kind:'native-pipeline-recovery',jobId:job.id,sourceSha:job.source};
-   }catch(error){
-    // A brief listener-owned housekeeping child can settle while this publisher
-    // holds the heavy lease. Retry proof only; never replay publication or claim.
-    if(!String(error.message).includes('still owns native work')||Date.now()>=deadline)throw error;
-    await new Promise(resolve=>setTimeout(resolve,250));
+  let phase='active-occurrence';
+  try{
+   if(!body||Object.keys(body).sort().join(',')!=='jobId,source'||typeof body.jobId!=='string')throw Error('Closed native child authorization required');
+   const deadline=Date.now()+5000;
+   for(;;){
+    phase='active-occurrence';const active=live.get(body.jobId),job=store.get(body.jobId);
+    if(!active||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
+    try{
+     phase='verify-profile';verifyJob(job);phase='authority';const fresh=await authority(active.headers);
+     phase='operator';if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');
+     phase='policy';policy(fresh.snapshot,job);phase='continuation';verifyPublicationContinuation(job,fresh);
+     return{authorized:true,kind:'native-pipeline-recovery',jobId:job.id,sourceSha:job.source};
+    }catch(error){
+     // A brief listener-owned housekeeping child can settle while this publisher
+     // holds the heavy lease. Retry proof only; never replay publication or claim.
+     if(!String(error.message).includes('still owns native work')||Date.now()>=deadline)throw error;
+     await new Promise(resolve=>setTimeout(resolve,250));
+    }
    }
-  }
+  }catch(error){recordAuthorizationDenial(body?.jobId,phase,error);throw error;}
  }
  function executeWorker(job,headers){
   const workspace=path.join(store.root,job.id);fs.mkdirSync(workspace,{mode:0o700});
@@ -87,7 +103,7 @@ function createNativeRecovery({config,configPath,root}){
   delete env.AGLIT_DEPLOY_COMMITTED_SOURCE;delete env.AGLIT_DEPLOY_STARTUP_CLEANUP_DONE;
   Object.assign(env,{AGLIT_PIPELINE_RUNNER_CONFIG:configPath,AGLIT_PIPELINE_NATIVE_RECOVERY_AUTHORIZATION:authorization,AGLIT_PIPELINE_NATIVE_RECOVERY_PROOF:proof,AGLIT_DEPLOY_SOURCE_REVISION:job.source,AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_PUBLIC_API_MAIN_WORKER_ONLY:'1'});
   const output=fs.openSync(path.join(workspace,'execution.log'),'wx',0o600);
-  let child;try{child=spawn(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-native-recovery-'+job.id,'--wait-ms','0','--maintenance-script','packages/desktop-app/scripts/deploy.js','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump'],{cwd:root,env,stdio:['ignore',output,output]});}finally{fs.closeSync(output);}
+  let child;try{child=spawn(process.execPath,['scripts/deploy/with-heavy-deploy-lease.js','--label','pipeline-native-recovery-'+job.id,'--wait-ms','300000','--maintenance-script','packages/desktop-app/scripts/deploy.js','--',process.execPath,'packages/desktop-app/scripts/deploy.js','--managed-rollout','--managed-public-api-only','--no-pull','--no-bump'],{cwd:root,env,stdio:['ignore',output,output]});}finally{fs.closeSync(output);}
   const active={headers,child,pid:child.pid};live.set(job.id,active);
   child.once('spawn',()=>{try{store.transaction(()=>{const current=store.get(job.id);if(current.state!=='worker-running'||current.workerExecution)throw Error('Original native claim changed');current.workerExecution={pid:child.pid,birthDigest:birth(child.pid),startedAt:Date.now(),exitCode:null,closedAt:null};current.revision++;current.updatedAt=Date.now();store.save(current);});}catch{active.uncertain=true;}});
   child.once('error',()=>{active.uncertain=true;});
@@ -140,7 +156,7 @@ function createNativeRecovery({config,configPath,root}){
     ancestorIds=require('./pipeline-native-recovery-continuation.cjs').verifyCheckpoint({checkpoint:continuation,config,configPath,root,store,source:installed.source,snapshot:fresh.snapshot,actor:fresh.actor,targetJobId:body.targetJobId}).ancestorIds;
     if(store.list().some(j=>j.publicationContinuation?.predecessorJobId===continuation.predecessorJobId))throw Error('Original native publication already has a continuation owner');
    }
-   if(store.list().some(j=>!['verified','failed'].includes(j.state)&&!ancestorIds.includes(j.id)&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,j)))throw Error('Original native repair owns recovery; inspect it without replay');
+   if(store.list().some(j=>!['verified','failed'].includes(j.state)&&!ancestorIds.includes(j.id)&&!require('./pipeline-native-recovery-continuation.cjs').resolvedPredecessor(store,j)&&!require('./pipeline-native-recovery-continuation.cjs').unownedPublishedListenerClaim(store,j,config,fresh,installed.source)&&!require('./pipeline-native-recovery-continuation.cjs').unownedFailedPublisher(store,j,config,fresh,installed.source)))throw Error('Original native repair owns recovery; inspect it without replay');
    const target=fresh.snapshot.jobs?.find(j=>j.id===body.targetJobId);
    const job={version:1,kind:'aglit-native-pipeline-repair',id:crypto.randomUUID(),requestId:body.requestId,...(continuation?{publicationContinuation:continuation}:{}),revision:0,actor:fresh.actor,...installed,sourceRoot:root,targetJobId:body.targetJobId,targetUpdatedAt:body.expectedUpdatedAt,targetDigest:hash(JSON.stringify(target??null)),deviceId,physicalHost,createdAt:Date.now(),updatedAt:Date.now(),state:'requested',reason:'Explicit Pipeline-native Worker recovery requested; prior publication stays quarantined.'};
    policy(fresh.snapshot,job);verifyJob(job);verifyPublicationContinuation(job,fresh);store.save(job,true);return store.publicJob(job);

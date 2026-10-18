@@ -406,4 +406,6 @@ if (require.main === module) commandLine().catch(async error => {
   }
   process.stderr.write('Native factory qualification build rejected; original inputs and owned partial outputs are preserved.\n'); process.exitCode = 1;
 });
-module.exports = { main, options };
+// Internal build-only primitives; importing this module never starts compilation.
+const tooling = Object.freeze({ frozen, isolatedTool, bundleSourceClosure, copyHeld, writeNew, packagedMain });
+module.exports = { main, options, tooling };

@@ -463,6 +463,16 @@ removed paths and actual free-byte delta. Never use blanket source-tree protecti
 evidence that disposable generated files require retention, or blanket media deletion
 as a substitute for these file-level checks.
 
+Merged-checkout maintenance must preserve configured source paths even when every
+process is stopped. Read the declared/default private Pipeline configuration and
+protect its repository, dependency, compiler, operator, state and artifact paths
+before classification and again immediately before removal. Missing, malformed,
+changed or unsafe declared configuration is unknown protection. Agle's original
+native-pin checkout was incorrectly removed by a live-reference-only pass; its
+exact retained branch/HEAD and clean source were restored at the original path,
+without changing configuration or services. Keep the original checkout locked
+until the repaired collector is installed and its configuration guard is verified.
+
 When an old independent review HEAD is absent from the main repository, inspect
 its original local recovery objects before treating the media allocation as
 unrecoverable. For exact identical committed screenshots, the explicit native

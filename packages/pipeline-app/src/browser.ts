@@ -10,7 +10,10 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   const message=document.querySelector('#message')!;
   const sourceRoot=document.querySelector('#source')!;
   const { element, append, actionButton, dialogFrame, dialogActions, statusBadge } = management();
-  const button = (label: string, run: () => Promise<void>) => actionButton(label, run, {
+  let activeActions=0,actionRevision=0;
+  const button = (label: string, run: () => Promise<void>) => actionButton(label, async()=>{
+    activeActions++;actionRevision++;try{await run();}finally{activeActions--;}
+  }, {
     before: () => { message.textContent = ''; },
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Request failed'; const dialogError = document.querySelector('.dialog-error'); if (dialogError) dialogError.textContent = message.textContent; },
   });
@@ -94,10 +97,12 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       resource.publicationState==='unknown'&&['present','unknown'].includes(resource.preparationState);
   };
   async function refreshOnce(forceCommits:boolean){
+    const startedRevision=actionRevision;
     syncState.textContent='Updating…';syncState.dataset.state='loading';
     let data:Snapshot;let source:Source|null;
     try{[data,source]=await Promise.all([api('snapshot') as Promise<Snapshot>,commits(forceCommits)]);}
     catch(error){syncState.textContent='Update failed · Retry refresh';syncState.dataset.state='error';throw error;}
+    if(startedRevision!==actionRevision){syncState.textContent='Update pending';return;}
     const hostBuildProducer=(deviceId:string,sha:string)=>{
       const device=data.teams.flatMap(team=>team.devices).find(d=>d.deviceId===deviceId);
       const summary=source?.hostProducers?.find(s=>s.platform===device?.platform);
@@ -517,6 +522,12 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
           retry.disabled=!policy?.deployEnabled;append(execution,retry);
         }
       }
+      if(job.listenerUpdateOnly&&job.listenerPlatform===undefined&&job.state==='uncertain'&&job.listenerUpdate?.version===2&&job.listenerUpdate.state==='handoff-build'&&job.listenerUpdate.buildNewPid===null&&!job.listenerContinuation){
+        const inspect=button('Inspect interrupted listener update',async()=>{if(!source?.headSha)throw Error('Refresh the inspector source');await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt,sha:source.headSha,listenerInspectionOnly:true});});
+        inspect.disabled=!source?.headSha||source.headSha===job.sha||observedJobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running','uncertain'].includes(j.state));
+        append(execution,inspect,element('p','Read-only: checks the original selector, live process and preserved handoff. Releases ownership only when no replacement occurred.'));
+      }
+      if(job.listenerHandoffInspection)append(execution,element('p','Listener inspection: original selector unchanged; original PID '+job.listenerHandoffInspection.oldPid+' remained live. No successor started.','gates'));
       if(!job.listenerUpdateOnly&&(job.deploymentTarget!=='host-controller'||['build','canary','promote'].includes(job.action)&&job.deviceIds.length>0&&job.deviceIds.every(id=>data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id)?.platform==='mac'))&&(job.state==='uncertain'||job.state==='failed'&&job.reconciliation?.resource?.preparationState==='unsigned')&&(['build','canary','promote','rollback','permission-reset'].includes(job.action)||job.action==='resource-release'&&['testflight','google-play','public-worker','website','web-app'].includes(job.resourceId??''))){
         const reconcile=button(job.deploymentTarget==='host-controller'?(job.action==='build'?'Reconcile stopped host build':'Verify installed host receipt'):job.action==='resource-release'?(['public-worker','website','web-app'].includes(job.resourceId??'')?'Reconcile stopped web release':job.resourceId==='google-play'?'Check stopped Android preparation':'Check failed TestFlight preparation'):'Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
         if(job.deploymentTarget!=='host-controller'&&job.action!=='build'&&job.action!=='resource-release'&&job.deviceIds.every(id=>devicesInChannel('canary').some(d=>d.deviceId===id))){const verify=button('Verify legacy Squad controllers',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt,verifyLegacyController:true});});verify.disabled=!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='canary')?.deployEnabled;append(execution,verify,element('p','Guarded controller adoption checks manifests, live generation health and idle ownership. Keeps the serving runtime, publisher and sessions; refuses incompatible or busy controllers.'));}
@@ -598,10 +609,19 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     dialog.showModal();
   }
   const showError=(error:unknown)=>{refreshError=error instanceof Error?error.message:'Request failed';message.textContent=refreshError;};
-  // Snapshots are fetched only on opening the view, navigation, operator refresh or mutation.
+  const refreshVisible=()=>{
+    if(document.visibilityState!=='visible'||activeActions||refreshPending||document.querySelector('dialog[open]'))return;
+    void refresh().catch(showError);
+  };
+  let refreshTimer:number|undefined;
+  const startRefresh=()=>{if(refreshTimer===undefined)refreshTimer=window.setInterval(refreshVisible,5000);refreshVisible();};
+  document.addEventListener('visibilitychange',refreshVisible);
+  window.addEventListener('pageshow',startRefresh);
+  window.addEventListener('pagehide',()=>{window.clearInterval(refreshTimer);refreshTimer=undefined;});
   const navigate=()=>{canonicalize();void refresh().catch(showError);};
   window.addEventListener('hashchange',navigate);window.addEventListener('popstate',navigate);
   document.addEventListener('click',event=>{if(!cleanPaths||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;const link=event.target instanceof Element?event.target.closest('a'):null;if(!link||link.target||link.hasAttribute('download'))return;const url=new URL(link.href,location.href);if(url.origin!==location.origin||url.hash||url.pathname!=='/'&&!pageRoutes.some(page=>page.path===url.pathname))return;event.preventDefault();history.pushState(null,'',url.pathname+url.search);navigate();});
   append(document.querySelector('#refresh')!,button('Refresh',()=>refresh(true)));
   void refresh().catch(showError);
+  startRefresh();
 }

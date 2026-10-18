@@ -36,7 +36,7 @@ async function control(input) {
   try{
     const {execFileSync}=require('node:child_process');
     const output=process.platform==='win32'
-      ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-NetTCPConnection -ErrorAction Stop | Measure-Object).Count'],{encoding:'utf8',timeout:5000,maxBuffer:256000})
+      ?execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command','(Get-NetTCPConnection -ErrorAction Stop | Measure-Object).Count'],{encoding:'utf8',timeout:5000,maxBuffer:256000})
       :execFileSync('/usr/sbin/netstat',['-an'],{encoding:'utf8',timeout:5000,maxBuffer:256000});
     const count=process.platform==='win32'?Number(output.trim()):output.split('\n').filter(line=>/^tcp[46]?\s/.test(line)).length;
     if(Number.isSafeInteger(count)&&count>=0)metrics.socketCount=count;
@@ -53,7 +53,7 @@ async function control(input) {
       if(process.platform==='win32'){
         // Windows modes/UIDs do not describe ACLs. Verify the original profile's ACL locally.
         const script="$ErrorActionPreference='Stop'; $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; foreach($p in @($env:AGLIT_PIPELINE_PRIVATE_IPC,$env:AGLIT_PIPELINE_PRIVATE_SDK_CONFIG)){ $acl=Get-Acl -LiteralPath $p; if(([Security.Principal.NTAccount]$acl.Owner).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){exit 1}; foreach($rule in $acl.Access){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){exit 1}} }; [Console]::Out.Write('private')";
-        const proof=require('node:child_process').execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_PIPELINE_PRIVATE_IPC:ipcDir,AGLIT_PIPELINE_PRIVATE_SDK_CONFIG:configPath},encoding:'utf8',timeout:3000,maxBuffer:4096,windowsHide:true});
+        const proof=require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_PIPELINE_PRIVATE_IPC:ipcDir,AGLIT_PIPELINE_PRIVATE_SDK_CONFIG:configPath},encoding:'utf8',timeout:3000,maxBuffer:4096,windowsHide:true});
         if(proof!=='private')throw Error('Invalid private SDK ACL');
       }else if(directory.uid!==process.getuid()||(directory.mode&0o077)!==0)throw Error('Invalid private SDK directory');
       const before=fs.lstatSync(configPath);
@@ -370,7 +370,7 @@ async function control(input) {
     try{
       const {execFileSync}=require('node:child_process');
       const commands=process.platform==='win32'
-        ?execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine'],{encoding:'utf8',timeout:10000,maxBuffer:2000000})
+        ?execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine'],{encoding:'utf8',timeout:10000,maxBuffer:2000000})
         :execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8',timeout:5000,maxBuffer:2000000});
       return commands.split('\n').some(line=>/deploy(?:-remote|-managed)-(?:mac|windows)|packages[\\/]desktop-app[\\/]scripts[\\/]deploy\.js/.test(line)&&!line.includes('--build-only'))?'active':'idle';
     }catch{return 'unknown';}
