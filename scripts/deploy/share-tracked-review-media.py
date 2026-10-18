@@ -126,8 +126,9 @@ def repository(root, head):
 
 
 def attrs(file):
-    return {name: os.getxattr(file, name, follow_symlinks=False)
-            for name in os.listxattr(file, follow_symlinks=False)}
+    # Apple's system Python does not expose Linux's os.listxattr/getxattr API.
+    # Native xattr output is compared in memory and never written to the ledger.
+    return run(['/usr/bin/xattr', '-lx', str(file)])
 
 
 def identity(root, name, blob):
