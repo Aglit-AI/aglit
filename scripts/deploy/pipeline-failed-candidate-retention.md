@@ -200,3 +200,9 @@ serial revalidation and removal. A native timeout still preserves the selection
 and records only the executable and timeout, without command arguments. Source
 diff preservation uses full object IDs so unrelated Git object growth cannot
 change an otherwise identical diff's abbreviation and reject verification.
+
+Source preservation fingerprints disable Git index auto-refresh, filesystem
+monitor integration, external diff commands and text-conversion drivers. A bounded
+read-only guard must not create an index lock or run repository-defined converters.
+All four initial/final and interrupted-recovery paths use the same raw binary diff.
+Existing plans retain their original fingerprint and still reject any changed source.
