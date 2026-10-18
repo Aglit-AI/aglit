@@ -10,9 +10,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   const message=document.querySelector('#message')!;
   const sourceRoot=document.querySelector('#source')!;
   const { element, append, actionButton, dialogFrame, dialogActions, statusBadge } = management();
-  let activeActions=0;
+  let activeActions=0,actionRevision=0;
   const button = (label: string, run: () => Promise<void>) => actionButton(label, async()=>{
-    activeActions++;try{await run();}finally{activeActions--;}
+    activeActions++;actionRevision++;try{await run();}finally{activeActions--;}
   }, {
     before: () => { message.textContent = ''; },
     onError: error => { message.textContent = error instanceof Error ? error.message : 'Request failed'; const dialogError = document.querySelector('.dialog-error'); if (dialogError) dialogError.textContent = message.textContent; },
@@ -97,10 +97,12 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       resource.publicationState==='unknown'&&['present','unknown'].includes(resource.preparationState);
   };
   async function refreshOnce(forceCommits:boolean){
+    const startedRevision=actionRevision;
     syncState.textContent='Updating…';syncState.dataset.state='loading';
     let data:Snapshot;let source:Source|null;
     try{[data,source]=await Promise.all([api('snapshot') as Promise<Snapshot>,commits(forceCommits)]);}
     catch(error){syncState.textContent='Update failed · Retry refresh';syncState.dataset.state='error';throw error;}
+    if(startedRevision!==actionRevision){syncState.textContent='Update pending';return;}
     const hostBuildProducer=(deviceId:string,sha:string)=>{
       const device=data.teams.flatMap(team=>team.devices).find(d=>d.deviceId===deviceId);
       const summary=source?.hostProducers?.find(s=>s.platform===device?.platform);
