@@ -179,3 +179,14 @@ installation is separate from a completed cleanup pass and measured free bytes.
 Worktree Git metadata checks allow 15 seconds: native Agle installation
 exceeded the old five-second rev-parse limit under load. The scan deadline,
 failed-inventory protection and non-force removal checks remain enforced.
+
+A failed registration, fetch or native-reference inventory is a temporary failure
+(exit 75), never a successful empty pass. The existing LaunchAgent retries failed
+passes with a five-minute throttle while retaining its successful schedule and
+any explicit retry policy or pause. An occupied heavy lease also fails admission
+and retries through that same service. Before spawning native guards, the
+collector revokes only its own inherited Darwin background role using the native
+PRIO_DARWIN_PROCESS API. Background process creation itself can stall before a
+subprocess timeout starts. CPU nice priority is verified unchanged; the machine
+lease, scan/removal bounds and every deletion guard remain enforced.
+Verify a real installed pass; successful installation alone does not prove cleanup.

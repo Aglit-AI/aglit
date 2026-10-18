@@ -320,6 +320,14 @@ def save_cursor(path, repo, after):
 
 
 def main():
+    # Darwin background-role inheritance can stall process creation itself,
+    # before subprocess timeouts begin. Clear this collector's role before
+    # native guards; never raise CPU nice priority or change another process.
+    if sys.platform == "darwin":
+        nice = os.getpriority(os.PRIO_PROCESS, 0)
+        os.setpriority(4, 0, 0)  # PRIO_DARWIN_PROCESS, revoke PRIO_DARWIN_BG.
+        if os.getpriority(os.PRIO_PROCESS, 0) != nice:
+            raise RuntimeError("Maintenance CPU priority changed")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--allowed-root", type=Path, action="append",
@@ -358,7 +366,7 @@ def main():
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
             print(json.dumps({"registrationComplete": False, "removed": 0,
                               "deferredDetail": deferred_detail("git-worktree-list", error, 30)}))
-            return
+            return 75
         blocker = None
         blocker_detail = None
         if args.fetch:
@@ -437,6 +445,10 @@ def main():
                           "inspectedCount": inspected_count, "nextAfter": after,
                           "summary": {key: sum(item["action"] == key for item in records)
                                       for key in ("removed", "would-remove", "keep")}}, sort_keys=True))
+        if blocker:
+            # A failed shared preflight is deferred work, not a successful pass.
+            # launchd retries temporary failures without consuming hourly cadence.
+            return 75
     finally:
         if state_lock:
             state_lock.close()
@@ -455,4 +467,4 @@ def install_launch_agent(repo, allowed_roots, *, preserve_roots=False):
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

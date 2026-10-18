@@ -99,7 +99,11 @@ readback. A merged patch, a successful empty cleanup pass, an empty candidate
 page or a low-space admission guard alone is not completed disk recovery.
 Verify every installed listener/helper revision, a real retention invocation and
 the requested free-space target. Failed or occupied retention attempts must not
-consume the successful cleanup cadence.
+consume the successful cleanup cadence. Temporary shared-inventory failures must exit
+nonzero so the existing service retries with a bounded throttle. On macOS keep
+CPU nice priority while revoking only the collector's inherited Darwin background
+role before process creation. A subprocess timeout cannot bound a stall that
+happens before process creation returns. Verify the real installed next pass.
 
 
 Pipeline builds use one real artifact root, resolved by

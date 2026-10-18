@@ -199,6 +199,7 @@ def main():
                     '--state-file', cursor])
     defaults = {'Label': LABEL, 'EnvironmentVariables': {'PATH': os.environ.get('PATH', '/usr/bin:/bin:/usr/sbin:/sbin')},
                 'RunAtLoad': True, 'StartInterval': 300, 'ProcessType': 'Standard', 'Nice': 15,
+                'KeepAlive': {'SuccessfulExit': False}, 'ThrottleInterval': 300,
                 'StandardOutPath': str(maintenance / 'prune-merged-worktrees.log'),
                 'StandardErrorPath': str(maintenance / 'prune-merged-worktrees.err')}
     config = {**defaults, **previous, 'ProgramArguments': program}
@@ -219,6 +220,8 @@ def main():
     should_load = not paused and (loaded or before is None)
     summary = {'bundle': str(bundle), 'sourceRevision': revision, 'sourceHashes': manifest['files'],
                'launchAgent': str(selector), 'intervalSeconds': config.get('StartInterval'),
+               'retryFailedPasses': config.get('KeepAlive') == {'SuccessfulExit': False},
+               'retryThrottleSeconds': config.get('ThrottleInterval'),
                'preservedPause': paused or before is not None and not loaded,
                'maxRemovals': maximum, 'budgetSeconds': budget, 'checkoutIndependent': True}
     if args.plan:
