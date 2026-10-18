@@ -258,7 +258,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
                 const sha=select.selectedOptions[0]?.dataset.sha||select.value,host=buildComponent.value==='host-controller';
                 const producer=host?hostBuildProducer(buildTarget.value,sha):null;
                 const candidate={action:'build' as const,deploymentTarget:'host-controller' as const,sha,deviceIds:[buildTarget.value],hostProducerRecipeId:producer?.admission?.recipeId,hostProducerAdmission:producer?.admission};
-                const busy=desktopJobs.some(j=>['build','canary','promote'].includes(j.action)&&['queued','running','dispatching','uncertain'].includes(j.state)&&j.deviceIds.includes(buildTarget.value)&&!(host&&independentNativeBuild(candidate,j)));
+                // Artifact preparation is independent of device activation. Match
+                // backend admission while retaining every existing build owner.
+                const busy=desktopJobs.some(j=>j.action==='build'&&['queued','running','dispatching','uncertain'].includes(j.state)&&j.deviceIds.includes(buildTarget.value)&&!(host&&independentNativeBuild(candidate,j)));
                 build.disabled=!policy.deployEnabled||!source?.commits.length||!buildTarget.value||busy||(host?!producer:mode.value==='managed-runtime'&&!baseline.value);
               };buildTarget.addEventListener('change',updateBuild);mode.addEventListener('change',updateBuild);buildComponent.addEventListener('change',updateBuild);select.addEventListener('change',updateBuild);updateBuild();build.className='primary';
               append(sourceRoot,buildComponent,buildTarget,mode,baseline,element('small',hostPage?'Build the shared signed customer installer for the original physical hosts. The existing VMs and enrollment are preserved.':'Mac VM shells stay signed and skip notarization; VM runtime builds deliver signed application code against an enrolled shell.'),build);
