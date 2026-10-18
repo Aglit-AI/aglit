@@ -34,6 +34,7 @@ if(signed){
 const input=name=>{const value=process.env[name];if(typeof value!=='string'||!path.isAbsolute(value)||path.resolve(value).toLowerCase()!==value.toLowerCase())throw Error('Absolute reviewed Windows controller input required: '+name);return value;};
 const entryPath=input('AGLIT_CUSTOMER_ENTRY_MANIFEST'),entryBytes=read(entryPath,16384),entryValue=JSON.parse(entryBytes),managed=Object.hasOwn(entryValue,'buildFlavor'),entry=validate(managed?require('../../scripts/deploy/managed-controller-entry.schema.json'):entrySchema,entryValue);
 if(managed&&!signed&&!allowUnsignedManaged||!managed&&allowUnsignedManaged)throw Error('Managed existing-VM artifact requires exact native signer or explicit internal policy');
+if(managed&&process.env.ELECTRON_BUILDER_COMPRESSION_LEVEL!==undefined)throw Error('Managed Windows archive compression cannot be overridden');
 const controller=admit(input('AGLIT_CUSTOMER_CONTROLLER_BUILD'),entry.sourceCommit,repo);
 if(entry.version!==require('./package.json').version||controller.manifest.version!==entry.version)throw Error('Windows controller source/version mismatch');
 if(managed&&[process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST,process.env.AGLIT_CUSTOMER_WINDOWS_GUEST_ARCHIVE,process.env.AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS,process.env.AGLIT_CUSTOMER_GUEST_RELEASE_TRUST].some(Boolean))throw Error('Managed existing-VM artifact cannot contain fresh setup resources');
@@ -61,6 +62,8 @@ const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copie
  const actual=fs.readdirSync(root).sort(),allowed=['app.asar',...publicResources.map(v=>v[0])].sort();if(actual.join(',')!==allowed.join(','))throw Error('Windows host contains guest/runtime resources');
  verifyAsar(path.join(root,'app.asar'),controller,own('@electron/asar'));};
 module.exports={appId:'ai.aglit.desktop',productName:'Aglit AI',copyright:defaults.copyright,forceCodeSigning:signed,asar:true,asarUnpack:[],npmRebuild:false,
+ // Copy managed archives without compression's per-worker memory allocation.
+ ...(managed?{compression:'store'}:{}),
  directories:{app:controller.app,output},files:['!node_modules{,/**/*}',{from:controller.app,to:'.',filter:controller.manifest.files.map(v=>v.path)}],
  win:{icon:defaults.win.icon,signAndEditExecutable:signed,signtoolOptions,target:[{target:'nsis',arch:['x64']},{target:'zip',arch:['x64']}],artifactName:managed?'Aglit.Managed-${version}-windows-x64.${ext}':'Aglit.Customer-${version}-windows-x64.${ext}'},
  nsis:{oneClick:true,perMachine:false,allowElevation:false,allowToChangeInstallationDirectory:false,runAfterFinish:true},
