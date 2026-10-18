@@ -5,6 +5,13 @@ export type NativeDesktopQualification=components['schemas']['PipelineNativeDesk
 export type WindowsDesktopProfile=components['schemas']['PipelineWindowsDesktopProfile'];
 export const windowsDesktopDevice='ecc0ab8810cb1ebf';
 export const windowsDesktopHost='allens-windows.tailnet.ts.net';
+/** Routing only: an authenticated worker may narrow eligible native targets.
+ * Never infer authority from platform/device identifiers. */
+export function nativeCommandScopeMatches(deviceIds:readonly string[],platform:unknown,targets:readonly {deviceId:string;platform:string}[]):boolean{
+ if(platform===undefined)return true;
+ if(!['mac','win'].includes(String(platform))||!deviceIds.length)return false;
+ return deviceIds.every(id=>{const matches=targets.filter(t=>t.deviceId===id);return matches.length===1&&matches[0].platform===platform;});
+}
 const digest=/^[a-f0-9]{64}$/,uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 export function parseWindowsDesktopProfile(value:unknown):WindowsDesktopProfile{
  strictObject(value,['configurationDigest','publisherKeyId','physicalHardwareId','runtimeSid']);
