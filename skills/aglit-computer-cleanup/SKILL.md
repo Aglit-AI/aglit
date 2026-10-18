@@ -480,3 +480,11 @@ entries and 30 without a source; including those absent-source parents in a
 128-source limit eventually disables retention. Keep the
 source bound and every audit byte, with a separate bounded metadata catalog.
 An absent source is not evidence of completed ownership.
+
+The original registered-source Google generated inputs also used the older
+`packages/default-workspace` prefix: Agle measured 406 positive private files,
+14.2 GB, across 58 checkouts. A root-workspace-only inventory misses this pool.
+Use the bounded `share-registered-generated-inputs.py` migration for exact
+registered, inactive sources; preserve every byte, index, authored edit and path.
+Measure private allocation and actual free bytes, and verify fresh task-worktree
+creator sharing separately before claiming this source of duplication is fixed.

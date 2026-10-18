@@ -37,5 +37,9 @@ Before another recovery, use fresh native per-file private allocation to select
 positive candidates. Already shared files contribute zero private allocation;
 re-cloning them cannot deliver their nominal file size as new free space.
 Record actual filesystem free bytes separately, since concurrent writers can
-change free space during a batch. This manual migration does not by itself
-prove that the task-worktree creator shares new inputs automatically.
+change free space during a batch. `create-task-worktree.py` now also attempts native sharing of these seven inputs
+immediately after creating its own exclusive sparse checkout. It checks the new
+index/HEAD, original bytes, native attributes and ACLs, has a bounded hashing
+budget, preserves a full original copy on an unavailable donor/clone, and reports
+actual shared/skipped counts. Native creator adoption is a separate acceptance
+check from manual recovery.
