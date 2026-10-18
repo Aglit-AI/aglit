@@ -170,8 +170,8 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     const legacyPatterns=[...profile.rootFiles.map(p=>'/'+p),...profile.workspaceManifests.map(p=>'/'+p),'/packages/','/scripts/','/patches/','/skills/aglit-computer-cleanup/','/assets/icons/icon.icns','/assets/icons/icon.ico',...profile.alwaysExcludes.map(p=>'!'+p),...profile.mediaExcludes.map(p=>'!/'+p+'/')].join('\n')+'\n';
     const sparse=path.join(source,'.git/info/sparse-checkout'),st=fs.lstatSync(sparse);
     if(!st.isFile()||st.isSymbolicLink()||st.size>65536||fs.realpathSync(sparse)!==sparse||fs.readFileSync(sparse,'utf8')!==legacyPatterns||git(source,['config','--bool','core.sparseCheckout'])!=='true'||git(source,['config','--bool','core.sparseCheckoutCone'])!=='false')throw Error('Original legacy host sparse profile changed');
-  }else execFileSync('git', ['sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
-  await run('git', ['-c', 'core.hooksPath=/dev/null', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
+  }else execFileSync('git', ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'sparse-checkout', 'set', '--no-cone', '--stdin'], { cwd: source, env: sourceEnvironment, input: patterns.join('\n') + '\n', stdio: ['pipe', 'pipe', 'pipe'] });
+  await run('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'checkout', '--detach', sha], { cwd: source, env: sourceEnvironment, capture: true });
   if (git(source, ['rev-parse', 'HEAD']) !== sha) throw Error('Pipeline checkout revision mismatch');
 }
 async function acquireLane({ config, job, run, authorize, outputs, wait = true }) {

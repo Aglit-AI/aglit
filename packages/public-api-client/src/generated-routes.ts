@@ -907,7 +907,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","listenerUpdateOnly","continueListenerJobId","expectedListenerUpdatedAt","pairedMobileRelease","compileOnly","submitForReview","automaticPublication","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","hostProducerRecipeId","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
+    requestBodyKeys: ["action","listenerPlatform","listenerUpdateOnly","continueListenerJobId","expectedListenerUpdatedAt","pairedMobileRelease","compileOnly","submitForReview","automaticPublication","resumeFromJobId","expectedUpdatedAt","requestId","sha","flowId","resourceId","channel","targetJobId","verifyLegacyController","hostProducerRecipeId","buildMode","baselineReleaseId","deploymentTarget","sourceBranch","deviceId","platform","resetPermissions","releaseId","generationId","expectedActiveGenerationId","force"],
   },
   '/pipeline/commits': {
     pathTemplate: '/pipeline/commits',
@@ -939,7 +939,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","jobId","lease","planDigest","oldPid","listenerKind","ticket","source","pid","birthDigest","deploymentId","deviceId","expectedRevision","reason","observation","step","platform","scope","expectedUpdatedAt","completions","baseSha","headSha","checkedAt","paths","truncated","observations","results","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance","maintenanceCapacity","listenerSource","listenerCapability"],
+    requestBodyKeys: ["action","jobId","lease","planDigest","oldPid","listenerKind","profile","initialCommandListener","ticket","source","pid","birthDigest","deploymentId","deviceId","expectedRevision","reason","observation","step","platform","scope","expectedUpdatedAt","completions","baseSha","headSha","checkedAt","paths","truncated","observations","results","success","error","resourceReceipt","hostControllerReceipts","build","reconciliation","maintenance","maintenanceCapacity","listenerSource","listenerCapability"],
   },
   '/pipeline/runner/connection': {
     pathTemplate: '/pipeline/runner/connection',
