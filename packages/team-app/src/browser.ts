@@ -116,4 +116,3 @@ export async function teamManagementBrowser(management: typeof managementCompone
   }
   await load();
 }
-
