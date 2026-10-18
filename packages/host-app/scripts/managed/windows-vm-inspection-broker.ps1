@@ -79,7 +79,10 @@ function Native-Inspect {
  $query=@'
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 try{
- $p=[Console]::In.ReadToEnd()|ConvertFrom-Json
+ # One bounded LF-framed public plan avoids waiting for inherited stdin EOF.
+ $planInput=[Text.StringBuilder]::new()
+ while($true){$character=[Console]::In.Read();if($character -lt 0){throw 'Complete framed original plan required'};if($character -eq 10){break};if($planInput.Length -ge 16384){throw 'Bounded original plan required'};$null=$planInput.Append([char]$character)}
+ $p=$planInput.ToString()|ConvertFrom-Json
  function Physical {
   $h=([string](CimCmdlets\Get-CimInstance Win32_ComputerSystemProduct).UUID).ToLowerInvariant();$s=[Security.Cryptography.SHA256]::Create()
   try{$b='customer-windows:'+([BitConverter]::ToString($s.ComputeHash([Text.Encoding]::UTF8.GetBytes($h)))).Replace('-','').ToLowerInvariant()}finally{$s.Dispose()}
@@ -106,7 +109,7 @@ try{
  $child=[Diagnostics.Process]::new();$child.StartInfo=$info;$started=$false
  try{
   if(!$child.Start()){throw 'Native read-only query unavailable'};$started=$true;$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
-  $child.StandardInput.Write(($p|ConvertTo-Json -Compress));$child.StandardInput.Close()
+  $child.StandardInput.WriteLine(($p|ConvertTo-Json -Compress));$child.StandardInput.Close()
   if(!$child.WaitForExit(8000)){throw 'Native read-only query deadline'}
   if(!$stdout.Wait(2000) -or !$stderr.Wait(2000) -or $child.ExitCode -ne 0){throw 'Native read-only query failed'}
   $raw=$stdout.GetAwaiter().GetResult();$null=$stderr.GetAwaiter().GetResult();if([Text.Encoding]::UTF8.GetByteCount($raw) -gt 4096){throw 'Bounded query result required'};$result=$raw|ConvertFrom-Json
