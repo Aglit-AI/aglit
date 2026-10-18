@@ -126,11 +126,31 @@ function leasePid(file) {
 }
 function admitCanonicalQueues(repo) {
   need(repo === root && fs.realpathSync(repo) === repo && os.getPriority() === 19 && process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1' &&
-    process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1' && process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '1');
+    process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '1');
   const ancestors = new Set(); let pid = process.ppid;
   for (let count = 0; count < 32 && pid > 1 && !ancestors.has(pid); count++) { ancestors.add(pid); pid = processRecord(pid,false).parent; }
   const home = os.userInfo().homedir; directory(home);
   const deployment = path.join(home,'.aglit-ai/deploy/aglit-ai');
+  const lane = process.env.AGLIT_PIPELINE_BUILD_LANE;
+  // Only the thin host compiler may use Pipeline's independent per-job CPU
+  // lease. Factory/native-helper builds retain their original finite queues.
+  if (process.argv[1] === path.join(root,'packages/host-app/scripts/compile.cjs') && process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1' &&
+      process.env.AGLIT_PIPELINE_SOURCE === root && typeof lane === 'string' && path.isAbsolute(lane) &&
+      path.basename(lane) === 'darwin-arm64-node'+process.versions.node.split('.')[0]+'-host-source-v4' && path.join(lane,'reusable-v1/source') === root) {
+    directory(lane); const ownerFile = path.join(lane,'.build-lock/owner.json'), ownerBytes = ownedBytes(ownerFile,65536), owner = JSON.parse(ownerBytes);
+    need(Object.keys(owner).sort().join(',') === 'jobId,pid,source' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(owner.jobId) &&
+      /^[a-f0-9]{40}$/.test(owner.source) && Number.isSafeInteger(owner.pid) && ancestors.has(owner.pid) && native('/usr/bin/git',['-C',root,'rev-parse','HEAD']) === owner.source);
+    const jobProcess = processRecord(owner.pid);
+    const heavyRoot = path.join(deployment,'.deploy-locks/pipeline-builds',owner.jobId);
+    need(process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT === heavyRoot); directory(heavyRoot); directory(path.join(heavyRoot,'build.lease'));
+    const heavyFile = path.join(heavyRoot,'build.lease/owner.json'), heavy = lease(heavyFile);
+    need(heavy.family === 'build' && heavy.label === 'pipeline-host-'+owner.jobId && ancestors.has(heavy.pid) && Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID) === heavy.pid);
+    canonicalWrapper(heavy.pid,'scripts/deploy/with-heavy-deploy-lease.js');
+    canonicalWrapper(process.ppid,'scripts/dev/low-resource-run.js');
+    need(ownedBytes(ownerFile,65536).equals(ownerBytes) && sameProcess(jobProcess,processRecord(owner.pid)));
+    return Object.freeze({heavyPid:heavy.pid,finitePid:process.ppid,finiteRoot:null,heavyRoot});
+  }
+  need(process.env.AGLIT_LOW_RESOURCE_LEASE_HELD === '1');
   need(process.env.AGLIT_DEPLOY_WORK_DIR === undefined || process.env.AGLIT_DEPLOY_WORK_DIR === deployment);
   const heavyRoot = path.join(deployment,'.deploy-locks');
   need(process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT === undefined || process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT === heavyRoot);
