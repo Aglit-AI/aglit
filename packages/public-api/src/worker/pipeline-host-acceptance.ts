@@ -18,9 +18,30 @@ function refreshRemoteEntry(current:HostAcceptance):void{
  const exposed=exposure.sshExposed||exposure.remoteDesktopExposed,fresh=exposure.observedAt>=now-120000,verified=!exposed&&fresh&&required.every(name=>current.gates[name].state==='verified');
  current.gates['remote-entry']=gate(exposed?'blocked':verified?'verified':'pending',verified?'none':'feature-check-required',exposure.observedAt,verified?[...new Set(required.flatMap(name=>current.gates[name].executionIds))]:[],'Guest SSH exposed: '+exposure.sshExposed+'; remote desktop exposed: '+exposure.remoteDesktopExposed+'. Preserve recovery until verified Codex control and an authorized exposure change.');
 }
+// The runner enforces its private signing policy before producing or installing
+// these receipts. Internal unsigned acceptance additionally requires the same
+// server-frozen managed recipe throughout build, sealing and original deployment.
+function admittedHostInstaller(deployment:PipelineJob,release:PipelineJob,deviceId:string,platform:'mac'|'win'|undefined):boolean{
+ const receipt=deployment.hostControllerReceipts?.[deviceId];
+ if(!receipt||receipt.platform!==platform)return false;
+ if(platform==='mac')return receipt.nativeSignatureAdmitted==='notarized-developer-id';
+ if(platform!=='win')return false;
+ if(receipt.nativeSignatureAdmitted==='authenticode-windows')return true;
+ if(receipt.nativeSignatureAdmitted!=='explicit-unsigned-windows')return false;
+ const admission=release.hostProducerAdmission,installedAdmission=deployment.hostProducerAdmission;
+ return release.action==='build'&&release.state==='succeeded'&&release.deploymentTarget==='host-controller'&&
+  deployment.deploymentTarget==='host-controller'&&deployment.releaseId===release.id&&deployment.sha===release.sha&&
+  admission?.kind==='aglit-pipeline-host-producer-admission-ref-v1'&&admission.repository==='Aglit-AI/monorepo'&&
+  admission.branch==='master'&&admission.platform==='win'&&admission.buildFlavor==='managed-existing-vm'&&
+  admission.recipeId==='managed-windows-host'&&admission.policyRevision===1&&
+  admission.sourceCommit===release.sha&&admission.deviceIds.includes(deviceId)&&
+  release.hostProducerRecipeId===admission.recipeId&&deployment.hostProducerRecipeId===admission.recipeId&&
+  release.build?.hostProducerAdmissionSha256===admission.admissionSha256&&
+  installedAdmission?.admissionSha256===admission.admissionSha256;
+}
 export function createHostAcceptance(job:PipelineJob,release:PipelineJob,guest:PipelineJob,deviceId:string):HostAcceptance{
  const hostReceipt=job.hostControllerReceipts?.[deviceId],target=pipelineTargets().flatMap(t=>t.devices).find(d=>d.deviceId===deviceId),device=normalizeManagedDeviceRegistry(registry).find(d=>d.deviceId===deviceId&&d.rolloutEnabled),g=guest.results?.[deviceId];
- if(!job.sha||!guest.sha||job.state!=='succeeded'||!['canary','promote'].includes(job.action)||job.deploymentTarget!=='host-controller'||!job.deviceIds.includes(deviceId)||release.id!==job.releaseId||release.state!=='succeeded'||release.sha!==job.sha||!release.build?.receiptDigest||!hostReceipt||hostReceipt.jobId!==job.id||hostReceipt.sourceCommit!==release.build?.hostControllerInstallers?.[target?.platform as 'mac'|'win']?.sourceCommit||hostReceipt.physicalHost!==target?.host||hostReceipt.hostEntryAdmitted!==true||!['notarized-developer-id','authenticode-windows'].includes(hostReceipt.nativeSignatureAdmitted)||guest.state!=='succeeded'||guest.deploymentTarget==='host-controller'||!['canary','promote'].includes(guest.action)||!guest.deviceIds.includes(deviceId)||!g?.activeGenerationId||!g.generations.some(v=>v.id===g.activeGenerationId&&v.live&&v.gitCommit===guest.sha)||!device?.deviceIdentity?.publicKeyFingerprint)throw Error('Original signed host installation and guest deployment required');
+ if(!job.sha||!guest.sha||job.state!=='succeeded'||!['canary','promote'].includes(job.action)||job.deploymentTarget!=='host-controller'||!job.deviceIds.includes(deviceId)||release.id!==job.releaseId||release.state!=='succeeded'||release.sha!==job.sha||!release.build?.receiptDigest||!hostReceipt||hostReceipt.jobId!==job.id||hostReceipt.sourceCommit!==release.build?.hostControllerInstallers?.[target?.platform as 'mac'|'win']?.sourceCommit||hostReceipt.physicalHost!==target?.host||hostReceipt.hostEntryAdmitted!==true||!admittedHostInstaller(job,release,deviceId,target?.platform as 'mac'|'win'|undefined)||guest.state!=='succeeded'||guest.deploymentTarget==='host-controller'||!['canary','promote'].includes(guest.action)||!guest.deviceIds.includes(deviceId)||!g?.activeGenerationId||!g.generations.some(v=>v.id===g.activeGenerationId&&v.live&&v.gitCommit===guest.sha)||!device?.deviceIdentity?.publicKeyFingerprint)throw Error('Original admitted host installation and guest deployment required');
  const now=Date.now();return {kind:'aglit-pipeline-host-acceptance-v1',revision:0,deploymentId:job.id,releaseId:release.id,releaseReceiptDigest:release.build.receiptDigest,guestDeploymentId:guest.id,deviceId,physicalHost:target!.host!,hostSource:hostReceipt.sourceCommit,installerSha256:hostReceipt.installerSha256,guestSource:guest.sha,guestGenerationId:g.activeGenerationId,deviceFingerprint:device.deviceIdentity.publicKeyFingerprint!,createdAt:now,updatedAt:now,requested:true,ownershipHeld:false,workerActive:false,scope:null,evidence:null,review:null,runtimeAccount:null,promptAuthorization:null,steps:Object.fromEntries(hostSteps.map(step=>[step,{executionId:crypto.randomUUID(),phase:'prepared',attemptedAt:0,codeSha256:null}])) as HostAcceptance['steps'],gates:Object.fromEntries(['host-package','original-guest','host-bridge','native-screen','click-type','audited-terminal','reconnect','responsiveness','native-security-prompt','remote-entry'].map(s=>[s,gate()])) as HostAcceptance['gates']};
 }
 export function parseHostControl(raw:unknown):Extract<components['schemas']['PipelineControlRequest'],{action:'verify-host-features'|'renew-host-features'|'attempt-host-feature'|'review-host-features'|'authorize-host-prompt'}>{
@@ -105,7 +126,7 @@ export function hostDeploymentBlocker(
     installed.jobId!==canary.id||installed.sourceCommit!==check.hostSource||
     installed.installerSha256!==check.installerSha256||installed.physicalHost!==check.physicalHost||
     installed.installedVersion!==artifact.installedVersion||installed.hostEntryAdmitted!==true||
-    !['notarized-developer-id','authenticode-windows'].includes(installed.nativeSignatureAdmitted))
+    !admittedHostInstaller(canary,release,deviceId,target.platform as 'mac'|'win'))
    return 'Original sealed host canary acceptance required: '+deviceId;
  const core=['host-package','original-guest','host-bridge','native-screen','click-type','audited-terminal','reconnect','responsiveness'] as const;
  if(core.some(name=>check.gates[name].state!=='verified')||
