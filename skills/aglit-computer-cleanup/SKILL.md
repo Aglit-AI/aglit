@@ -90,6 +90,12 @@ remain required. Embedded provider data requires owner-aware migration, never a
 forced recursive purge.
 The adjacent `inspect-managed-windows-deployment.ps1` runs in an exact owned native
 subprocess with a watchdog; a timed-out or incomplete probe preserves the bundle.
+Normal Windows deployment must preflight and upload every helper read from the
+installer's `PSScriptRoot`; a standalone maintenance bundle does not prove that
+transport closure. Parse only valid absolute path literals from the managed startup
+script, since Eglit's log strings contain characters illegal in a Windows path.
+Full-bundle inspection has a bounded three-minute default after a real cold native
+probe exceeded one minute; validate actual admission on the owning device.
 Retain its process handle and query the kernel exit status: Iris returned an empty
 PowerShell `Process.ExitCode` after a successful probe. Removal persists a private
 outside-Git intent before mutation and a completion receipt only after native absence,
