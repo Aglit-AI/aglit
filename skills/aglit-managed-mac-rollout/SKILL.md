@@ -5,7 +5,11 @@ description: Use when deploying, starting, inspecting, debugging, or validating 
 
 # Aglit Managed Mac Rollout
 
-Use the shared release archive path for internal Mac desktop deploys. The physical host is transport/orchestration only; the Aglit app must run inside the Tart guest VM.
+Use the shared release archive path for internal Mac desktop deploys. The native
+physical-host controller owns local UI and guest transport; the desktop/agent
+runtime and employee task execution run inside the originally assigned Tart VM.
+Host-controller installation and guest-runtime promotion are separate releases;
+verify each installed source and its actual behavior.
 
 For a SecurityAgent keychain dialog during app updates, follow
 [the VM-password procedure](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates)
@@ -24,6 +28,14 @@ and verify the failed operation succeeds before reporting recovery.
 `--skip-checks` is acceptable for rapid internal iteration only. Run the smallest relevant modular type check before landing correctness changes.
 
 Before starting heavy release work, inspect the shared build lease and its actual owner process. Queue behind a live owner; an idle CPU reading or external notarization wait does not make that owner stale. Keep the exact queued process handle and revalidate it before retrying. After the owned local build/signing work finishes, use the existing release-signal convention to release its CPU lease before external polling. Never release another job's lease or start duplicate release jobs because a progress observation timed out.
+
+Keep a frozen customer signing/notary checkout protected across release phases
+with the existing `git worktree lock --reason <owned-operation> <owned-checkout>`.
+Read back that exact lock reason and retain it through native child settlement;
+unlock only the owned reason when the checkout is no longer needed. A measured
+missing working directory caused pre-spawn `ENOENT`, before any Apple operation.
+Recheck the exact checkout/source and dependencies before the next phase; do not
+report that failure as an Apple delay or replay an uncertain native operation.
 
 ## Customer Mac signing and notarization
 
@@ -122,6 +134,15 @@ UID 501 on Agle's original `dev-base` while both SSH routes dropped new sessions
 Verify the original host UUID, enrollment/configuration, Tart/VZ occurrence and
 guest identity before mutations. Preserve the native operator's credentials,
 lease and source admission; do not install an agent or reassign a VM as fallback.
+
+For service recovery, discover the actual installed guest-agent plist, its Label
+and launchd domain before acting. Agle's original guest used
+`org.cirruslabs.tart-guest-daemon`; do not infer a label from the executable name
+or a different installation. Inspect its current PID/birth, last exit and owned
+commands. A stopped existing service can use `launchctl kickstart` without `-k`;
+restarting a live agent must preserve active commands and existing identity.
+Require the resulting service occurrence and a bounded successful `tart exec`
+before claiming recovery; a launchctl exit code alone is insufficient.
 
 A capture timeout does not authorize restarting WindowServer, the app, OS or VM.
 Before a specifically authorized recovery, retain the exact guest service PID,
