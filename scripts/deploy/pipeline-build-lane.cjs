@@ -64,7 +64,7 @@ function legacySourceIdentity(config, source, sha) {
   if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,owner)||git(source,['rev-parse','HEAD'])!==sha)throw Error('Exact legacy host source owner changed');
   return {source:stamp(sourceStat),git:stamp(gitStat),owner:crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')};
 }
-async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation, publicWorker = false } = {}) {
+async function checkout(config, source, sha, run, { hostApp = false, modelProxy = false, preservedHostSource, mobilePreparation, publicWorker = false, desktopHistory = false } = {}) {
   if (!/^[a-f0-9]{40}$/.test(sha)) throw Error('Invalid Pipeline source revision');
   const marker = path.join(path.dirname(source), 'source-owner.json');
   const repository = fs.realpathSync(config.repo);
@@ -114,6 +114,10 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   let sourceEnvironment = process.env;
   const fetch = ['fetch','--no-tags','--no-auto-maintenance','--no-recurse-submodules'];
   try { git(source, ['rev-parse','--verify','HEAD']); fetch.push('--negotiation-tip=HEAD'); } catch { /* Fresh or interrupted initialization has no HEAD yet. */ }
+  // Shared Chrome extension versions require the complete selected Git graph.
+  // Keep sparse/blob filtering; acquire history once in this owned desktop lane,
+  // before compiling or packaging, without inventing a revision-count receipt.
+  if (desktopHistory && git(source, ['rev-parse','--is-shallow-repository']) === 'true') fetch.push('--unshallow');
   if (config.githubExecutable) {
     if (!path.isAbsolute(config.githubExecutable)) throw Error('Pipeline GitHub CLI must be absolute');
     const quote = value => "'" + value.replace(/'/g, "'\"'\"'") + "'";
@@ -146,6 +150,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
     // The server-authorized exact commit is still verified after checkout.
     await run('git', ['-c','credential.helper=','-c','credential.helper='+helper,'-c','credential.useHttpPath=true',...fetch,'--filter=blob:none','--','https://github.com/Aglit-AI/monorepo.git',sha], { cwd:source, capture:true, env });
   } else await run('git', [...fetch, '--', config.repo, sha], { cwd:source, capture:true });
+  if (desktopHistory && git(source, ['rev-parse','--is-shallow-repository']) !== 'false') throw Error('Complete desktop extension Git history required before compilation');
   if (git(source, ['rev-parse', '--verify', sha + '^{commit}']) !== sha) throw Error('Pipeline source revision unavailable');
   git(source, ['update-ref', 'refs/pipeline/source', sha]);
   const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json'], sourceEnvironment));
@@ -204,7 +209,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   try {
     assertFreeSpace(paths.store);
     await require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id, {job,authorize});
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', desktopHistory: !job.resourceId && job.deploymentTarget !== 'host-controller' && job.buildMode !== 'managed-runtime', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // The exclusive lane and shared-store transaction own mutable resources.
