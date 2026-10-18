@@ -170,6 +170,10 @@ function signedHelper(file, noEntitlements = false) {
       currentTransportCode(bytes.subarray(0, at)); noEntitlements = true;
     } finally { bytes.fill(0); fs.closeSync(fd); }
   }
+  signedPublisherHelper(file, noEntitlements);
+}
+// Read-only historical app admission; current package helpers use signedHelper.
+function signedPublisherHelper(file, noEntitlements = false) {
   native('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, file]);
   need(native('/usr/bin/lipo', ['-archs', file]) === 'arm64');
   const details = require('node:child_process').spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', file],
@@ -186,4 +190,4 @@ function signedHelper(file, noEntitlements = false) {
   }
 }
 // Closed build-only consumers supply checked-in schemas; no runtime admission API.
-module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, publisher };
+module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedPublisherHelper, publisher };

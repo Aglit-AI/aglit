@@ -69,14 +69,17 @@ function signature(app, requireNotary = true) {
   c.need(c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', info]) === 'ai.aglit.desktop' &&
     c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', info]) === 'Aglit AI');
 }
-function resources(app, rows) {
+function resources(app, rows, historical = false) {
   const custody = new c.Custody();
   try {
     const directory = path.join(app, 'Contents/Resources'); custody.directory(directory);
     for (const row of rows) {
       const item = custody.file(path.join(directory, row.name), row.size);
       c.need(item.size === row.size && custody.hash(item) === row.sha256);
-      if (helperNames.includes(row.name)) c.signedHelper(item.file, row.name === 'customer-tart-lifetime');
+      if (helperNames.includes(row.name)) {
+        if (historical && row.name === 'customer-tart-channel') c.signedPublisherHelper(item.file, true);
+        else c.signedHelper(item.file, row.name === 'customer-tart-lifetime');
+      }
     }
     custody.stable();
   } finally { custody.close(); }
@@ -84,7 +87,7 @@ function resources(app, rows) {
 function assertOriginalApp(app, original, material, rows, custody) {
   const physicalAsar = custody.file(path.join(app, 'Contents/Resources/app.asar'), 2 * 1024 ** 2);
   c.need(custody.hash(physicalAsar) === original.asarSha256 && original.asarSha256 === material.originalAppAsarSha256);
-  resources(app, rows); signature(app); custody.stable();
+  resources(app, rows, true); signature(app); custody.stable();
 }
 function heldTarget(custody, recovery, tart) {
   const profile = path.join(recovery.candidateRoot, 'native-profile');
@@ -146,9 +149,18 @@ async function main(argv, worker = false) {
       const item = custody.file(path.join(app, 'Contents/Resources', name), 1048576); c.need(custody.hash(item) === expected[index]);
       if (name === 'customer-guest-desktop-observer') c.need(item.size === material.desktopPayload.observerBytes);
       if (name === 'customer-tart-lifetime') c.need(item.size === material.lifetimeHelper.bytes);
-      c.signedHelper(item.file, name === 'customer-tart-lifetime'); return { ...item, name, sha256: expected[index] };
+      if (name === 'customer-tart-channel') c.signedPublisherHelper(item.file, true);
+      else c.signedHelper(item.file, name === 'customer-tart-lifetime');
+      return { ...item, name, sha256: expected[index] };
     })];
     assertOriginalApp(app, accepted, recovery, rows, custody);
+    // The old material/operation remains immutable. Select only the existing current
+    // transport for the new private diagnostic package, never the older guardian.
+    ownedAncestors(custody, path.dirname(input.transportHelperFile));
+    const transportItem = custody.file(input.transportHelperFile, 1048576);
+    c.need(custody.hash(transportItem) === recovery.transportHelperSha256);
+    c.signedHelper(transportItem.file, true); custody.stable();
+    const currentTransport = { ...transportItem, name: 'customer-tart-channel', sha256: recovery.transportHelperSha256 };
     const tartApp = path.join(recovery.candidateRoot, 'tart.app'); custody.directory(tartApp);
     const tart = path.join(tartApp, 'Contents/MacOS/tart'); c.need(custody.hash(custody.file(tart, 256 * 1024 ** 2)) === recovery.tartSha256);
     c.native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', tartApp]);
@@ -197,11 +209,14 @@ async function main(argv, worker = false) {
     }
     // Normal packaging into a distinct unsigned output, followed by a new parent seal.
     fs.unlinkSync(newAsar); await asar.module.createPackage(application, newAsar); fs.chmodSync(newAsar, 0o644);
+    resources(copy, rows, true);
+    fs.unlinkSync(path.join(resourcesPath, 'customer-tart-channel'));
+    t.copyHeld(transportItem, path.join(resourcesPath, 'customer-tart-channel'), 0o755);
     t.copyHeld(recoveryItem, path.join(resourcesPath, recoveryName), 0o600);
     const info = path.join(copy, 'Contents/Info.plist'); const header = asar.module.getRawHeader(newAsar); c.need(typeof header.headerString === 'string');
     const integrity = createHash('sha256').update(header.headerString).digest('hex');
     execFileSync('/usr/bin/python3', ['-I', '-S', '-c', 'import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,"rb")); d["ElectronAsarIntegrity"]={"Resources/app.asar":{"algorithm":"SHA256","hash":sys.argv[2]}}; f=open(p,"wb"); plistlib.dump(d,f); f.flush(); import os; os.fsync(f.fileno()); f.close()', info, integrity], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 65536 });
-    const allRows = [...rows, { ...recoveryItem, name: recoveryName, sha256: input.recoveryInputSha256 }];
+    const allRows = [...rows.map(row => row.name === 'customer-tart-channel' ? currentTransport : row), { ...recoveryItem, name: recoveryName, sha256: input.recoveryInputSha256 }];
     resources(copy, allRows); t.packagedMain(copy, asar.module, mainBytes, packageManifest, 'before-sign'); custody.stable();
     phase = 'qualification-native-sign';
     const requireBuilder = createRequire(require.resolve('electron-builder/package.json', { paths: [desktop] })); const sign = requireBuilder('app-builder-lib/out/codeSign/macCodeSign').sign;
@@ -222,7 +237,7 @@ async function main(argv, worker = false) {
         infoPlistSha256: hash(info, 65536),
         executableSha256: hash(path.join(copy, 'Contents/MacOS/Aglit AI'), 256 * 1024 ** 2),
         codeResourcesSha256: hash(path.join(copy, 'Contents/_CodeSignature/CodeResources'), 16 * 1024 ** 2),
-        transportHelperSha256: expected[0], vncHelperSha256: expected[1], observerHelperSha256: expected[2], lifetimeHelperSha256: expected[3],
+        transportHelperSha256: recovery.transportHelperSha256, vncHelperSha256: expected[1], observerHelperSha256: expected[2], lifetimeHelperSha256: expected[3],
       };
       hash(newAsar, 2 * 1024 ** 2);
       for (const row of allRows) c.need(hash(path.join(resourcesPath, row.name), row.size) === row.sha256);
