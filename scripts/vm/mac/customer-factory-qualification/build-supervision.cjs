@@ -12,7 +12,7 @@ const portableEntry = path.join(root, 'scripts/deploy/build-customer-mac-portabl
 const recoveryEntry = path.join(__dirname, 'identify-recovery/build.cjs');
 const programs = new Map([
   [entry, Object.freeze({entry,relative:'scripts/vm/mac/customer-factory-qualification/build.cjs',flag:'--confirm-native-qualification-build',receipt:'aglit-customer-mac-factory-qualification-build-receipt-v1'})],
-  [recoveryEntry, Object.freeze({entry:recoveryEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/build.cjs',flag:'--confirm-native-preserved-identify-build',receipt:'aglit-customer-mac-identify-recovery-build-receipt-v1'})],
+  [recoveryEntry, Object.freeze({entry:recoveryEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/build.cjs',flag:'--confirm-native-preserved-identify-build',receipt:'aglit-customer-mac-identify-recovery-signed-package-v1'})],
   [portableEntry, Object.freeze({entry:portableEntry,relative:'scripts/deploy/build-customer-mac-portable-git.cjs',flag:'--confirm-native-portable-git-build',receipt:'aglit-customer-mac-portable-git-build-receipt-v1'})],
 ]);
 let workerProgram;
@@ -200,7 +200,7 @@ function nativeEnvironment(notary) {
   return env;
 }
 function existingKeychainEnvironment() { return nativeEnvironment(true); }
-function workerEnvironment(program) { return nativeEnvironment(program.entry === entry || program.entry === recoveryEntry); }
+function workerEnvironment(program) { return nativeEnvironment(program.entry === entry); }
 function context(value) {
   need(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => ['repo','entry','input','deadlineMs'].includes(key)) &&
     value.repo === root && programs.has(value.entry) && path.isAbsolute(value.input) && !/[\0\r\n]/.test(value.input));

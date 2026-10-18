@@ -55,13 +55,15 @@ function appBytes(app) {
   };
   visit(app); return total;
 }
-function signature(app) {
+function signature(app, requireNotary = true) {
   c.native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', c.publisher, app]);
   const details = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', app], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 65536 });
   c.need(!details.error && details.status === 0 && hasHardenedCodeDirectory(details.stderr.toString()));
-  c.native('/usr/bin/xcrun', ['stapler', 'validate', app], 60000);
-  c.need(c.native('/usr/sbin/spctl', ['--status']) === 'assessments enabled');
-  c.native('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+  if (requireNotary) {
+    c.native('/usr/bin/xcrun', ['stapler', 'validate', app], 60000);
+    c.need(c.native('/usr/sbin/spctl', ['--status']) === 'assessments enabled');
+    c.native('/usr/sbin/spctl', ['--assess', '--type', 'execute', app]);
+  }
   const info = path.join(app, 'Contents/Info.plist');
   c.need(c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', info]) === 'ai.aglit.desktop' &&
     c.native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleExecutable', info]) === 'Aglit AI');
@@ -111,7 +113,8 @@ async function main(argv, worker = false) {
   try {
     if (worker) await supervision.assertOwnedWorker({ repo, entry: __filename, input: cli.input });
     ownedAncestors(custody, path.dirname(cli.input));
-    const input = closed(c.parse(custody.small(custody.file(cli.input, 65536, true)).toString()), buildSchema);
+    const inputBytes = custody.small(custody.file(cli.input, 65536, true));
+    const input = closed(c.parse(inputBytes.toString()), buildSchema);
     c.need(process.platform === 'darwin' && process.arch === 'arm64' && process.getuid() > 0);
     const base = path.join(os.userInfo().homedir, '.aglit-ai/purgeable-artifacts');
     c.need(path.dirname(input.candidateDirectory) === base && /^customer-factory-identify-recovery-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(path.basename(input.candidateDirectory)));
@@ -156,7 +159,6 @@ async function main(argv, worker = false) {
     if (!worker) return await supervision.runOwnedWorker({ repo, entry: __filename, input: cli.input, deadlineMs: 2700000 });
     heldTarget(custody, recovery, tart);
     c.need(!['SKIP_CODE_SIGNING', 'APPLE_SKIP_NOTARIZE'].some(key => (process.env[key] || '').trim()) && (process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').toLowerCase() !== 'false');
-    const profile = process.env.APPLE_NOTARY_PROFILE; c.need(typeof profile === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(profile));
     const directory = path.join(candidate, 'build-' + randomUUID()); fs.mkdirSync(directory, { mode: 0o700 }); custody.directory(directory, true);
     for (const name of ['cache', 'tmp']) fs.mkdirSync(path.join(directory, name), { mode: 0o700 });
     const tmp = path.join(directory, 'tmp'); const caches = path.join(directory, 'cache');
@@ -198,15 +200,44 @@ async function main(argv, worker = false) {
     await sign({ app: copy, platform: 'darwin', type: 'distribution', version: electron.version, identity: 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)', identityValidation: true, strictVerify: true, preAutoEntitlements: false,
       ignore: file => pinned.has(file), optionsForFile: file => ({ hardenedRuntime: true, entitlements: path.join(desktop, file === copy ? 'entitlements.mac.plist' : 'entitlements.mac.inherit.plist') }) });
     resources(copy, allRows); t.packagedMain(copy, asar.module, mainBytes, packageManifest, 'after-signing'); custody.stable();
-    phase = 'qualification-notarize';
-    await notarizer.module.notarize({ appPath: copy, keychainProfile: profile, keychain: path.join(os.userInfo().homedir, 'Library/Keychains/login.keychain-db'), tool: 'notarytool' });
-    signature(copy); resources(copy, allRows); const packed = t.packagedMain(copy, asar.module, mainBytes, packageManifest, 'final');
-    assertOriginalApp(app, accepted, recovery, rows, custody); t.frozen(input.toolingSourceCommit); custody.stable(); capacity(candidate);
-    phase = 'qualification-final-rename'; const finalApp = path.join(candidate, 'Aglit AI.app'); c.need(!fs.existsSync(finalApp));
-    c.native('/usr/bin/python3', ['-I', '-S', '-c', 'import ctypes,sys; l=ctypes.CDLL("/usr/lib/libSystem.B.dylib",use_errno=True); f=l.renamex_np; f.argtypes=[ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint]; f.restype=ctypes.c_int; sys.exit(0 if f(sys.argv[1].encode(),sys.argv[2].encode(),4)==0 else 1)', copy, finalApp]); custody.sync(candidate);
-    const toolVersions = Object.fromEntries([esbuild, builder, electron, notarizer, asar, protobuf].map((item, index) => [['esbuild', 'electron-builder', 'electron', '@electron/notarize', '@electron/asar', 'protobufjs'][index], item.version]));
-    const receipt = closed({ kind: 'aglit-customer-mac-identify-recovery-build-receipt-v1', sourceCommit: input.toolingSourceCommit, originalAcceptanceReceiptSha256: input.originalAcceptanceReceiptSha256, originalAsarSha256: accepted.asarSha256, recoveryInputSha256: input.recoveryInputSha256, materialSha256: input.materialSha256, mainSha256: packed.mainSha256, asarSha256: packed.asarSha256, signedApp: finalApp, toolVersions, copiedAcceptedRuntime: true, notarized: true, nativeExecuted: false, qualificationExecuted: false, distributionEligible: false }, buildSchema.$defs.receipt);
-    t.writeNew(path.join(directory, 'build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n'); custody.sync(directory); custody.stable(); return receipt;
+    // This fixed canonical stage stops after physical signing. Notary continuation
+    // and physical acceptance consume a hash-held package; no final rename here.
+    signature(copy, false); resources(copy, allRows); const packed = t.packagedMain(copy, asar.module, mainBytes, packageManifest, 'final');
+    const sealed = new c.Custody();
+    try {
+      sealed.directory(copy); sealed.directory(path.join(copy, 'Contents')); sealed.directory(resourcesPath);
+      sealed.directory(path.join(copy, 'Contents/MacOS')); sealed.directory(path.join(copy, 'Contents/_CodeSignature'));
+      const hash = (file, maximum) => sealed.hash(sealed.file(file, maximum));
+      const sealedPayload = {
+        packageJsonSha256: c.sha(packageBytes),
+        infoPlistSha256: hash(info, 65536),
+        executableSha256: hash(path.join(copy, 'Contents/MacOS/Aglit AI'), 256 * 1024 ** 2),
+        codeResourcesSha256: hash(path.join(copy, 'Contents/_CodeSignature/CodeResources'), 16 * 1024 ** 2),
+        transportHelperSha256: expected[0], vncHelperSha256: expected[1], observerHelperSha256: expected[2], lifetimeHelperSha256: expected[3],
+      };
+      hash(newAsar, 2 * 1024 ** 2);
+      for (const row of allRows) c.need(hash(path.join(resourcesPath, row.name), row.size) === row.sha256);
+      assertOriginalApp(app, accepted, recovery, rows, custody); t.frozen(input.toolingSourceCommit); custody.stable(); sealed.stable();
+      const archive = path.join(directory, 'signed-package.zip'); c.need(!fs.existsSync(archive));
+      // Worst-case ZIP storage can exceed raw bytes slightly; preserve reserve
+      // for an uncompressed copy plus bounded ZIP/resource-fork overhead.
+      capacity(candidate, appBytes(copy) + 64 * 1024 ** 2);
+      phase = 'qualification-package';
+      c.native('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', copy, archive], 300000);
+      fs.chmodSync(archive, 0o600); const archiveItem = custody.file(archive, 3 * 1024 ** 3, true);
+      const archiveBinding = { file: archive, sha256: custody.hash(archiveItem), bytes: archiveItem.size };
+      fs.fsyncSync(archiveItem.fd); signature(copy, false); resources(copy, allRows);
+      t.packagedMain(copy, asar.module, mainBytes, packageManifest, 'final'); sealed.stable();
+      assertOriginalApp(app, accepted, recovery, rows, custody); t.frozen(input.toolingSourceCommit); custody.stable(); capacity(candidate);
+      const toolVersions = Object.fromEntries([esbuild, builder, electron, notarizer, asar, protobuf].map((item, index) => [['esbuild', 'electron-builder', 'electron', '@electron/notarize', '@electron/asar', 'protobufjs'][index], item.version]));
+      const receipt = closed({ kind: 'aglit-customer-mac-identify-recovery-signed-package-v1', sourceCommit: input.toolingSourceCommit,
+        buildInputSha256: c.sha(inputBytes), originalAcceptanceReceiptSha256: input.originalAcceptanceReceiptSha256,
+        originalAsarSha256: accepted.asarSha256, recoveryInputSha256: input.recoveryInputSha256, materialSha256: input.materialSha256,
+        mainSha256: packed.mainSha256, asarSha256: packed.asarSha256, signedApp: copy, archive: archiveBinding, sealedPayload, toolVersions,
+        copiedAcceptedRuntime: true, notarized: false, nativeExecuted: false, qualificationExecuted: false, distributionEligible: false }, buildSchema.$defs.receipt);
+      t.writeNew(path.join(directory, 'signed-package-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+      custody.sync(directory); custody.stable(); sealed.stable(); return receipt;
+    } finally { sealed.close(); }
   } finally {
     try { if (esbuild) esbuild.module.stop(); custody.close(); }
     finally { for (const [key, value] of environment) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } }

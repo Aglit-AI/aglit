@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Private build-only retained-clone diagnostic packaging. Never a public release/catalog/runtime selector.",
+  "description": "Private physical signing and sealed transport only. Notary continuation and physical acceptance are separate; never a public release/catalog/runtime selector.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -68,11 +68,14 @@
         "notarized",
         "nativeExecuted",
         "qualificationExecuted",
-        "distributionEligible"
+        "distributionEligible",
+        "buildInputSha256",
+        "archive",
+        "sealedPayload"
       ],
       "properties": {
         "kind": {
-          "const": "aglit-customer-mac-identify-recovery-build-receipt-v1"
+          "const": "aglit-customer-mac-identify-recovery-signed-package-v1"
         },
         "sourceCommit": {
           "type": "string",
@@ -149,7 +152,7 @@
           "const": true
         },
         "notarized": {
-          "const": true
+          "const": false
         },
         "nativeExecuted": {
           "const": false
@@ -159,6 +162,83 @@
         },
         "distributionEligible": {
           "const": false
+        },
+        "buildInputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "archive": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "file",
+            "sha256",
+            "bytes"
+          ],
+          "properties": {
+            "file": {
+              "type": "string",
+              "pattern": "^/[^\\u0000\\r\\n]+$",
+              "maxLength": 4096
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3221225472
+            }
+          }
+        },
+        "sealedPayload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "packageJsonSha256",
+            "infoPlistSha256",
+            "executableSha256",
+            "codeResourcesSha256",
+            "transportHelperSha256",
+            "vncHelperSha256",
+            "observerHelperSha256",
+            "lifetimeHelperSha256"
+          ],
+          "properties": {
+            "packageJsonSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "infoPlistSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "executableSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "codeResourcesSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "transportHelperSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "vncHelperSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "observerHelperSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "lifetimeHelperSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
         }
       }
     },
