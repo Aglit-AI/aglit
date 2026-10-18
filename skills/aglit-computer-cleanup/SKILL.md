@@ -405,6 +405,15 @@ removed paths and actual free-byte delta. Never use blanket source-tree protecti
 evidence that disposable generated files require retention, or blanket media deletion
 as a substitute for these file-level checks.
 
+When an old independent review HEAD is absent from the main repository, inspect
+its original local recovery objects before treating the media allocation as
+unrecoverable. For exact identical committed screenshots, the explicit native
+`scripts/deploy/share-tracked-review-media.py` operation can preserve both
+repositories and every file while sharing APFS bytes. Use its adjacent runbook,
+review a bounded preview, qualify one actual file, and retain net free bytes.
+This grants no source deletion or lifecycle adoption; unavailable recovery objects,
+active native references, changed media/indexes and unknown metadata stay protected.
+
 Report every category with completed counts or observed skipped reasons. Record before
 and after free bytes and signed net delta separately from logical/allocated object sizes;
 concurrent writes and APFS sharing prevent equating those values. Attach original
