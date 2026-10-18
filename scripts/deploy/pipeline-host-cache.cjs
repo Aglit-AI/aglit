@@ -99,7 +99,7 @@ async function identity({source,producer,recipeSha256,dependencyRoot}) {
  const pin=JSON.parse(frozen.get('package.json').toString('utf8')).devDependencies?.yaml;
  if(!parser.startsWith(dependencyRoot+path.sep)||!/^\d+\.\d+\.\d+$/.test(pin??'')||JSON.parse(fs.readFileSync(parser,'utf8')).version!==pin)throw Error('Exact frozen YAML parser must be provisioned in the runner runtime');
  const yaml=own('yaml');
- const toolchain={node:process.version,nodeSha256:digest(await fs.promises.readFile(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
+ const toolchain={compilerInputCustody:'private-single-link-copy-v1',node:process.version,nodeSha256:digest(await fs.promises.readFile(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
  if(process.platform==='darwin')toolchain.osBuild=(await executeFile('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096})).stdout.trim();
  if(process.platform==='darwin')toolchain.xcode=(await executeFile('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536})).stdout.trim();
  const value={sourceSha256:digest(JSON.stringify(recipeSha256===undefined?files:{files,recipeSha256})),dependencySha256:dependencyIdentity(lock,yaml),toolchainSha256:digest(JSON.stringify(toolchain)),platform:producer.platform,arch:process.arch,buildFlavor:producer.buildFlavor??'customer-full',inputs:Object.entries(producer.inputs).map(([key,input])=>[key,input.sha256]).sort((a,b)=>a[0].localeCompare(b[0])),publisher:producer.platform==='mac'?producer.publisherIdentity:producer.windowsPublisher?JSON.stringify(producer.windowsPublisher):'unsigned'};
