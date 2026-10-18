@@ -26,6 +26,8 @@ function nativeDesktopQualification(channel){
  if(!/"Developer ID Application: Aglit AI, Inc\. \(8DVJD3J343\)"/.test(identities))return null;
  if(!path.isAbsolute(native('/usr/bin/xcrun',['--find','clang'])))return null;
  for(const relative of ['scripts/deploy/pipeline-archive-candidate.cjs','scripts/deploy/pipeline-managed-runtime.cjs','packages/desktop-app/scripts/deploy.js'])if(!fs.statSync(path.join(p.sourceRoot,relative)).isFile())return null;
- return {ticket:handoff.ticket,proof:{version:1,platform:'mac',producer:'managed-shell-v1',jobId:p.jobId,source:p.source,configurationDigest:p.configurationSha256,planDigest:handoff.planDigest,pid:process.pid,birthDigest,checkedAt:Date.now()}};
+ const checkedAt=require('./pipeline-listener-update.cjs').listenerHandoffCheckedAt({file,planDigest:handoff.planDigest,birthDigest});
+ if(checkedAt===null)return null;
+ return {ticket:handoff.ticket,proof:{version:1,platform:'mac',producer:'managed-shell-v1',jobId:p.jobId,source:p.source,configurationDigest:p.configurationSha256,planDigest:handoff.planDigest,pid:process.pid,birthDigest,checkedAt}};
 }
 module.exports={nativeDesktopQualification};

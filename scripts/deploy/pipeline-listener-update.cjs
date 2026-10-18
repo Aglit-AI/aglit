@@ -216,12 +216,21 @@ async function acknowledgeListenerStartup({config,configPath,api,kind}){
  const selector=selectorState(p.selector,kind);if(selector.pid!==process.pid||selector.plist.ProgramArguments[1]!==p.newScript||selector.plist.EnvironmentVariables?.AGLIT_PIPELINE_LISTENER_HANDOFF!==file)throw Error('Loaded listener is not the selected original native owner');
  const birthDigest=birth(process.pid);
  const result=await api({action:'listener-ready',listenerKind:kind,jobId:p.jobId,ticket:handoff.ticket,planDigest:handoff.planDigest,source:p.source,pid:process.pid,birthDigest});
- if(result.listenerUpdate?.state!==(kind==='build'?'build-ready':'verified')||(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)!==process.pid||(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)!==birthDigest||birth(process.pid)!==birthDigest)throw Error('Original successor receipt unconfirmed');
- acknowledgedListenerOccurrence={file,planDigest:handoff.planDigest,pid:process.pid,birthDigest};
+ if(result.listenerUpdate?.state!==(kind==='build'?'build-ready':'verified')||(kind==='build'?result.listenerUpdate.buildNewPid:result.listenerUpdate.newPid)!==process.pid||(kind==='build'?result.listenerUpdate.buildBirthDigest:result.listenerUpdate.newBirthDigest)!==birthDigest||!Number.isSafeInteger(result.listenerUpdate.updatedAt)||result.listenerUpdate.updatedAt<1||birth(process.pid)!==birthDigest)throw Error('Original successor receipt unconfirmed');
+ acknowledgedListenerOccurrence={file,planDigest:handoff.planDigest,pid:process.pid,birthDigest,serverUpdatedAt:result.listenerUpdate.updatedAt,receivedAt:process.hrtime.bigint()};
 }
 function listenerHandoffProcessReady({file,planDigest,birthDigest}){
  const occurrence=acknowledgedListenerOccurrence;
  return !!occurrence&&occurrence.file===file&&occurrence.planDigest===planDigest&&occurrence.pid===process.pid&&occurrence.birthDigest===birthDigest;
+}
+function listenerHandoffCheckedAt(identity){
+ if(!listenerHandoffProcessReady(identity))return null;
+ const occurrence=acknowledgedListenerOccurrence,elapsed=process.hrtime.bigint()-occurrence.receivedAt;
+ if(elapsed<0n)return null;
+ // The authenticated server receipt predates its arrival here. Advancing that
+ // lower bound monotonically avoids advertising a future local wall clock.
+ const checkedAt=occurrence.serverUpdatedAt+Number(elapsed/1000000n);
+ return Number.isSafeInteger(checkedAt)&&checkedAt>0?checkedAt:null;
 }
 function listenerHandoffPairReady({config,configPath,kind}){
  const file=process.env.AGLIT_PIPELINE_LISTENER_HANDOFF;if(!file)return true;
@@ -248,4 +257,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
