@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Plan-default signing of only the three reviewed customer desktop outputs."""
+"""Plan-default signing of one closed three-helper compiler profile."""
 import hashlib
 import json
 import os
@@ -11,13 +11,14 @@ import resource
 import signal
 import stat
 import sys
+import subprocess
 import time
 import types
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SCHEMA = HERE / "customer-desktop-signing.schema.json"
-SCHEMA_SHA = "95de4c6b5e9297a415b137de5676129469d5e717b9e940b8d0ae2b7751dfd5a1"
+SCHEMA_SHA = "c71d5e383b7865264c406a8376e34a14cf6d9e6b2c88a52494a416eea0327642"
 SUPPORT = HERE / "sign-customer-bootstrap.py"
 SUPPORT_SHA = "abf4f7853396adbc0cfa4e3a0785666a4ba8db18ff3c11fb972c86e4e93c0bf6"
 PREREQUISITE_SHA = "34a89f331d1a4869107051f3919812f6700397636a76ed97807c64c04d4a11c5"
@@ -29,6 +30,10 @@ READY_FALSE = {key: False for key in ("executed", "installed", "notarized", "fac
     "firstGuiLoginVerified", "postLoginVolumeOwnershipVerified", "runtimeReady", "distributionEligible")}
 support = contracts = custody = None
 bindings = context = reused = None
+active_profile = None
+active_compile_source = COMPILE_SOURCE
+active_receipt_sha = COMPILE_RECEIPT_SHA
+active_receipt_bytes = 10227
 stage, category = "input", "guard"
 aborted = False
 
@@ -87,6 +92,14 @@ def identical(left, right):
 
 def validate(value, rule, depth=0):
     need(depth <= 12, "schema")
+    if "anyOf" in rule:
+        for choice in rule["anyOf"]:
+            try:
+                validate(value, choice, depth + 1)
+                return
+            except ValueError:
+                pass
+        need(False, "schema")
     if "$ref" in rule:
         need(set(rule) == {"$ref"} and rule["$ref"].startswith("#/$defs/"), "schema")
         name = rule["$ref"][len("#/$defs/"):]
@@ -128,13 +141,32 @@ def load_support():
     reused = fixed(contracts["$defs"]["reusedBootstrap"])
 
 
+
+def select_compile_profile(value):
+    global active_profile, active_compile_source, active_receipt_sha, active_receipt_bytes, bindings
+    active_profile = value.get("compileProfile")
+    if active_profile is None:
+        active_compile_source, active_receipt_sha, active_receipt_bytes = COMPILE_SOURCE, COMPILE_RECEIPT_SHA, 10227
+        bindings = fixed(contracts["$defs"]["compileBindings"])
+    else:
+        need(active_profile == "guardian-e978", "schema")
+        provenance = fixed(contracts["$defs"]["guardianCompilerProvenance"])
+        active_compile_source = provenance["compileSourceCommit"]
+        active_receipt_sha, active_receipt_bytes = provenance["compilerReceiptSha256"], provenance["compilerReceiptBytes"]
+        bindings = fixed(contracts["$defs"]["guardianCompileBindings"])
+
+
+def result_rule(name):
+    return "guardian" + name.capitalize() if active_profile and name in ("plan", "admission", "signed", "admitted") else name
+
+
 def emit(value, name):
     # Bootstrap validation recursively resolves its original global validator.
     # Scope only this emission's callback; preserve original validation and the
     # current held ledger state/ledger checks in the reviewed support library.
     callback = types.FunctionType(support["emit"].__code__, {**support, "validate": validate},
                                   "customer_desktop_emit")
-    callback(value, name, contracts)
+    callback(value, result_rule(name), contracts)
 
 
 def interrupt(_number, _frame):
@@ -197,9 +229,12 @@ def initialize(input_path, raw_input, value, require_fifo):
 
 
 def bound_fields(value, raw_input):
-    return {"toolingSourceCommit": value["toolingSourceCommit"], "compileSourceCommit": COMPILE_SOURCE,
-            "inputSha256": sha(raw_input), "compilerReceiptSha256": COMPILE_RECEIPT_SHA,
+    result = {"toolingSourceCommit": value["toolingSourceCommit"], "compileSourceCommit": active_compile_source,
+            "inputSha256": sha(raw_input), "compilerReceiptSha256": active_receipt_sha,
             "compileBindings": bindings, "sourceContext": context, "reusedBootstrap": reused}
+    if active_profile:
+        result.update(compileProfile=active_profile, compiler=fixed(contracts["$defs"]["guardianCompilerProvenance"])["compiler"])
+    return result
 
 
 def packet(root, consumed=False):
@@ -214,7 +249,7 @@ def packet(root, consumed=False):
     if consumed:
         expected |= {"unsigned", "outputs", "signing-receipt.json"}
     need(set(os.listdir(root)) == expected, "custody")
-    rows = [{"name": "compilation-receipt.json", "sha256": COMPILE_RECEIPT_SHA, "bytes": 10227}]
+    rows = [{"name": "compilation-receipt.json", "sha256": active_receipt_sha, "bytes": active_receipt_bytes}]
     rows += [{"name": name, "sha256": binding["unsignedSha256"], "bytes": binding["unsignedBytes"]}
              for name, binding in bindings.items()]
     sources = [{"path": binding["sourcePath"], "gitBlob": binding["sourceGitBlob"],
@@ -227,14 +262,19 @@ def packet(root, consumed=False):
         contents[row["name"]] = private_file(root / "packet" / row["name"], 0o400)
         need(len(contents[row["name"]]) == row["bytes"] and sha(contents[row["name"]]) == row["sha256"], "custody")
     receipt = support["parse"](contents["compilation-receipt.json"])
-    need(receipt["sourceCommit"] == COMPILE_SOURCE and receipt["nativePriority"] == 19 and
+    need(receipt["sourceCommit"] == active_compile_source and receipt["nativePriority"] == 19 and
          identical(receipt["compilerInputs"], sources[:3]) and identical(receipt["contractContext"], context) and
          len(receipt["compiles"]) == 3 and all(receipt[key] is False for key in
              ("executed", "signed", "installed", "factoryBooted", "runtimeReady", "distributionEligible")), "compiler")
+    if active_profile:
+        need(receipt["allObservedCompilerPidsClosed"] is True and identical(receipt["compiler"], fixed(contracts["$defs"]["guardianCompilerProvenance"])["compiler"]), "compiler")
     for name, binding in bindings.items():
         compile_rows = [row for row in receipt["compiles"] if row["output"]["name"] == name]
+        expected_output = {"name": name, "bytes": binding["unsignedBytes"], "sha256": binding["unsignedSha256"]}
+        if active_profile:
+            expected_output["codePrefixSha256"] = binding["codePrefixSha256"]
         need(len(compile_rows) == 1 and compile_rows[0]["exitCode"] == 0 and
-             identical(compile_rows[0]["output"], {"name": name, "bytes": binding["unsignedBytes"], "sha256": binding["unsignedSha256"]}), "compiler")
+             identical(compile_rows[0]["output"], expected_output), "compiler")
         support["ns"]["macho"](contents[name], 16777228, 0, binding["codePrefixSha256"])
     for row in sources:
         raw = contents[Path(row["path"]).name]
@@ -321,8 +361,13 @@ def sign(root, value, raw_input, contents):
     fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW | os.O_CLOEXEC)
     support.update(progress=fd, progress_path=path, progress_identity=stamp(info))
     need(stamp(os.fstat(fd)) == stamp(info), "progress")
-    unlock = held(support["UNLOCK"], 65536)
-    need(sha(unlock) == support["UNLOCK_SHA"], "source")
+    unlock_path, unlock_sha = support["UNLOCK"], support["UNLOCK_SHA"]
+    if active_profile:
+        unlock_binding = fixed(contracts["$defs"]["guardianCompilerProvenance"])["unlockSource"]
+        need(unlock_binding["path"] == "scripts/deploy/managed-macos-unlock-keychains.py", "source")
+        unlock_path, unlock_sha = REPO / unlock_binding["path"], unlock_binding["sha256"]
+    unlock = held(unlock_path, 65536)
+    need(sha(unlock) == unlock_sha, "source")
     custody.stable()
     support["ns"]["queues"](custody, 501)
     stage = "admission"
@@ -330,12 +375,72 @@ def sign(root, value, raw_input, contents):
     stage = "unlock"
     os.environ.clear()
     os.environ.update(support["ns"]["ENV"])
-    private = {"__name__": "root_approved_private_unlock", "__file__": str(support["UNLOCK"])}
-    exec(compile(unlock, str(support["UNLOCK"]), "exec"), private)
+    private = {"__name__": "root_approved_private_unlock", "__file__": str(unlock_path)}
+    if not active_profile:
+        exec(compile(unlock, str(unlock_path), "exec"), private)
     original_argv = sys.argv
-    sys.argv = [str(support["UNLOCK"])]
+    sys.argv = [str(unlock_path)]
     try:
-        need(private["main"]() == "existing-keychains-unlocked", "unlock")
+        if active_profile:
+            payload = bytearray(sys.stdin.buffer.read(65537))
+            items = None
+            child = None
+            try:
+                need(len(payload) <= 65536, "unlock")
+                items = json.loads(payload)
+                expected = [str(Path.home() / "Library/Keychains" / name) for name in unlock_binding["keychainNames"]]
+                need(type(items) is list and len(items) == len(expected) and
+                     all(type(item) is dict and set(item) == {"path", "password"} for item in items) and
+                     sorted(item["path"] for item in items) == sorted(expected), "unlock")
+                support["ns"]["interrupted"]()
+                budget = min(75, support["ns"]["DEADLINE"] - time.monotonic())
+                need(budget > 0 and sha(held(unlock_path, 65536)) == unlock_sha, "unlock")
+                child = subprocess.Popen([sys.executable, "-I", "-S", str(unlock_path)],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         env=support["ns"]["ENV"], close_fds=True)
+                support["ns"]["ACTIVE"] = child
+                end = time.monotonic() + budget
+                pending = payload
+                while True:
+                    support["ns"]["interrupted"]()
+                    need(os.getppid() == support["ns"]["SUPERVISOR"], "queue")
+                    remaining = end - time.monotonic()
+                    need(remaining > 0, "deadline")
+                    try:
+                        output, errors = child.communicate(input=pending, timeout=min(0.1, remaining))
+                        break
+                    except subprocess.TimeoutExpired as wait:
+                        pending = None
+                        need(len(wait.output or b"") <= 4096 and len(wait.stderr or b"") <= 4096, "unlock")
+                need(child.returncode == 0 and len(output) <= 4096 and len(errors) <= 4096, "unlock")
+                expected_result = [{"keychain": Path(item["path"]).name, "unlocked": True} for item in items]
+                need(identical(json.loads(output), expected_result), "unlock")
+                support["ns"]["interrupted"]()
+            finally:
+                try:
+                    if child is not None:
+                        if child.poll() is None:
+                            child.terminate()
+                            try:
+                                child.wait(timeout=2)
+                            except subprocess.TimeoutExpired:
+                                child.kill()
+                                child.wait(timeout=2)
+                        for stream in (child.stdin, child.stdout, child.stderr):
+                            if stream is not None:
+                                stream.close()
+                finally:
+                    if child is None or child.poll() is not None:
+                        support["ns"]["ACTIVE"] = None
+                    if type(items) is list:
+                        for item in items:
+                            if type(item) is dict:
+                                item.pop("password", None)
+                    items = None
+                    payload[:] = b"\0" * len(payload)
+                    need(sha(held(unlock_path, 65536)) == unlock_sha, "source")
+        else:
+            need(private["main"]() == "existing-keychains-unlocked", "unlock")
     finally:
         sys.argv = original_argv
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -358,7 +463,7 @@ def sign(root, value, raw_input, contents):
     for name, row in reused["binaries"].items():
         need(sha(held(Path(value["reusedBootstrapDirectory"]) / "outputs" / name)) == row["sha256"], "custody")
     result = signing_result(value, raw_input, files)
-    validate(result, contracts["$defs"]["signed"])
+    validate(result, contracts["$defs"][result_rule("signed")])
     support["copy_new"](root, "signing-receipt.json", (json.dumps(result, sort_keys=True) + "\n").encode(), 0o600)
     custody.stable()
     emit(result, "signed")
@@ -373,12 +478,12 @@ def consume(root, value, raw_input, contents):
         need(private_file(root / "unsigned" / name, 0o400) == raw, "custody")
     raw = private_file(root / "signing-receipt.json", 0o600, 65536)
     result = support["parse"](raw)
-    validate(result, contracts["$defs"]["signed"])
+    validate(result, contracts["$defs"][result_rule("signed")])
     actual = signing_result(value, raw_input, signed_current(root))
     need(identical(result, actual), "signature")
     admitted = {**actual, "status": "customer-desktop-signatures-admitted",
                 "signingReceiptSha256": sha(raw), "signingReceiptBytes": len(raw)}
-    validate(admitted, contracts["$defs"]["admitted"])
+    validate(admitted, contracts["$defs"][result_rule("admitted")])
     custody.stable()
     support["ns"]["queues"](custody, 501)
     return admitted
@@ -396,10 +501,11 @@ def main(argv, consumer=False):
     raw_input = source_bytes(input_path, 16384)
     value = support["parse"](raw_input)
     validate(value, contracts)
+    select_compile_profile(value)
     need(os.path.normpath(value["packetDirectory"]) == value["packetDirectory"], "schema")
     if len(argv) == 2:
         plan = {"status": "customer-desktop-signing-plan", **bound_fields(value, raw_input), **READY_FALSE}
-        validate(plan, contracts["$defs"]["plan"])
+        validate(plan, contracts["$defs"][result_rule("plan")])
         print(json.dumps(plan, sort_keys=True))
         return
     initialize(input_path, raw_input, value, require_fifo=not consumer)

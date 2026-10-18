@@ -11,7 +11,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PRODUCER = HERE / "sign-customer-desktop.py"
-PRODUCER_SHA = "67e6082efdeb19729c6484b1b5bbdcb6bc1455243c7da693383e5f4caeff3641"
+PRODUCER_SHA = "cb0da6a036bd46993b9d587f30493006688e7efe92e0a1f5e716291ea7d3b917"
 api = None
 aborted = False
 

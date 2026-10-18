@@ -1,31 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Closed current customer desktop helper signing and receipt admission",
-  "description": "Sign only the three actual8988 compiler outputs. Preserve the unchanged a02 six-helper signed receipt and files with original source provenance. No account, credential, identity, command, artifact adoption, VM or readiness input.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "kind",
-    "toolingSourceCommit",
-    "packetDirectory",
-    "reusedBootstrapDirectory"
-  ],
-  "properties": {
-    "kind": {
-      "const": "aglit-customer-desktop-signing-input-v1"
-    },
-    "toolingSourceCommit": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{40}$"
-    },
-    "packetDirectory": {
-      "type": "string",
-      "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
-    },
-    "reusedBootstrapDirectory": {
-      "const": "/Users/admin/.aglit-ai/purgeable-artifacts/customer-bootstrap-a02b74ef-34c1-42e0-82b1-293214a0c47a"
-    }
-  },
+  "description": "Sign exactly three compiler outputs from the preserved 8988 default or explicit guardian-e978 profile. Preserve the unchanged a02 six-helper signed receipt and original provenance. No account, credential, identity, command, VM or readiness input.",
   "$defs": {
     "compileBindings": {
       "type": "object",
@@ -868,6 +844,538 @@
           "const": false
         }
       }
+    },
+    "legacyInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "toolingSourceCommit",
+        "packetDirectory",
+        "reusedBootstrapDirectory"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-desktop-signing-input-v1"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "packetDirectory": {
+          "type": "string",
+          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+        },
+        "reusedBootstrapDirectory": {
+          "const": "/Users/admin/.aglit-ai/purgeable-artifacts/customer-bootstrap-a02b74ef-34c1-42e0-82b1-293214a0c47a"
+        }
+      }
+    },
+    "guardianInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "toolingSourceCommit",
+        "packetDirectory",
+        "reusedBootstrapDirectory",
+        "compileProfile"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-desktop-signing-input-v1"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "packetDirectory": {
+          "type": "string",
+          "pattern": "^/Users/admin/\\.aglit-ai/purgeable-artifacts/customer-desktop-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/packet$"
+        },
+        "reusedBootstrapDirectory": {
+          "const": "/Users/admin/.aglit-ai/purgeable-artifacts/customer-bootstrap-a02b74ef-34c1-42e0-82b1-293214a0c47a"
+        },
+        "compileProfile": {
+          "const": "guardian-e978"
+        }
+      }
+    },
+    "guardianCompileBindings": {
+      "const": {
+        "customer-tart-channel": {
+          "compileSourceCommit": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e",
+          "compilerReceiptSha256": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce",
+          "sourcePath": "packages/desktop-app/electron/customer-tart-channel.swift",
+          "sourceGitBlob": "fa8fe5ef354591c67a05fe043da6c217a0c8c88c",
+          "sourceBytes": 11851,
+          "sourceSha256": "5c233b4309944c1fb4e5e272747fe4cee75587757d3b0b932ecaa6eda089f28a",
+          "unsignedBytes": 93816,
+          "unsignedSha256": "0dd2523a53afa0b8aa9c7dcde1e7a7b7aa72c03d9f73f7a76d1178ea44e5bdfd",
+          "codePrefixSha256": "0d18f806680a9995ab84835548ae91d42b16bac21a937513ab526f87aecfcd64",
+          "entitlementsAbsent": true
+        },
+        "customer-mac-vnc-client": {
+          "compileSourceCommit": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e",
+          "compilerReceiptSha256": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce",
+          "sourcePath": "packages/desktop-app/electron/customer-mac-vnc-client.swift",
+          "sourceGitBlob": "27a0274a6912d5c66fca15909260b6eae216475e",
+          "sourceBytes": 30667,
+          "sourceSha256": "574e0b592de80d3ea0fc956527ac99d5b2c9b4b5c8cb5dacf5051aa8a63c99ed",
+          "unsignedBytes": 201560,
+          "unsignedSha256": "77501de6319168b5de610e9dbf543d01076d3a43bacff64d0e1d48a63f646c9a",
+          "codePrefixSha256": "3d62220d89d0cf71b90260639cac698467a9007d0ad64c07247ff6a41f6c90ac",
+          "entitlementsAbsent": true
+        },
+        "customer-tart-lifetime": {
+          "compileSourceCommit": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e",
+          "compilerReceiptSha256": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce",
+          "sourcePath": "packages/desktop-app/electron/customer-tart-lifetime.swift",
+          "sourceGitBlob": "b475409ed63eac296c479922ea68fbe616d66d99",
+          "sourceBytes": 29188,
+          "sourceSha256": "4abdce6cf5899d8bb1426ba5cc4ee18d4f09c5778d5589172faf8f212e522581",
+          "unsignedBytes": 161848,
+          "unsignedSha256": "abdfd783f939d025cfabe694424f8dbe8df8974c74690e85979ea267329b7a52",
+          "codePrefixSha256": "3b2893e3e4d1602632e7257ebd20397efc061f3f62a5f4f3140f921a49e21747",
+          "entitlementsAbsent": true
+        }
+      }
+    },
+    "guardianCompilerProvenance": {
+      "const": {
+        "compileSourceCommit": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e",
+        "compilerReceiptSha256": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce",
+        "compilerReceiptBytes": 8644,
+        "compiler": {
+          "path": "/Library/Developer/CommandLineTools/usr/bin/swiftc",
+          "version": "Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+          "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+          "sdkVersion": "26.5"
+        },
+        "unlockSource": {
+          "path": "scripts/deploy/managed-macos-unlock-keychains.py",
+          "sha256": "8b96749f6b6e5f3caf6d9b4fc3c133cef7e2f58e69583e02a68bd1c2adea4337",
+          "keychainNames": [
+            "login.keychain-db",
+            "aglit-signing.keychain-db"
+          ]
+        }
+      }
+    },
+    "guardianPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible",
+        "compileProfile",
+        "compiler"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signing-plan"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/guardianCompileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "compileProfile": {
+          "const": "guardian-e978"
+        },
+        "compiler": {
+          "const": {
+            "path": "/Library/Developer/CommandLineTools/usr/bin/swiftc",
+            "version": "Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+            "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+            "sdkVersion": "26.5"
+          }
+        }
+      }
+    },
+    "guardianAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "compileProfile",
+        "compiler"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signing-admitted"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/guardianCompileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "compileProfile": {
+          "const": "guardian-e978"
+        },
+        "compiler": {
+          "const": {
+            "path": "/Library/Developer/CommandLineTools/usr/bin/swiftc",
+            "version": "Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+            "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+            "sdkVersion": "26.5"
+          }
+        }
+      }
+    },
+    "guardianSigned": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "nativeUid",
+        "nativeModel",
+        "developerIdRequirement",
+        "hardenedRuntime",
+        "secureTimestamp",
+        "entitlementsAbsent",
+        "strictNativeSignatureVerified",
+        "codePrefixesVerified",
+        "helpers",
+        "selectedHelpers",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible",
+        "compileProfile",
+        "compiler"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signed"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/guardianCompileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "nativeUid": {
+          "const": 501
+        },
+        "nativeModel": {
+          "const": "VirtualMac2,1"
+        },
+        "developerIdRequirement": {
+          "const": "=anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
+        },
+        "hardenedRuntime": {
+          "const": true
+        },
+        "secureTimestamp": {
+          "const": true
+        },
+        "entitlementsAbsent": {
+          "const": true
+        },
+        "strictNativeSignatureVerified": {
+          "const": true
+        },
+        "codePrefixesVerified": {
+          "const": true
+        },
+        "helpers": {
+          "$ref": "#/$defs/helpers"
+        },
+        "selectedHelpers": {
+          "$ref": "#/$defs/selectedHelpers"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "compileProfile": {
+          "const": "guardian-e978"
+        },
+        "compiler": {
+          "const": {
+            "path": "/Library/Developer/CommandLineTools/usr/bin/swiftc",
+            "version": "Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+            "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+            "sdkVersion": "26.5"
+          }
+        }
+      }
+    },
+    "guardianAdmitted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "toolingSourceCommit",
+        "compileSourceCommit",
+        "inputSha256",
+        "compilerReceiptSha256",
+        "compileBindings",
+        "sourceContext",
+        "reusedBootstrap",
+        "nativeUid",
+        "nativeModel",
+        "developerIdRequirement",
+        "hardenedRuntime",
+        "secureTimestamp",
+        "entitlementsAbsent",
+        "strictNativeSignatureVerified",
+        "codePrefixesVerified",
+        "helpers",
+        "selectedHelpers",
+        "executed",
+        "installed",
+        "notarized",
+        "factoryBooted",
+        "firstGuiLoginVerified",
+        "postLoginVolumeOwnershipVerified",
+        "runtimeReady",
+        "distributionEligible",
+        "signingReceiptSha256",
+        "signingReceiptBytes",
+        "compileProfile",
+        "compiler"
+      ],
+      "properties": {
+        "status": {
+          "const": "customer-desktop-signatures-admitted"
+        },
+        "toolingSourceCommit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "compileSourceCommit": {
+          "const": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "compilerReceiptSha256": {
+          "const": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce"
+        },
+        "compileBindings": {
+          "$ref": "#/$defs/guardianCompileBindings"
+        },
+        "sourceContext": {
+          "$ref": "#/$defs/sourceContext"
+        },
+        "reusedBootstrap": {
+          "$ref": "#/$defs/reusedBootstrap"
+        },
+        "nativeUid": {
+          "const": 501
+        },
+        "nativeModel": {
+          "const": "VirtualMac2,1"
+        },
+        "developerIdRequirement": {
+          "const": "=anchor apple generic and certificate leaf[subject.OU] = \"8DVJD3J343\" and certificate leaf[subject.CN] = \"Developer ID Application: Aglit AI, Inc. (8DVJD3J343)\""
+        },
+        "hardenedRuntime": {
+          "const": true
+        },
+        "secureTimestamp": {
+          "const": true
+        },
+        "entitlementsAbsent": {
+          "const": true
+        },
+        "strictNativeSignatureVerified": {
+          "const": true
+        },
+        "codePrefixesVerified": {
+          "const": true
+        },
+        "helpers": {
+          "$ref": "#/$defs/helpers"
+        },
+        "selectedHelpers": {
+          "$ref": "#/$defs/selectedHelpers"
+        },
+        "executed": {
+          "const": false
+        },
+        "installed": {
+          "const": false
+        },
+        "notarized": {
+          "const": false
+        },
+        "factoryBooted": {
+          "const": false
+        },
+        "firstGuiLoginVerified": {
+          "const": false
+        },
+        "postLoginVolumeOwnershipVerified": {
+          "const": false
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        },
+        "signingReceiptSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "signingReceiptBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65536
+        },
+        "compileProfile": {
+          "const": "guardian-e978"
+        },
+        "compiler": {
+          "const": {
+            "path": "/Library/Developer/CommandLineTools/usr/bin/swiftc",
+            "version": "Apple Swift version 6.3.2 (swiftlang-6.3.2.1.108 clang-2100.1.1.101)\nTarget: arm64-apple-macosx26.0",
+            "sdk": "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk",
+            "sdkVersion": "26.5"
+          }
+        }
+      }
     }
-  }
+  },
+  "anyOf": [
+    {
+      "$ref": "#/$defs/legacyInput"
+    },
+    {
+      "$ref": "#/$defs/guardianInput"
+    }
+  ]
 }
