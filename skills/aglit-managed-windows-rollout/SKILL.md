@@ -68,6 +68,27 @@ packaged Node without changing the employee's global environment.
 - If packaged prod behavior differs from TypeScript source, inspect packaged `app.asar` and `dist-electron` output before changing runtime code.
 - Do not paper over packaged startup failures by creating ad hoc paths like `C:\\tmp`; remove the source write and rebuild cleanly.
 
+### Native memory exhaustion and orphaned SSH shells
+
+Before retrying `native-exit` during packaging custody, correlate the job window
+with Windows Resource-Exhaustion-Detector event 2004 and native commit headroom.
+One original host had about 5,000 processes and exhausted its 137 GB commit limit;
+the same four-directory custody probe passed after the failed build closed.
+A preserved cohort contained 1,476 old PowerShell/cmd/conhost groups waiting for
+stdin EOF, with their original SSH ancestors absent. Current inventory emitted a
+different program: cadence or a familiar executable name did not prove ownership.
+
+Recover only an explicitly authorized frozen cohort. Bind original host/SID,
+exact command hashes, native births, token SID/logon ID, image and parent/child
+sets; retain native process handles before closing only the matched orphan.
+Exclude live SSH ancestors, changed/reused PIDs and unknown children. Use bounded
+fresh command metadata plus immediate native process-tree checks, preserve each
+intent/result, and observe shells/consoles exit naturally. Attribute the closed
+groups' private bytes and recheck the original VM, broker and employee processes.
+Do not infer reclamation from a tiny noisy global sample, kill by process name,
+or change pagefile, endpoint protection or active employee work. A new build still
+requires normal capacity admission and a genuine sealed artifact.
+
 ### NSIS packaging and failed host updates
 
 Keep Windows packaging TEMP/TMP inside a fresh private job directory, but do not
