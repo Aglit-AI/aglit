@@ -112,9 +112,9 @@ if($r.operation -ceq 'file'){
 }else{throw 'Unknown native operation'}
 }catch{[Console]::Error.Write(('Windows build custody denied: '+$stage));exit 1}
 `;
+function nativeEnvironment(){const system='C:\\Windows';const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);return env;}
 function native(operation,file,maximum,privacy){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
- const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};
- for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);
+ const env=nativeEnvironment();
  let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:['queues','private-child-files'].includes(operation)?120000:30000,maxBuffer:operation==='private-child-files'?262144:65536});}catch(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
@@ -125,11 +125,78 @@ function native(operation,file,maximum,privacy){need(process.platform==='win32')
 }
 function fileProof(result,privacy){closed(result,schema.$defs.fileProof.required);need(result.kind===schema.$defs.fileProof.properties.kind.const&&typeof result.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(result.sid)&&typeof result.identity==='string'&&/^[a-f0-9]{8}:[a-f0-9]{16}$/.test(result.identity)&&Number.isSafeInteger(result.bytes)&&result.bytes>=0&&result.bytes<=134217728&&result.private===privacy&&(result.sha256===null||typeof result.sha256==='string'&&/^[a-f0-9]{64}$/.test(result.sha256)));return result;}
 function admitWindowsCompilerSnapshot(file,bytes){need(arguments.length===2&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=33554432);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));const proof=fileProof(native('file',file,33554432,false),false);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes));return Object.freeze(proof);}
+// One owned compiler child reuses only the C# implementation, never file proofs.
+// Every request repeats the native parent/SID, open-handle ACL/path/hash checks.
+function createWindowsCompilerSnapshotSession(){
+ need(arguments.length===0&&process.platform==='win32'&&process.arch==='x64');
+ const replaceOnce=(value,from,to)=>{need(value.split(from).length===2);return value.replace(from,()=>to);};
+ let worker=replaceOnce(script,"$r=[Console]::In.ReadToEnd()|ConvertFrom-Json",`$r=$line|ConvertFrom-Json
+if($r.id -isnot [int] -or $r.id -ne $sequence -or $sequence -gt 8192 -or $r.operation -cne 'file' -or $r.private -cne $false -or $r.maximum -gt 33554432){throw 'Closed compiler request required'}
+$sequence++`);
+ worker=replaceOnce(worker,"'file,maximum,operation,pid,private'","'file,id,maximum,operation,pid,private'");
+ const parentStart=script.indexOf('$self=Get-CimInstance Win32_Process'),parentEnd=script.indexOf("$stage='native-compiler'");need(parentStart>0&&parentEnd>parentStart);
+ const originalParent=script.slice(parentStart,parentEnd);
+ worker=replaceOnce(worker,originalParent,`$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if(-not ('AglitControllerBuildCustody' -as [type])){\n`+originalParent+"}\n");
+ worker=replaceOnce(worker,'public static class AglitControllerBuildCustody {',String.raw`public static class AglitControllerBuildCustody {
+ [StructLayout(LayoutKind.Sequential)] struct ProcessBasicInfo {public IntPtr Reserved1,PebBaseAddress,Reserved2a,Reserved2b,ProcessId,ParentProcessId;}
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr process,int kind,out ProcessBasicInfo info,int length,out int returned);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern SafeFileHandle OpenProcess(uint access,bool inherit,int pid);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetProcessTimes(SafeFileHandle process,out System.Runtime.InteropServices.ComTypes.FILETIME created,out System.Runtime.InteropServices.ComTypes.FILETIME exited,out System.Runtime.InteropServices.ComTypes.FILETIME kernel,out System.Runtime.InteropServices.ComTypes.FILETIME user);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetExitCodeProcess(SafeFileHandle process,out uint code);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(SafeFileHandle process,uint access,out IntPtr token);
+ [DefaultDllImportSearchPaths(DllImportSearchPath.System32)] [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+ static int compilerParentId;static long compilerParentBirth;
+ public static void CompilerParent(int expected,string sid){ProcessBasicInfo info;int returned;if(expected<2||NtQueryInformationProcess(new IntPtr(-1),0,out info,Marshal.SizeOf(typeof(ProcessBasicInfo)),out returned)!=0||returned!=Marshal.SizeOf(typeof(ProcessBasicInfo))||info.ParentProcessId.ToInt64()!=expected)throw new InvalidOperationException();using(SafeFileHandle process=OpenProcess(0x1000,false,expected)){uint exit;System.Runtime.InteropServices.ComTypes.FILETIME created,exited,kernel,user;if(process.IsInvalid||!GetExitCodeProcess(process,out exit)||exit!=259||!GetProcessTimes(process,out created,out exited,out kernel,out user))throw new InvalidOperationException();long birth=(long)(((ulong)(uint)created.dwHighDateTime<<32)|(uint)created.dwLowDateTime);if(compilerParentId==0){compilerParentId=expected;compilerParentBirth=birth;}if(compilerParentId!=expected||compilerParentBirth!=birth)throw new InvalidOperationException();IntPtr token;if(!OpenProcessToken(process,8,out token))throw new InvalidOperationException();try{using(var identity=new System.Security.Principal.WindowsIdentity(token)){if(identity.User==null||identity.User.Value!=sid)throw new InvalidOperationException();}}finally{CloseHandle(token);}if(!GetExitCodeProcess(process,out exit)||exit!=259)throw new InvalidOperationException();}}
+`);
+ worker=replaceOnce(worker,"Add-Type -TypeDefinition @'","if(-not ('AglitControllerBuildCustody' -as [type])){\nAdd-Type -TypeDefinition @'");
+ worker=replaceOnce(worker,"'@\n$stage='native-'+$r.operation","'@\n}\n[AglitControllerBuildCustody]::CompilerParent([int]$r.pid,$sid)\n$stage='native-'+$r.operation");
+ worker=replaceOnce(worker,"[AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)|ConvertTo-Json -Compress","[pscustomobject]@{id=$r.id;proof=[AglitControllerBuildCustody]::Read($r.file,$sid,$r.private,[long]$r.maximum)}|ConvertTo-Json -Depth 3 -Compress");
+ worker="$sequence=1\nwhile($null -ne ($line=[Console]::In.ReadLine())){\n"+worker+"\n}\n";
+ const program=path.win32.join('C:\\Windows','System32/WindowsPowerShell/v1.0/powershell.exe');
+ need(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()==='c:\\windows');
+ const child=require('node:child_process').spawn(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',"$code=[Console]::In.ReadLine();&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($code))))"],{env:nativeEnvironment(),windowsHide:true,stdio:['pipe','pipe','pipe']});
+ let failure=null,pending=null,buffer='',stderrBytes=0,sequence=0,closing=false,exit=null,chain=Promise.resolve();
+ const unavailable=()=>Error('Native Windows compiler custody session unavailable');
+ const fail=()=>{failure??=unavailable();if(pending){clearTimeout(pending.timer);pending.reject(failure);pending=null;}if(!child.stdin.destroyed)child.stdin.end();};
+ const childClosed=new Promise(resolve=>child.once('close',(code,signal)=>{exit={code,signal};if(!closing||pending||code!==0||signal)fail();resolve();}));
+ child.once('error',fail);child.stdin.on('error',fail);child.stdout.on('error',fail);child.stderr.on('error',fail);
+ child.stderr.on('data',chunk=>{stderrBytes+=chunk.length;if(stderrBytes>4096)fail();});
+ child.stdout.on('data',chunk=>{
+  buffer+=chunk.toString('utf8');if(buffer.length>65536){fail();return;}
+  let newline;while((newline=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,newline).trim();buffer=buffer.slice(newline+1);if(!line)continue;
+   try{const result=JSON.parse(line);closedResponse(result);need(pending&&result.id===pending.id);const current=pending;pending=null;clearTimeout(current.timer);current.resolve(result.proof);}catch{fail();return;}
+  }
+ });
+ child.stdin.write(Buffer.from(worker,'utf8').toString('base64')+'\n');
+ function closedResponse(value){closed(value,['id','proof']);need(Number.isSafeInteger(value.id)&&value.id>0&&value.id<=8192);}
+ const admit=(file,bytes)=>{
+  need(!closing&&Buffer.isBuffer(bytes)&&bytes.length>=1&&bytes.length<=33554432);absolute(file);const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));
+  const expected=hash(bytes),length=bytes.length;
+  const result=chain.then(async()=>{
+   if(failure||exit)throw failure??unavailable();const id=++sequence;need(id<=8192);
+   const request=JSON.stringify({file,maximum:33554432,operation:'file',pid:process.pid,private:false,id});need(Buffer.byteLength(request)<=8192);
+   const proof=await new Promise((resolve,reject)=>{pending={id,resolve,reject,timer:setTimeout(()=>{fail();child.kill();},30000)};child.stdin.write(request+'\n');});
+   fileProof(proof,false);need(proof.bytes===length&&proof.sha256===expected&&hash(bytes)===expected);return Object.freeze(proof);
+  });
+  chain=result.catch(()=>{fail();});return result;
+ };
+ let closePromise;
+ const close=()=>closePromise??=(async()=>{
+  closing=true;await chain;if(!child.stdin.destroyed)child.stdin.end();
+  let timer;await Promise.race([childClosed,new Promise(resolve=>{timer=setTimeout(()=>{fail();child.kill();resolve();},35000);})]);clearTimeout(timer);
+  if(!exit){let killTimer;await Promise.race([childClosed,new Promise(resolve=>{killTimer=setTimeout(resolve,5000);})]);clearTimeout(killTimer);}
+  need(exit&&exit.code===0&&!exit.signal&&!buffer.trim()&&!failure);
+ })();
+ return Object.freeze({admit,close});
+}
 function admitWindowsDirectory(file,privacy){need(arguments.length===2&&typeof privacy==='boolean');absolute(file);const proof=fileProof(native('file',file,1,privacy),privacy);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);}
 function createPrivateWindowsDirectory(file){need(arguments.length===1);absolute(file);need(!fs.existsSync(file));const relative=path.win32.relative(repo,file);need(relative&&!relative.startsWith('..')&&!path.win32.isAbsolute(relative));const proof=fileProof(native('create-directory',file,1,true),true);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);}
-function createPrivateWindowsChild(parent,file){need(arguments.length===2);absolute(parent);absolute(file);need(path.win32.dirname(file).toLowerCase()===parent.toLowerCase()&&!fs.existsSync(file));const before=admitWindowsDirectory(parent,false);const proof=fileProof(native('create-directory',file,1,true),true),after=admitWindowsDirectory(parent,false);need(proof.bytes===0&&proof.sha256===null&&proof.sid===before.sid&&after.sid===before.sid&&after.identity===before.identity);return Object.freeze(proof);}
-function readHeldBytes(file,maximum,privacy){absolute(file);need(Number.isSafeInteger(maximum)&&maximum>=1&&maximum<=134217728);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bounded=Buffer.alloc(before.size+1);let size=0;while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}need(size===before.size&&size<=maximum);const bytes=bounded.subarray(0,size),proof=fileProof(native(privacy?'private-child-file':'file',file,maximum,privacy),privacy);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
+function createPrivateWindowsChild(parent,file){need(arguments.length===2);absolute(parent);absolute(file);need(path.win32.dirname(file).toLowerCase()===parent.toLowerCase()&&!fs.existsSync(file));// NewDirectory holds every original ancestor without delete sharing and rechecks its native metadata/ACL before returning.
+ const proof=fileProof(native('create-directory',file,1,true),true);need(proof.bytes===0&&proof.sha256===null);return Object.freeze(proof);}
+function readHeldBytes(file,maximum,privacy,privateChild=true){absolute(file);need(Number.isSafeInteger(maximum)&&maximum>=1&&maximum<=134217728);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bounded=Buffer.alloc(before.size+1);let size=0;while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}need(size===before.size&&size<=maximum);const bytes=bounded.subarray(0,size),proof=fileProof(native(privacy&&privateChild?'private-child-file':'file',file,maximum,privacy),privacy);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
 function heldBytes(file,maximum=65536){absolute(file);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bytes=fs.readFileSync(fd);const proof=fileProof(native('file',file,maximum,false),false);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
+function heldProtectedWindowsFileBytes(file,maximum=65536){return readHeldBytes(file,maximum,true,false);}
 function heldPrivateWindowsBytes(file,maximum=65536){return readHeldBytes(file,maximum,true);}
 // Hold every original file open across one native compiler/ACL pass. Nothing
 // is cached: every byte, current path, owner and protected ACL is re-admitted.
@@ -162,4 +229,4 @@ function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.pl
  for(const slot of [0,1]){const file=path.join(finiteRoot,`aglit-low-resource-${os.userInfo().uid}-${slot}.lock/owner.json`);if(!fs.existsSync(file))continue;const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let candidate;try{const bytes=Buffer.alloc(64);const count=fs.readSync(fd,bytes,0,64,0);candidate=Number(/^\{\s*"pid"\s*:\s*([1-9]\d*)\s*,/.exec(bytes.subarray(0,count).toString())?.[1]);}finally{fs.closeSync(fd);}if(candidate!==finite.pid)continue;const own=JSON.parse(heldBytes(file));need(own.pid===finite.pid);found=true;break;}need(found);
  const after=native('queues',absolute(process.execPath),134217728,false);need(JSON.stringify(after)===JSON.stringify(before));return Object.freeze({heavyPid:heavy.pid,finitePid:finite.pid});
 }
-module.exports={admitWindowsCompilerSnapshot,admitWindowsDirectory,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+module.exports={heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
