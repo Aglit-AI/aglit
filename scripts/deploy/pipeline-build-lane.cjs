@@ -232,8 +232,9 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Hoisted installs materialize unrelated workspace importers even when filtered.
   // The thin host compiler resolves its own pinned packages inside this lane.
   const nodeLinker = packageName === 'host-app' ? 'isolated' : undefined;
-  // Native pnpm defaults to copying; share immutable package content across mobile revisions.
-  const packageImportMethod = packageName === 'mobile-app' ? 'hardlink' : undefined;
+  // The host compiler holds private single-link inputs; override any runner-wide
+  // hardlink preference while retaining pnpm's immutable download store cache.
+  const packageImportMethod = packageName === 'host-app' ? 'copy' : packageName === 'mobile-app' ? 'hardlink' : undefined;
   const hostDependencies = packageName === 'host-app'
     ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot) : null;
   const pm = nativePackageManager('pnpm');
