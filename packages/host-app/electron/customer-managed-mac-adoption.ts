@@ -220,8 +220,15 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
                 ['network', /no route to host|network is unreachable|connection refused|connection timed out/],
                 ['connection-closed', /connection closed|connection reset|broken pipe/],
               ] as const;
+              const networkFailures = [
+                ['no-route', /connect to host [^\r\n]+ port [0-9]+: no route to host/],
+                ['unreachable', /connect to host [^\r\n]+ port [0-9]+: network is unreachable/],
+                ['refused', /connect to host [^\r\n]+ port [0-9]+: connection refused/],
+                ['connect-timeout', /connect to host [^\r\n]+ port [0-9]+: connection timed out/],
+              ] as const;
               reject(failure({sshExitCode: code, sshSignal: signal,
                 sshTermination: timedOut ? 'timeout' : size > 8192 ? 'output-limit' : signal ? 'signal' : 'exit',
+                sshNetworkFailure: networkFailures.find(([, pattern]) => pattern.test(text))?.[0] ?? null,
                 sshStderrCategory: categories.find(([, pattern]) => pattern.test(text))?.[0] ?? 'unclassified'}));
             } finally { stderr.fill(0); }
           });
