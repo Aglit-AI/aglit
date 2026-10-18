@@ -27,7 +27,7 @@ use strict; use warnings;
 use Fcntl qw(O_RDONLY O_NOFOLLOW S_ISREG);
 use Time::HiRes qw(stat lstat);
 my $file = "$ENV{HOME}/Library/Application Support/Aglit AI/ipc/sdk-ipc.json";
-sub stamp { return join(":", @_[0,1,2,3,4,5,7,9,10]); }
+sub stamp { return join(":", @_[0,1,2,3,4,5,7], sprintf("%.9f:%.9f", $_[9], $_[10])); }
 sub admitted {
   return @_ == 13 && S_ISREG($_[2]) && ($_[2] & 07777) == 0600 &&
     $_[3] == 1 && $_[4] == $< && $_[7] > 0 && $_[7] <= 16384;
