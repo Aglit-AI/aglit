@@ -1,8 +1,6 @@
 #!/usr/bin/python3
 """Plan-default signing of one closed three-helper compiler profile."""
-import contextlib
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -13,6 +11,7 @@ import resource
 import signal
 import stat
 import sys
+import subprocess
 import time
 import types
 
@@ -377,16 +376,15 @@ def sign(root, value, raw_input, contents):
     os.environ.clear()
     os.environ.update(support["ns"]["ENV"])
     private = {"__name__": "root_approved_private_unlock", "__file__": str(unlock_path)}
-    exec(compile(unlock, str(unlock_path), "exec"), private)
+    if not active_profile:
+        exec(compile(unlock, str(unlock_path), "exec"), private)
     original_argv = sys.argv
     sys.argv = [str(unlock_path)]
     try:
         if active_profile:
             payload = bytearray(sys.stdin.buffer.read(65537))
-            original_stdin = sys.stdin
-            stream = io.BytesIO(payload)
-            input_stream = None
             items = None
+            child = None
             try:
                 need(len(payload) <= 65536, "unlock")
                 items = json.loads(payload)
@@ -394,24 +392,53 @@ def sign(root, value, raw_input, contents):
                 need(type(items) is list and len(items) == len(expected) and
                      all(type(item) is dict and set(item) == {"path", "password"} for item in items) and
                      sorted(item["path"] for item in items) == sorted(expected), "unlock")
-                input_stream = io.TextIOWrapper(stream)
-                sys.stdin = input_stream
-                with contextlib.redirect_stdout(io.StringIO()):
-                    need(private["main"]() is None, "unlock")
+                support["ns"]["interrupted"]()
+                budget = min(75, support["ns"]["DEADLINE"] - time.monotonic())
+                need(budget > 0 and sha(held(unlock_path, 65536)) == unlock_sha, "unlock")
+                child = subprocess.Popen([sys.executable, "-I", "-S", str(unlock_path)],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                         env=support["ns"]["ENV"], close_fds=True)
+                support["ns"]["ACTIVE"] = child
+                end = time.monotonic() + budget
+                pending = payload
+                while True:
+                    support["ns"]["interrupted"]()
+                    need(os.getppid() == support["ns"]["SUPERVISOR"], "queue")
+                    remaining = end - time.monotonic()
+                    need(remaining > 0, "deadline")
+                    try:
+                        output, errors = child.communicate(input=pending, timeout=min(0.1, remaining))
+                        break
+                    except subprocess.TimeoutExpired as wait:
+                        pending = None
+                        need(len(wait.output or b"") <= 4096 and len(wait.stderr or b"") <= 4096, "unlock")
+                need(child.returncode == 0 and len(output) <= 4096 and len(errors) <= 4096, "unlock")
+                expected_result = [{"keychain": Path(item["path"]).name, "unlocked": True} for item in items]
+                need(identical(json.loads(output), expected_result), "unlock")
+                support["ns"]["interrupted"]()
             finally:
-                sys.stdin = original_stdin
-                if type(items) is list:
-                    for item in items:
-                        if type(item) is dict:
-                            item.pop("password", None)
-                items = None
-                payload[:] = b"\0" * len(payload)
-                if not stream.closed:
-                    stream.getbuffer()[:] = b"\0" * len(stream.getvalue())
-                    if input_stream is not None:
-                        input_stream.close()
-                    else:
-                        stream.close()
+                try:
+                    if child is not None:
+                        if child.poll() is None:
+                            child.terminate()
+                            try:
+                                child.wait(timeout=2)
+                            except subprocess.TimeoutExpired:
+                                child.kill()
+                                child.wait(timeout=2)
+                        for stream in (child.stdin, child.stdout, child.stderr):
+                            if stream is not None:
+                                stream.close()
+                finally:
+                    if child is None or child.poll() is not None:
+                        support["ns"]["ACTIVE"] = None
+                    if type(items) is list:
+                        for item in items:
+                            if type(item) is dict:
+                                item.pop("password", None)
+                    items = None
+                    payload[:] = b"\0" * len(payload)
+                    need(sha(held(unlock_path, 65536)) == unlock_sha, "source")
         else:
             need(private["main"]() == "existing-keychains-unlocked", "unlock")
     finally:
