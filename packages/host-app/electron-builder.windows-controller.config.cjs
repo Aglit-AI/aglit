@@ -4,7 +4,7 @@ const {assertPublicHostBytes}=require('../../scripts/deploy/host-release-privacy
 const fs=require('node:fs'),path=require('node:path'),{createPublicKey}=require('node:crypto'),{createRequire}=require('node:module');
 const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/host-app/package.json'));
 const {admit,read,hash,verifyAsar}=require('../../scripts/deploy/customer-controller-windows-package.cjs');
-const {admitWindowsDirectory}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
+const {admitWindowsDirectory,createPrivateWindowsChild}=require('../../scripts/deploy/customer-controller-windows-custody.cjs');
 const {validate}=require('../../scripts/deploy/package-customer-mac.cjs'),entrySchema=require('../../scripts/deploy/customer-controller-entry.schema.json');
 const defaults={mac:{icon:path.join(repo,'assets/icons/icon.icns'),target:[{target:'dmg',arch:['arm64']},{target:'zip',arch:['arm64']}],category:'public.app-category.productivity'},win:{icon:path.join(repo,'assets/icons/icon.ico')}};
 const {parseWindowsPublisher,admitWindowsSignature}=require('../../scripts/deploy/customer-windows-signature.cjs');
@@ -53,7 +53,8 @@ for(const key of exclusions.publicKeys)if(typeof key!=='string'||key.length>1638
 const templates=managed?[]:[['customer-windows-unattended.xml','72bba5a6cf349284aea1116b57e755da6d858bc22665343ad9e3f7c05ebf70b5'],['customer-windows-postinstall.cmd','6d0a0fd90aa6582d63ecc6a3549ce595a44c125ebef1b2e32348ba6fd90553c9']].map(([name,sha256])=>{const from=path.join(__dirname,'electron',name),bytes=read(from,65536);if(hash(bytes)!==sha256)throw Error('Reviewed Windows guest template changed');return{name,from,bytes};});
 const output=input('AGLIT_CUSTOMER_OUTPUT_DIR'),relative=path.relative(repo,output);
 if(!relative.startsWith('release'+path.sep+'customer-')||relative.startsWith('..')||fs.existsSync(output))throw Error('New task-owned Windows controller output required');
-admitWindowsDirectory(path.dirname(output),false);
+const releaseRoot=path.join(repo,'release');if(path.dirname(output)!==releaseRoot)throw Error('Exact Windows controller release root required');
+if(fs.existsSync(releaseRoot))admitWindowsDirectory(releaseRoot,false);else createPrivateWindowsChild(repo,releaseRoot);
 const publicResources=[['customer-host-entry.json',entryPath,entryBytes],...(!managed?[['customer-windows-guest-baseline.json',baselinePath,baselineBytes],['customer-fleet-public-keys.json',exclusionsPath,exclusionsBytes]]:[]),...templates.map(v=>[v.name,v.from,v.bytes]),...(trustPath?[['customer-guest-release-trust.json',trustPath,trustBytes]]:[])];
 const verifyInputs=()=>{controller.verify();for(const [name,file,bytes] of publicResources)if(!read(file,3*1024**2).equals(bytes))throw Error('Windows controller public input changed: '+name);};
 const verifyCopied=root=>{for(const [name,,bytes]of publicResources){const copied=read(path.join(root,name),3*1024**2);if(!copied.equals(bytes))throw Error('Copied Windows controller resource differs: '+name);assertPublicHostBytes(copied);}
