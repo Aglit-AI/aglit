@@ -1,5 +1,10 @@
 Repository policy: automated test files, runners and formatting tooling are removed. Do not recreate them. Older test references in runbooks are historical; use focused syntax/compilation and authenticated product checks instead. Commit hooks do not run formatters, tests or automatic typechecks.
 
+For workspace configuration imported by both Workers and Node ESM exports, use
+explicit JSON import attributes (`with { type: 'json' }`). TypeScript and a
+CommonJS preview can pass while the compiled workspace fails in Node. Verify
+the emitted ESM import before publishing the public Worker.
+
 ## Development Commands
 
 ### Browser availability and evidence
