@@ -292,6 +292,13 @@ repository; deduplicate linked checkouts sharing a registry. Absence from the pr
 repository's registrations does not prove an orphan. Preserve unknown-owner code,
 including independent clones, until canonical ownership and all protection checks are
 verified. Do not recursively search the home directory to discover repositories.
+For the original Agle `Documents/Codex/date/task-N/source-name` review copies,
+the generated-input sharing helper's explicit `--independent-review-sources`
+mode binds two to eight exact paths and HEADs to their own sole registrations.
+Use its bounded preview/native file qualification and unchanged source/index checks;
+this preserves every repository and shares only the seven fixed Google inputs.
+An old task folder name, candidate byte estimate or independent primary registration
+never grants source, history or release-output deletion.
 
 If this helper is unavailable, the mandatory fallback is `git worktree list --porcelain`
 from that exact repository, followed by a ledger row for EVERY registration: exact path,

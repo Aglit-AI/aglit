@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import time
@@ -49,17 +50,40 @@ def custody():
             'Original same-source heavy lease required')
 
 
-def registration(root, expected):
+def independent_review_common(root):
+    require(root.is_absolute() and root.resolve() == root and root.is_dir()
+            and root.stat().st_uid == 501 and not root.stat().st_mode & 0o022,
+            'Exact owned independent review source required')
+    relative = root.relative_to(Path.home() / 'Documents/Codex')
+    require(len(relative.parts) == 3
+            and re.fullmatch(r'\d{4}-\d{2}-\d{2}', relative.parts[0])
+            and re.fullmatch(r'task-\d+', relative.parts[1]),
+            'Exact original independent review source required')
+    common = root / '.git'
+    require(common.is_dir() and not common.is_symlink() and common.stat().st_uid == 501
+            and not common.stat().st_mode & 0o022,
+            'Original independent Git administration required')
+    return common
+
+
+def registration(root, expected, independent=False):
     require(root != COMMON.parent and root.resolve() == root and root.stat().st_uid == 501
             and not root.stat().st_mode & 0o022, 'Primary, aliased or unknown source protected')
-    rows = {v['worktree']: v for v in g.worktrees(COMMON.parent)}
+    require(g.configured_source_disposition(root) is None,
+            'Configured source or unavailable configuration inventory protected')
+    common = COMMON
+    if independent:
+        common = independent_review_common(root)
+    rows = {v['worktree']: v for v in g.worktrees(root if independent else COMMON.parent)}
+    require(not independent or len(rows) == 1, 'Other independent registrations protected')
     row = rows.get(str(root))
     require(row == expected and 'locked' not in row and 'prunable' not in row,
             'Original registered source changed or protected')
     require(m.git(root, 'rev-parse', '--show-toplevel') == str(root)
-            and m.git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir') == str(COMMON)
+            and m.git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir') == str(common)
             and m.git(root, 'rev-parse', 'HEAD') == row['HEAD'], 'Original source identity changed')
-    pointer = root / '.git'; m.stamp(pointer)
+    if not independent:
+        pointer = root / '.git'; m.stamp(pointer)
     index = Path(m.git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
     index_id = m.stamp(index)
     require(index_id[2] < 128 * 1024**2 and not index.with_name('index.lock').exists(), 'Index custody protected')
@@ -105,18 +129,35 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--roots-file', type=Path, required=True)
     p.add_argument('--ledger', type=Path, required=True)
+    p.add_argument('--independent-review-sources', action='store_true',
+                   help='Select exact Documents/Codex source paths and HEADs; preserve every repository')
     p.add_argument('--max-files', type=int, default=14)
     p.add_argument('--apply', action='store_true'); a = p.parse_args()
     require(1 <= a.max_files <= 420, 'Bounded file count required')
     m.stamp(a.roots_file); require(a.roots_file.stat().st_size < 65536, 'Bounded root list required')
-    roots = [Path(x) for x in json.loads(a.roots_file.read_text())]
+    selected = json.loads(a.roots_file.read_text())
+    require(isinstance(selected, list), 'Bounded original source list required')
+    heads = {}
+    if a.independent_review_sources:
+        require(2 <= len(selected) <= 8 and all(isinstance(x, dict)
+                and set(x) == {'path', 'head'} and isinstance(x['path'], str)
+                and isinstance(x['head'], str) and re.fullmatch(r'[a-f0-9]{40}', x['head'])
+                for x in selected), 'Exact independent source paths and frozen HEADs required')
+        roots = [Path(x['path']) for x in selected]
+        heads = {Path(x['path']): x['head'] for x in selected}
+    else:
+        require(all(isinstance(x, str) for x in selected), 'Original registered source paths required')
+        roots = [Path(x) for x in selected]
     require(2 <= len(roots) <= 64 and len(set(roots)) == len(roots), 'Distinct bounded registered sources required')
+    if a.independent_review_sources:
+        for root in roots:
+            independent_review_common(root)
     config = Path.home() / '.aglit-ai/pipeline/config.json'; m.stamp(config)
     raw = config.read_bytes(); require(len(raw) < 1024**2, 'Bounded original configuration required')
     cfg = json.loads(raw)
     pins = [Path(cfg[k]).resolve() for k in ('repo', 'stateDirectory', 'runnerDependencyRoot',
             'compilerDependencyRoot', 'modelProxyCompilerRoot', 'operatorConfigRoot', 'artifactDirectory') if cfg.get(k)]
-    registry = {v['worktree']: v for v in g.worktrees(COMMON.parent)}
+    registry = {} if a.independent_review_sources else {v['worktree']: v for v in g.worktrees(COMMON.parent)}
     require(a.ledger.is_absolute() and a.ledger.resolve() == a.ledger
             and a.ledger.parent.stat().st_uid == 501
             and not any((q / '.git').exists() for q in a.ledger.parents), 'Owned outside-Git ledger required')
@@ -141,8 +182,16 @@ def main():
                 custody(); require(config.read_bytes() == raw, 'Configuration changed')
                 require(not any(root == q or root in q.parents or q in root.parents for q in pins),
                         'Configured runtime/build source protected')
-                expected = registry.get(str(root)); require(expected, 'Unregistered source protected')
-                index, index_id, index_sha = registration(root, expected); native(root)
+                if a.independent_review_sources:
+                    independent_review_common(root)
+                    original = g.worktrees(root)
+                    require(len(original) == 1 and original[0].get('worktree') == str(root)
+                            and original[0].get('HEAD') == heads[root],
+                            'Original independent registration or frozen HEAD changed')
+                    expected = original[0]
+                else:
+                    expected = registry.get(str(root)); require(expected, 'Unregistered source protected')
+                index, index_id, index_sha = registration(root, expected, a.independent_review_sources); native(root)
                 for name, blob in entries(root, expected['HEAD']).items():
                     require(time.monotonic() - started < 600, 'Bounded sharing time expired')
                     file = root / name
@@ -156,7 +205,9 @@ def main():
                     if str(file) in done and m.stamp(file) == done[str(file)]['newIdentity']: continue
                     require(m.stamp(source) == donor_id and m.stamp(donor_index) == donor_index_id,
                             'Original donor changed')
-                    row = {'path': str(file), 'donor': str(source), 'blob': blob, 'bytes': original[2]}
+                    row = {'path': str(file), 'donor': str(source), 'blob': blob, 'bytes': original[2],
+                           'sourceClass': 'independent-review' if a.independent_review_sources else 'registered-worktree',
+                           'head': expected['HEAD'], 'donorHead': donor_expected['HEAD']}
                     if not a.apply:
                         record({**row, 'action': 'would-share'}); count += 1
                     else:
@@ -179,8 +230,8 @@ def main():
                             require(opened.returncode == 1 and not opened.stdout.strip() and not opened.stderr.strip(),
                                     'Native generated-file reference protected')
                             custody(); require(config.read_bytes() == raw, 'Configuration changed')
-                            require(registration(root, expected) == (index, index_id, index_sha)
-                                    and registration(donor_root, donor_expected)[:2] == (donor_index, donor_index_id),
+                            require(registration(root, expected, a.independent_review_sources) == (index, index_id, index_sha)
+                                    and registration(donor_root, donor_expected, a.independent_review_sources)[:2] == (donor_index, donor_index_id),
                                     'Registration, lock or original index changed')
                             require(m.stamp(file) == original and m.stamp(source) == donor_id
                                     and m.stamp(index) == index_id and m.stamp(donor_index) == donor_index_id
