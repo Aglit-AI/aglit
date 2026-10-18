@@ -158,13 +158,8 @@ export function mountCustomerSetup(deps: {
     };
     if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
     if (fields.action === 'save-resources' || fields.action === 'stop-for-resources') {
-      if (configurationSaving || vmOperationPending || active.size) throw new Error('Finish the current VM operation first');
-      if (fields.action === 'save-resources' && deps.status().state !== 'stopped') throw new Error('Stop the original VM before saving resources');
-      vmOperationPending = true;
-      try { await assertOwner();
-        const result = fields.action === 'save-resources' ? await custody.saveResources(fields.input) : await custody.stopForResources(deps.stopGuest);
-        await assertOwner(); return result;
-      } finally { vmOperationPending = false; }
+      await assertOwner();
+      throw new Error('Mac VM resource changes require native restart recovery');
     }
     if (fields.action === 'state') {
       const draft = await configuration.read();
@@ -257,7 +252,7 @@ export function mountCustomerSetup(deps: {
     if (fields.action === 'activate-vm') {
       if (configurationSaving || vmOperationPending) throw new Error('Wait for the current VM operation to finish');
       vmOperationPending = true;
-      try { await custody.resumeResources(); return await deps.startGuest(await custody.options()); }
+      try { return await deps.startGuest(await custody.options()); }
       finally { vmOperationPending = false; }
     }
     if (fields.action === 'stop-vm') {
