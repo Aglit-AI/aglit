@@ -229,3 +229,12 @@ and unsupported roots remain protected. No daemon spawn/restart, broad unwatch
 or CLI repair is performed. This also works when Homebrew's Watchman CLI cannot
 load its fbthrift library. Git guard queries disable fsmonitor per invocation so
 inspection cannot recreate a watch; repository configuration stays intact.
+
+Watchman can retain dangling DIR descriptors even after watch-del succeeds.
+A descriptor may be treated as stale only after fresh native inventory proves
+that the same authenticated daemon is its sole owner, with no process argument,
+regular/mapped file or other process reference, and the daemon confirms the
+checkout and every overlapping ancestor/descendant are unwatched. This proof
+is repeated immediately before non-force removal; any new watch or other native
+reference protects the checkout. Keep the outside-Git proof receipts. Never
+exempt Watchman globally or stop its active daemon to close these descriptors.
