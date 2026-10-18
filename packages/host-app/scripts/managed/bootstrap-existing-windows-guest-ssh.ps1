@@ -71,7 +71,9 @@ try{
  $temporary=Join-Path $directory 'generated-key';$null=Native $keygen ('-t ed25519 -N "" -C "aglit-host-'+$p.deviceId+'" -f "'+$temporary+'"')
  File $temporary 16384;$keyBytes=[IO.File]::ReadAllBytes($temporary);$identity=Join-Path $directory 'identity';$stream=New-AglitManagedEnrollmentFile $identity $sid.Value
  try{Write-AglitManagedEnrollmentFile $stream $identity $sid.Value $keyBytes}finally{$stream.Dispose();[Array]::Clear($keyBytes,0,$keyBytes.Length);$keyBytes=$null}
- $public=(Native $keygen ('-y -f "'+$identity+'"')).Trim();if($public -cnotmatch '^ssh-ed25519 [A-Za-z0-9+/=]+$'){throw 'Native dedicated public identity required'}
+ $derived=(Native $keygen ('-y -f "'+$identity+'"')).Trim();if($derived.Length -gt 256){throw 'Bounded native public identity required'}
+ $match=[regex]::Match($derived,('\Assh-ed25519 ([A-Za-z0-9+/=]{1,128})(?: aglit-host-'+$p.deviceId+')?\z'));if(!$match.Success){throw 'Native dedicated public identity required'}
+ $public='ssh-ed25519 '+$match.Groups[1].Value
  # Remove only the exact generated transient files after the held private copy.
  Remove-Item -LiteralPath $temporary -Force;Remove-Item -LiteralPath ($temporary+'.pub') -Force
  $alias='aglit-host-'+$p.deviceId;$knownHosts=Join-Path $directory 'known-hosts';$hostKey=($p.guestHostPublicKey -split ' ')[0..1]-join ' ';$bytes=[Text.Encoding]::ASCII.GetBytes($alias+' '+$hostKey+"`n");$stream=New-AglitManagedEnrollmentFile $knownHosts $sid.Value
