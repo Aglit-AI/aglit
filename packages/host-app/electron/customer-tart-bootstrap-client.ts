@@ -43,7 +43,7 @@ function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit
   return responses.decode(bytes) as ReturnType<typeof closedResponse>;
 }
 export type CustomerTartBootstrapPhase = 'helper-launch' | 'helper-error' | 'native-admission' | 'native-exit' | 'native-close' |
-  'http2-startup' | 'http2-ready' | 'http2-error' | 'http2-close' | 'http2-goaway' |
+  'startup-reconnect' | 'http2-startup' | 'http2-ready' | 'http2-error' | 'http2-close' | 'http2-goaway' |
   'relay-error' | 'relay-eof' | 'relay-close' | 'request-error' | 'request-aborted' | 'request-close' |
   'grpc-request' | 'grpc-headers' | 'grpc-trailers' | 'worker-started' | 'worker-output' | 'worker-exit';
 export interface CustomerTartBootstrapOptions {
@@ -55,10 +55,34 @@ export interface CustomerTartBootstrapOptions {
   /** Main-only validated stages; no raw transport data, command, nonce or reconnect capability. */
   onPhase?(phase: CustomerTartBootstrapPhase, code?: number): void;
 }
-/** One fixed bidi RPC over the SAME once-connected, native-peer-checked FD.
- * No reconnect, second socket probe, arbitrary command/env, PTY or request file. */
+// Internal-only result: the admitted native relay closed before an RPC existed.
+class StartupRelayClosed extends Error {}
+/** One fixed bidi RPC. A closed pre-request relay may reconnect to the original
+ * native peer after fully joining its helper, within the SAME total deadline.
+ * No RPC/payload replay, arbitrary command/env, PTY or request file. */
 export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOptions): Promise<string> {
   validateCustomerMacFactoryRequest(options.input.toString('utf8'));
+  const original = { ...options };
+  for (;;) {
+    try { return await runConnection(original); }
+    catch (error) {
+      if (!(error instanceof StartupRelayClosed) || original.signal.aborted || performance.now() >= original.deadline) throw failed();
+      // runConnection's finally has destroyed the old relay and joined its real
+      // child close. Re-admit native ownership before waiting and before spawn.
+      await original.assertLive();
+      if (original.signal.aborted || original.vmChild.exitCode !== null || original.vmChild.signalCode !== null ||
+          original.deadline - performance.now() <= 1000) throw failed();
+      original.onPhase?.('startup-reconnect');
+      await new Promise<void>((resolve, reject) => {
+        const cancelled = () => { clearTimeout(timer); reject(failed()); };
+        const timer = setTimeout(() => { original.signal.removeEventListener('abort', cancelled); resolve(); }, 1000);
+        original.signal.addEventListener('abort', cancelled, { once: true });
+        if (original.signal.aborted) cancelled();
+      });
+    }
+  }
+}
+async function runConnection(options: CustomerTartBootstrapOptions): Promise<string> {
   await options.assertLive();
   const peerPid = options.tartPid; const guardianPid = options.vmChild.pid; const uid = process.getuid?.();
   let budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
@@ -76,8 +100,10 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     stdio: ['pipe', 'pipe', 'ignore', 'pipe'],
   });
   let session: ClientHttp2Session | undefined; let request: ClientHttp2Stream | undefined; let relay: Duplex | undefined;
-  let stopped = false; let completed = false; let successful = false; let killTimer: ReturnType<typeof setTimeout> | undefined;
-  let drainCheck: ReturnType<typeof setImmediate> | undefined;
+  let stopped = false; let completed = false; let successful = false;
+  let admitted = false; let requestCreated = false; let startupClosure = false; let revoked = false;
+  let pendingLive: Promise<void> | undefined; let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let drainCheck: ReturnType<typeof setImmediate> | undefined; let transportClose = Promise.resolve();
   const close = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
   let interrupt!: (reason: Error) => void;
   const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject; });
@@ -91,9 +117,14 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     // Deadline/cancellation must wake pending pipe/stream/close waits even when
     // an unresponsive native child never emits another event after a signal.
     interrupt(failed());
-    try { request?.close(http2.constants.NGHTTP2_CANCEL); } catch { /* continue exact child cleanup */ }
-    try { session?.destroy(); } catch { /* continue exact child cleanup */ }
-    try { relay?.destroy(); } catch { /* continue exact child cleanup */ }
+    const closeSession = () => {
+      try { request?.close(http2.constants.NGHTTP2_CANCEL); } catch { /* continue exact child cleanup */ }
+      try { session?.destroy(); } catch { /* continue exact child cleanup */ }
+    };
+    // HTTP/2 wraps this Duplex in a socket. Let relay close reach that wrapper
+    // before teardown can write GOAWAY into an already-shutting-down write half.
+    if (relay && !relay.closed) { relay.once('close', closeSession); relay.destroy(); }
+    else closeSession();
     releasePipes();
     if (child.exitCode === null && child.signalCode === null) {
       child.kill('SIGTERM');
@@ -103,36 +134,41 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   // Fixed phases only: never expose native errors, traffic or peer data. A
   // diagnostic callback must not throw out of a native stream event handler.
   const observe = (phase: CustomerTartBootstrapPhase, code?: number) => {
-    try { options.onPhase?.(phase, code); } catch { terminate(); }
+    try { options.onPhase?.(phase, code); } catch { revoked = true; terminate(); }
   };
   const unfinished = (phase: CustomerTartBootstrapPhase) => {
     if (completed || stopped) return;
-    observe(phase); terminate();
+    startupClosure = admitted && !requestCreated; observe(phase); terminate();
   };
   const drainedClosure = (phase: CustomerTartBootstrapPhase) => {
     if (completed || stopped) return;
-    observe(phase);
+    startupClosure = admitted && !requestCreated; observe(phase);
     // EOF/session closure can precede HTTP/2 delivering its already-buffered
     // terminal events. Drain the current I/O turn, not a fresh startup budget.
     drainCheck ??= setImmediate(() => { drainCheck = undefined; if (!completed) terminate(); });
   };
   child.once('exit', (code, signal) => {
     observe('native-exit', code ?? undefined);
-    if (code !== 0 || signal !== null) terminate();
+    if (code !== 0 || signal !== null) { startupClosure = admitted && !requestCreated; terminate(); }
     // A clean exit is not stdout EOF: keep normal draining until request/end
     // validation or actual transport closure, under the unchanged deadline.
     else if (completed) releasePipes();
   });
   child.once('close', (code, signal) => {
     observe('native-close', code ?? undefined);
-    if (code !== 0 || signal !== null) terminate();
+    if (code !== 0 || signal !== null) { startupClosure = admitted && !requestCreated; terminate(); }
   });
   options.signal.addEventListener('abort', terminate, { once: true });
   if (options.signal.aborted) terminate();
   const timeout = setTimeout(terminate, Math.max(1, options.deadline - performance.now()));
   const frames: Buffer[] = []; const output: Buffer[] = []; let buffered = Buffer.alloc(0);
-  child.on('error', () => unfinished('helper-error'));
+  child.on('error', () => { revoked = true; unfinished('helper-error'); });
   child.stdin?.on('error', () => unfinished('relay-error'));
+  const assertLive = async () => {
+    const check = options.assertLive(); pendingLive = check;
+    try { await check; } catch { revoked = true; throw failed(); }
+    finally { if (pendingLive === check) pendingLive = undefined; }
+  };
   try {
     options.onOwnedChild?.(child);
     const admission = await bounded(new Promise<Record<string, unknown>>((resolve, reject) => {
@@ -149,7 +185,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
         finally { for (const part of parts) part.fill(0); }
       });
     }));
-    void admission; options.onPhase?.('native-admission'); await bounded(options.assertLive());
+    void admission; admitted = true; options.onPhase?.('native-admission'); await bounded(assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     // The child can close stdin on a clean exit while final stdout is buffered.
     // Keep that write-half closure from Duplex.from's premature-close handling;
@@ -166,18 +202,22 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     // createConnection is mandatory and returns this relay once; authority never opens DNS/TCP.
     session = http2.connect('http://aglit-bootstrap.invalid', { createConnection: () => relay!,
       settings: { enablePush: false, maxHeaderListSize: 4096 }, maxSessionMemory: 4 });
+    transportClose = new Promise<void>(resolve => session!.once('close', resolve));
     session.on('error', () => unfinished('http2-error'));
     session.once('close', () => drainedClosure('http2-close'));
     session.on('goaway', () => drainedClosure('http2-goaway')); session.on('stream', terminate);
     // Native Unix peer admission attests Tart, not its guest RPC listener.
     // Wait for the server's HTTP/2 SETTINGS on this SAME retained connection,
     // within the original startup deadline, before sending any RPC request or
-    // command/stdin bytes. There is no reconnect or replay, even before payload.
+    // command/stdin bytes. Only a fully closed pre-request connection may retry.
     await bounded(new Promise<void>(resolve => session!.once('remoteSettings', () => resolve())));
-    await bounded(options.assertLive());
+    await bounded(assertLive());
     if (stopped || options.signal.aborted || session.closed || session.destroyed ||
         child.exitCode !== null || child.signalCode !== null || performance.now() >= options.deadline) throw failed();
     options.onPhase?.('http2-ready');
+    // Irreversible boundary: even a synchronous request error may have emitted
+    // headers. Never reconnect/replay after entering this call.
+    requestCreated = true;
     request = session.request({ ':method': 'POST', ':path': wire.servicePath, 'content-type': 'application/grpc',
       te: 'trailers', 'grpc-encoding': 'identity', 'grpc-timeout': `${Math.max(1, Math.floor(options.deadline - performance.now()))}m` });
     const result = new Promise<void>((resolve, reject) => {
@@ -218,10 +258,10 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     frames.push(frame({ command: { name: wire.workerCommand, args: wire.workerArgs, interactive: true, tty: false } }));
     frames.push(frame({ standardInput: { data: options.input } })); frames.push(frame({ standardInput: {} }));
     for (const body of frames) {
-      await bounded(options.assertLive()); if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
+      await bounded(assertLive()); if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
       await bounded(new Promise<void>((resolve, reject) => request!.write(body, error => { body.fill(0); error ? reject(failed()) : resolve(); })));
     }
-    request.end(); await bounded(result); await bounded(options.assertLive());
+    request.end(); await bounded(result); await bounded(assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     session.close(); relay.end();
     // A clean helper may have exited while its final response was draining.
@@ -229,16 +269,19 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     if (child.exitCode === 0 && child.signalCode === null) releasePipes();
     const native = await bounded(close);
     if (native.code !== 0 || native.signal !== null || stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
-    await bounded(options.assertLive());
+    await bounded(assertLive());
     const bytes = Buffer.concat(output); if (bytes.length > 65536) { bytes.fill(0); throw failed(); }
     try { successful = true; return bytes.toString('utf8').trim(); } finally { bytes.fill(0); }
-  } catch { throw failed(); }
+  } catch {
+    if (admitted && startupClosure && !requestCreated && !revoked && !options.signal.aborted && performance.now() < options.deadline) throw new StartupRelayClosed();
+    throw failed();
+  }
   finally {
     clearTimeout(timeout); clearImmediate(drainCheck); options.signal.removeEventListener('abort', terminate);
     for (const bytes of frames) bytes.fill(0); for (const bytes of output) bytes.fill(0); buffered.fill(0);
     if (!successful) terminate(); else { session?.destroy(); relay?.destroy(); }
     let bound: ReturnType<typeof setTimeout> | undefined;
-    try { await Promise.race([close, new Promise<never>((_resolve, reject) => { bound = setTimeout(() => reject(failed()), 5000); })]); }
+    try { await Promise.race([Promise.all([close, pendingLive, transportClose]), new Promise<never>((_resolve, reject) => { bound = setTimeout(() => reject(failed()), 5000); })]); }
     finally { clearTimeout(killTimer); clearTimeout(bound); }
   }
 }
