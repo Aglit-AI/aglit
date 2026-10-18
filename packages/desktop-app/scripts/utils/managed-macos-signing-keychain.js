@@ -71,8 +71,8 @@ function prepareManagedMacSigningKeychain({ log = console.log, warn = console.wa
     return keychainPath;
   }
 
-  // Unlock in the existing interactive runtime session. SSH unlocks can succeed
-  // while codesign still waits on that GUI session's login keychain.
+  // Unlock both existing keychains through a short native-API process. The
+  // credential stays on stdin; the original deploy process owns actual signing.
   const keychains = [{ path: keychainPath, password }];
   const loginKeychainPath = path.join(os.homedir(), 'Library', 'Keychains', 'login.keychain-db');
   if (path.basename(keychainPath) === 'aglit-signing.keychain-db' &&
