@@ -27,12 +27,12 @@ import type { CustomerGuestAuthority } from './customer-mac-guest-provisioning';
 let startupPhase = 'package-admission', startupFailureRecorded = false;
 function recordStartupFailure(error: unknown) {
   if (startupFailureRecorded) return; startupFailureRecorded = true;
-  const failure = error as { name?: unknown; code?: unknown; message?: unknown; sshExitCode?: unknown; sshSignal?: unknown; sshTermination?: unknown; sshStderrCategory?: unknown } | null;
+  const failure = error as { name?: unknown; code?: unknown; message?: unknown; sshExitCode?: unknown; sshSignal?: unknown; sshTermination?: unknown; sshStderrCategory?: unknown; sshNetworkFailure?: unknown } | null;
   const classes = ['Error','TypeError','ReferenceError','SyntaxError','AggregateError'];
   const codes = ['EACCES','EPERM','ENOENT','EAGAIN','EMFILE','ENFILE','ENOMEM','EINVAL','ABORT_ERR','EEXIST','EADDRINUSE','ENAMETOOLONG','ETIMEDOUT','ECONNREFUSED','EPIPE','ENOBUFS','AGLIT_CUSTOMER_PROFILE_DENIED','ERR_ABORTED','ERR_FAILED','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CERT_AUTHORITY_INVALID','ERR_TIMED_OUT'];
   const messages = ['Installed customer controller required','Original private controller profile required','Native controller ownership changed','This signed host artifact requires existing administrator-enrolled original VM','Original private host profile required','Native profile ownership changed','Local owner directory must be private and owned','Local owner identity must be private and owned','Invalid local owner identity','Invalid native local OS principal','Native runtime is not a recognized physical Mac','Native physical-host binding unavailable','Original managed host native verification failed','Existing official Tart application required for managed adoption','Original managed enrollment custody required','Managed host enrollment revoked','Original managed VM configuration changed','Managed device identity verification failed','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy','Native adopted host update handoff unavailable','Customer profile initialization denied','Native Windows verification failed','Native Windows verification unavailable','Windows capability verification unavailable','Invalid native Windows capability result','Closed original managed host enrollment required','Original signed guest UI authorization unavailable','Existing authenticated guest transport must be administratively enrolled','Registered original guest public key required','Closed existing guest SSH enrollment required'];
   try { const name=failure?.name, code=failure?.code, message=failure?.message;
-    const sshExit=failure?.sshExitCode, sshSignal=failure?.sshSignal, sshTermination=failure?.sshTermination, sshStderr=failure?.sshStderrCategory;
+    const sshExit=failure?.sshExitCode, sshSignal=failure?.sshSignal, sshTermination=failure?.sshTermination, sshStderr=failure?.sshStderrCategory, sshNetwork=failure?.sshNetworkFailure;
     console.error(JSON.stringify({kind:'aglit-host-startup-failure-v1',phase:startupPhase,
       errorClass:typeof name==='string'&&classes.includes(name)?name:'unknown',
       nativeCode:typeof code==='string'&&codes.includes(code)?code:null,
@@ -40,6 +40,7 @@ function recordStartupFailure(error: unknown) {
       sshExitCode:typeof sshExit==='number'&&Number.isInteger(sshExit)&&sshExit>=0&&sshExit<=255?sshExit:null,
       sshSignal:typeof sshSignal==='string'&&['SIGTERM','SIGKILL','SIGABRT','SIGSEGV','SIGINT','SIGHUP'].includes(sshSignal)?sshSignal:null,
       sshTermination:typeof sshTermination==='string'&&['spawn-error','timeout','output-limit','signal','exit'].includes(sshTermination)?sshTermination:null,
+      sshNetworkFailure:typeof sshNetwork==='string'&&['no-route','unreachable','refused','connect-timeout'].includes(sshNetwork)?sshNetwork:null,
       sshStderrCategory:typeof sshStderr==='string'&&['host-key','key-load','permission','network','connection-closed','unclassified'].includes(sshStderr)?sshStderr:null})); } catch { /* Diagnostics cannot replace cleanup or the original dialog. */ }
 }
 
