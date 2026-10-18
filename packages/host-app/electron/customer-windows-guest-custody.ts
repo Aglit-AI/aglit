@@ -503,10 +503,12 @@ export class CustomerWindowsGuestCustody {
       await publish();
       try {
         await this.run(['modifyvm', record.vmId, '--cpus', String(requested.cpuCount), '--memory', String(requested.memoryMiB)]);
-        if (requested.display) await this.run(['setextradata', record.vmId, 'VBoxInternal2/EfiGraphicsResolution', `${requested.display.width}x${requested.display.height}`]);
+        // VBoxManage removes this exact key when no value argument is supplied.
+        await this.run(['setextradata', record.vmId, 'VBoxInternal2/EfiGraphicsResolution',
+          ...(requested.display ? [`${requested.display.width}x${requested.display.height}`] : [])]);
         const after = await this.resourceSnapshot(record);
         if (after.state !== 'poweroff' || after.identitySha256 !== before.identitySha256 || JSON.stringify(after.disks) !== JSON.stringify(before.disks) ||
-            JSON.stringify(after.values) !== JSON.stringify({ ...requested, display: requested.display ?? before.values.display })) throw new Error('Original VM resource readback differs');
+            JSON.stringify(after.values) !== JSON.stringify(requested)) throw new Error('Original VM resource readback differs');
         journal.actualValues = after.values; journal.configurationSha256 = after.configurationSha256; journal.state = 'settled'; await publish();
       } catch (error) { journal.state = 'failed'; await publish(); throw error; }
     } finally { this.busy = false; }
