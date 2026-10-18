@@ -1032,13 +1032,14 @@ const isPidAlive = (pid: number | undefined): boolean => {
 type ProviderProcessOccurrence = { createdAt: string; executablePath: string };
 
 const readProviderProcessOccurrences = async (
-  pids: readonly number[]
+  pids: readonly number[],
+  observed?: Awaited<ReturnType<typeof readProcessList>>
 ): Promise<Map<number, ProviderProcessOccurrence>> => {
   const occurrences = new Map<number, ProviderProcessOccurrence>();
   if (pids.length === 0) return occurrences;
   if (process.platform === 'win32') {
     const requested = new Set(pids);
-    for (const entry of await parseProcessList()) {
+    for (const entry of observed ?? await parseProcessList()) {
       if (!requested.has(entry.pid)) continue;
       if (!entry.createdAt || !entry.executablePath)
         throw new Error('Provider native occurrence is unavailable; preserving its owner');
@@ -1096,11 +1097,12 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   const requestedIds = sessionIds?.length
     ? new Set(sessionIds.map(value => value.trim()).filter(Boolean))
     : null;
-  const ownerPids = new Set(await listProcessTreePids(generation.pid));
-  const nativeProcesses = new Map((await parseProcessList()).map(entry => [entry.pid, entry]));
+  const processList = await parseProcessList();
+  const ownerPids = new Set(await listProcessTreePids(generation.pid, processList));
+  const nativeProcesses = new Map(processList.map(entry => [entry.pid, entry]));
   const providerPids = [...new Set(invocationRecords.map(({ record }) => Number(record.pid))
     .filter(pid => Number.isSafeInteger(pid) && pid > 0 && nativeProcesses.has(pid)))];
-  const before = await readProviderProcessOccurrences(providerPids);
+  const before = await readProviderProcessOccurrences(providerPids, processList);
   const matchedStreams = new Map<string, number>();
   let nativeOwnershipUnknown = false;
   for (const { filename, record } of invocationRecords) {
@@ -1138,8 +1140,11 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   const after = await readProviderProcessOccurrences([...new Set(matchedStreams.values())]);
   return [...matchedStreams.values()].filter(pid => {
     const original = before.get(pid), current = after.get(pid);
-    return original && current && original.createdAt === current.createdAt &&
-      original.executablePath === current.executablePath;
+    if (!current) return false; // The observed provider actually closed.
+    if (!original || original.createdAt !== current.createdAt ||
+        original.executablePath !== current.executablePath)
+      throw new Error('Provider native occurrence changed; preserving its owner');
+    return true;
   }).length;
 };
 
@@ -1186,8 +1191,11 @@ const isSameRecoveryRelease = (
     candidate.runtimeReleasePath === selected.runtimeReleasePath
   );
 
-const listProcessTreePids = async (rootPid: number): Promise<number[]> => {
-  const processList = await parseProcessList();
+const listProcessTreePids = async (
+  rootPid: number,
+  observed?: Awaited<ReturnType<typeof readProcessList>>
+): Promise<number[]> => {
+  const processList = observed ?? await parseProcessList();
   const childrenByParent = new Map<number, number[]>();
   for (const processEntry of processList) {
     const children = childrenByParent.get(processEntry.ppid) ?? [];
