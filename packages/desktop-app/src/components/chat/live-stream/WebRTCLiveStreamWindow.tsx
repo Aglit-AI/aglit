@@ -804,7 +804,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     return `${hours}:${minutes}:${seconds}.${ms}`;
   }, []);
 
-  useWebRtcLiveStreamViewer({
+  const connectionDetails = useWebRtcLiveStreamViewer({
     registeredDeviceId,
     agentId,
     appId,
@@ -1383,12 +1383,42 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
+  const nativeConnectionDetails = isCustomerHostGuestView() && (!webRtcConnected || !webRtcVideoRef.current?.videoWidth) ? (
+        <details className="absolute left-3 top-3 z-50 max-h-80 max-w-sm overflow-auto rounded bg-neutral-950 p-2 text-xs text-neutral-100 shadow">
+          <summary className="cursor-pointer">Connection details</summary>
+          <pre className="whitespace-pre-wrap">{JSON.stringify({
+            nativeGuestReady: isCustomerHostGuestView(),
+            hasSession: Boolean(webRtcSignalingSessionId),
+            hasStream: Boolean(webrtcStreamId),
+            hasAgent: Boolean(agentId),
+            deviceScoped: deviceDesktop,
+            viewerEligible: shouldUseDedicatedWebRtc,
+            viewerAttached: shouldAttachDedicatedWebRtc,
+            viewerClaimed: webRtcViewerClaimed,
+            requestEligible: shouldAttachOwnedDedicatedWebRtc && (!deviceDesktop || Boolean(agentId)),
+            clientActive: webRtcClientActive,
+            runtimeAuthReady: remoteRuntimeAuthReady,
+            connected: webRtcConnected,
+            hasRemoteStream: Boolean(webRtcRemoteStream),
+            hasVideoTrack: Boolean(webRtcRemoteStream?.getVideoTracks().length),
+            hasVideoDimensions: Boolean(webRtcVideoRef.current?.videoWidth && webRtcVideoRef.current?.videoHeight),
+            lastStep: connectionDetails?.step ?? 'none',
+            peer: connectionDetails?.peer ?? null,
+            ice: connectionDetails?.ice ?? null,
+            gathering: connectionDetails?.gathering ?? null,
+            signaling: connectionDetails?.signaling ?? null,
+            lastHttpStatus: connectionDetails?.lastHttpStatus ?? null,
+            lastErrorCode: connectionDetails?.lastErrorCode ?? null,
+          }, null, 2)}</pre>
+        </details>
+      ) : null;
+
   if (shouldAttachDedicatedWebRtc && !shouldAttachOwnedDedicatedWebRtc) {
-    return null;
+    return nativeConnectionDetails;
   }
 
   if (!shouldAttachOwnedDedicatedWebRtc) {
-    return null;
+    return nativeConnectionDetails;
   }
 
   const cursorOverlay = localCursorOverlay.visible
@@ -1402,6 +1432,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
 
   return (
     <>
+      {nativeConnectionDetails}
       <WebRTCLiveStreamPlayer
         key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
         mediaScopeKey={mediaScopeKey}
