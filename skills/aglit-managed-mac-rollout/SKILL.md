@@ -96,6 +96,14 @@ and the existing main-frame bridge. An older installed wrapper needs a normal
 host artifact to gain that menu. Do not inject renderer code or replace the
 bridge; external Chrome or a guest admin command does not create host audit proof.
 
+For an existing Codex login, reuse the canonical existing-login importer and its
+normalized private copy. A measured control returned CLI login status 0 for both
+the copy and a symlink, but the app correctly rejected the symlink through its
+no-follow custody guard; do not weaken that guard. An empty `CODEX_HOME` returned
+not logged in without creating credentials. Preserve the original login and
+remove owned diagnostic copies. Login status proves cached credential loading
+only; verify actual host-to-original-VM handoff and inference separately.
+
 ## Identity And Registration
 
 - `deviceId` is the stable remote desktop identity.
