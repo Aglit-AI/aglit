@@ -81,7 +81,7 @@ function sshArgs(scope,command){
 const guestPrelude=String.raw`
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 $env:PSModulePath='C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
-$s=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__SCOPE__'))|ConvertFrom-Json
+$s=__SCOPE__|ConvertFrom-Json
 $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if($sid -cne $s.guestSid -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $s.guestHardwareId){throw 'Original guest native identity differs'}
 $n=$s.guestNodePath
@@ -97,15 +97,25 @@ function PrivateGuestFile([string]$file,[int]$limit){
 $profile=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI'
 PrivateGuestFile (Join-Path $profile 'app-rsa-key.pem') 16384
 PrivateGuestFile (Join-Path $profile 'ipc\sdk-ipc.json') 16384
+function ReadFrame([int]$n){
+ if($n -lt 1 -or $n -gt 178956972){throw 'Input bound exceeded'}
+ $v=New-Object byte[] $n;$at=0;$stream=[Console]::OpenStandardInput()
+ try{while($at -lt $n){$k=$stream.Read($v,$at,$n-$at);if($k -lt 1){throw 'Truncated input'};$at+=$k};return ,$v}
+ catch{[Array]::Clear($v,0,$v.Length);throw}finally{$stream.Dispose()}
+}
 `;
 function guestCommand(scope,body){
  const t=scope.enrollment.transport,publicScope={guestSid:t.guestSid,guestHardwareId:t.guestHardwareId,guestNodePath:t.guestNodePath,guestNodeSha256:t.guestNodeSha256};
- const script=guestPrelude.replace('__SCOPE__',Buffer.from(JSON.stringify(publicScope)).toString('base64'))+body;
+ // JSON is a single-quoted PowerShell data literal, with every apostrophe and
+ // non-ASCII code unit encoded as JSON unicode escape before quoting. Neither
+ // ASCII nor smart quote characters can become PowerShell syntax.
+ const literal="'"+JSON.stringify(publicScope).replace(/[\u0080-\uffff']/g,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))+"'";
+ const script=guestPrelude.replace('__SCOPE__',()=>literal)+body;
  // Carry only the fixed reviewed bootstrap plus closed public scope in argv.
  // Compression keeps the native cmd.exe boundary below 7900 characters; code
  // and runtime archive still travel separately on encrypted SSH stdin.
  if(Buffer.byteLength(script)>16384)throw Error('Bounded original guest bootstrap required');
- const packed=require('node:zlib').gzipSync(Buffer.from(script)).toString('base64');
+ const packed=require('node:zlib').gzipSync(Buffer.from(script),{level:9}).toString('base64');
  const bootstrap="$r=[IO.StreamReader]::new([IO.Compression.GZipStream]::new([IO.MemoryStream]::new([Convert]::FromBase64String('"+packed+"')),[IO.Compression.CompressionMode]::Decompress));try{&([ScriptBlock]::Create($r.ReadToEnd()))}finally{$r.Dispose()}";
  const command='powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
  if(command.length>7900)throw Error('Original local guest bootstrap exceeds native bound');return command;
@@ -130,15 +140,15 @@ async function executeLocalWindowsGuest(scope,script,run,{timeout=45000}={}){
  scope.assert();if(typeof script!=='string'||Buffer.byteLength(script)>128000)throw Error('Bounded original guest control required');
  if(![45000,180000,240000].includes(timeout))throw Error('Closed original guest execution deadline required');
  const body=String.raw`
-$code=[Console]::In.ReadToEnd();if([Text.Encoding]::UTF8.GetByteCount($code) -gt 128000){throw 'Bounded guest control required'}
+$frame=ReadFrame __LENGTH__;try{$code=[Text.UTF8Encoding]::new($false,$true).GetString($frame)}finally{[Array]::Clear($frame,0,$frame.Length)}
 $i=[Diagnostics.ProcessStartInfo]::new();$i.FileName=$n;$i.Arguments='-';$i.UseShellExecute=$false;$i.CreateNoWindow=$true;$i.RedirectStandardInput=$true;$i.RedirectStandardOutput=$true;$i.RedirectStandardError=$true
 $i.EnvironmentVariables.Clear()
 foreach($name in @('SystemRoot','WINDIR','TEMP','TMP','APPDATA','LOCALAPPDATA','USERPROFILE')){if([Environment]::GetEnvironmentVariable($name)){$i.EnvironmentVariables[$name]=[Environment]::GetEnvironmentVariable($name)}}
 $i.EnvironmentVariables['APPDATA']=[Environment]::GetFolderPath('ApplicationData')
 $c=[Diagnostics.Process]::new();$c.StartInfo=$i;$started=$false
-try{if(!$c.Start()){throw 'Original guest control unavailable'};$started=$true;$o=$c.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput());$e=$c.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError());$c.StandardInput.Write($code);$c.StandardInput.Close();if(!$c.WaitForExit(__WAIT__)){throw 'Original guest control deadline'};$null=$o.GetAwaiter().GetResult();$null=$e.GetAwaiter().GetResult();exit $c.ExitCode}
+try{if(!$c.Start()){throw 'Original guest control unavailable'};$started=$true;$o=$c.StandardOutput.BaseStream.CopyToAsync([Console]::OpenStandardOutput());$e=$c.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError());$u=[Text.Encoding]::UTF8.GetBytes($code);try{$c.StandardInput.BaseStream.Write($u,0,$u.Length);$c.StandardInput.BaseStream.Flush();$c.StandardInput.BaseStream.Close()}finally{[Array]::Clear($u,0,$u.Length)};if(!$c.WaitForExit(__WAIT__)){throw 'Original guest control deadline'};$null=$o.GetAwaiter().GetResult();$null=$e.GetAwaiter().GetResult();exit $c.ExitCode}
 finally{if($started -and !$c.HasExited){$c.Kill();$c.WaitForExit(5000)|Out-Null};$c.Dispose()}
-`.replace('__WAIT__',()=>String(timeout-7000));
+`.replace('__WAIT__',()=>String(timeout-7000)).replace('__LENGTH__',()=>String(Buffer.byteLength(script)));
  const text=await run(scope.executable,sshArgs(scope,guestCommand(scope,body)),{capture:true,input:script,env:env(),timeout});scope.assert();return text;
 }
 async function transferLocalWindowsRuntime(scope,job,run){
@@ -150,14 +160,14 @@ $j='__JOB__';$h='__SHA__'
 $root=Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Aglit AI'
 foreach($d in @($root,(Join-Path $root 'deploy'),(Join-Path $root 'deploy\pipeline-incoming'))){
  if(!(Test-Path -LiteralPath $d)){$a=[Security.AccessControl.DirectorySecurity]::new();$a.SetSecurityDescriptorSddlForm(('O:'+$sid+'D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;'+$sid+')'));[IO.Directory]::CreateDirectory($d,$a)|Out-Null}
- for($at=$d;$at;$at=Split-Path -Parent $at){if((Get-Item -LiteralPath $at -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical runtime directory required'}}
- $a=Get-Acl -LiteralPath $d;if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original runtime owner required'}
- foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -ne 'Allow' -or $r.IdentityReference.Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){throw 'Private runtime directory required'}}
+ for($at=$d;$at;$at=Split-Path -Parent $at){if((Get-Item -LiteralPath $at -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Runtime path changed'}}
+ $a=Get-Acl -LiteralPath $d;if($a.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Runtime owner changed'}
+ foreach($r in $a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($r.AccessControlType -ne 'Allow' -or $r.IdentityReference.Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){throw 'Runtime ACL changed'}}
 }
-$file=Join-Path $root ('deploy\pipeline-incoming\'+$j+'.runtime.gz');if(Test-Path -LiteralPath $file){throw 'Existing transfer preserved'};$v=[Console]::In.ReadToEnd();if($v.Length -gt 178956972){throw 'Bounded transfer required'}
-$b=[Convert]::FromBase64String($v);try{if(!$b.Length -or $b.Length -gt 134217728){throw 'Bounded transfer required'};$q=[Security.Cryptography.SHA256]::Create();try{if(([BitConverter]::ToString($q.ComputeHash($b))).Replace('-','').ToLowerInvariant() -cne $h){throw 'Exact archive required'}}finally{$q.Dispose()};$f=[IO.File]::Open($file,'CreateNew','Write','None');try{$f.Write($b,0,$b.Length);$f.Flush($true)}finally{$f.Dispose()}}finally{[Array]::Clear($b,0,$b.Length)}
+$file=Join-Path $root ('deploy\pipeline-incoming\'+$j+'.runtime.gz');if(Test-Path -LiteralPath $file){throw 'Existing transfer'};$frame=ReadFrame __TRANSFER_LENGTH__;try{$v=[Text.UTF8Encoding]::new($false,$true).GetString($frame)}finally{[Array]::Clear($frame,0,$frame.Length)}
+$b=[Convert]::FromBase64String($v);try{if(!$b.Length -or $b.Length -gt 134217728){throw 'Transfer size'};$q=[Security.Cryptography.SHA256]::Create();try{if(([BitConverter]::ToString($q.ComputeHash($b))).Replace('-','').ToLowerInvariant() -cne $h){throw 'Archive hash'}}finally{$q.Dispose()};$f=[IO.File]::Open($file,'CreateNew','Write','None');try{$f.Write($b,0,$b.Length);$f.Flush($true)}finally{$f.Dispose()}}finally{[Array]::Clear($b,0,$b.Length)}
 [pscustomobject]@{jobId=$j;archive=$file;sha256=$h}|ConvertTo-Json -Compress
-`.replaceAll('__JOB__',job.id).replaceAll('__SHA__',job.runtimeArtifact.sha256);
+`.replaceAll('__JOB__',job.id).replaceAll('__SHA__',job.runtimeArtifact.sha256).replace('__TRANSFER_LENGTH__',()=>String(Math.ceil(bytes.length/3)*4));
   const raw=await run(scope.executable,sshArgs(scope,guestCommand(scope,body)),{capture:true,input:bytes.toString('base64'),runtimeTransfer:true,env:env(),timeout:240000}),result=JSON.parse(raw);
   if(Object.keys(result).sort().join(',')!=='archive,jobId,sha256'||result.jobId!==job.id||result.sha256!==job.runtimeArtifact.sha256||typeof result.archive!=='string'||!/^C:\\Users\\[^\\\r\n]+\\AppData\\Roaming\\Aglit AI\\deploy\\pipeline-incoming\\[a-f0-9-]{36}\.runtime\.gz$/.test(result.archive))throw Error('Original runtime transfer receipt differs');if(stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Original runtime archive changed');scope.assert();return result.archive;
  }finally{bytes?.fill(0);fs.closeSync(fd);}
