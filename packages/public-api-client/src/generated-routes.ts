@@ -59,7 +59,7 @@ export interface GeneratedPublicApiRoutes {
 } | {
   "teamId": string;
 } & ({
-  "action": "invite" | "approve_invite" | "reject_invite" | "add_pattern" | "revoke" | "remove_pattern" | "retry_invitation";
+  "action": "invite" | "approve_invite" | "reject_invite" | "revoke" | "retry_invitation";
   "value": string;
   "reason"?: string;
   "requestId"?: string;
@@ -220,6 +220,24 @@ export interface GeneratedPublicApiRoutes {
   '/subscriptions/upgrade': {
     input: {};
     output: components['schemas']['GenericObject'];
+  };
+  '/team/access': {
+    input: {} | {
+  "action": "invite" | "retry_invitation";
+  "teamId": string;
+  "expectedRevision": number;
+  "email": string;
+} | {
+  "action": string;
+  "teamId": string;
+  "expectedRevision": number;
+  "email": string;
+} | {
+  "action": string;
+  "teamId": string;
+  "expectedRevision": number;
+};
+    output: components['schemas']['TeamManagementSnapshot'] | components['schemas']['TeamManagementTeam'];
   };
   '/users/create-with-oauth': {
     input: components['schemas']['PublicApiCreateUserWithOAuthRequest'];
@@ -975,6 +993,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     pathTemplate: '/subscriptions/upgrade',
     method: 'POST',
     methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/team/access': {
+    pathTemplate: '/team/access',
+    method: 'GET',
+    methods: ["GET","POST"],
     target: 'api',
     responseKind: 'json',
     requestBodyKeys: null,

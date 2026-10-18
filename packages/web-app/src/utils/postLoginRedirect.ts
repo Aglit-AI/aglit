@@ -50,6 +50,11 @@ const normalizeRedirectUrl = (
   );
   // Pipeline has its own operator session bridge. Keep this one fixed return
   // destination rather than treating it as a workspace vanity hostname.
+  if (normalized === 'team.aglit.ai') {
+    return parsed.protocol === 'https:' && parsed.port === '' &&
+      ['/', '/team', '/access'].includes(parsed.pathname) && parsed.search === '' && parsed.hash === ''
+      ? 'https://team.aglit.ai/' : null;
+  }
   if (normalized === 'pipeline.aglit.ai') {
     return parsed.protocol === 'https:' && parsed.port === '' &&
       parsed.pathname === '/pipeline' && parsed.search === ''
