@@ -135,6 +135,11 @@ Windows version 2. The deployed Worker must include PR1467 merge
 source label is insufficient. Persist the returned verified wrapper through the
 owner's protected writer before pair readiness. These existing files remain the
 exclusive owner's integration work, not part of this source change.
+Do **not** enable ordinary Windows command claims until that owner has integrated
+explicit platform/host routing. The existing unscoped `action: claim` queue may
+contain macOS/Tart work; an authenticated Windows command socket must not consume
+it. Listener handoff readiness and safe ordinary command routing are distinct
+activation gates.
 
 New module: `pipeline-windows-listener-handoff.cjs`. All native/backend methods
 are **async**. Existing owner wiring must await them while continuing lease and

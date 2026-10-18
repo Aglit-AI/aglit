@@ -42,7 +42,11 @@ try{
  Need ($hw.UUID.ToLowerInvariant() -ceq '89a8789a-a446-7914-ad3d-d843ae4e4089')
  if($null -eq $r.targetPid){
   $scheduler=New-Object -ComObject 'Schedule.Service';$scheduler.Connect();$absent=$false
-  try{$null=$scheduler.GetFolder('\').GetTask('Aglit-Pipeline-Windows-Commands')}catch{if($_.Exception.HResult -eq -2147024894){$absent=$true}else{throw}}
+  try{$null=$scheduler.GetFolder('\').GetTask('Aglit-Pipeline-Windows-Commands')}catch{
+   $exception=$_.Exception
+   for($depth=0;$depth -lt 4 -and $null -ne $exception;$depth++){if($exception -is [Runtime.InteropServices.COMException] -and $exception.HResult -eq -2147024894){$absent=$true;break};$exception=$exception.InnerException}
+   if(-not $absent){throw}
+  }
   Need $absent
   $nodes=@(Get-CimInstance -ClassName Win32_Process -Filter "Name='node.exe'" -OperationTimeoutSec 5);Need ($nodes.Count -le 64)
   foreach($node in $nodes){

@@ -56,7 +56,7 @@ async function nativeSnapshot(p,{successor=false,requireIdle=false}={}){
   for(const row of rows)row.assert();const result=JSON.parse(output);
   if(p.initialCommandListener&&!successor){closed(result,['absent','physicalHardwareId','runtimeSid','checkedAt']);if(result.absent!==true||result.physicalHardwareId!==p.physicalHardwareId||result.runtimeSid!==p.runtimeSid||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Initial command listener absence unconfirmed');return result;}
   closed(result,['pid','birthDigest','taskXmlSha256','nodeSha256','runtimeSid','physicalHardwareId','checkedAt']);
-  if(result.pid!==request.targetPid||!/^[a-f0-9]{64}$/.test(result.birthDigest)||result.taskXmlSha256!==request.taskXmlSha256||result.nodeSha256!==p.nodeSha256||result.runtimeSid!==p.runtimeSid||result.physicalHardwareId!==p.physicalHardwareId||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Actual original Windows listener proof differs');return result;
+  if(result.pid!==request.targetPid||!/^[a-f0-9]{64}$/.test(result.birthDigest)||!successor&&result.birthDigest!==p.oldBirthDigest||result.taskXmlSha256!==request.taskXmlSha256||result.nodeSha256!==p.nodeSha256||result.runtimeSid!==p.runtimeSid||result.physicalHardwareId!==p.physicalHardwareId||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Actual original Windows listener proof differs');return result;
  }finally{dispose(rows);}
 }
 async function bindProfile(h,{successor=false,requireIdle=false}={}){
@@ -75,17 +75,19 @@ async function bindProfile(h,{successor=false,requireIdle=false}={}){
   }finally{dispose([script]);}
  });
 }
-async function operation(op,configurationPath){
+async function operation(op,p){
+ const configurationPath=p.configurationPath;
  const ready=op.action==='listener-ready',prepare=op.action==='listener-prepare';
  const keys=prepare?['action','jobId','listenerKind','planDigest','oldPid','profile',...(op.initialCommandListener===true?['initialCommandListener']:[])]:ready?['action','listenerKind','jobId','ticket','planDigest','source','pid','birthDigest']:['action','jobId','listenerKind','planDigest','ticket'];closed(op,keys);
  if(!['listener-prepare','listener-attempt','listener-status','listener-ready'].includes(op.action))throw Error('Unknown Windows listener operation');
  const files=[configurationPath];if(!ready)files.unshift(process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION);
  return heldPrivate(files,async rows=>{
-  let lease;const configuration=rows[ready?0:1];
+  let lease;const configuration=rows[ready?0:1];if(configuration.digest!==p.configurationDigest||op.jobId!==p.jobId)throw Error('Frozen Windows operation configuration/job changed');
   if(!ready){const authorization=JSON.parse(rows[0].bytes);closed(authorization,['jobId','lease','configPath']);
    if(authorization.jobId!==process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||authorization.jobId!==op.jobId||typeof authorization.lease!=='string'||!/^[A-Za-z0-9._-]{1,128}$/.test(authorization.lease)||authorization.configPath!==configurationPath)throw Error('Original Windows listener job authorization changed');lease=authorization.lease;}
   const config=JSON.parse(configuration.bytes),role=ready&&op.listenerKind==='commands'?'commandCredentialPath':'buildCredentialPath';
   return heldPrivate([config[role],config.ingressCredentialPath],async credentials=>{
+   const expectedRole=role==='commandCredentialPath'?'commands':'build';for(const[entry,expected]of [[credentials[0],p.credentials.find(c=>c.role===expectedRole)],[credentials[1],p.credentials.find(c=>c.role==='ingress')]])if(!expected||entry.file!==expected.file||entry.digest!==expected.sha256)throw Error('Frozen Windows operation credential changed');
    const token=credentials[0].bytes.toString('utf8').trim(),ingress=credentials[1].bytes.toString('utf8').trim();if(!/^[\x21-\x7e]{16,8192}$/.test(token)||!/^[\x21-\x7e]{16,8192}$/.test(ingress))throw Error('Original Windows listener role credentials unavailable');
    let response;try{response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({...op,...(!ready?{lease}:{})}),redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('Windows listener operation uncertain; inspect status, never replay');}
    if(!response.ok)throw Error('Windows listener operation denied or uncertain');const text=await boundedResponse(response,32768);return JSON.parse(text);
@@ -116,12 +118,12 @@ async function prepareWindowsListenerHandoff(input){
   // tree only until the actual clean source read supplies its immutable value.
   validate(p,schema.properties.plan);p.sourceTree=await sourceIdentity(config,p);const h={plan:p,planDigest:sha(Buffer.from(JSON.stringify(p))),ticket:'00000000-0000-0000-0000-000000000000',phase:'prepared'};parseHandoff(Buffer.from(JSON.stringify(h)));
   const {snapshot}=await bindProfile(h,{requireIdle:true});if(!p.initialCommandListener&&snapshot.birthDigest!==p.oldBirthDigest)throw Error('Original Windows listener occurrence changed');
-  const result=await operation({action:'listener-prepare',jobId:p.jobId,listenerKind:p.listenerKind,planDigest:h.planDigest,oldPid:p.oldPid,profile:profile(p),...(p.initialCommandListener?{initialCommandListener:true}:{})},p.configurationPath);
+  const result=await operation({action:'listener-prepare',jobId:p.jobId,listenerKind:p.listenerKind,planDigest:h.planDigest,oldPid:p.oldPid,profile:profile(p),...(p.initialCommandListener?{initialCommandListener:true}:{})},p);
   const u=validateUpdate(result,p,[p.listenerKind==='build'?'staging-build':'staging']);if((p.listenerKind==='build'?u.buildOldPid:u.oldPid)!==p.oldPid||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(result.ticket))throw Error('Original predecessor/private Windows stage ticket unconfirmed');h.ticket=result.ticket;await publisher.assertUnchanged();for(const row of rows)row.assert();return Object.freeze({handoff:h,file:expectedFile(config,p)});
  }finally{dispose(rows);}
 }
-async function attemptWindowsListenerHandoff(bytes){const h=parseHandoff(bytes);if(h.phase!=='prepared')throw Error('Prepared Windows handoff required');await bindProfile(h,{requireIdle:true});const result=await operation({action:'listener-attempt',jobId:h.plan.jobId,listenerKind:h.plan.listenerKind,planDigest:h.planDigest,ticket:h.ticket},h.plan.configurationPath);validateUpdate(result,h.plan,[h.plan.listenerKind==='build'?'handoff-build':'handoff']);return{...h,phase:'attempted'};}
-async function windowsListenerHandoffStatus(bytes){const h=parseHandoff(bytes);return operation({action:'listener-status',jobId:h.plan.jobId,listenerKind:h.plan.listenerKind,planDigest:h.planDigest,ticket:h.ticket},h.plan.configurationPath);}
+async function attemptWindowsListenerHandoff(bytes){const h=parseHandoff(bytes);if(h.phase!=='prepared')throw Error('Prepared Windows handoff required');await bindProfile(h,{requireIdle:true});const result=await operation({action:'listener-attempt',jobId:h.plan.jobId,listenerKind:h.plan.listenerKind,planDigest:h.planDigest,ticket:h.ticket},h.plan);validateUpdate(result,h.plan,[h.plan.listenerKind==='build'?'handoff-build':'handoff']);return{...h,phase:'attempted'};}
+async function windowsListenerHandoffStatus(bytes){const h=parseHandoff(bytes);return operation({action:'listener-status',jobId:h.plan.jobId,listenerKind:h.plan.listenerKind,planDigest:h.planDigest,ticket:h.ticket},h.plan);}
 // The native owner must atomically persist each returned wrapper using existing
 // protected writer BEFORE changing its actual task. This API never changes tasks.
 async function acknowledgeWindowsListenerStartup(){
@@ -129,7 +131,7 @@ async function acknowledgeWindowsListenerStartup(){
  return heldPrivate([file],async rows=>{
   const h=parseHandoff(rows[0].bytes),p=h.plan;if(h.phase!=='attempted'||p.newScript!==process.argv[1]||p.newScript!==path.win32.join(__dirname,'pipeline-runner.cjs')||p.oldPid===process.pid)throw Error('Actual original Windows successor required');
   const {snapshot}=await bindProfile(h,{successor:true});
-  const result=await operation({action:'listener-ready',listenerKind:p.listenerKind,jobId:p.jobId,ticket:h.ticket,planDigest:h.planDigest,source:p.source,pid:process.pid,birthDigest:snapshot.birthDigest},p.configurationPath);
+  const result=await operation({action:'listener-ready',listenerKind:p.listenerKind,jobId:p.jobId,ticket:h.ticket,planDigest:h.planDigest,source:p.source,pid:process.pid,birthDigest:snapshot.birthDigest},p);
   const u=validateUpdate(result,p,[p.listenerKind==='build'?'build-ready':'verified']);
   if((p.listenerKind==='build'?u.buildNewPid:u.newPid)!==process.pid||(p.listenerKind==='build'?u.buildBirthDigest:u.newBirthDigest)!==snapshot.birthDigest)throw Error('Actual Windows successor receipt unconfirmed');
   const after=await nativeSnapshot(p,{successor:true});if(after.birthDigest!==snapshot.birthDigest)throw Error('Actual Windows successor occurrence changed');
