@@ -3,7 +3,9 @@ Repository policy: automated test files, runners and formatting tooling are remo
 For workspace configuration imported by both Workers and Node ESM exports, use
 explicit JSON import attributes (`with { type: 'json' }`). TypeScript and a
 CommonJS preview can pass while the compiled workspace fails in Node. Verify
-the emitted ESM import before publishing the public Worker.
+the emitted ESM import before publishing the public Worker. Consume another
+package's compiled module and declaration boundary when the consumer has a
+restricted `rootDir`; a broad focused check can miss cross-package TS6059 errors.
 
 ## Development Commands
 
