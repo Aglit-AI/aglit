@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http2, { type ClientHttp2Session, type ClientHttp2Stream } from 'node:http2';
-import { Duplex, type Readable } from 'node:stream';
+import { Duplex, Writable, type Readable } from 'node:stream';
 import protobuf from 'protobufjs';
 import transport from './customer-tart-bootstrap-transport.schema.json';
 import { parseFactoryJson, validateCustomerMacFactoryRequest } from './customer-mac-factory-contract';
@@ -77,11 +77,15 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   });
   let session: ClientHttp2Session | undefined; let request: ClientHttp2Stream | undefined; let relay: Duplex | undefined;
   let stopped = false; let completed = false; let successful = false; let killTimer: ReturnType<typeof setTimeout> | undefined;
+  let drainCheck: ReturnType<typeof setImmediate> | undefined;
   const close = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => child.once('close', (code, signal) => resolve({ code, signal })));
   let interrupt!: (reason: Error) => void;
   const interrupted = new Promise<never>((_resolve, reject) => { interrupt = reject; });
   void interrupted.catch(() => {});
   const bounded = <T>(promise: Promise<T>): Promise<T> => Promise.race([promise, interrupted]);
+  const releasePipes = () => {
+    child.stdin?.destroy(); child.stdout?.destroy(); (child.stdio[3] as Readable | null)?.destroy();
+  };
   const terminate = () => {
     if (stopped) return; stopped = true;
     // Deadline/cancellation must wake pending pipe/stream/close waits even when
@@ -90,7 +94,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     try { request?.close(http2.constants.NGHTTP2_CANCEL); } catch { /* continue exact child cleanup */ }
     try { session?.destroy(); } catch { /* continue exact child cleanup */ }
     try { relay?.destroy(); } catch { /* continue exact child cleanup */ }
-    child.stdin?.destroy(); child.stdout?.destroy(); (child.stdio[3] as Readable | null)?.destroy();
+    releasePipes();
     if (child.exitCode === null && child.signalCode === null) {
       child.kill('SIGTERM');
       killTimer = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 2000);
@@ -105,18 +109,23 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     if (completed || stopped) return;
     observe(phase); terminate();
   };
-  child.once('exit', code => {
+  const drainedClosure = (phase: CustomerTartBootstrapPhase) => {
+    if (completed || stopped) return;
+    observe(phase);
+    // EOF/session closure can precede HTTP/2 delivering its already-buffered
+    // terminal events. Drain the current I/O turn, not a fresh startup budget.
+    drainCheck ??= setImmediate(() => { drainCheck = undefined; if (!completed) terminate(); });
+  };
+  child.once('exit', (code, signal) => {
     observe('native-exit', code ?? undefined);
-    // 'exit' can precede 'close' indefinitely while a stdio handle is retained.
-    // No more bytes are needed after the RPC is validated, and unfinished calls
-    // fail closed. Release paused stdio too: HTTP/2 may have stopped reading it
-    // after a valid terminal response, preventing the child's 'close' event.
-    child.stdin?.destroy(); child.stdout?.destroy(); (child.stdio[3] as Readable | null)?.destroy();
-    if (!completed) terminate();
+    if (code !== 0 || signal !== null) terminate();
+    // A clean exit is not stdout EOF: keep normal draining until request/end
+    // validation or actual transport closure, under the unchanged deadline.
+    else if (completed) releasePipes();
   });
-  child.once('close', code => {
+  child.once('close', (code, signal) => {
     observe('native-close', code ?? undefined);
-    if (!completed) terminate();
+    if (code !== 0 || signal !== null) terminate();
   });
   options.signal.addEventListener('abort', terminate, { once: true });
   if (options.signal.aborted) terminate();
@@ -142,17 +151,24 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     }));
     void admission; options.onPhase?.('native-admission'); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
-    relay = Duplex.from({ readable: child.stdout!, writable: child.stdin! });
+    // The child can close stdin on a clean exit while final stdout is buffered.
+    // Keep that write-half closure from Duplex.from's premature-close handling;
+    // explicit write errors still fail closed, and stdout retains normal drain.
+    const writable = new Writable({
+      write: (bytes, encoding, callback) => { child.stdin!.write(bytes, encoding, callback); },
+      final: callback => { if (child.stdin!.destroyed) callback(); else child.stdin!.end(callback); },
+    });
+    relay = Duplex.from({ readable: child.stdout!, writable });
     relay.on('error', () => unfinished('relay-error'));
-    relay.once('end', () => unfinished('relay-eof'));
-    relay.once('close', () => unfinished('relay-close'));
+    relay.once('end', () => drainedClosure('relay-eof'));
+    relay.once('close', () => drainedClosure('relay-close'));
     options.onPhase?.('http2-startup');
     // createConnection is mandatory and returns this relay once; authority never opens DNS/TCP.
     session = http2.connect('http://aglit-bootstrap.invalid', { createConnection: () => relay!,
       settings: { enablePush: false, maxHeaderListSize: 4096 }, maxSessionMemory: 4 });
     session.on('error', () => unfinished('http2-error'));
-    session.once('close', () => unfinished('http2-close'));
-    session.on('goaway', () => unfinished('http2-goaway')); session.on('stream', terminate);
+    session.once('close', () => drainedClosure('http2-close'));
+    session.on('goaway', () => drainedClosure('http2-goaway')); session.on('stream', terminate);
     // Native Unix peer admission attests Tart, not its guest RPC listener.
     // Wait for the server's HTTP/2 SETTINGS on this SAME retained connection,
     // within the original startup deadline, before sending any RPC request or
@@ -191,7 +207,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
       });
       request!.once('error', () => { unfinished('request-error'); reject(failed()); });
       request!.once('aborted', () => { unfinished('request-aborted'); reject(failed()); });
-      request!.once('close', () => unfinished('request-close'));
+      request!.once('close', () => drainedClosure('request-close'));
       request!.once('end', () => {
         completed = headers && status === '0' && exit === 0 && buffered.length === 0 && !stopped;
         completed ? resolve() : reject(failed());
@@ -208,6 +224,9 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     request.end(); await bounded(result); await bounded(options.assertLive());
     if (stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     session.close(); relay.end();
+    // A clean helper may have exited while its final response was draining.
+    // Once validated, release paused stdio and join the real close event.
+    if (child.exitCode === 0 && child.signalCode === null) releasePipes();
     const native = await bounded(close);
     if (native.code !== 0 || native.signal !== null || stopped || options.signal.aborted || performance.now() >= options.deadline) throw failed();
     await bounded(options.assertLive());
@@ -215,7 +234,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
     try { successful = true; return bytes.toString('utf8').trim(); } finally { bytes.fill(0); }
   } catch { throw failed(); }
   finally {
-    clearTimeout(timeout); options.signal.removeEventListener('abort', terminate);
+    clearTimeout(timeout); clearImmediate(drainCheck); options.signal.removeEventListener('abort', terminate);
     for (const bytes of frames) bytes.fill(0); for (const bytes of output) bytes.fill(0); buffered.fill(0);
     if (!successful) terminate(); else { session?.destroy(); relay?.destroy(); }
     let bound: ReturnType<typeof setTimeout> | undefined;
