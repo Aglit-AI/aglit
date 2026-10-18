@@ -83,7 +83,8 @@ def observation(path):
 
 
 def guard(config):
-    require(Path(config['stateDirectory']) == STATE and Path(config['artifactDirectory']) == ARTIFACTS, 'Original configured storage roots required')
+    require(Path(config['stateDirectory']) == STATE
+            and os.environ.get('AGLIT_LEGACY_IOS_ARTIFACT_ROOT') == str(ARTIFACTS), 'Original canonical configured storage roots required')
     custody.directory(STATE)
     heavy = json.loads(read(HOME / '.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json', private=False))
     parent = g.run(['/bin/ps', '-p', str(os.getppid()), '-o', 'ppid=,args='], timeout=5).stdout.split(None, 1)

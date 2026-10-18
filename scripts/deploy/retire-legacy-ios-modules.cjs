@@ -20,10 +20,14 @@ function heavy() {
   const config = JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG));
   const policy = require('./pipeline-package-store.cjs');
   const root = require('./pipeline-build-lane.cjs').pipelineRoot(config);
+  const artifacts = require('./pipeline-build-workspace.cjs').artifactRoot(config);
   const close = await policy.acquireStore({ store: path.join(root, 'shared/package-store'), jobId: 'idle-legacy-ios-module-retention', wait: false });
   try {
     heavy(); policy.assertIdleLanes(root);
-    const child = spawnSync('python3', [path.join(__dirname, 'retire-legacy-ios-modules.py'), ...args], { encoding: 'utf8', timeout: 600000, maxBuffer: 65536 });
+    const child = spawnSync('python3', [path.join(__dirname, 'retire-legacy-ios-modules.py'), ...args], {
+      encoding: 'utf8', timeout: 600000, maxBuffer: 65536,
+      env: { ...process.env, AGLIT_LEGACY_IOS_ARTIFACT_ROOT: artifacts },
+    });
     process.stdout.write(child.stdout || '');
     if (child.error || child.status !== 0) {
       // Diagnose native admission without exposing exception text or command inputs.
