@@ -1317,9 +1317,9 @@ export class PipelineState {
         return this.ctx.storage.transactionSync(()=>{
           const current=this.read(job.id),fresh=this.read(job.targetJobId!),stage=this.listenerInspectionStage(fresh,job.expectedUpdatedAt!);
           if(current?.state!=='running'||current.lease!==job.lease||(current.leaseExpiresAt??0)<Date.now()||stage.ticket!==original.ticket||stage.plan_digest!==original.plan_digest||proof.ticketSha256!==ticketSha256||proof.planDigest!==stage.plan_digest||proof.targetJobId!==fresh!.id||proof.targetUpdatedAt!==fresh!.updatedAt||proof.source!==fresh!.sha||proof.oldPid!==fresh!.listenerUpdate!.buildOldPid||proof.checkedAt<job.createdAt||Date.now()-proof.checkedAt>120000)throw new Conflict('Original listener inspection ownership changed');
-          fresh!.state='failed';fresh!.listenerHandoffInspection=proof;fresh!.error='Reconciled: original selector and listener remain unchanged; no successor was started. Preserved attempt and ticket are retired.';this.save(fresh!);
-          job.state='succeeded';job.listenerHandoffInspection=proof;job.results={};this.save(job);
-          return Response.json({job,listenerHandoffInspection:proof,ownershipRetained:false});
+          const retired:PipelineJob={...fresh!,state:'failed',listenerHandoffInspection:proof,error:'Reconciled: original selector and listener remain unchanged; no successor was started. Preserved attempt and ticket are retired.'};this.save(retired);
+          const inspected:PipelineJob={...job,state:'succeeded',listenerHandoffInspection:proof,results:{}};this.save(inspected);
+          return Response.json({job:inspected,listenerHandoffInspection:proof,ownershipRetained:false});
         });
       }
       if(body.listenerHandoffInspection!==undefined)throw Error('Listener proof requires its exact inspection job');
