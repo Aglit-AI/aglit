@@ -204,6 +204,8 @@ export function applyTeamOperation(
     return { ...invitation(), status: 'accepted' };
   }
 
+  if (member && Object.prototype.hasOwnProperty.call(member, 'legacyAccess'))
+    throw new TeamPolicyError('Prior device access does not grant team management');
   const administrator = accepted && member?.role === 'team_admin';
   const teamMember = accepted;
   if (!teamMember) throw new TeamPolicyError('Accepted team membership required');
