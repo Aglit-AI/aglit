@@ -5,3 +5,12 @@ export const CUSTOMER_HOST_CONSOLE_SETUP = CUSTOMER_HOST_CONSOLE_ORIGIN + CUSTOM
 export function isCustomerHostSetupEntry(value: string, localEntry: string): boolean {
   return value === localEntry || value === CUSTOMER_HOST_CONSOLE_SETUP;
 }
+
+/** Settings reuse the original native owner and VM custody; this URL is not authority. */
+export function isCustomerHostVmSettingsEntry(value: string): boolean {
+  return value === CUSTOMER_HOST_CONSOLE_ORIGIN + '/';
+}
+export function isCustomerHostSetupRequestEntry(value: string, localEntry: string, action: unknown): boolean {
+  return isCustomerHostSetupEntry(value, localEntry) || (isCustomerHostVmSettingsEntry(value) &&
+    ['state', 'detect-accounts', 'save', 'open-vm-setup', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'].includes(action as string));
+}

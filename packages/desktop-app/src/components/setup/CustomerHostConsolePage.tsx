@@ -16,7 +16,8 @@ export function CustomerHostConsolePage(){
  const [showVmDisplay,setShowVmDisplay]=useState(false);
  const displayVisible=useRef(false);
  const isDisplayVisible=useCallback(()=>displayVisible.current,[]);
- const display=useMemo(()=>({visible:showVmDisplay,isVisible:isDisplayVisible}),[showVmDisplay,isDisplayVisible]);
+ const changeDisplay=useCallback((visible:boolean)=>{displayVisible.current=visible;setShowVmDisplay(visible);},[]);
+ const display=useMemo(()=>({visible:showVmDisplay,isVisible:isDisplayVisible,setVisible:changeDisplay}),[showVmDisplay,isDisplayVisible,changeDisplay]);
  const [queryClient]=useState(()=>{
   const root=window as unknown as {__reactQueryClient?:QueryClient};
   const client=root.__reactQueryClient??new QueryClient({defaultOptions:{queries:{retry:1,staleTime:300000}}});
@@ -43,11 +44,6 @@ export function CustomerHostConsolePage(){
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready')return <CustomerHostConnectionRecovery/>;
  return <QueryClientProvider client={queryClient}>
-  <div className="flex items-center justify-between border-b border-neutral-200 bg-white px-4 py-2 text-sm text-neutral-950">
-   <span>Your mini computer</span>
-   <label className="flex items-center gap-2"><input type="checkbox" checked={showVmDisplay} onChange={event=>{displayVisible.current=event.target.checked;setShowVmDisplay(event.target.checked);}}/>Show VM</label>
-   <a href="/devices?cloud=1" className="underline">Other devices / Anywhere Access</a>
-  </div>
   <VmDisplayVisibilityContext.Provider value={display}>
    <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
   </VmDisplayVisibilityContext.Provider>
