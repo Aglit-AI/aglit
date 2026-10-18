@@ -121,6 +121,10 @@ export class PipelineState {
       builder:platform=>platform==='mac'&&this.nativeMacDesktopQualified,
       enqueue:command=>{try{return this.command(command,'pipeline-cd',true).job;}catch(error){if(error instanceof Conflict)throw new DesktopCdConflict(error.message);throw error;}},
       acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
+      installed:(release,devices)=>devices.every(id=>{
+        const deployment=this.currentGuestDeployment(id),check=deployment?.featureAcceptance?.[id];
+        return deployment?.releaseId===release.id&&deployment.sha===release.sha&&check?.releaseId===release.id&&check.releaseReceiptDigest===release.build?.receiptDigest&&check.sourceCommit===release.sha&&Object.values(check.gates).every(g=>g.state==='verified');
+      }),
     });
     // Maintain the pending-cleanup projection with every writer, including
     // overlapping older Worker generations. No catalogue hydration per poll.
@@ -196,11 +200,6 @@ export class PipelineState {
   private workflows(job:PipelineJob):PipelineJob[] {
     const history=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.workflowForDeploy') = ? ORDER BY created_at DESC LIMIT 100",job.id)].map(r=>JSON.parse(r.data) as PipelineJob);
     const latest=new Map<string,PipelineJob>();for(const step of history){const key=step.action+':'+step.deviceIds.join(',');if(!latest.has(key))latest.set(key,step);}return [...latest.values()];
-  }
-  private isRuntimeUpdate(job:PipelineJob):boolean {
-    if(!['canary','promote'].includes(job.action)||!job.releaseId)return false;
-    const release=this.read(job.releaseId),modes=Object.values(release?.build?.modes??{});
-    return release?.action==='build'&&release.state==='succeeded'&&Boolean(release.build?.receiptDigest)&&modes.length>0&&modes.every(mode=>mode==='runtime');
   }
   private hostPromotionBlocking(release:PipelineJob,deviceIds:string[]):string|null {
     const teams=pipelineTargets(),devices=teams.flatMap(team=>team.devices);
@@ -288,7 +287,6 @@ export class PipelineState {
       if(!release)return 'Original sealed host release is unavailable';
       const blocked=this.hostPromotionBlocking(release,job.deviceIds);if(blocked)return blocked;
     }
-    if(this.isRuntimeUpdate(job))return 'GitHub runtime updates are retired; build and deploy a native installer';
     if(!['canary','promote'].includes(job.action))return null;
     const required=this.workflows(job);
     if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
@@ -311,7 +309,7 @@ export class PipelineState {
     return null;
   }
   private prepareWorkflows(job:PipelineJob){
-    if(!['canary','promote'].includes(job.action)||this.isRuntimeUpdate(job)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
+    if(!['canary','promote'].includes(job.action)||this.workflows(job).length||!this.policies.read('desktop',job.action==='canary'?'canary':'production').deployEnabled)return;
     // Leave this parent queued without preventing other claimable work from freeing capacity.
     if(this.active().length+job.deviceIds.length*2>20)return;
     const channel=job.action==='canary'?'canary':'production';
@@ -995,7 +993,7 @@ export class PipelineState {
           // paths cannot claim a new source change or restart native rollouts.
           const changes=changedCdResources(advanced?report.paths:[],previousUnsupported);
           if(!advanced&&JSON.stringify(previousUnsupported)===JSON.stringify(changes.unsupportedPackages))return {observed:true,resources:[]};
-          if(report.baseSha!==null&&advanced){this.hostCd.report(report.headSha,changesHostDelivery(report.paths));this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths));}
+          if(report.baseSha!==null&&advanced){this.hostCd.report(report.headSha,changesHostDelivery(report.paths));this.desktopCd.report(report.headSha,changesDesktopDelivery(report.paths),{...report,action:'cd-report'});}
           const unsupported=changes.unsupportedPackages;
           this.ctx.storage.sql.exec('INSERT INTO cd_cursor VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET head_sha=excluded.head_sha,unsupported=excluded.unsupported',report.headSha,JSON.stringify(unsupported));
           if(report.baseSha!==null){
