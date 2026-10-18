@@ -113,8 +113,9 @@ the already admitted archive. Output retention is auxiliary to release admission
 A manually created mobile worktree has no failed Pipeline job authority. An operator
 may separately select exactly one registered worktree and its exact merged HEAD through
 `pipeline-automatic-retention.cjs --plan-manual-dependencies --worktree <absolute-path>
---expected-head <40-character-SHA>`. This scope is limited to immediate children of the
-owning repository's sibling `aglit-task-worktrees` directory. It never adopts a job,
+--expected-head <40-character-SHA>`. Ordinary selections are limited to immediate children of the
+owning repository's sibling `aglit-task-worktrees` directory; the exact legacy resource
+cohort below is the only additional root. It never adopts a job,
 claims task completion, removes a checkout, edits source, or changes Git recovery refs.
 It requires explicit cleanup authorization; it is not enrolled in automatic retention.
 
@@ -138,6 +139,45 @@ The collector recognizes it only inside the selected checkout's exact `packages/
 directory when that frozen commit's package manifest names the same dependency.
 The reviewed plan retains its link bytes, inode/times and frozen manifest hash.
 External, changed, unknown and otherwise unverified links remain protected.
+
+### Exact legacy TestFlight dependency cohort
+
+Seven original Agle checkouts under `<state-parent>/pipeline-sources` have merged
+`codex/pipeline-resource-<job UUID>` branches and retained pnpm installs. Authenticated
+Cloudflare Data Studio reads of the existing `aglit-public-api_PipelineState` object's
+`pipeline-v1` instance identified all seven as failed `resource-release` / `testflight`
+jobs, with matching native HEADs and no queued, running, dispatching or uncertain
+job referencing their UUIDs. The automatic failed-build API does not admit resource
+jobs; an empty candidate page does not establish that their installs were retired.
+
+The manual scope recognizes only the seven UUID/HEAD pairs in
+`LEGACY_RESOURCE_DEPENDENCY_HEADS`. It also requires the exact original resource
+recovery branch, original Git administration, merged ancestry and every existing
+pnpm, source, native-reference, plan and intent guard. A job-UUID process reference
+protects these checkouts even before its child enters the source directory. The
+shared configured-source guard protects all declared/default Pipeline configuration
+paths, including compiler dependencies, and preserves on an unavailable inventory.
+Ship the Python collector and that guard from the same reviewed revision.
+The collector keeps CPU nice priority at least 15 and clears only its own inherited
+Darwin background role before native process creation; native query timeouts cannot
+bound an I/O-role stall inside process creation itself.
+
+Before selecting one of these installs, refresh its canonical job status and active
+references through the authenticated product/administration surface. Data Studio's
+supported read-only query interface is documented at
+<https://developers.cloudflare.com/durable-objects/observability/data-studio/>.
+Use bounded `SELECT` statements against the existing object; never update job state,
+create an object, grant access or substitute a claimed failed-build authorization.
+The October 18 lookup evidence is `pipeline-legacy-source-owner-outcomes.png` in the
+owning Codex chat's visualizations, with native metadata in Agle's private recovery
+directory `failed-testflight-source-native-metadata-1792326264.json`.
+
+This remains explicit operator-authorized dependency disposal, with a separate
+preview and a fresh check before apply. A failed release does not prove publication
+settled. Preserve every source file, Git recovery ref, compiler/archive output,
+signed payload and release receipt; do not feed these observations to the failed-build
+collector or enroll this cohort in automatic deletion. Record actual filesystem
+free-byte changes rather than crediting shared pnpm allocation estimates.
 Package-level links into this same checkout's original pnpm hoisted locations
 also qualify when the target's owned regular package manifest names the same
 dependency. Cross-checkout links never qualify. Their original link/inode/times

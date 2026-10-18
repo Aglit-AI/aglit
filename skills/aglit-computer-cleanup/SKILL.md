@@ -255,6 +255,14 @@ installation and must not indefinitely starve its retirement. This exception doe
 not change automatic cleanup, legacy failed-job, store-prune, Gradle or tooling
 retirement admission; their existing idle requirements remain in force.
 
+The manual collector's exact October 18 legacy TestFlight UUID/HEAD cohort has
+separate generated-dependency custody. Refresh canonical failed resource-job and
+active-reference observations, then use its original resource recovery branch and
+all existing manual guards. The failed-build candidate API intentionally excludes
+resource jobs; never relabel one as a build or infer publication settlement from
+failure. Preserve source, refs, compiler/archive outputs and signed release records.
+See [the exact cohort runbook](../../scripts/deploy/pipeline-failed-candidate-retention.md#exact-legacy-testflight-dependency-cohort).
+
 Existing dependency installs need their own owner-aware disposition: sparse new trees
 do not reclaim retained `node_modules` in old checkouts. Census exact registered roots
 first, distinguish symlinks/junctions from real directories, and measure only selected
