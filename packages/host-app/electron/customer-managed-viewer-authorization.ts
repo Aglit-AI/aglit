@@ -20,30 +20,34 @@ export function assertManagedViewerAuthorizationLive(activation: CustomerGuestAc
  * credential; no roles, device IDs or health responses substitute for that proof. */
 export async function openCustomerViewerAuthorization(activation: CustomerGuestActivation,
   sshArgs: readonly string[], destination: string, signal: AbortSignal): Promise<void> {
-  const command = String.raw`set -eu
-f="$HOME/Library/Application Support/Aglit AI/ipc/sdk-ipc.json"
-test -f "$f"; test ! -L "$f"
-test "$(/usr/bin/stat -f %u "$f")" = "$(/usr/bin/id -u)"
-test "$(/usr/bin/stat -f %Lp "$f")" = 600
-test "$(/usr/bin/stat -f %l "$f")" = 1
-test "$(/usr/bin/stat -f %z "$f")" -le 16384
-# Hold the actual regular credential inode through decoding; named/held custody
-# must still agree before any credential bytes enter this private SSH stream.
-exec 9<"$f"
-test "$(/usr/bin/stat -Lf %u /dev/fd/9)" = "$(/usr/bin/id -u)"
-test "$(/usr/bin/stat -Lf %Lp /dev/fd/9)" = 600
-test "$(/usr/bin/stat -Lf %l /dev/fd/9)" = 1
-test "$(/usr/bin/stat -Lf %z /dev/fd/9)" -gt 0
-test "$(/usr/bin/stat -Lf %z /dev/fd/9)" -le 16384
-test "$(/usr/bin/stat -Lf %HT /dev/fd/9)" = 'Regular File'
-stamp=$(/usr/bin/stat -Lf '%d:%i:%u:%p:%l:%z:%.9Fm:%.9Fc' /dev/fd/9)
-test "$stamp" = "$(/usr/bin/stat -f '%d:%i:%u:%p:%l:%z:%.9Fm:%.9Fc' "$f")"
-value=$(/usr/bin/plutil -convert json -o - /dev/fd/9)
-test ! -L "$f"
-test "$stamp" = "$(/usr/bin/stat -Lf '%d:%i:%u:%p:%l:%z:%.9Fm:%.9Fc' /dev/fd/9)"
-test "$stamp" = "$(/usr/bin/stat -f '%d:%i:%u:%p:%l:%z:%.9Fm:%.9Fc' "$f")"
-printf '%s' "$value"
-exec 9<&-`;
+  // macOS stat(1) on /dev/fd/N describes its devfs entry (including mode 0400),
+  // not the opened credential inode. Use the system Perl's actual fstat instead.
+  const command = String.raw`/usr/bin/perl -e '
+use strict; use warnings;
+use Fcntl qw(O_RDONLY O_NOFOLLOW S_ISREG);
+use Time::HiRes qw(stat lstat);
+my $file = "$ENV{HOME}/Library/Application Support/Aglit AI/ipc/sdk-ipc.json";
+sub stamp { return join(":", @_[0,1,2,3,4,5,7], sprintf("%.9f:%.9f", $_[9], $_[10])); }
+sub admitted {
+  return @_ == 13 && S_ISREG($_[2]) && ($_[2] & 07777) == 0600 &&
+    $_[3] == 1 && $_[4] == $< && $_[7] > 0 && $_[7] <= 16384;
+}
+my @named = lstat($file); admitted(@named) or die "Credential custody required";
+sysopen(my $held, $file, O_RDONLY | O_NOFOLLOW) or die "Credential open failed";
+my @opened = stat($held);
+admitted(@opened) && stamp(@opened) eq stamp(@named) or die "Credential changed";
+my $bytes = "";
+while (1) {
+  my $count = sysread($held, my $chunk, 4096);
+  defined($count) or die "Credential read failed";
+  last if $count == 0;
+  $bytes .= $chunk; length($bytes) <= 16384 or die "Credential exceeded limit";
+}
+length($bytes) == $opened[7] && stamp(stat($held)) eq stamp(@opened) &&
+  stamp(lstat($file)) eq stamp(@opened) or die "Credential changed";
+print $bytes or die "Credential output failed";
+close($held) or die "Credential close failed";
+'`;
   const token = await new Promise<Buffer>((resolve, reject) => {
     const child = spawn('/usr/bin/ssh', [...sshArgs, destination, command], { stdio: ['ignore','pipe','ignore'], signal });
     const chunks: Buffer[] = []; let length = 0;
