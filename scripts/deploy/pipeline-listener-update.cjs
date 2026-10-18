@@ -61,9 +61,9 @@ function childless(pid,oldScript,kind){
 async function stableListenerIdle(assertIdle){
  const deadline=performance.now()+15000;let settled=0;
  while(true){
-  try{assertIdle();if(++settled===2)return;}
-  catch(error){if(!/still owns native work/.test(error.message))throw error;settled=0;}
   if(performance.now()>=deadline)throw Error('Original listener still owns native work');
+  try{assertIdle();if(performance.now()>=deadline)throw Error('Original listener idle proof exceeded its budget');if(++settled===2)return;}
+  catch(error){if(!/still owns native work/.test(error.message))throw error;settled=0;}
   await new Promise(resolve=>setTimeout(resolve,250));
  }
 }
