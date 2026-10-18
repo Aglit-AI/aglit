@@ -81,7 +81,8 @@ export class PipelineRunnerSockets {
       const frame = JSON.parse(raw);
       if (frame.type === 'native-desktop-qualification') {
         rejectionReason = 'Native qualification shape rejected';
-        strictObject(frame, ['type','proof','ticket']);
+        strictObject(frame, ['type','proof','ticket','serverClock']);
+        if(frame.serverClock!==undefined&&frame.serverClock!==1)throw Error('Invalid native server clock capability');
         let qualification:Qualification;
         try {qualification=parseNativeDesktopQualification(frame.proof);}
         catch(error){
@@ -92,13 +93,15 @@ export class PipelineRunnerSockets {
         rejectionReason = 'Native qualification custody rejected';
         if (!this.qualifies(qualification, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
         socket.serializeAttachment({...attachment, qualification});
+        if(frame.serverClock===1)socket.send(JSON.stringify({type:'native-desktop-qualified',qualificationCheckedAt:qualification.checkedAt,serverCheckedAt:Date.now()}));
         return;
       }
       strictObject(frame, ['type','id','body']);
       if (frame.type !== 'request' || typeof frame.id !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.id)) throw Error('Invalid runner request');
       id = frame.id;
       const result = await run(attachment.scope, frame.body);
-      socket.send(JSON.stringify({ type: 'response', id, status: result.status, body: await result.json() }));
+      const body = await result.json();
+      socket.send(JSON.stringify({ type: 'response', id, status: result.status, body, serverCheckedAt: Date.now() }));
     } catch {
       if (id) socket.send(JSON.stringify({ type: 'response', id, status: 400, body: { error: 'Invalid runner request' } }));
       else socket.close(1008, rejectionReason);
