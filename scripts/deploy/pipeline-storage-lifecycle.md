@@ -207,3 +207,10 @@ group before releasing the lease. Other build labels keep their original policy.
 The collector reserves its full ten-minute removal timeout plus thirty seconds
 before beginning any deletion; insufficient remaining time defers and retries.
 This outer bound complements command timeouts, which start after process creation.
+
+The required fresh-master network fetch has its own bounded 120-second window;
+it is not a 15-second local metadata query. Agle's installed pass completed all
+293 registrations but deferred every deletion when that network fetch hit the
+old 15-second limit. A failed fetch still preserves every checkout, exits 75
+and uses the same throttled retry. The twenty-minute outer limit and complete
+native-removal time reservation continue to apply.
