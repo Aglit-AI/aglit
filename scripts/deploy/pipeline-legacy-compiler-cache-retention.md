@@ -59,3 +59,13 @@ and both operations retain the identical source/index/status/diff snapshot.
 Products, WDA, the original producer files and modules-2 remain present.
 Private readback is in
 `/private/var/tmp/agle-disk-recovery-01a14ba7-20261017/legacy-compiler-cache-retention/post-recovery-readback.json`.
+
+Android acceptance used coherent code cohort `0880f652a46` and the reviewed
+read-only Git/process-group guards. Native intermediate retirement measured
+84,122,025,984 to 85,392,171,008 free bytes (+1,270,145,024); bundle intermediate
+retirement measured 85,389,815,808 to 85,808,955,392 (+419,139,584). Both original
+kind intents are completed, all five selected paths are absent, and both retain
+the identical original source/index/status/diff identity. Products and the tagged
+Gradle producer remain. Final native readback is `android-final-readback.json`
+in the same private audit directory. Concurrent writes remain separate from these
+individual intervals; the 200GB goal and installed lifecycle acceptance remain open.
