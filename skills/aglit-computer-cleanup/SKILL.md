@@ -475,7 +475,8 @@ through the separate guarded recovery helper. A source merge alone does not prov
 the installed next fresh registration adopted sharing.
 
 Count live materialized tooling sources separately from preserved audit-only
-parents. Agle's 98 parent entries represented only 67 source checkouts; including
-retired parents in a 128-source limit eventually disables retention. Keep the
+parents. Agle's native catalog qualification found 99 parent entries, 69 source
+entries and 30 without a source; including those absent-source parents in a
+128-source limit eventually disables retention. Keep the
 source bound and every audit byte, with a separate bounded metadata catalog.
 An absent source is not evidence of completed ownership.
