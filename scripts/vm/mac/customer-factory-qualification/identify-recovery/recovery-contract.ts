@@ -6,7 +6,7 @@ export interface RecoveryInput {
   candidateRoot: string; restoreId: string; vmId: string; materialSha256: string;
   originalAcceptanceReceiptSha256: string; originalAppAsarSha256: string; originalOperationSha256: string;
   installationIdFileSha256: string; stableOwnerCanonicalSha256: string; physicalHostBindingSha256: string;
-  transportHelperSha256: string; configurationSha256: string; postFailedBootDiskSha256: string; postFailedBootNvramSha256: string; tartSha256: string;
+  transportHelperSha256: string; lifetimeHelperSha256: string; configurationSha256: string; postFailedBootDiskSha256: string; postFailedBootNvramSha256: string; tartSha256: string;
 }
 export function parseRecoveryInput(raw: string): Readonly<RecoveryInput> {
   const value = parseFactoryJson(raw);

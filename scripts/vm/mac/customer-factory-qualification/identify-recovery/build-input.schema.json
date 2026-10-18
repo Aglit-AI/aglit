@@ -12,7 +12,8 @@
     "originalAcceptanceReceiptSha256",
     "materialSha256",
     "recoveryInputSha256",
-    "transportHelperFile"
+    "transportHelperFile",
+    "lifetimeHelperFile"
   ],
   "properties": {
     "kind": {
@@ -52,6 +53,11 @@
     "transportHelperFile": {
       "type": "string",
       "pattern": "^/[^\\u0000\\r\\n]+/customer-tart-channel$",
+      "maxLength": 4096
+    },
+    "lifetimeHelperFile": {
+      "type": "string",
+      "pattern": "^/[^\\u0000\\r\\n]+/customer-tart-lifetime$",
       "maxLength": 4096
     }
   },

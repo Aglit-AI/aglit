@@ -38,7 +38,8 @@ function payload(app,signed) {
     c.need(hash('app.asar')===signed.asarSha256&&hash('customer-mac-factory-qualification.json',65536)===signed.materialSha256&&hash('customer-identify-recovery.json',65536)===signed.recoveryInputSha256);
     c.materialInput(custody.small(custody.file(path.join(resources,'customer-mac-factory-qualification.json'),65536)).toString());
     for(const [name,key] of [['customer-tart-channel','transportHelperSha256'],['customer-mac-vnc-client','vncHelperSha256'],['customer-guest-desktop-observer','observerHelperSha256'],['customer-tart-lifetime','lifetimeHelperSha256']]) {
-      c.need(hash(name,1048576)===signed.sealedPayload[key]);c.signedHelper(path.join(resources,name),name==='customer-tart-lifetime');
+      c.need(hash(name,1048576)===signed.sealedPayload[key]);
+      if(name==='customer-tart-lifetime')c.signedCurrentLifetimeHelper(path.join(resources,name));else c.signedHelper(path.join(resources,name));
     }
     for(const [name,key,maximum] of [['Contents/Info.plist','infoPlistSha256',65536],['Contents/MacOS/Aglit AI','executableSha256',256*1024**2],['Contents/_CodeSignature/CodeResources','codeResourcesSha256',16*1024**2]])c.need(custody.hash(custody.file(path.join(app,name),maximum))===signed.sealedPayload[key]);
     custody.stable();return tree;
