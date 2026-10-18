@@ -39,7 +39,7 @@ fi
 selector=(--device-id "$DEVICE_ID")
 if [[ -n "$HOST_ID" ]]; then selector=(--host-id "$HOST_ID"); fi
 resolved="$(node --experimental-strip-types "$ROOT_DIR/scripts/deploy/managed-device-registry.mts" \
-  resolve-windows --registry "$ROOT_DIR/packages/pipeline/data/managed-device-registry.json" "${selector[@]}")"
+  resolve-windows --registry "$ROOT_DIR/packages/pipeline-app/data/managed-device-registry.json" "${selector[@]}")"
 # Resolve and validate the exact native target before any remote side effects.
 ssh_host="$(printf '%s' "$resolved" | node -e '
 let input=""; process.stdin.on("data", d => input += d); process.stdin.on("end", () => {

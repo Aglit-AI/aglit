@@ -35,7 +35,7 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline-app/data/managed-device-registry.json"
 DEVICE_ID=""
 REMOTE_PORT="49118"
 VANITY_TIMEOUT_SECONDS="120"

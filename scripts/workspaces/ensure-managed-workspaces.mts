@@ -114,7 +114,7 @@ const readJson = <T,>(filePath: string): T => JSON.parse(fs.readFileSync(filePat
 const loadEnterpriseTargets = (): WorkspaceTarget[] => {
   const workspaceDefaultsRoot = path.join(
     repoRoot,
-    'packages/pipeline/workspaces/enterprise/dist/defaults/workspaces'
+    'packages/pipeline-app/workspaces/enterprise/dist/defaults/workspaces'
   );
   const metadataPath = path.join(path.dirname(workspaceDefaultsRoot), 'metadata.json');
   const parsed = readJson<{ workspacePackages?: WorkspaceMetadataEntry[] }>(metadataPath);
@@ -189,7 +189,7 @@ const loadWorkspaceCatalog = (): WorkspaceTarget[] => [
 const loadManagedDeviceRegistry = (): ManagedRegistryHostEntry[] => {
   const registryPath = path.join(
     repoRoot,
-    'packages/pipeline/data/managed-device-registry.json'
+    'packages/pipeline-app/data/managed-device-registry.json'
   );
   const parsed = readJson<unknown>(registryPath);
   if (!Array.isArray(parsed)) {
@@ -484,7 +484,7 @@ async function run(): Promise<void> {
     const normalizedSourcePath = typeof reference.sourcePath === 'string' ? reference.sourcePath : '';
     return (
       reference.slug === 'enterprise-workspaces' ||
-      path.resolve(normalizedSourcePath || '') === path.resolve(repoRoot, 'packages/pipeline/workspaces/enterprise')
+      path.resolve(normalizedSourcePath || '') === path.resolve(repoRoot, 'packages/pipeline-app/workspaces/enterprise')
     );
   });
 

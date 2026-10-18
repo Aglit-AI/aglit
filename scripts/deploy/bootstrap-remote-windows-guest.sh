@@ -40,7 +40,7 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline-app/data/managed-device-registry.json"
 REMOTE_BOOTSTRAP_SCRIPT="$ROOT_DIR/scripts/deploy/bootstrap-managed-windows-guest.ps1"
 HOST_ID=""
 TARGET_DEVICE_ID=""

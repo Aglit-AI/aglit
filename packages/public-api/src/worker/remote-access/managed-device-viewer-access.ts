@@ -1,6 +1,6 @@
 import { teamForDevice } from '../team-access-catalog';
 import { requestTeamPolicy, type TeamAccessEnv } from '../team-access-state';
-import managedDeviceRegistryRaw from '../../../../pipeline/data/managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../../pipeline-app/data/managed-device-registry.json';
 import {
   normalizeManagedDeviceRegistry,
   isManagedNativeWindowsRuntime,

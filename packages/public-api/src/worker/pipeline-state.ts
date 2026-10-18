@@ -22,7 +22,7 @@ import { pipelineFlows } from './pipeline-catalog';
 import { changedCdResources, cdResourceIds, carryPendingCdTargetsSql, isMobileCdResource, retainMobileCapabilities, retainPinnedMobileSources, mobileCdRetryAllowed, type CdResourceId } from './pipeline-cd';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import registry from '../../../pipeline/data/managed-device-registry.json';
+import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {

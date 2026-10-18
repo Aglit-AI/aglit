@@ -11,10 +11,10 @@ const __dirname = path.dirname(__filename);
 const packageRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(packageRoot, '../..');
 // Fleet-specific image metadata is operator data, never host app resources.
-const manifestPath = path.join(repoRoot, 'packages/pipeline/data/managed-vm-images.json');
+const manifestPath = path.join(repoRoot, 'packages/pipeline-app/data/managed-vm-images.json');
 const managedDeviceRegistryPath = path.join(
   repoRoot,
-  'packages/pipeline/data/managed-device-registry.json'
+  'packages/pipeline-app/data/managed-device-registry.json'
 );
 const managedDeviceIdentityRoot = path.join(
   repoRoot,

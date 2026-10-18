@@ -1287,7 +1287,7 @@ async function resolvePackageRoots(
 
   let sourceDirectory = process.cwd();
   for (let depth = 0; depth < 5; depth += 1) {
-    candidates.push(path.join(sourceDirectory, 'packages/pipeline/workspaces/aglit'));
+    candidates.push(path.join(sourceDirectory, 'packages/pipeline-app/workspaces/aglit'));
     const parent = path.dirname(sourceDirectory);
     if (parent === sourceDirectory) break;
     sourceDirectory = parent;
@@ -1320,7 +1320,7 @@ async function resolvePackageRootsFromPackageSource(
     return null;
   }
 
-  if ([DEFAULT_PACKAGE_SLUG, LEGACY_DEFAULT_PACKAGE_SLUG, `@aglit-ai/${DEFAULT_PACKAGE_SLUG}`, `@aglit-ai/${LEGACY_DEFAULT_PACKAGE_SLUG}`, '@aglit-ai/pipeline/workspaces/aglit'].includes(packageName)) {
+  if ([DEFAULT_PACKAGE_SLUG, LEGACY_DEFAULT_PACKAGE_SLUG, `@aglit-ai/${DEFAULT_PACKAGE_SLUG}`, `@aglit-ai/${LEGACY_DEFAULT_PACKAGE_SLUG}`, '@aglit-ai/pipeline-app/workspaces/aglit'].includes(packageName)) {
     return resolvePackageRoots();
   }
 
@@ -1517,7 +1517,7 @@ async function listSeedableCodeWorkspaceRoots(): Promise<string[]> {
     const candidate = path.join(
       currentDir,
       'packages',
-      'pipeline', 'workspaces', 'enterprise',
+      'pipeline-app', 'workspaces', 'enterprise',
       'dist',
       'defaults',
       'workspaces'
@@ -6652,7 +6652,7 @@ export function createWorkspaceRouter(
               success: true,
               available: false,
               reason:
-                'Could not locate local Aglit workspace defaults. Build packages/pipeline/workspaces/aglit or set packagePath.',
+                'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/aglit or set packagePath.',
             });
             return;
           }
@@ -7019,7 +7019,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate local Aglit workspace defaults. Build packages/pipeline/workspaces/aglit or provide packagePath.',
+              'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/aglit or provide packagePath.',
           });
           return;
         }
@@ -7317,7 +7317,7 @@ export function createWorkspaceRouter(
           res.status(404).json({
             success: false,
             error:
-              'Could not locate local Aglit workspace defaults. Build packages/pipeline/workspaces/aglit or provide packagePath.',
+              'Could not locate local Aglit workspace defaults. Build packages/pipeline-app/workspaces/aglit or provide packagePath.',
           });
           return;
         }

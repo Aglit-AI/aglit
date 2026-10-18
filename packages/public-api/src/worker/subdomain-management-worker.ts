@@ -14,7 +14,7 @@ import {
 import { Context, Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
 import { SubdomainManagementService } from '../core/services/subdomain-management-service';
-import managedDeviceRegistryRaw from '../../../pipeline/data/managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { buildDeterministicDeviceApiOrigin } from './remote-access/device-registry';
 

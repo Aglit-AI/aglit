@@ -1330,6 +1330,9 @@ function ensureWorkspacePackageLink(packageName, packageDir) {
 
 function ensureWorkspacePackageLinks() {
   ensureWorkspacePackageLink('types', path.join(REPO_ROOT, 'packages', 'types'));
+  for (const name of ['shared-ui', 'pipeline-app', 'team-app']) {
+    ensureWorkspacePackageLink(name, path.join(REPO_ROOT, 'packages', name));
+  }
   ensureWorkspacePackageLink(
     'public-api-client',
     path.join(REPO_ROOT, 'packages', 'public-api-client')
@@ -1338,6 +1341,20 @@ function ensureWorkspacePackageLinks() {
 
 ensureWorkspacePackageLinks();
 ensureOpenApiGeneratedTypesAreCurrent();
+
+// Wrangler consumes compiled package entries. Rebuild this small dependency chain
+// in order on direct API startup; the workspace supervisor owns continuous watches.
+for (const [name, script, output] of [
+  ['shared-ui', 'build:management', 'dist/management/index.js'],
+  ['pipeline-app', 'build:ui', 'dist/index.js'],
+  ['team-app', 'build', 'dist/index.js'],
+]) {
+  const packageRoot = path.join(REPO_ROOT, 'packages', name);
+  if (getLatestMtimeMs(path.join(packageRoot, 'src')) > getLatestMtimeMs(path.join(packageRoot, output))) {
+    execSync('pnpm --filter @aglit-ai/' + name + ' run ' + script, { cwd: REPO_ROOT, stdio: 'inherit' });
+  }
+}
+
 
 function clearPublicApiDevLock() {
   const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);

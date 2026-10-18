@@ -1,0 +1,17 @@
+{
+  "name": "@aglit-ai/pipeline-app",
+  "targets": {
+    "build": {
+      "executor": "nx:run-commands",
+      "options": {
+        "cwd": "packages/pipeline-app",
+        "command": "pnpm run build"
+      },
+      "outputs": [
+        "{projectRoot}/workspaces/aglit/dist",
+        "{projectRoot}/workspaces/enterprise/dist",
+        "{projectRoot}/dist"
+      ]
+    }
+  }
+}

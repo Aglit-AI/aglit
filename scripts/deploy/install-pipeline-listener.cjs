@@ -12,7 +12,7 @@ const {resolveCloudflareDeployToken}=require('./cloudflare-deploy-auth.cjs');
  // This bootstrap is fresh-install only. Reject before release copies, config,
  // credentials or remote writes can reset the original artifact/retention root.
  if(present(configPath)||['proxy','build','commands','inventory'].some(name=>present(path.join(agents,'ai.aglit.pipeline.'+name+'.plist'))))throw Error('Existing pipeline profile or listener is protected; use the supported listener update instead of bootstrap');
- const registry=JSON.parse(fs.readFileSync(path.join(repo,'packages/pipeline/data/managed-device-registry.json')));
+ const registry=JSON.parse(fs.readFileSync(path.join(repo,'packages/pipeline-app/data/managed-device-registry.json')));
  const key=crypto.createPublicKey(fs.readFileSync(path.join(os.homedir(),'Library/Application Support/Aglit AI/app-rsa-key.pem'))).export({type:'spki',format:'der'});
  if(crypto.createHash('sha256').update(key).digest('hex')!==registry.find(d=>d.deviceId==='6274c588cc041450')?.deviceIdentity?.publicKeyFingerprint)throw Error('Agle guest identity mismatch');
  fs.mkdirSync(state,{recursive:true,mode:0o700});fs.chmodSync(state,0o700);

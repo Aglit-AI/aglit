@@ -1,5 +1,5 @@
 import { TEAM_ACCESS_CATALOG } from './team-access-catalog';
-import registry from '../../../pipeline/data/managed-device-registry.json';
+import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 const registered = normalizeManagedDeviceRegistry(registry);
 export function pipelineTargets() {

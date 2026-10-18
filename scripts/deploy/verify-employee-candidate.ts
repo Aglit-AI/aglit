@@ -4,8 +4,8 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { createRuntimeApiClient } from '../../packages/types/src/generated/runtime-api-types';
-import registry from '../../packages/pipeline/data/managed-device-registry.json';
-import { AGLIT_AGLIT_PACKAGE } from '../../packages/pipeline/workspaces/aglit/src/manifest';
+import registry from '../../packages/pipeline-app/data/managed-device-registry.json';
+import { AGLIT_AGLIT_PACKAGE } from '../../packages/pipeline-app/workspaces/aglit/src/manifest';
 import { createDesktopClient } from '../../packages/sdk/src/desktop-client';
 import { createManagedDeviceRequestHeaders } from '../../packages/crypto/src/managed-device-request';
 
@@ -35,8 +35,8 @@ async function main() {
       body: { jsonrpc: '2.0', id: randomUUID(), context: { agentId: 'root-agent', sessionId: 'codex-cli-aglit' },
         _meta: { sessionId: 'codex-cli-aglit' }, params: { name: 'p1_workspaces', arguments: {
           action: 'register_reference', sourceType: 'local_path',
-          source: path.resolve('packages/pipeline/workspaces/aglit/dist/defaults'),
-          packagePath: path.resolve('packages/pipeline/workspaces/aglit/dist/defaults'),
+          source: path.resolve('packages/pipeline-app/workspaces/aglit/dist/defaults'),
+          packagePath: path.resolve('packages/pipeline-app/workspaces/aglit/dist/defaults'),
           scopeType: 'company', scopeId: 'aglit.ai', companyId: 'aglit.ai',
           x_aglit_ai_tool_reason: 'Configure employee workspace',
         } } },

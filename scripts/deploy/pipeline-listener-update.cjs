@@ -63,7 +63,7 @@ function credentialFiles(config){
 }
 function assertOriginalDevice(root,config){
  if(process.platform!=='darwin'||!process.getuid)throw Error('Original native Mac listener required');
- const registry=JSON.parse(fs.readFileSync(path.join(root,'packages/pipeline/data/managed-device-registry.json'))),d=registry.find(d=>d.deviceId===deviceId);
+ const registry=JSON.parse(fs.readFileSync(path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(root),'data/managed-device-registry.json'))),d=registry.find(d=>d.deviceId===deviceId);
  const connection=config.devices?.[deviceId];
  const key=regular(path.join(os.homedir(),'Library/Application Support/Aglit AI/app-rsa-key.pem'),{maximum:32768});
  const fingerprint=hash(crypto.createPublicKey(key.bytes).export({type:'spki',format:'der'}));

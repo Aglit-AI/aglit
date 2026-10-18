@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {spawn,execFileSync}=require('node:child_process');
 const {openStore,read,hash}=require('./pipeline-native-recovery-store.cjs');
 const requestSchema=require('../../packages/types/schema/pipeline-native-recovery.schema.json');
-const operators=require('../../packages/pipeline/data/release-operators.json');
+const operators=require('../../packages/pipeline-app/data/release-operators.json');
 const deviceId='6274c588cc041450',physicalHost='allens-macbook-pro.tailnet.ts.net';
 const upstream='https://pipeline.aglit.ai';
 function validate(value,rule=requestSchema){

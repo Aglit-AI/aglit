@@ -484,7 +484,7 @@ const MANAGED_WINDOWS_LOCAL_RUNTIME_PACKAGE_DIRS = new Map([
 const MANAGED_DEVICE_REGISTRY_PATH = path.join(
   REPO_ROOT,
   'packages',
-  'pipeline', 'data', 'managed-device-registry.json'
+  'pipeline-app', 'data', 'managed-device-registry.json'
 );
 const MANAGED_DEVICE_REGISTRY_SYNC_SCRIPT_PATH = path.join(
   REPO_ROOT,
@@ -658,7 +658,7 @@ const MANAGED_WORKSPACE_BUILD_PROJECTS = [
   '@aglit-ai/crypto',
   '@aglit-ai/sdk',
   '@aglit-ai/public-api-client',
-  '@aglit-ai/pipeline',
+  '@aglit-ai/pipeline-app',
 ];
 const MANAGED_NX_WORKSPACE_BUILD_RULES = [
   {
@@ -688,8 +688,8 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     outputMarker: 'packages/public-api-client/dist/index.js',
   },
   {
-    project: '@aglit-ai/pipeline',
-    trackedPrefixes: ['packages/pipeline/workspaces/aglit/'],
+    project: '@aglit-ai/pipeline-app',
+    trackedPrefixes: ['packages/pipeline-app/workspaces/aglit/'],
     dependents: [],
     // Runtime deltas preserve the active generation's bundled workspace resources. Re-export
     // them only when their canonical source changes; a clean committed-source tree having no
@@ -697,8 +697,8 @@ const MANAGED_NX_WORKSPACE_BUILD_RULES = [
     outputMarker: null,
   },
   {
-    project: '@aglit-ai/pipeline',
-    trackedPrefixes: ['packages/pipeline/workspaces/enterprise/'],
+    project: '@aglit-ai/pipeline-app',
+    trackedPrefixes: ['packages/pipeline-app/workspaces/enterprise/'],
     dependents: [],
     outputMarker: null,
   },
@@ -737,7 +737,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/electron/',
     'packages/desktop-app/tsconfig.electron.json',
     'packages/desktop-app/api/tsconfig.json',
-    'packages/pipeline/workspaces/enterprise/',
+    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -747,7 +747,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/shared/',
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/pipeline/workspaces/enterprise/',
+    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -760,7 +760,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/api/tsconfig.json',
     'packages/desktop-app/scripts/build-electron-main.js',
     'packages/desktop-app/scripts/write-build-info.js',
-    'packages/pipeline/workspaces/enterprise/',
+    'packages/pipeline-app/workspaces/enterprise/',
     'packages/public-api-client/',
     'packages/crypto/',
     'packages/types/',
@@ -783,7 +783,7 @@ const MANAGED_DESKTOP_TARGET_RULES = {
   'sync-interfaces': ['scripts/sync/', 'packages/desktop-app/api/src/'],
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
-  'packages/pipeline/workspaces/defaults/',
+  'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
@@ -812,13 +812,13 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
-  'packages/pipeline/workspaces/aglit/',
-  'packages/pipeline/workspaces/enterprise/',
+  'packages/pipeline-app/workspaces/aglit/',
+  'packages/pipeline-app/workspaces/enterprise/',
   'scripts/sync/',
 ];
 const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'scripts/sync/',
-  'packages/pipeline/workspaces/defaults/',
+  'packages/pipeline-app/workspaces/defaults/',
   'packages/root-workspace/',
   'scripts/tools/generate-action-tool-types.ts',
   'packages/desktop-app/src/',
@@ -848,8 +848,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/electron-bootstrap.js',
   'packages/shared-ui/',
   'packages/sdk/',
-  'packages/pipeline/workspaces/aglit/',
-  'packages/pipeline/workspaces/enterprise/',
+  'packages/pipeline-app/workspaces/aglit/',
+  'packages/pipeline-app/workspaces/enterprise/',
   'packages/public-api-client/',
   'packages/crypto/',
   'packages/types/',
@@ -3977,12 +3977,12 @@ function buildManagedMacBundleArtifacts({
     // pruning cannot leave enterprise-workspace without dist/src/index.js.
     const missingWorkspaceProjects = [
       {
-        project: '@aglit-ai/pipeline',
-        marker: path.join(REPO_ROOT, 'packages/pipeline/workspaces/aglit/dist/src/index.js'),
+        project: '@aglit-ai/pipeline-app',
+        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/aglit/dist/src/index.js'),
       },
       {
-        project: '@aglit-ai/pipeline',
-        marker: path.join(REPO_ROOT, 'packages/pipeline/workspaces/enterprise/dist/src/index.js'),
+        project: '@aglit-ai/pipeline-app',
+        marker: path.join(REPO_ROOT, 'packages/pipeline-app/workspaces/enterprise/dist/src/index.js'),
       },
     ]
       .filter(entry => !fs.existsSync(entry.marker))
@@ -4737,7 +4737,7 @@ function buildManagedFastPathArtifacts({
     // clean:dist removes any stale local copies, so both workspace packages must
     // be materialized even when the requested delta only touched UI or tool schema.
     runManagedWorkspacePackageBuilds({
-      projects: ['@aglit-ai/pipeline'],
+      projects: ['@aglit-ai/pipeline-app'],
       env,
     });
     runManagedUiBuild({
@@ -4774,7 +4774,7 @@ function buildManagedFastPathArtifacts({
         'packages/desktop-app/shared/',
         'packages/desktop-app/tsconfig.electron.json',
         'packages/desktop-app/scripts/build-electron-main.js',
-        'packages/pipeline/workspaces/enterprise/',
+        'packages/pipeline-app/workspaces/enterprise/',
         'packages/public-api-client/',
         'packages/crypto/',
         'packages/types/',
@@ -5024,8 +5024,8 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
     path.join(REPO_ROOT, 'packages', 'crypto', 'dist', 'esm', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'sdk', 'dist', 'index.js'),
     path.join(REPO_ROOT, 'packages', 'public-api-client', 'dist', 'index.js'),
-    path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults', 'metadata.json'),
-    path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'enterprise', 'dist', 'defaults', 'workspaces'),
+    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults', 'metadata.json'),
+    path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'enterprise', 'dist', 'defaults', 'workspaces'),
   ];
   if (requiredWorkspaceOutputs.some(outputPath => !fs.existsSync(outputPath))) {
     log('Materializing workspace exports required by the Public API build...');
@@ -5034,7 +5034,7 @@ function ensurePublicApiRemoteAccessBuildDependencies({ env = process.env } = {}
         '@aglit-ai/crypto',
         '@aglit-ai/sdk',
         '@aglit-ai/public-api-client',
-        '@aglit-ai/pipeline',
+        '@aglit-ai/pipeline-app',
       ],
       env,
     });
@@ -5254,22 +5254,22 @@ function syncManagedWorkspaceResources(
   const workspaceResourcesDir = path.join(resourcesDir, 'workspaces');
   const workspaceSources = [
     {
-      source: path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'aglit', 'dist', 'defaults'),
+      source: path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'aglit', 'dist', 'defaults'),
       target: path.join(workspaceResourcesDir, 'aglit-workspace'),
-      sourcePrefix: 'packages/pipeline/workspaces/aglit/',
+      sourcePrefix: 'packages/pipeline-app/workspaces/aglit/',
       primary: true,
     },
     {
       source: path.join(
         REPO_ROOT,
         'packages',
-        'pipeline', 'workspaces', 'enterprise',
+        'pipeline-app', 'workspaces', 'enterprise',
         'dist',
         'defaults',
         'workspaces'
       ),
       target: workspaceResourcesDir,
-      sourcePrefix: 'packages/pipeline/workspaces/enterprise/',
+      sourcePrefix: 'packages/pipeline-app/workspaces/enterprise/',
       primary: false,
     },
   ];
@@ -5410,7 +5410,7 @@ function syncManagedActionToolsResources(resourcesDir) {
   }
   syncManagedActionToolsDist();
 
-  const toolsDist = path.join(REPO_ROOT, 'packages', 'pipeline', 'workspaces', 'defaults', 'dist', 'tools');
+  const toolsDist = path.join(REPO_ROOT, 'packages', 'pipeline-app', 'workspaces', 'defaults', 'dist', 'tools');
   const actionToolSources = [
     { source: toolsDist, target: path.join(actionToolsResourcesDir, 'tools') },
     {
@@ -10220,8 +10220,8 @@ const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
   'packages/crypto/dist',
   'packages/sdk/dist',
   'packages/public-api-client/dist',
-  'packages/pipeline/workspaces/aglit/dist',
-  'packages/pipeline/workspaces/enterprise/dist',
+  'packages/pipeline-app/workspaces/aglit/dist',
+  'packages/pipeline-app/workspaces/enterprise/dist',
   'packages/desktop-app/dist',
   'packages/desktop-app/api/dist',
   'packages/desktop-app/dist-electron',
@@ -11007,7 +11007,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             // These default exporters are build prerequisites rather than desktop runtime
             // dependencies, so include their workspace dependency closures explicitly.
             '--filter',
-            '@aglit-ai/pipeline...',
+            '@aglit-ai/pipeline-app...',
             ...installPlatformArgs,
             '--store-dir',
             disposableStoreRoot,
@@ -11146,7 +11146,7 @@ async function deploySharedInstallerArchive(args) {
     if (!path.isAbsolute(configRoot) || !fs.existsSync(configRoot) || !fs.statSync(configRoot).isDirectory()) {
       throw new Error('Shared release requires an existing absolute operator configuration root');
     }
-    const roots = ['packages/pipeline/secrets', 'packages/managed-devices/secrets']
+    const roots = ['packages/pipeline-app/secrets', 'packages/pipeline/secrets', 'packages/managed-devices/secrets']
       .map(relative => path.join(configRoot, relative))
       .filter(candidate => fs.existsSync(candidate) && fs.statSync(candidate).isDirectory());
     if (roots.length !== 1) {
@@ -12002,12 +12002,12 @@ async function main() {
       const managedRegistryChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/pipeline/data/managed-device-registry.json'
+          'packages/pipeline-app/data/managed-device-registry.json'
         );
       const generatedWorkspacesChanged =
         Array.isArray(managedRolloutChangedFiles) &&
         managedRolloutChangedFiles.includes(
-          'packages/pipeline/data/generated-enterprise-workspaces.json'
+          'packages/pipeline-app/data/generated-enterprise-workspaces.json'
         );
       const shouldSyncManagedRegistry = !pipelineReusePayload && (!skipChecks || managedRegistryChanged);
       const shouldSyncModelAllowlist =

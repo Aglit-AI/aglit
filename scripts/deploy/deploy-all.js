@@ -63,7 +63,7 @@ function findDeployablePackages() {
     '@aglit-ai/web-app',
     '@aglit-ai/mobile-app',
     '@aglit-ai/public-api',
-    '@aglit-ai/pipeline',
+    '@aglit-ai/pipeline-app',
   ]);
   // Desktop deploys are managed separately through the managed-computers rollout path.
 

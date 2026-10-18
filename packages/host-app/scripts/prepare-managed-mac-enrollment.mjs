@@ -18,7 +18,7 @@ for (const key of ['--device-id','--host-user','--guest-user','--guest-identity-
   if (!args.has(key)) throw new Error('Required enrollment option: ' + key);
 const output = args.get('--output');
 if (!path.isAbsolute(output) || fs.existsSync(output)) throw new Error('New absolute private output path required');
-const registryPath = path.join(root,'packages/pipeline/data/managed-device-registry.json');
+const registryPath = path.join(root,'packages/pipeline-app/data/managed-device-registry.json');
 const registry = JSON.parse(fs.readFileSync(registryPath,'utf8'));
 if (!Array.isArray(registry)) throw new Error('Authoritative registry array required');
 const matches = registry.filter(device => device.deviceId === args.get('--device-id'));

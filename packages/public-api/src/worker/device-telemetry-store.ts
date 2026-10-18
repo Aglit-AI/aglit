@@ -1,5 +1,5 @@
 import type { DurableObjectNamespace, KVNamespace } from '@cloudflare/workers-types';
-import registryRaw from '../../../pipeline/data/managed-device-registry.json';
+import registryRaw from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { loadDeviceTelemetry, type DeviceTelemetry } from './device-telemetry';
 

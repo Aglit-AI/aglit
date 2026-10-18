@@ -11,12 +11,12 @@ const __dirname = path.dirname(__filename);
 const PUBLIC_API_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PUBLIC_API_ROOT, '..', '..');
 const employeeKeyRegistry = JSON.parse(
-  await fs.readFile(path.join(PUBLIC_API_ROOT, '../pipeline/data/managed-device-registry.json'), 'utf8')
+  await fs.readFile(path.join(PUBLIC_API_ROOT, '../pipeline-app/data/managed-device-registry.json'), 'utf8')
 );
 const ENTERPRISE_WORKSPACES_ROOT = path.join(
   REPO_ROOT,
   'packages',
-  'pipeline', 'workspaces', 'enterprise',
+  'pipeline-app', 'workspaces', 'enterprise',
   'dist',
   'defaults',
   'workspaces'

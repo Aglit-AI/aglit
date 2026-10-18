@@ -1,19 +1,20 @@
 {
-  "name": "@aglit-ai/pipeline",
+  "name": "@aglit-ai/pipeline-app",
   "version": "0.1.0",
   "private": true,
-  "description": "Private managed-device configuration and release control data",
+  "description": "Release operations frontend, managed-device configuration and workspace definitions",
   "files": [
     "data",
     "runtime-device-data.cjs",
     "presets",
     "workspaces.config.json",
     "workspaces",
-    "scripts"
+    "scripts",
+    "dist"
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
-    "build": "node scripts/workspaces.cjs build",
+    "build": "pnpm run build:managed-workspaces && pnpm run build:ui",
     "workspaces:aglit:build": "node scripts/workspaces.cjs build aglit",
     "workspaces:aglit:export": "node scripts/workspaces.cjs export aglit",
     "workspaces:aglit:watch": "node scripts/workspaces.cjs watch aglit",
@@ -52,7 +53,10 @@
     "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
     "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts",
     "deploy": "node scripts/deploy.cjs",
-    "deploy:plan": "node scripts/deploy.cjs --plan"
+    "deploy:plan": "node scripts/deploy.cjs --plan",
+    "build:ui": "tsc -p tsconfig.app.json && node ../../scripts/build/fix-esm-imports.js",
+    "dev:ui": "tsc -p tsconfig.app.json",
+    "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput"
   },
   "exports": {
     "./presets/demo": {
@@ -67,6 +71,11 @@
     "./workspaces/enterprise": {
       "types": "./workspaces/enterprise/dist/src/index.d.ts",
       "import": "./workspaces/enterprise/dist/src/index.js"
+    },
+    "./ui": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "dependencies": {
@@ -74,12 +83,27 @@
     "@aglit-ai/types": "workspace:*",
     "@aglit-ai/sdk": "workspace:*",
     "adm-zip": "^0.6.0",
-    "fast-xml-parser": "^5.11.2"
+    "fast-xml-parser": "^5.11.2",
+    "@aglit-ai/public-api-client": "workspace:*",
+    "@aglit-ai/shared-ui": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
     "@types/adm-zip": "^0.5.5",
     "@types/node": "^20.0.0",
     "chokidar": "^3.5.3"
+  },
+  "type": "module",
+  "typesVersions": {
+    "*": {
+      "ui": [
+        "dist/index.d.ts"
+      ]
+    }
+  },
+  "dependenciesMeta": {
+    "@aglit-ai/shared-ui": {
+      "injected": false
+    }
   }
 }

@@ -118,7 +118,7 @@ function iosArtifactMetadata(file){
  if(resource==='public-worker'){
   const proofFile=path.join(output,'public-worker-publication-proof.json');
   process.env.AGLIT_PIPELINE_PUBLICATION_PROOF=proofFile;
-  run(process.execPath,['packages/pipeline/scripts/deploy.cjs']);
+  run(process.execPath,['packages/pipeline-app/scripts/deploy.cjs']);
   publicationProof=require('./pipeline-public-worker-publication.cjs').readPublication(proofFile,{root,jobId,source:sha});
   evidence='Workers published; production hosted UI matched every built entry asset; credential scan passed';
  }else if(resource==='model-proxy'){

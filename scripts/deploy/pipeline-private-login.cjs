@@ -2,7 +2,7 @@
 // Ordinary corporate email-code authentication at its existing public origin.
 // This bridge never mints a session, accepts an email as authority, or returns
 // reusable session/refresh material in the login JSON.
-const operators=require('../../packages/pipeline/data/release-operators.json');
+const operators=require('../../packages/pipeline-app/data/release-operators.json');
 const authOrigin='https://console.aglit.ai';
 function validate(body,verify){
  if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).sort().join(',')!==(verify?'code,email':'email')||typeof body.email!=='string'||body.email.length>254)throw Error('Closed email login payload required');

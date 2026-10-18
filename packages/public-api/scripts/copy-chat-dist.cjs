@@ -40,15 +40,15 @@ const stagingDir = path.resolve(__dirname, '..', `${targetDirName}.__staging__`)
 const backupDir = path.resolve(__dirname, '..', `${targetDirName}.__backup__`);
 const generatedWorkspacesPath = path.resolve(
   __dirname,
-  '../../pipeline/data/generated-enterprise-workspaces.json'
+  '../../pipeline-app/data/generated-enterprise-workspaces.json'
 );
 const enterpriseWorkspaceAssetsRoot = path.resolve(
   __dirname,
-  '../../pipeline/workspaces/enterprise/dist/defaults/workspaces'
+  '../../pipeline-app/workspaces/enterprise/dist/defaults/workspaces'
 );
 const publicApiCompanyAssetsRoot = path.resolve(__dirname, '../company-assets');
 const standaloneWorkspaceRoots = {
-  'aglit-workspace': path.resolve(__dirname, '../../pipeline/workspaces/aglit/dist/defaults'),
+  'aglit-workspace': path.resolve(__dirname, '../../pipeline-app/workspaces/aglit/dist/defaults'),
 };
 
 const removeDirectoryWithRetry = targetPath => {
@@ -652,7 +652,7 @@ for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
   if (workspaceSlug && !copiedFromKey) {
     copyWorkspaceCompanyAssets(
       workspaceEntry,
-      path.resolve(__dirname, '../../pipeline/workspaces/enterprise/dist/defaults/assets', workspaceSlug)
+      path.resolve(__dirname, '../../pipeline-app/workspaces/enterprise/dist/defaults/assets', workspaceSlug)
     );
   }
 }

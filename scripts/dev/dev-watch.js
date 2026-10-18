@@ -1076,15 +1076,22 @@ async function main() {
         ROOT_DIR,
         'PUBLIC-API-CLIENT-BUILD'
       );
+      for (const [packageName, script] of [
+        ['@aglit-ai/shared-ui', 'build:management'],
+        ['@aglit-ai/pipeline-app', 'build:ui'],
+        ['@aglit-ai/team-app', 'build'],
+      ]) {
+        await runCommand('pnpm', ['--filter', packageName, 'run', script], ROOT_DIR, 'MANAGEMENT-UI-BUILD');
+      }
       await runCommand(
         'pnpm',
-        ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:aglit:build'],
+        ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:aglit:build'],
         ROOT_DIR,
         'AGLIT-AGLIT-BUILD'
       );
       await runCommand(
         'pnpm',
-        ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:enterprise:build'],
+        ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:enterprise:build'],
         ROOT_DIR,
         'ENTERPRISE-WORKSPACE-BUILD'
       );
@@ -1120,6 +1127,13 @@ async function main() {
     }
 
     if (WATCH_WORKSPACES) {
+      for (const [packageName, script] of [
+        ['@aglit-ai/shared-ui', 'watch:management'],
+        ['@aglit-ai/pipeline-app', 'watch:ui'],
+        ['@aglit-ai/team-app', 'watch'],
+      ]) {
+        watchers.push(runCommandBackground('pnpm', ['--filter', packageName, 'run', script], ROOT_DIR, 'MANAGEMENT-UI-WATCH'));
+      }
       // Start watchers with reduced startup logging
       watchers.push(
         runCommandBackground(
@@ -1144,7 +1158,7 @@ async function main() {
       watchers.push(
         runCommandBackground(
           'pnpm',
-          ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:aglit:watch'],
+          ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:aglit:watch'],
           ROOT_DIR,
           'AGLIT-AGLIT-WATCH'
         )
@@ -1153,7 +1167,7 @@ async function main() {
       watchers.push(
         runCommandBackground(
           'pnpm',
-          ['--filter', '@aglit-ai/pipeline', 'run', 'workspaces:enterprise:watch'],
+          ['--filter', '@aglit-ai/pipeline-app', 'run', 'workspaces:enterprise:watch'],
           ROOT_DIR,
           'ENTERPRISE-WORKSPACE-WATCH'
         )

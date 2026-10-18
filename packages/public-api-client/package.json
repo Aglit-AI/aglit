@@ -53,6 +53,12 @@
       "import": "./dist/browser-native-bootstrap.js",
       "require": "./dist/browser-native-bootstrap.js",
       "default": "./dist/browser-native-bootstrap.js"
+    },
+    "./generated-routes": {
+      "types": "./dist/generated-routes.d.ts",
+      "import": "./dist/generated-routes.js",
+      "require": "./dist/generated-routes.js",
+      "default": "./dist/generated-routes.js"
     }
   },
   "scripts": {
