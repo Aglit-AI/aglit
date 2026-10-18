@@ -133,3 +133,9 @@ not adopted or deleted while older workers use it. Existing lane compiler and
 dependency caches remain reusable. Cache ready/hit/miss/store/completion records
 include the lane and Node ABI. A cache I/O failure retains local compiler and
 dependency caching and emits an explicit degradation message.
+
+Native Windows source observations run in one supervised child at a time. Git and
+native ACL probes cannot block the build listener's socket replies or heartbeats.
+Historical recipe records retain their exact private-file, owner, path, hash and
+open-handle checks; one bounded native pass compiles the custody helper once for
+up to 256 records. Existing records are preserved and no ACL proof is cached.

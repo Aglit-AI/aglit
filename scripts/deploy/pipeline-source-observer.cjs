@@ -104,15 +104,20 @@ module.exports={createSourceObserver};
 if(require.main===module){
  (async()=>{
   const args=process.argv.slice(2);
-  if(!(args.length===0||args.length===2&&args[0]==='--verify-mobile-source'&&/^[a-f0-9]{40}$/.test(args[1]))||process.platform!=='darwin'||process.arch!=='arm64')throw Error('Native Mac source observer and exact optional mobile revision required');
-  const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
+  const platform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
+  if(!platform||!(args.length===0||platform==='mac'&&args.length===2&&args[0]==='--verify-mobile-source'&&/^[a-f0-9]{40}$/.test(args[1])))throw Error('Native source observer and exact optional Mac mobile revision required');
+  const configFile=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
+  const custody=platform==='win'?require('./customer-controller-windows-custody.cjs'):null;
+  const config=JSON.parse(custody?custody.heldPrivateWindowsBytes(configFile,65536):fs.readFileSync(configFile,'utf8'));
   if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.buildCredentialPath)||!path.isAbsolute(config.ingressCredentialPath))throw Error('Existing source observer configuration required');
-  const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim(),ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
+  const credentials=custody?custody.heldPrivateWindowsBatch([config.buildCredentialPath,config.ingressCredentialPath],65536):[config.buildCredentialPath,config.ingressCredentialPath].map(file=>fs.readFileSync(file));
+  const [token,ingress]=credentials.map(bytes=>bytes.toString('utf8').trim());
+  if(!token||!ingress)throw Error('Existing native source credentials required');
   const api=async body=>{
    const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Source observation denied');return response.json();
   };
-  const observed=await createSourceObserver({config,buildPlatform:'mac',api,mobileSourceSha:args[1]})();
+  const observed=await createSourceObserver({config,buildPlatform:platform,api,mobileSourceSha:args[1]})();
   console.log(JSON.stringify({...observed,buildLeaseChanged:false}));
  })().catch(()=>{console.error('Source observation unavailable; release gates unchanged');process.exitCode=1;});
 }

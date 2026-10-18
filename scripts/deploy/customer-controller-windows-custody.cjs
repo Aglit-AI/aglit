@@ -15,8 +15,12 @@ $stage='request'
 try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne 'file,maximum,operation,pid,private'){throw 'Closed native request required'}
-if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','create-directory','queues') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or $r.maximum -gt 134217728){throw 'Typed native request required'}
-if($r.operation -ceq 'queues'){if($r.file -isnot [string] -or $r.private -cne $false -or $r.maximum -ne 134217728 -or $r.file -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($r.file) -ine $r.file){throw 'Closed queue request required'}}else{
+if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','private-child-files','create-directory','queues') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or $r.maximum -gt 134217728){throw 'Typed native request required'}
+if($r.operation -ceq 'private-child-files'){
+ if($r.file -isnot [array] -or $r.file.Count -lt 1 -or $r.file.Count -gt 256 -or $r.private -cne $true -or $r.maximum -gt 65536){throw 'Bounded private files required'}
+ $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+ foreach($file in $r.file){if($file -isnot [string] -or $file.Length -gt 4096 -or $file -notmatch '^[A-Za-z]:\\' -or $file -match '[\x00-\x1f\x7f]' -or [IO.Path]::GetFullPath($file) -ine $file -or !$seen.Add($file)){throw 'Distinct canonical private files required'}}
+}elseif($r.operation -ceq 'queues'){if($r.file -isnot [string] -or $r.private -cne $false -or $r.maximum -ne 134217728 -or $r.file -notmatch '^[A-Za-z]:\\' -or [IO.Path]::GetFullPath($r.file) -ine $r.file){throw 'Closed queue request required'}}else{
  if($r.file -isnot [string] -or $r.file.Length -gt 4096 -or $r.file -notmatch '^[A-Za-z]:\\' -or $r.file -match '[\x00-\x1f\x7f]' -or [IO.Path]::GetFullPath($r.file) -ine $r.file){throw 'Canonical native file required'}
  if($r.operation -ceq 'create-directory' -and ($r.private -cne $true -or $r.maximum -ne 1)){throw 'New private directory required'}
  if($r.operation -ceq 'private-child-file' -and $r.private -cne $true){throw 'Private child file required'}
@@ -75,6 +79,9 @@ if($r.operation -ceq 'file'){
 }elseif($r.operation -ceq 'private-child-file'){
  if($r.private -cne $true){throw 'Private child file required'}
  [AglitControllerBuildCustody]::ReadPrivateChild($r.file,$sid,[long]$r.maximum)|ConvertTo-Json -Compress
+}elseif($r.operation -ceq 'private-child-files'){
+ $proofs=@(foreach($file in $r.file){[AglitControllerBuildCustody]::ReadPrivateChild($file,$sid,[long]$r.maximum)})
+ [pscustomobject]@{kind='aglit-windows-build-private-files-proof-v1';files=$proofs}|ConvertTo-Json -Depth 4 -Compress
 }elseif($r.operation -ceq 'create-directory'){
  if($r.file -isnot [string] -or $r.private -cne $true -or $r.maximum -ne 1){throw 'New private directory required'}
  [AglitControllerBuildCustody]::NewDirectory($r.file,$sid)|ConvertTo-Json -Compress
@@ -108,10 +115,10 @@ if($r.operation -ceq 'file'){
 function native(operation,file,maximum,privacy){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
  const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};
  for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);
- let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='queues'?120000:30000,maxBuffer:65536});}catch(error){
+ let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:['queues','private-child-files'].includes(operation)?120000:30000,maxBuffer:operation==='private-child-files'?262144:65536});}catch(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-private-child-file|native-create-directory|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-private-child-file|native-private-child-files|native-create-directory|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
   throw Error(`Native Windows build custody unavailable (${code}${stage?': '+stage:''})`);
  }
  let result;try{result=JSON.parse(raw);}catch{throw Error('Closed native Windows custody proof required');}return result;
@@ -124,6 +131,22 @@ function createPrivateWindowsChild(parent,file){need(arguments.length===2);absol
 function readHeldBytes(file,maximum,privacy){absolute(file);need(Number.isSafeInteger(maximum)&&maximum>=1&&maximum<=134217728);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bounded=Buffer.alloc(before.size+1);let size=0;while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}need(size===before.size&&size<=maximum);const bytes=bounded.subarray(0,size),proof=fileProof(native(privacy?'private-child-file':'file',file,maximum,privacy),privacy);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
 function heldBytes(file,maximum=65536){absolute(file);const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);const stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');try{need(stamp(fs.fstatSync(fd))===stamp(before));const bytes=fs.readFileSync(fd);const proof=fileProof(native('file',file,maximum,false),false);need(proof.bytes===bytes.length&&proof.sha256===hash(bytes)&&stamp(fs.fstatSync(fd))===stamp(before)&&stamp(fs.lstatSync(file))===stamp(before));return bytes;}finally{fs.closeSync(fd);}}
 function heldPrivateWindowsBytes(file,maximum=65536){return readHeldBytes(file,maximum,true);}
+// Hold every original file open across one native compiler/ACL pass. Nothing
+// is cached: every byte, current path, owner and protected ACL is re-admitted.
+function heldPrivateWindowsBatch(files,maximum=65536){
+ need(Array.isArray(files)&&files.length>=1&&files.length<=256&&new Set(files.map(file=>absolute(file).toLowerCase())).size===files.length&&Number.isSafeInteger(maximum)&&maximum>=1&&maximum<=65536);
+ const held=[],stamp=st=>[st.dev,st.ino,st.size,st.mtimeMs,st.ctimeMs,st.mode,st.nlink].join(':');
+ try{
+  for(const file of files){const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=maximum&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());
+   const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),row={file,before,fd};held.push(row);need(stamp(fs.fstatSync(fd))===stamp(before));
+   const bounded=Buffer.alloc(before.size+1);let size=0;while(size<bounded.length){const count=fs.readSync(fd,bounded,size,bounded.length-size,size);if(!count)break;size+=count;}need(size===before.size);row.bytes=bounded.subarray(0,size);
+  }
+  const result=native('private-child-files',files,maximum,true),shape=schema.$defs.privateFilesProof;closed(result,shape.required);
+  need(result.kind===shape.properties.kind.const&&Array.isArray(result.files)&&result.files.length===held.length);
+  for(const [index,row]of held.entries()){const proof=fileProof(result.files[index],true);need(proof.sid===result.files[0].sid&&proof.bytes===row.bytes.length&&proof.sha256===hash(row.bytes)&&stamp(fs.fstatSync(row.fd))===stamp(row.before)&&stamp(fs.lstatSync(row.file))===stamp(row.before));}
+  return held.map(row=>row.bytes);
+ }finally{for(const row of held)fs.closeSync(row.fd);}
+}
 
 function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.platform==='win32'&&root===repo&&fs.realpathSync(root).toLowerCase()===root.toLowerCase()&&os.getPriority()===19&&process.env.AGLIT_LOW_RESOURCE_ACTIVE==='1'&&process.env.AGLIT_LOW_RESOURCE_LEASE_HELD==='1'&&process.env.AGLIT_LOW_RESOURCE_SERIALIZE==='1');
  const before=native('queues',absolute(process.execPath),134217728,false);closed(before,['kind','sid','processes','finiteRoot','interpreter']);need(before.kind==='aglit-windows-build-queue-proof-v1'&&typeof before.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(before.sid)&&Array.isArray(before.processes)&&before.processes.length===2);
@@ -139,4 +162,4 @@ function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.pl
  for(const slot of [0,1]){const file=path.join(finiteRoot,`aglit-low-resource-${os.userInfo().uid}-${slot}.lock/owner.json`);if(!fs.existsSync(file))continue;const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let candidate;try{const bytes=Buffer.alloc(64);const count=fs.readSync(fd,bytes,0,64,0);candidate=Number(/^\{\s*"pid"\s*:\s*([1-9]\d*)\s*,/.exec(bytes.subarray(0,count).toString())?.[1]);}finally{fs.closeSync(fd);}if(candidate!==finite.pid)continue;const own=JSON.parse(heldBytes(file));need(own.pid===finite.pid);found=true;break;}need(found);
  const after=native('queues',absolute(process.execPath),134217728,false);need(JSON.stringify(after)===JSON.stringify(before));return Object.freeze({heavyPid:heavy.pid,finitePid:finite.pid});
 }
-module.exports={admitWindowsCompilerSnapshot,admitWindowsDirectory,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes};
+module.exports={admitWindowsCompilerSnapshot,admitWindowsDirectory,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};

@@ -79,14 +79,17 @@ async function observeAdmissions({config,platform,sourceCommit,sourceTree}){
  const root=admissionRoot(config,true),lock=path.join(root,'.admission-lock');fs.mkdirSync(lock,{mode:0o700});
  try{
   const names=fs.readdirSync(root).filter(n=>n!=='.admission-lock');if(names.length>256||names.some(n=>! /^[a-f0-9]{64}\.json$/.test(n)))throw Error('Host admission retention requires ownership review');
-  const historical=names.map(name=>read(path.join(root,name)));
+  const files=names.map(name=>path.join(root,name));
+  const historical=process.platform==='win32'&&files.length
+   ?require('./customer-controller-windows-custody.cjs').heldPrivateWindowsBatch(files,65536).map((bytes,index)=>record(files[index],bytes))
+   :files.map(read);
   for(const recipe of selected){const prior=historical.filter(r=>r.recipe.recipeId===recipe.recipeId);if(prior.some(r=>r.recipe.policyRevision===recipe.policyRevision&&r.admission.recipeSha256!==digest(recipe)))throw Error('Immutable host recipe policy revision changed');if(prior.some(r=>r.recipe.policyRevision>recipe.policyRevision))throw Error('Host recipe policy revision rewind denied');}
   const result=[];let added=0;
   for(const recipe of selected){
    const admission=reference(recipe,sourceCommit,sourceTree);revoked(config,admission);
    // This freezes configured policy only; the existing native build admits actual input bytes.
    const file=path.join(root,admission.admissionSha256+'.json');
-   if(fs.existsSync(file)){const existing=read(file);if(canonical(existing.admission)!==canonical(admission)||canonical(existing.recipe)!==canonical(recipe))throw Error('Immutable host admission conflict');}
+   if(fs.existsSync(file)){const existing=historical.find(row=>row.admission.admissionSha256===admission.admissionSha256);if(!existing)throw Error('Host admission appeared after historical custody');if(canonical(existing.admission)!==canonical(admission)||canonical(existing.recipe)!==canonical(recipe))throw Error('Immutable host admission conflict');}
    else{
     if(names.length+added>=256)throw Error('Host admission retention bound reached; preserve referenced records');
     const temporary=path.join(root,'.'+crypto.randomUUID()+'.tmp'),bytes=JSON.stringify({kind:schema.properties.kind.const,createdAt:Date.now(),admission,recipe})+'\n';
