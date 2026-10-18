@@ -7,15 +7,18 @@
 // native getattrlistbulk/getattrlist manual pages and sys/attr.h.
 #include <sys/attr.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/vnode.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -37,9 +40,12 @@ static int secondsLimit, reportDepth;
 static dev_t scopeDevice;
 static uint64_t entries=0, errorCount=0, mounts=0, duplicates=0;
 static bool exhausted=false;
+static volatile sig_atomic_t stopSignal=0;
 static std::unordered_set<uint64_t> directoriesSeen, hardlinksSeen;
 static std::vector<Row> rows, largest, largestPrivate;
 static std::vector<std::string> errors;
+static void printRow(std::ostream& out,const Row& row);
+static void stop(int signal) { stopSignal=signal; }
 static std::string quote(const std::string& s) {
   std::string out="\"";
   const char* hex="0123456789abcdef";
@@ -54,7 +60,7 @@ static void error(const std::string& path, const std::string& reason) {
   ++errorCount; if(errors.size()<20) errors.push_back(path+": "+reason);
 }
 static bool budget() {
-  if(entries>=20000000 || directoriesSeen.size()>=1000000 ||
+  if(stopSignal || entries>=20000000 || directoriesSeen.size()>=1000000 ||
      std::chrono::duration<double>(Clock::now()-started).count()>=secondsLimit)
     exhausted=true;
   return !exhausted;
@@ -76,11 +82,20 @@ static void remember(const std::string& path, const Totals& totals,uint64_t clon
 static Totals walk(int fd,const std::string& path,int depth) {
   const uint64_t errorsBefore=errorCount;
   Totals total;struct stat st;
-  if(fstat(fd,&st)<0){error(path,"directory stat failed");return total;}
+  auto checkpoint=[&]() {
+    if(depth<=reportDepth) {
+      Row row{path,total,!exhausted&&!stopSignal&&errorCount==errorsBefore,0};
+      rows.push_back(row);
+      std::ostringstream event;event<<"{\"event\":\"allocation-scope\",\"row\":";
+      printRow(event,row);event<<"}\n";std::cerr<<event.str();
+    }
+    return total;
+  };
+  if(fstat(fd,&st)<0){error(path,"directory stat failed");return checkpoint();}
   if(st.st_dev!=scopeDevice){++mounts;return total;}
   if(!directoriesSeen.insert(st.st_ino).second){++duplicates;return total;}
   total.allocated=uint64_t(st.st_blocks)*512;total.directories=1;
-  if(depth>256){error(path,"directory depth exceeded");return total;}
+  if(depth>256){error(path,"directory depth exceeded");return checkpoint();}
   struct attrlist attrs={};attrs.bitmapcount=ATTR_BIT_MAP_COUNT;
   attrs.commonattr=ATTR_CMN_RETURNED_ATTRS|ATTR_CMN_ERROR|ATTR_CMN_NAME|ATTR_CMN_OBJTYPE|ATTR_CMN_FILEID;
   attrs.fileattr=ATTR_FILE_LINKCOUNT|ATTR_FILE_ALLOCSIZE|ATTR_FILE_DATALENGTH;
@@ -89,7 +104,10 @@ static Totals walk(int fd,const std::string& path,int depth) {
   std::vector<char> buffer(64*1024);
   while(budget()) {
     int count=getattrlistbulk(fd,&attrs,buffer.data(),buffer.size(),FSOPT_PACK_INVAL_ATTRS|FSOPT_ATTR_CMN_EXTENDED);
-    if(count<0){error(path,"getattrlistbulk failed: "+std::to_string(errno));break;}
+    if(count<0){
+      if(stopSignal){exhausted=true;break;}
+      error(path,"getattrlistbulk failed: "+std::to_string(errno));break;
+    }
     if(!count) break;
     const char* record=buffer.data();const char* limit=record+buffer.size();
     for(int i=0;i<count && budget();++i) {
@@ -158,42 +176,55 @@ static Totals walk(int fd,const std::string& path,int depth) {
           }
           total+=value;
         }
-      } catch(const std::exception& ex) {error(path,ex.what());return total;}
+      } catch(const std::exception& ex) {error(path,ex.what());return checkpoint();}
     }
   }
-  if(depth<=reportDepth) rows.push_back({path,total,!exhausted&&errorCount==errorsBefore,0});
-  return total;
+  return checkpoint();
+}
+static void printRow(std::ostream& out,const Row& row) {
+    const auto& t=row.totals;
+    out<<"{\"path\":"<<quote(row.path)<<",\"allocatedBytesNonexclusive\":"<<t.allocated
+      <<",\"logicalBytes\":"<<t.logical<<",\"files\":"<<t.files<<",\"directories\":"<<t.directories<<",\"linksAndSpecial\":"<<t.links
+      <<",\"privateBytesForSingleLinkFiles\":"<<t.privateSingleLinkBytes<<",\"privateAccountingUnknownFiles\":"<<t.privateUnknownFiles
+      <<",\"completeForScope\":"<<(row.complete?"true":"false");
+    if(row.cloneId)out<<",\"cloneId\":"<<quote(std::to_string(row.cloneId));
+    out<<'}';
 }
 static void printRows(const std::vector<Row>& values) {
   bool first=true;std::cout<<'[';
   for(const auto& row:values) {
     if(!first)std::cout<<',';first=false;
-    const auto& t=row.totals;
-    std::cout<<"{\"path\":"<<quote(row.path)<<",\"allocatedBytesNonexclusive\":"<<t.allocated
-      <<",\"logicalBytes\":"<<t.logical<<",\"files\":"<<t.files<<",\"directories\":"<<t.directories<<",\"linksAndSpecial\":"<<t.links
-      <<",\"privateBytesForSingleLinkFiles\":"<<t.privateSingleLinkBytes<<",\"privateAccountingUnknownFiles\":"<<t.privateUnknownFiles
-      <<",\"completeForScope\":"<<(row.complete?"true":"false");
-    if(row.cloneId)std::cout<<",\"cloneId\":"<<quote(std::to_string(row.cloneId));
-    std::cout<<'}';
+    printRow(std::cout,row);
   }
   std::cout<<']';
 }
 int main(int argc,char** argv) {
   try {
+    // Revoke only this process's inherited Darwin I/O background role. CPU
+    // nice remains unchanged; spawning a separate taskpolicy child can stall
+    // before a caller's subprocess timeout even begins.
+    errno=0;int niceBefore=getpriority(PRIO_PROCESS,0);
+    if(errno || setpriority(PRIO_DARWIN_PROCESS,0,0))throw std::runtime_error("cannot clear own Darwin background role");
+    errno=0;int niceAfter=getpriority(PRIO_PROCESS,0);
+    if(errno || niceAfter!=niceBefore)throw std::runtime_error("CPU nice changed");
     if(argc!=4 || argv[1][0]!='/') throw std::runtime_error("expected absolute scope, seconds1..900, depth0..8");
     size_t end=0;secondsLimit=std::stoi(argv[2],&end);if(end!=std::strlen(argv[2]))throw std::runtime_error("invalid seconds");
     reportDepth=std::stoi(argv[3],&end);if(end!=std::strlen(argv[3]))throw std::runtime_error("invalid report depth");
     if(secondsLimit<1||secondsLimit>900||reportDepth<0||reportDepth>8)throw std::runtime_error("invalid budget");
+    struct sigaction action={};action.sa_handler=stop;sigemptyset(&action.sa_mask);
+    if(sigaction(SIGTERM,&action,nullptr)||sigaction(SIGINT,&action,nullptr))throw std::runtime_error("cannot install owned interruption handler");
     std::string path=argv[1];while(path.size()>1&&path.back()=='/')path.pop_back();
     int fd=open(path.c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(fd<0)throw std::runtime_error("cannot open scope");
     struct stat st;if(fstat(fd,&st)<0){close(fd);throw std::runtime_error("cannot stat scope");}scopeDevice=st.st_dev;
-    started=Clock::now();walk(fd,path,0);close(fd);
+    started=Clock::now();
+    std::cerr<<"{\"event\":\"allocation-start\",\"pid\":"<<getpid()<<",\"scope\":"<<quote(path)<<"}\n";
+    walk(fd,path,0);close(fd);
     std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.totals.allocated>b.totals.allocated;});
-    std::cout<<"{\"status\":"<<quote(exhausted?"partial-budget":(errorCount?"partial-native-error":"complete"))
+    std::cout<<"{\"status\":"<<quote(stopSignal?"partial-interrupted":(exhausted?"partial-budget":(errorCount?"partial-native-error":"complete")))
       <<",\"scope\":"<<quote(path)<<",\"scopeDevice\":"<<scopeDevice<<",\"elapsedSeconds\":"
       <<std::chrono::duration<double>(Clock::now()-started).count()<<",\"entries\":"<<entries
-      <<",\"skippedOtherVolume\":"<<mounts<<",\"duplicateInodes\":"<<duplicates<<",\"errorCount\":"<<errorCount<<",\"errors\":[";
+      <<",\"skippedOtherVolume\":"<<mounts<<",\"duplicateInodes\":"<<duplicates<<",\"stopSignal\":"<<stopSignal<<",\"errorCount\":"<<errorCount<<",\"errors\":[";
     for(size_t i=0;i<errors.size();++i){if(i)std::cout<<',';std::cout<<quote(errors[i]);}
     std::cout<<"],\"rows\":";printRows(rows);std::cout<<",\"largestFiles\":";printRows(largest);
     std::cout<<",\"largestPrivateFiles\":";printRows(largestPrivate);std::cout<<"}\n";
