@@ -33,7 +33,7 @@ end{
   if($child.ExitCode -ne 0){throw 'Original guest relay failed'}
  }finally{if(!$child.HasExited){$child.Kill();$child.WaitForExit(5000)|Out-Null};$child.Dispose()}}
 }
-`.replace('__ADMISSION__',managedWindowsGuestAdmission);
+`.replace('__ADMISSION__',()=>managedWindowsGuestAdmission);
 
 /** Local native broker. CurrentUser DPAPI material never enters remote argv,
  * renderer, env or output; only the existing PSDirect credential object uses it. */
