@@ -74,7 +74,8 @@ def run(args, data=None, timeout=20, env=ENV, strict=False):
 
 
 def git(root, *args, data=None, timeout=20, env=ENV):
-    return run(['git', '-c', 'core.hooksPath=/dev/null', '-C', str(root), *args], data, timeout, env)
+    return run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
+                '-c', 'diff.autoRefreshIndex=false', '-C', str(root), *args], data, timeout, env)
 
 
 def digest(data):
