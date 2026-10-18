@@ -164,11 +164,11 @@ async function startController() {
     }catch{callback({});}
   });
   let presentationGeneration=0;
-  const showPrimary=async(setupPage=false)=>{
+  const showPrimary=async(setupPage=false,releaseConsole=false)=>{
     const generation=++presentationGeneration;
     const fallback=product?.url??entry;
     let deadline:ReturnType<typeof setTimeout>|undefined;
-    try{await Promise.race([window.loadURL(setupPage?CUSTOMER_HOST_CONSOLE_SETUP:CUSTOMER_HOST_CONSOLE_ORIGIN+'/'),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
+    try{await Promise.race([window.loadURL(releaseConsole?CUSTOMER_HOST_CONSOLE_ORIGIN+'/pipeline#host-app':setupPage?CUSTOMER_HOST_CONSOLE_SETUP:CUSTOMER_HOST_CONSOLE_ORIGIN+'/'),new Promise<never>((_resolve,reject)=>{deadline=setTimeout(()=>reject(new Error('Console unavailable')),15000);})]);}
     catch{if(generation===presentationGeneration&&!window.isDestroyed())await window.loadURL(fallback);}
     finally{if(deadline)clearTimeout(deadline);}
     if(!window.isDestroyed())window.show();
@@ -220,6 +220,7 @@ async function startController() {
     { label: 'Aglit AI', submenu: [{ role: 'about' }, { role: 'separator' }, { role: 'quit' }] },
     { label: 'Mini computer', submenu: [
       { label: 'Show mini computer', click: () => { if (managedWindows) { void openManagedWindows().catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original mini computer could not be opened.')); return; } if (!window.isDestroyed()) { window.show(); window.focus(); } } },
+      { label: 'Open Console', visible: adopted, click: () => { if (!window.isDestroyed()) void showPrimary(false,true); } },
       { label: 'Reconnect mini computer', visible: Boolean(managed), click: () => { if (managed) void stopGuest().then(() => openGuest(managed.options)).catch(() => dialog.showErrorBox('Managed desktop unavailable', 'The original managed mini computer could not be verified.')); } },
       { label: 'Setup and settings', visible: !adopted, click: () => { if (!window.isDestroyed()) { void showPrimary(true); window.focus(); } } },
       { label: adopted ? 'Disconnect mini computer' : 'Stop mini computer', click: () => { if (managedWindows) { app.quit(); return; } void stopOriginal().catch(() => dialog.showErrorBox('Mini computer could not stop', 'Open setup and retry Stop. The original mini computer has been preserved.')); } },
