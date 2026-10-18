@@ -340,6 +340,17 @@ allocated bytes and shared/cloned APFS extents from the real free-byte delta. Ke
 protected/skipped allocations and residual unexplained loss explicit. Repeated reported
 100GB loss remains unresolved until fresh measurements identify and verify its cause.
 
+For an explicitly authorized read-only size inventory that exceeds native `du` budgets,
+`scripts/dev/macos-allocation-census.cpp` uses the owning Mac's bulk metadata API.
+Compile its binary outside Git; pass an exact absolute scope, bounded seconds and report
+depth. It never opens file contents or admits cleanup. Preserve partial/error rows and
+`completeForScope`; overlapping parent/child rows must not be added together. APFS
+`privateBytesForSingleLinkFiles` uses native `ATTR_CMNEXT_PRIVATESIZE`; missing attributes
+and multiply linked files remain separately unknown. Clone IDs identify pure clones.
+An observed 78 MB generated input had zero private bytes and recloning produced no net
+recovery. A private-byte count still requires original ownership, native pins and cleanup
+authority; deleting a complete clone group can free more than its individual private bytes.
+
 The code-owned daily default is one retained maintenance task and chat per registered
 device, titled `<Canonical Agent Name> Device Cleanup`, scheduled at 03:00 in that
 device's timezone with next-availability recovery. Resolve its actual owner from the
