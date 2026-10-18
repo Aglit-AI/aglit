@@ -38,6 +38,9 @@ import type { RemoteHeaderDeviceOption } from '../../aglit/RemoteDeviceSelector'
 import { SessionSecurityTab } from './SessionSecurityTab';
 import { useSessionProfiles } from './useSessionProfiles';
 import { EquipmentRestartButton } from './EquipmentRestartButton';
+import { CustomerLocalSetupPage } from '../../../../../host-setup-shared/src/ui/CustomerLocalSetupPage';
+import { getCustomerLocalSetupBridge } from '../../../../../host-setup-shared/src/ui/customerSetupBridge';
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
 
 const ITEMS_PER_PAGE = 5;
 const AGENT_SETTINGS_REMOTE_HYDRATION_TIMEOUT_MS = 12000;
@@ -141,6 +144,7 @@ export type AgentMemoryTab =
   | 'memory'
   | 'skills'
   | 'equipment'
+  | 'virtual-machine'
   | 'passwords'
   | 'approvals'
   | 'proposals'
@@ -295,6 +299,16 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   equipmentDevices = [],
 }: AgentMemoryDialogProps) {
   const { t } = useTypedTranslation();
+  const [localVmSettingsAvailable, setLocalVmSettingsAvailable] = useState(false);
+  useEffect(() => {
+    let current = true;
+    setLocalVmSettingsAvailable(false);
+    const bridge = isOpen && isCustomerHostGuestView() ? getCustomerLocalSetupBridge() : null;
+    if (bridge) void bridge.getState().then(state => {
+      if (current) setLocalVmSettingsAvailable(state.localSetupAvailable === true && state.vm.state === 'enrolled');
+    }).catch(() => { /* Adopted managed hosts do not mount fresh VM setup. */ });
+    return () => { current = false; };
+  }, [isOpen, agentId]);
   const { selectedWorkspace, deviceId } = useRemoteWorkspaceSelection();
   const deviceTeamId = useRemoteBootstrapStore(state =>
     state.remoteHeaderDevices.find(device => device.deviceId === deviceId)?.employeeTeam?.id
@@ -1177,6 +1191,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     { id: 'passwords', label: 'Passwords', icon: <KeyRound className="h-3.5 w-3.5" /> },
     { id: 'approvals', label: 'Approval Settings', icon: <ShieldCheck className="h-3.5 w-3.5" /> },
     { id: 'equipment', label: 'Equipment', icon: <Laptop className="h-3.5 w-3.5" /> },
+    ...(localVmSettingsAvailable ? [{ id: 'virtual-machine' as const, label: 'Virtual machine', icon: <Laptop className="h-3.5 w-3.5" /> }] : []),
     { id: 'memory', label: 'Memory', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'skills', label: 'Skills', icon: <Wrench className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
@@ -2657,7 +2672,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           )}
 
           <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
-            {settingsReady ? (
+            {activeTab === 'virtual-machine' && localVmSettingsAvailable ? <CustomerLocalSetupPage embedded /> : settingsReady ? (
               <>
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'memory' && renderLearningsTab()}

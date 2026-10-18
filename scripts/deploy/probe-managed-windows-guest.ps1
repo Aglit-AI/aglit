@@ -112,7 +112,9 @@ if ($ResolveCredentialOnly) {
 }
 
 if ($PipelineControlBase64) {
-  if ($PipelineControlBase64.Length -gt 64000 -or $PipelineControlBase64 -notmatch '^[A-Za-z0-9+/=]+$') {
+  # The guest launches a private control file. Keep a bounded transport large
+  # enough for the canonical six-file cleanup bundle; this is not native argv.
+  if ($PipelineControlBase64.Length -gt 512000 -or $PipelineControlBase64 -notmatch '^[A-Za-z0-9+/=]+$') {
     throw 'Invalid pipeline guest control payload'
   }
   if ($PipelineRuntimeArchivePath) {

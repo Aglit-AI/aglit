@@ -13,7 +13,7 @@ const buttonLayout = 'rounded-lg border border-neutral-200 px-4 py-2 text-sm fon
 const button = `${buttonLayout} bg-white text-neutral-950 hover:bg-neutral-50`;
 const primaryButton = `${buttonLayout} bg-neutral-950 text-white hover:bg-neutral-800`;
 
-export function CustomerLocalSetupPage() {
+export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolean } = {}) {
   const bridge = getCustomerLocalSetupBridge();
   const [state, setState] = useState<CustomerLocalSetupState | null>(null);
   const [draft, setDraft] = useState<CustomerLocalDraft>(initialDraft);
@@ -22,14 +22,14 @@ export function CustomerLocalSetupPage() {
   const [error, setError] = useState<string | null>(null);
   const [instructions, setInstructions] = useState<{ command: string; instructions: string } | null>(null);
   const [sshUser, setSshUser] = useState('');
-  const [selectedStep, setSelectedStep] = useState<number | null>(null);
+  const [selectedStep, setSelectedStep] = useState<number | null>(embedded ? 1 : null);
   const [initializing, setInitializing] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const live = useRef(true);
   const actionBusy = useRef(false);
   const stopBusy = useRef(false);
   const actionCancelled = useRef(false);
-  useEffect(() => setSelectedStep(null), [state?.vm.state]);
+  useEffect(() => setSelectedStep(embedded ? 1 : null), [state?.vm.state, embedded]);
 
   async function readState(shouldApply = () => live.current) {
     if (!bridge) throw new Error('Local setup unavailable');
@@ -137,17 +137,18 @@ export function CustomerLocalSetupPage() {
     ? selectedStep : currentStep;
   const steps = ['Set up mini computer', 'Choose AI providers', 'Finish setup'];
   return (
-    <main className="mx-auto min-h-screen max-w-3xl space-y-6 bg-white px-6 py-10 text-neutral-950">
-      <header className="space-y-2">
+    <main className={embedded ? "space-y-4 text-neutral-950" : "mx-auto min-h-screen max-w-3xl space-y-6 bg-white px-6 py-10 text-neutral-950"}>
+      {!embedded && <header className="space-y-2">
         <h1 className="text-3xl font-semibold">Let’s set up Aglit</h1>
         <p className="text-neutral-600">Give your AI its own mini computer, separate from your personal apps and files. No Aglit sign-in needed.</p>
-      </header>
+      </header>}
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
         onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry setup</button>}
       <nav aria-label="Setup progress">
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {steps.map((label, index) => {
+            if (embedded && index === 0) return null;
             const accessible = index <= lastAvailableStep;
             const complete = index < currentStep;
             return <li key={label}><button type="button" disabled={!accessible || busy}
@@ -162,7 +163,7 @@ export function CustomerLocalSetupPage() {
           })}
         </ol>
       </nav>
-      <section hidden={step !== 0} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Mini computer setup">
+      <section hidden={embedded || step !== 0} className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5" aria-label="Mini computer setup">
         <h2 className="text-lg font-semibold">Set up your mini computer</h2>
         {state && !state.platform.supported && <p role="alert">Mini computer setup is unavailable on this computer. Use an Apple silicon Mac or a supported Windows 11 computer.</p>}
         {state?.platform.supported && state.platform.os === 'windows' && state.platform.preparation !== 'ready' && <div className="space-y-3">

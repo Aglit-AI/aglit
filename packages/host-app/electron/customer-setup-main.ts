@@ -1,4 +1,4 @@
-import { isCustomerHostSetupEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
+import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
@@ -131,9 +131,10 @@ export function mountCustomerSetup(deps: {
   const authority = new NativeCustomerMacGuestAuthority(custody);
   ipcMain.handle('customer-first-party-setup', async (event, request: unknown) => {
     const window = deps.window();
+    const action = request && typeof request === 'object' ? (request as Record<string, unknown>).action : undefined;
     if (!window || window.isDestroyed() || event.sender !== window.webContents ||
-        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupEntry(event.senderFrame.url, entry) ||
-        !isCustomerHostSetupEntry(event.sender.getURL(), entry) || !request || typeof request !== 'object' || Array.isArray(request))
+        event.senderFrame !== event.sender.mainFrame || !isCustomerHostSetupRequestEntry(event.senderFrame.url, entry, action) ||
+        !isCustomerHostSetupRequestEntry(event.sender.getURL(), entry, action) || !request || typeof request !== 'object' || Array.isArray(request))
       throw new Error('Customer setup requires its own local window');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
@@ -148,7 +149,7 @@ export function mountCustomerSetup(deps: {
       throw new Error('Enter the username created inside your mini computer');
     const scope = await principal();
     const assertOwner = async () => {
-      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupEntry(window.webContents.getURL(), entry))
+      if (window.isDestroyed() || window.webContents.isDestroyed() || !isCustomerHostSetupRequestEntry(window.webContents.getURL(), entry, fields.action))
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };

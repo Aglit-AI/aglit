@@ -86,6 +86,14 @@ versions; do not create alternate copies or infer tool authority from this skill
 A missing shipped collector is a concrete packaging blocker, never permission to bypass
 native ownership, mapping, release-pin or approval checks.
 
+Measure the complete serialized Windows maintenance bundle when changing its tools.
+The installed six-file bundle produced a 109,720-character compressed/base64 control
+payload and was rejected by the old 64,000-character ingress limit before device
+cleanup. The private-file transport supports a bounded 512,000-character ingress;
+the sender and decompressor also cap expanded control at 1 MiB. Preserve private
+temporary-file closure and every native cleanup guard. A successful metrics call
+does not prove the larger maintenance request fits or reaches its original task.
+
 Managed Windows bundles use `scripts/deploy/remove-managed-windows-deployments.ps1`.
 It includes the installer's exact `idle-probe-recovery-<32 hex>` generations, which
 previously fell outside the `deploy-...` candidate pattern. Preserve active/rollback,
@@ -132,6 +140,15 @@ stopped original bootstrap labels, and archives the selectors outside auto-load.
 Any changed source, selector, process or configuration defers the migration.
 
 ## Build accumulation prevention
+
+The seven original failed Agle TestFlight jobs retain compiler modules even
+after their generated dependencies retire. Use the explicit
+`scripts/deploy/retire-legacy-ios-modules.cjs` recovery and its adjacent runbook
+for a fresh canonical observation, native preview and reviewed apply. It selects
+only individual original `.pcm` and `.swiftmodule` cache files. Never treat a
+failed resource as failed-build authority, settle publication, or purge its
+products/archives. Keep the source and every unselected file; record actual free
+bytes separately from the module size total and preserve interrupted intents.
 
 Storage fixes must cover the existing pool and the installed writers together.
 A new target/ABI, source SHA, dependency protocol or artifact root must not create
