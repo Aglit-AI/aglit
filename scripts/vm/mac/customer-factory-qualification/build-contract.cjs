@@ -8,6 +8,7 @@ const materialSchema = require('./input.schema.json');
 const sharedAdminMaterialSchema = require('./input-shared-admin-v1.schema.json');
 const sharedAdminSource = require('../../../../packages/host-app/electron/customer-mac-factory-consumer-v3.schema.json');
 const buildSchema = require('./build-input.schema.json');
+const desktopSigningSchema = require('../customer-desktop-signing.schema.json');
 const { hasHardenedCodeDirectory } = require('../../../deploy/customer-mac-factory-bundle.cjs');
 const publisher = '=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"';
 const reject = () => new Error('Closed native factory qualification build rejected; original inputs are preserved');
@@ -129,7 +130,46 @@ class Custody {
 function native(executable, args, timeout = 30000) {
   const raw = execFileSync(executable, args, { stdio: ['ignore', 'pipe', 'pipe'], timeout, maxBuffer: 65536 }); return raw.toString().trim();
 }
+// Reuse the existing compiled-code binding, not a timestamp-dependent signed hash.
+// A valid historical publisher signature alone cannot admit the old argc5 relay.
+function currentTransportCode(bytes) {
+  const binding = desktopSigningSchema.$defs.compileBindings.properties['customer-tart-channel'].properties;
+  need(bytes.length >= 32 && bytes.length <= 1048576 && bytes.readUInt32LE(0) === 0xfeedfacf &&
+    bytes.readUInt32LE(4) === 16777228 && bytes.readUInt32LE(8) === 0 && bytes.readUInt32LE(12) === 2);
+  const count = bytes.readUInt32LE(16); const length = bytes.readUInt32LE(20);
+  need(count > 0 && count <= 128 && 32 + length <= bytes.length);
+  const normalized = Buffer.from(bytes); let at = 32; let signature; let linkedit = false;
+  try {
+    for (let index = 0; index < count; index++) {
+      need(at + 8 <= 32 + length); const command = bytes.readUInt32LE(at); const size = bytes.readUInt32LE(at + 4);
+      need(size >= 8 && size % 8 === 0 && at + size <= 32 + length);
+      if (command === 0x1d) {
+        need(signature === undefined && size === 16); signature = bytes.readUInt32LE(at + 8);
+        need(signature >= 32 + length && signature + bytes.readUInt32LE(at + 12) === bytes.length);
+        normalized.writeUInt32LE(0, at + 12);
+      }
+      if (command === 0x19 && bytes.subarray(at + 8, at + 24).equals(Buffer.from('__LINKEDIT\0\0\0\0\0\0'))) {
+        need(!linkedit && size === 72); linkedit = true;
+        normalized.writeBigUInt64LE(0n, at + 32); normalized.writeBigUInt64LE(0n, at + 48);
+      }
+      at += size;
+    }
+    need(at === 32 + length && signature !== undefined && linkedit &&
+      sha(normalized.subarray(0, signature)) === binding.codePrefixSha256.const);
+  } finally { normalized.fill(0); }
+}
 function signedHelper(file, noEntitlements = false) {
+  if (path.basename(file) === 'customer-tart-channel') {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const bytes = Buffer.alloc(1048577);
+    try {
+      const before = fs.fstatSync(fd); need(before.isFile() && before.nlink === 1 && before.size > 0 && before.size <= 1048576);
+      let at = 0; let count;
+      while (at < bytes.length && (count = fs.readSync(fd, bytes, at, bytes.length - at, at)) > 0) at += count;
+      need(at === before.size && stamp(fs.fstatSync(fd)) === stamp(before) && stamp(fs.lstatSync(file)) === stamp(before));
+      currentTransportCode(bytes.subarray(0, at)); noEntitlements = true;
+    } finally { bytes.fill(0); fs.closeSync(fd); }
+  }
   native('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, file]);
   need(native('/usr/bin/lipo', ['-archs', file]) === 'arm64');
   const details = require('node:child_process').spawnSync('/usr/bin/codesign', ['-dv', '--verbose=4', file],
