@@ -19,6 +19,10 @@ import tarfile
 import tempfile
 import zipfile
 
+_vendor_spec = importlib.util.spec_from_file_location('release_public_vendor', pathlib.Path(__file__).with_name('public_vendor_provenance.py'))
+public_vendor = importlib.util.module_from_spec(_vendor_spec)
+_vendor_spec.loader.exec_module(public_vendor)
+
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
 MAX_ENTRIES = 150000
@@ -82,10 +86,10 @@ def matches_private_data(view):
             return reason
     return None
 
-def scan_stream(stream, length):
+def scan_stream(stream, length, public_prefix=0):
     global count, total
     count += 1
-    need(count <= MAX_ENTRIES and 0 <= length <= MAX_FILE, 'inspection-budget')
+    need(count <= MAX_ENTRIES and 0 <= public_prefix <= length <= MAX_FILE, 'inspection-budget')
     total += length
     need(total <= MAX_TOTAL, 'inspection-budget')
     digest = hashlib.sha256()
@@ -98,6 +102,9 @@ def scan_stream(stream, length):
         seen += len(chunk)
         need(seen <= length, 'entry-size')
         digest.update(chunk)
+        if seen <= public_prefix:
+            continue
+        chunk = chunk[max(0, public_prefix - (seen - len(chunk))):]
         # Inspect ASCII/UTF-8 and UTF-16 representations. Preserve a bounded tail
         # so a token crossing read boundaries is still inspected.
         window = carry + chunk
@@ -123,6 +130,26 @@ def archive_kind(name):
 
 def inspect_entry(name, stream, length, depth):
     public_path(name)
+    if public_vendor.applies(name):
+        need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL, 'inspection-budget')
+        with tempfile.TemporaryFile() as saved:
+            copied, digest = 0, hashlib.sha256()
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                copied += len(chunk)
+                need(copied <= length, 'entry-size')
+                saved.write(chunk)
+                digest.update(chunk)
+            need(copied == length, 'entry-size')
+            try:
+                prefix = public_vendor.admitted_prefix(name, saved, length, digest.hexdigest())
+            except public_vendor.VendorChanged as error:
+                reason = str(error)
+                raise Rejected(reason if reason in ('public-vendor-content-changed', 'public-vendor-proof-unavailable') else 'public-vendor-content-changed')
+            saved.seek(0)
+            return scan_stream(saved, length, prefix)
     kind = archive_kind(name)
     if kind:
         need(depth < 5, 'archive-depth')

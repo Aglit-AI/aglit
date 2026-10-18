@@ -1,0 +1,34 @@
+{
+  "kind": "aglit-public-vendor-provenance-v1",
+  "source": {
+    "vendor": "electron",
+    "version": "43.4.1",
+    "url": "https://github.com/electron/electron/releases/download/v43.4.1/electron-v43.4.1-darwin-arm64.zip",
+    "sha256": "fe3cac8cbfd9ba1739fac6c69166cf30848741f93cbe251d800ae6ef7cebb64b"
+  },
+  "files": [
+    {
+      "format": "macho",
+      "sourcePath": "Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework",
+      "paths": [
+        "Aglit AI.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework"
+      ],
+      "cpu": 16777228,
+      "subtype": 0,
+      "machoKind": 6,
+      "originalBytes": 192517120,
+      "originalSha256": "abcecd5eaa418fe2cdbf3869a440378bec194640f2b897ea48356e79fb0d307e",
+      "codePrefixSha256": "73e44f698ab790abe7e3efecad8b6d0b6232d824448466cd05c6c67e8df67245",
+      "codePrefixBytes": 191024592
+    },
+    {
+      "format": "exact",
+      "paths": [
+        "LICENSES.chromium.html",
+        "Aglit AI.app/Contents/Resources/LICENSES.chromium.html"
+      ],
+      "originalBytes": 19956019,
+      "originalSha256": "4fc0507a046b9ecd0738b2dd64119b5ec8bc29ac0221b63edb693fd5fd497c87"
+    }
+  ]
+}
