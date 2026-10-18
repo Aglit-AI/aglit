@@ -3,8 +3,7 @@
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
 const {pipeline}=require('node:stream/promises');
 const {Transform}=require('node:stream');
-const {buildWorkspace}=require('./pipeline-build-workspace.cjs');
-const GiB=1024**3,capacity=50*GiB,reserve=16*GiB,maxEntry=2*GiB;
+const GiB=1024**3,capacity=8*GiB,reserve=25*GiB,maxEntry=2*GiB;
 const hashPattern=/^[0-9]{1,20}$/;
 function directory(dir){
  fs.mkdirSync(dir,{recursive:true,mode:0o700});const s=fs.lstatSync(dir);
@@ -56,10 +55,16 @@ async function validateArchive(file){
  if(remaining||padding||buffer.some(byte=>byte!==0)||longName||longLink||!code||!terminal||!ended)throw Error('Incomplete cache archive');
  }finally{source.destroy();unzip.destroy();}
 }
-async function startPipelineCache(config,job,log=()=>{}){
+async function startPipelineCache(config,job,log=()=>{},{lane}={}){
  if(!['build','resource-release'].includes(job.action)||! /^[a-f0-9-]{36}$/.test(job.id)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid cache job binding');
- const workspace=buildWorkspace(config,job.id),scope=process.platform+'-'+process.arch;
- const root=path.join(workspace.cache,'durable-nx-v1',scope),localBase=path.join(workspace.cache,'nx-local');
+ // The caller must already own the native target/ABI lane. A process-wide
+ // platform cache lock made unrelated parallel builds silently lose caching.
+ const expected=require('./pipeline-build-lane.cjs').resolveLanePaths(config,job);
+ if(!lane||lane.lane!==expected.lane||lane.cache!==expected.cache||fs.realpathSync(lane.cache)!==lane.cache)throw Error('Owned build cache lane required');
+ const owner=JSON.parse(fs.readFileSync(path.join(lane.lane,'.build-lock','owner.json')));
+ if(owner.jobId!==job.id||owner.source!==job.sha||owner.pid!==process.pid)throw Error('Original cache lane ownership changed');
+ const scope=process.platform+'-'+process.arch+'-node'+process.versions.node.split('.')[0];
+ const root=path.join(lane.cache,'durable-nx-v2',scope),localBase=path.join(lane.cache,'nx-local');
  directory(root);directory(localBase);
  const lock=path.join(root,'.owner.json');let lockFd,orphanJob;
  try{lockFd=fs.openSync(lock,'wx',0o600);}catch(error){
@@ -80,7 +85,7 @@ async function startPipelineCache(config,job,log=()=>{}){
  const token=crypto.randomBytes(32).toString('hex');
  const counters={hits:0,misses:0,stores:0,evictions:0},active=new Set();
  let stopped=false,reserved=0;const inflight=new Set();
- const emit=value=>log(JSON.stringify({pipelineDurableCache:{jobId:job.id,scope,...value}}));
+ const emit=value=>log(JSON.stringify({pipelineDurableCache:{jobId:job.id,scope,target:path.relative(expected.root,expected.lane),...value}}));
  const entry=hash=>{
   const dir=path.join(root,hash),s=fs.lstatSync(dir);
   if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||fs.readdirSync(dir).sort().join(',')!=='artifact.tar.gz,receipt.json')throw Error('Invalid cache entry');

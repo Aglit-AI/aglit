@@ -77,7 +77,7 @@ async function api(body){
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
-  const env={...process.env,...options.env,...pipelineCache?.env,...pipelineLane?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
+  const env={...process.env,...options.env,...pipelineLane?.env,...pipelineCache?.env,...(options.env?.NX_SKIP_NX_CACHE!==undefined?{NX_SKIP_NX_CACHE:options.env.NX_SKIP_NX_CACHE}:{})};delete env.PIPELINE_RUNNER_TOKEN;delete env.PIPELINE_BUILD_TOKEN;delete env.PIPELINE_GITHUB_TOKEN;
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
   const outputArtifact=options.outputArtifact===undefined?null:require('./pipeline-host-artifact-stream.cjs').createArtifactOutput(options.outputArtifact);
@@ -442,6 +442,11 @@ function sourceEnvironment(job, workspace, source) {
  fs.writeFileSync(file,JSON.stringify(value)+'\n',{mode:0o600});
  return {AGLIT_DEPLOY_COMMITTED_SOURCE:'1',AGLIT_DEPLOY_SOURCE_COMMIT:job.sha,AGLIT_DEPLOY_SOURCE_GIT_ROOT:config.repo,AGLIT_DEPLOY_SOURCE_MANIFEST:file,AGLIT_DEPLOY_SOURCE_BRANCH:job.sourceBranch||'master',AGLIT_DEPLOY_ALLOW_PREPARED_REUSE:'1'};
 }
+async function enableLaneCache(job){
+ if(!['build','resource-release'].includes(job.action)||pipelineCache)return;
+ try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value),{lane:pipelineLane});}
+ catch{logger.error('Lane Nx cache unavailable; persistent compiler/dependency caches remain enabled');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'false',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
+}
 async function candidate(job){
  const releaseId=job.action==='build'?job.id:job.releaseId;
  if(!/^[A-Za-z0-9._-]+$/.test(releaseId)||! /^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid candidate');
@@ -456,6 +461,7 @@ async function candidate(job){
   fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',buildMode:job.buildMode||'native',outputs:workspace.outputs,retainedCandidate:payload,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
   activeBuild=workspace;
   pipelineLane=await acquireLane({config,job,run,authorize:()=>api({action:'authorize',jobId:job.id,lease:job.lease}),outputs:workspace.outputs});
+  await enableLaneCache(job);
   source=pipelineLane.source;
  }
  if(job.action!=='build'){
@@ -526,11 +532,6 @@ async function execute(job){
   if(['build','resource-release','canary','promote'].includes(job.action)&&!job.listenerUpdateOnly){diskWatchActive=true;closeDiskGuard=diskBudget.watch(config,error=>{diskPressure=error;logger.error(error.message);stop();});}
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
-  if(['build','resource-release'].includes(job.action)){
-   await authorize();
-   try{pipelineCache=await require('./pipeline-durable-cache.cjs').startPipelineCache(config,job,value=>logger.log(value));}
-   catch{logger.error('Durable Nx cache unavailable; compiling without cache for this job');pipelineCache={env:{NX_DAEMON:'false',NX_SKIP_NX_CACHE:'false',NX_SKIP_REMOTE_CACHE:'true'},close:async()=>{}};}
-  }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'){
    if(buildPlatform!=='mac')throw Error('Stopped host build inspection requires the canonical Mac listener');
    await authorize();
@@ -560,6 +561,7 @@ async function execute(job){
     source=prepared.sourceRoot;closePreparedTooling=prepared.closeTooling;
    }else{
     pipelineLane=await acquireLane({config,job,run,authorize,outputs:workspace.outputs});
+    await enableLaneCache(job);
     recordResourceLane(workspace,pipelineLane);
     source=pipelineLane.source;
    }
@@ -618,6 +620,7 @@ async function execute(job){
     fs.writeFileSync(workspace.manifest,JSON.stringify({version:2,jobId:job.id,source:job.sha,state:'preparing',buildMode:'host-controller',outputs:workspace.outputs,createdAt:Date.now(),ownerPid:process.pid,children:[],finished:false})+'\n',{flag:'wx',mode:0o600});
     activeBuild=workspace;
     pipelineLane=await acquireLane({config,job:{...job,resourceId:'host-app'},run,authorize,outputs:workspace.outputs});
+    await enableLaneCache(job);
     const source=pipelineLane.source;
     if(admission)admission.assertSource(job,source);
     // Record absence and exact per-job paths before any compiler/packager runs.
