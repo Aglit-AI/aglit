@@ -1,4 +1,4 @@
-import { AGLIT_WORKSPACE_CONFIG } from '../../../pipeline/workspaces/aglit/src/workspace-config';
+import { AGLIT_WORKSPACE_CONFIG } from '../../../pipeline/workspaces/aglit/dist/src/workspace-config';
 import registry from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
