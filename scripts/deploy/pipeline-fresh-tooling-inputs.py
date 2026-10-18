@@ -53,6 +53,11 @@ def manifest(root):
     return {relative: blob for relative, blob in frozen.items() if staged.get(relative) == blob}
 
 
+def no_acl(path):
+    require(len(inputs.run(['/bin/ls', '-le', str(path)]).splitlines()) == 1,
+            'native ACL needs separate preservation; input unchanged')
+
+
 def raw_blob(path, deadline=float('inf')):
     before = inputs.stamp(path)
     digest = hashlib.sha1(('blob ' + str(before[2]) + '\0').encode())
@@ -78,6 +83,8 @@ def inspect_inputs():
     target_manifest, donor_manifest = manifest(args.source), manifest(args.donor)
     for relative in inputs.FILES:
         try:
+            no_acl(args.source / relative)
+            no_acl(args.donor / relative)
             blob, before = raw_blob(args.source / relative)
             other, stamp = raw_blob(args.donor / relative)
             require(target_manifest.get(relative) == blob and donor_manifest.get(relative) == other,
@@ -163,6 +170,8 @@ def main():
             target, source = root / relative, donor / relative
             temporary, owned_inode = None, None
             try:
+                no_acl(target)
+                no_acl(source)
                 blob, before = raw_blob(target, deadline)
                 donor_blob, donor_before = donor_manifest.get(relative), inputs.stamp(source)
                 require(target_manifest.get(relative) == blob, 'target differs from frozen index/HEAD')
@@ -178,6 +187,7 @@ def main():
                 os.chmod(temporary, stat.S_IMODE(metadata.st_mode))
                 os.utime(temporary, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
                 st = temporary.stat()
+                no_acl(temporary)
                 require((st.st_mode, st.st_uid, st.st_gid, st.st_mtime_ns)
                         == (metadata.st_mode, metadata.st_uid, metadata.st_gid, metadata.st_mtime_ns)
                         and inputs.attrs(temporary) == attrs
