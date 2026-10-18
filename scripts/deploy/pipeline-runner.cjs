@@ -620,6 +620,25 @@ async function execute(job,supervision=null){
    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,maintenance});
    return;
   }
+  if(job.action==='reconcile'&&job.deploymentTarget==='host-controller'&&['canary','promote'].includes(job.reconciliationTargetAction)){
+   if(process.platform!=='darwin'||!Number.isSafeInteger(job.reconciliationTargetCreatedAt)||!job.deviceIds.length||job.deviceIds.some(id=>registered[id]?.platform!=='mac'))throw Error('Original Mac host reconciliation required');
+   const host=require('./pipeline-host-controller-update.cjs'),transport=require('./pipeline-host-controller-transport.cjs');
+   const originalJob={...job,id:job.targetJobId,action:job.reconciliationTargetAction,createdAt:job.reconciliationTargetCreatedAt};
+   const binding=host.selectHostControllerUpdate(config,originalJob,registered,config.stateDirectory);
+   const processState=()=>{const text=execFileSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});return runnerOperationState(job.targetJobId,job.reconciliationTargetAction)==='idle'&&!text.split('\n').some(line=>/install-shared-host-controller\.sh|aglit-host-installer\.[A-Za-z0-9]{8}/.test(line));};
+   if(!processState())throw Error('Original host installer operation remains active or unknown');
+   const receipts=[],preservedGuests=[];
+   for(const id of job.deviceIds){
+    await authorize();const device=registered[id],artifact=await host.admitHostControllerInstaller(binding,device.platform,false);
+    const recovered=await transport.reconcileHostControllerInstallation({job,originalJob,id,device,artifact,run,authorize,stateDirectory:config.stateDirectory});
+    const current=await deviceInventory(id),prior=recovered.preservedGuest;
+    if(current.supervisorPid!==prior.supervisorPid||current.activeGenerationId!==prior.activeGenerationId||current.untrackedRuntimeCount!==0||!current.generations.some(g=>g.id===prior.activeGenerationId&&g.live))throw Error('Original serving guest changed; installation quarantine retained');
+    receipts.push(recovered.receipt);preservedGuests.push(prior);results.push(current);
+   }
+   if(!processState())throw Error('Host installation process closure unconfirmed');
+   await authorize();
+   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation:{targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:'idle',devices:[],hostInstallations:{releaseId:job.releaseId,releaseReceiptDigest:job.receiptDigest,nativeChildrenClosed:true,receipts,preservedGuests}}});return;
+  }
   let build;
   if(job.deploymentTarget==='host-controller'){
    const host=require('./pipeline-host-controller-update.cjs');
@@ -684,25 +703,6 @@ async function execute(job,supervision=null){
    useMarker=path.join(artifacts,'uses',job.id+'.json');
   }
   if(job.action==='build'&&job.sourceBranch)throw Error('GitHub code-only builds are retired; select an integrated native installer revision');
-  if(job.action==='reconcile'&&job.deploymentTarget==='host-controller'&&['canary','promote'].includes(job.reconciliationTargetAction)){
-   if(process.platform!=='darwin'||!Number.isSafeInteger(job.reconciliationTargetCreatedAt)||!job.deviceIds.length||job.deviceIds.some(id=>registered[id]?.platform!=='mac'))throw Error('Original Mac host reconciliation required');
-   const host=require('./pipeline-host-controller-update.cjs'),transport=require('./pipeline-host-controller-transport.cjs');
-   const originalJob={...job,id:job.targetJobId,action:job.reconciliationTargetAction,createdAt:job.reconciliationTargetCreatedAt};
-   const binding=host.selectHostControllerUpdate(config,originalJob,registered,config.stateDirectory);
-   const processState=()=>{const text=execFileSync('/bin/ps',['-axo','pid=,ppid=,args='],{encoding:'utf8',timeout:5000,maxBuffer:4000000});return runnerOperationState(job.targetJobId,job.reconciliationTargetAction)==='idle'&&!text.split('\n').some(line=>/install-shared-host-controller\.sh|aglit-host-installer\.[A-Za-z0-9]{8}/.test(line));};
-   if(!processState())throw Error('Original host installer operation remains active or unknown');
-   const receipts=[],preservedGuests=[];
-   for(const id of job.deviceIds){
-    await authorize();const device=registered[id],artifact=await host.admitHostControllerInstaller(binding,device.platform,false);
-    const recovered=await transport.reconcileHostControllerInstallation({job,originalJob,id,device,artifact,run,authorize,stateDirectory:config.stateDirectory});
-    const current=await deviceInventory(id),prior=recovered.preservedGuest;
-    if(current.supervisorPid!==prior.supervisorPid||current.activeGenerationId!==prior.activeGenerationId||current.untrackedRuntimeCount!==0||!current.generations.some(g=>g.id===prior.activeGenerationId&&g.live))throw Error('Original serving guest changed; installation quarantine retained');
-    receipts.push(recovered.receipt);preservedGuests.push(prior);results.push(current);
-   }
-   if(!processState())throw Error('Host installation process closure unconfirmed');
-   await authorize();
-   await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results,reconciliation:{targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:'idle',devices:[],hostInstallations:{releaseId:job.releaseId,releaseReceiptDigest:job.receiptDigest,nativeChildrenClosed:true,receipts,preservedGuests}}});return;
-  }
   if(job.action==='reconcile'){
    await authorize();
    const initialRunnerState=runnerOperationState(job.targetJobId,job.reconciliationTargetAction);
