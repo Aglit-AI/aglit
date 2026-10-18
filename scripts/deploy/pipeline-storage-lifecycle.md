@@ -190,3 +190,11 @@ PRIO_DARWIN_PROCESS API. Background process creation itself can stall before a
 subprocess timeout starts. CPU nice priority is verified unchanged; the machine
 lease, scan/removal bounds and every deletion guard remain enforced.
 Verify a real installed pass; successful installation alone does not prove cleanup.
+
+The Agle bootstrap installer is for a fresh profile only. It must reject any
+existing config or listener before creating release copies, credentials or
+configuration and before remote changes. Create config.json exclusively so a
+concurrent install cannot overwrite it. Existing profiles use the supported
+listener update path; preserve their explicit artifact root and retained pool.
+Fresh profiles use the 25 GB admission baseline. The 300 GB recovery target
+must never become the bootstrap build-admission default.

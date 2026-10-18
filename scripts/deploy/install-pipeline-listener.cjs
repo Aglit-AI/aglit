@@ -7,6 +7,11 @@ const {resolveCloudflareDeployToken}=require('./cloudflare-deploy-auth.cjs');
 (async()=>{
  if(process.platform!=='darwin'||!fs.existsSync('/Library/LaunchDaemons/com.cirruslabs.tart-guest-agent.plist')&&!execFileSync('pgrep',['-f','[t]art-guest-agent'],{encoding:'utf8'}).trim())throw Error('Install only inside the managed Mac guest');
  const repo=path.resolve(__dirname,'../..'),state=path.join(os.homedir(),'.aglit-ai/pipeline');
+ const configPath=path.join(state,'config.json'),agents=path.join(os.homedir(),'Library/LaunchAgents');
+ const present=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}};
+ // This bootstrap is fresh-install only. Reject before release copies, config,
+ // credentials or remote writes can reset the original artifact/retention root.
+ if(present(configPath)||['proxy','build','commands','inventory'].some(name=>present(path.join(agents,'ai.aglit.pipeline.'+name+'.plist'))))throw Error('Existing pipeline profile or listener is protected; use the supported listener update instead of bootstrap');
  const registry=JSON.parse(fs.readFileSync(path.join(repo,'packages/pipeline/data/managed-device-registry.json')));
  const key=crypto.createPublicKey(fs.readFileSync(path.join(os.homedir(),'Library/Application Support/Aglit AI/app-rsa-key.pem'))).export({type:'spki',format:'der'});
  if(crypto.createHash('sha256').update(key).digest('hex')!==registry.find(d=>d.deviceId==='6274c588cc041450')?.deviceIdentity?.publicKeyFingerprint)throw Error('Agle guest identity mismatch');
@@ -17,19 +22,20 @@ const {resolveCloudflareDeployToken}=require('./cloudflare-deploy-auth.cjs');
  const credentials={};for(const name of ['PIPELINE_BUILD_TOKEN','PIPELINE_RUNNER_TOKEN','PIPELINE_INGRESS_TOKEN']){
   const file=path.join(state,name);if(!fs.existsSync(file))fs.writeFileSync(file,crypto.randomBytes(32).toString('hex'),{mode:0o600,flag:'wx'});fs.chmodSync(file,0o600);credentials[name]=fs.readFileSync(file,'utf8').trim();
  }
- const config={repo,operatorConfigRoot:'/Users/admin/Projects/aglit-ai',stateDirectory:state,artifactDirectory:path.join(state,'artifacts'),minimumBuildFreeBytes:300000000000,githubExecutable:'/opt/homebrew/bin/gh',privateOrigin:'https://agle.tailnet.ts.net',ingressCredentialPath:path.join(state,'PIPELINE_INGRESS_TOKEN'),buildCredentialPath:path.join(state,'PIPELINE_BUILD_TOKEN'),commandCredentialPath:path.join(state,'PIPELINE_RUNNER_TOKEN'),devices:{}};
+ const config={repo,operatorConfigRoot:'/Users/admin/Projects/aglit-ai',stateDirectory:state,artifactDirectory:path.join(state,'artifacts'),minimumBuildFreeBytes:25000000000,githubExecutable:'/opt/homebrew/bin/gh',privateOrigin:'https://agle.tailnet.ts.net',ingressCredentialPath:path.join(state,'PIPELINE_INGRESS_TOKEN'),buildCredentialPath:path.join(state,'PIPELINE_BUILD_TOKEN'),commandCredentialPath:path.join(state,'PIPELINE_RUNNER_TOKEN'),devices:{}};
  const squad=['17c125cde5b5f413','6274c588cc041450','9ebc83c5d85d7b0e','ecc0ab8810cb1ebf'];
  for(const id of squad){const d=registry.find(d=>d.deviceId===id&&d.rolloutEnabled);if(!d)throw Error('Squad registration missing');
   config.devices[id]=id==='6274c588cc041450'?{transport:'local',guestDns:d.dns,physicalHost:d.rolloutHostDns,sshUser:'admin',nodeExecutable:process.execPath}:d.platform==='mac'?{transport:'tart',physicalHost:d.rolloutHostDns||d.dns,vmName:d.vmName,sshUser:'aglit',nodeExecutable:'/opt/homebrew/bin/node'}:{transport:'hyper-v',physicalHost:d.rolloutHostDns||d.dns,vmName:d.vmName,sshUser:'shiki',nodeExecutable:'C:\\Program Files\\nodejs\\node.exe'};
  }
- const configPath=path.join(state,'config.json');fs.writeFileSync(configPath,JSON.stringify(config,null,2),{mode:0o600});
+ // Atomic creation also protects a profile installed after the initial check.
+ fs.writeFileSync(configPath,JSON.stringify(config,null,2),{mode:0o600,flag:'wx'});
  const token=resolveCloudflareDeployToken();const base='https://api.cloudflare.com/client/v4/accounts/8ccd8a0c0c37fbe50594937c55680004/workers/scripts/aglit-public-api/secrets';
  const response=await fetch(base,{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(20000)});const current=await response.json();if(!response.ok||!current.success)throw Error('Worker secret inspection failed');
  for(const [name,value]of Object.entries(credentials)){
   if(current.result.some(s=>s.name===name)&&!process.argv.includes('--reuse-secrets'))throw Error('Existing pipeline secret requires explicit reconciliation');
   const r=await fetch(base,{method:'PUT',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({name,text:value,type:'secret_text'}),signal:AbortSignal.timeout(20000)});const result=await r.json();if(!r.ok||!result.success)throw Error('Worker credential provisioning failed for '+name);
  }
- const xml=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');const agents=path.join(os.homedir(),'Library/LaunchAgents');fs.mkdirSync(agents,{recursive:true});
+ const xml=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');fs.mkdirSync(agents,{recursive:true});
  for(const [name,mode]of [['proxy','private-proxy'],['build','listen-builds'],['commands',''],['inventory','watch']]){
   const label='ai.aglit.pipeline.'+name,file=path.join(agents,label+'.plist');
   if(fs.existsSync(file))throw Error('Existing listener installation must be reconciled before replacement');
