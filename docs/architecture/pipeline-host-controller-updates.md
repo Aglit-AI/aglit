@@ -36,7 +36,9 @@ The Windows host-bridge observer uses that same internal policy only when the
 protected runner still allows it, the sealed `managed-windows-host` master recipe
 admits the original device and source, and the private native installation receipt
 matches the deployment, physical host and exact installer. The closed collector
-receives and verifies those bindings; a missing publisher alone is never admission.
+receives and verifies those bindings, distinguishing the admitted release source
+from the actual cached artifact source and its sealed host-input digest. A missing
+publisher alone is never admission.
 Signed Windows and Mac retain their native publisher checks. The SSH collector's
 administrative enrollment query is separate from the application's actual Limited
 token control receipts and does not prove those controls succeeded.
