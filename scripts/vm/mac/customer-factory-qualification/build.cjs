@@ -195,6 +195,7 @@ function originalIgnore(value, file) {
 
 async function main(argv, worker = false) {
   const cli = options(argv); const custody = new c.Custody(); const staging = new c.Custody(); let esbuild;
+  const previousEnvironment = new Map();
   try {
     if (worker) await require('./build-supervision.cjs').assertOwnedWorker({ repo, entry: __filename, input: cli.input });
     qualificationStage = 'qualification-inputs';
@@ -236,12 +237,27 @@ async function main(argv, worker = false) {
 
     // Only the independent supervisor starts the actual native build worker.
     // Its environment is sanitized before any dependency tooling is imported.
-    const supervision = require('./build-supervision.cjs'); supervision.admitCanonicalQueues(repo);
+    const supervision = require('./build-supervision.cjs'); const queues = supervision.admitCanonicalQueues(repo);
     if (!worker) return await supervision.runOwnedWorker({ repo, entry: __filename, input: cli.input, deadlineMs: 2700000 });
     c.need(!['SKIP_CODE_SIGNING', 'APPLE_SKIP_NOTARIZE'].some(key => (process.env[key] || '').trim()) &&
       (process.env.CSC_IDENTITY_AUTO_DISCOVERY || '').trim().toLowerCase() !== 'false');
     const keychainProfile = process.env.APPLE_NOTARY_PROFILE;
     c.need(typeof keychainProfile === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(keychainProfile));
+    // Only this admitted worker derives cache paths. Inherited cache aliases
+    // remain excluded by the unchanged supervisor environment contract.
+    const buildDirectory = path.join(candidate, `build-${randomUUID()}`); fs.mkdirSync(buildDirectory, { mode: 0o700 }); custody.directory(buildDirectory, true);
+    const cacheDirectory = path.join(buildDirectory, 'cache'); fs.mkdirSync(cacheDirectory, { mode: 0o700 }); custody.directory(cacheDirectory, true);
+    const temporary = path.join(buildDirectory, 'tmp'); fs.mkdirSync(temporary, { mode: 0o700 }); custody.directory(temporary, true);
+    const caches = Object.fromEntries(['electron', 'electron-builder', 'xdg'].map(name => {
+      const directory = path.join(cacheDirectory, name); fs.mkdirSync(directory, { mode: 0o700 }); custody.directory(directory, true); return [name, directory];
+    }));
+    for (const [key, value] of Object.entries({ ELECTRON_CACHE: caches.electron, ELECTRON_BUILDER_CACHE: caches['electron-builder'],
+      XDG_CACHE_HOME: caches.xdg, APP_BUILDER_TMP_DIR: temporary, TMPDIR: temporary,
+      // Keep genuine finite-work ownership separate from the new private tmp.
+      AGLIT_LOW_RESOURCE_LOCK_ROOT: queues.finiteRoot })) {
+      previousEnvironment.set(key, process.env[key]); process.env[key] = value;
+    }
+    custody.stable();
     qualificationStage = 'qualification-dependencies';
     esbuild = isolatedTool('esbuild'); const builder = isolatedTool('electron-builder', '26.15.3');
     const electron = isolatedTool('electron');
@@ -259,10 +275,9 @@ async function main(argv, worker = false) {
       if (dependency.external) c.need(dependency.path === 'electron' || dependency.path === 'original-fs' || nativeModules.has(dependency.path));
     bundleSourceClosure(bundled.metafile, protobuf);
     // In particular protobufjs is bundled from this checkout's lock-pinned
-    // dependency closure. Missing imports reject before any output is created.
+    // dependency closure. Missing imports reject before application output is created.
     frozen(input.toolingSourceCommit); custody.stable();
     qualificationStage = 'qualification-package';
-    const buildDirectory = path.join(candidate, `build-${randomUUID()}`); fs.mkdirSync(buildDirectory, { mode: 0o700 }); custody.directory(buildDirectory, true);
     const application = path.join(buildDirectory, 'application'); fs.mkdirSync(application, { mode: 0o700 });
     const mainBytes = bundled.outputFiles[0].contents;
     writeNew(path.join(application, 'main.js'), mainBytes);
@@ -282,7 +297,7 @@ async function main(argv, worker = false) {
     const requireBuilder = createRequire(require.resolve('electron-builder/package.json', { paths: [desktop] }));
     const sign = requireBuilder('app-builder-lib/out/codeSign/macCodeSign').sign;
     const configuration = { appId: 'ai.aglit.desktop', productName: 'Aglit AI',
-      asar: true, forceCodeSigning: true, electronVersion: electron.version,
+      asar: true, forceCodeSigning: true, electronVersion: electron.version, electronDownload: { cache: caches.electron },
       directories: { app: application, output: outputDirectory }, files: ['main.js', 'package.json'],
       extraResources: admitted.map(row => ({ from: path.join(stage, row.name), to: row.name })),
       mac: { identity: 'Aglit AI, Inc. (8DVJD3J343)', hardenedRuntime: true,
@@ -353,7 +368,14 @@ async function main(argv, worker = false) {
       signedApp: finalApp, notarized: true, qualificationExecuted: false, distributionEligible: false }, 'receipt');
     writeNew(path.join(buildDirectory, 'build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
     packageGate('qualification-final-receipt-sync', () => { custody.sync(buildDirectory); custody.stable(); }); return receipt;
-  } finally { if (esbuild) esbuild.module.stop(); staging.close(); custody.close(); }
+  } finally {
+    try { if (esbuild) esbuild.module.stop(); staging.close(); custody.close(); }
+    finally {
+      for (const [key, value] of previousEnvironment) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+  }
 }
 
 async function commandLine() {

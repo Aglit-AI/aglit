@@ -56,9 +56,9 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const canReadTask=(task:Task):boolean=>{
     if(getTaskDefinitionAgentId(task)!==receipt.agentId)return false;
     if(!managed||task.source===`workspace:${managed.workspaceId}`)return true;
-    // The normal set_chat_title action creates a chat-session task. Its source
-    // tag alone grants nothing: the persisted original chat must own this task.
-    if(task.source==='chat-session'){
+    // Chat creation and its Aide controller retain this same persisted task.
+    // Neither source tag grants access: the original chat must own the task.
+    if(task.source==='chat-session'||task.source==='aide-chat-request'){
       const target=task.chatTarget;
       const sessionId=(task as unknown as Record<string,unknown>).chatSessionId;
       if(typeof sessionId!=='string'||target&&(target.deviceId!==deviceId||

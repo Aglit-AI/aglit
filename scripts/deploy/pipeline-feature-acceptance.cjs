@@ -1,7 +1,7 @@
 'use strict';
 // Serialized into the original registered guest. Never starts a VM/service, retries
 // a mutation, changes SDK discovery, chooses another transport, or decides approval.
-async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-guest-authority.cjs').openGuestAuthority,probeProxy=require('./pipeline-feature-proxy.cjs').probeProxyEvidence,probeDelegation=require('./pipeline-feature-delegation.cjs').probeDelegationEvidence){
+async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-guest-authority.cjs').openGuestAuthority,probeProxy=require('./pipeline-feature-proxy.cjs').probeProxyEvidence,probeDelegation=require('./pipeline-feature-delegation.cjs').probeDelegationEvidence,probeProduct=require('./pipeline-feature-product-chat.cjs').probeProductChat){
  const check=input.check,scope=input.context,reason='Verify the existing Pipeline feature workflow';
  const steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response','delegation-check'];
  if(!check||check.deviceId!==input.deviceId||check.physicalHost!==input.physicalHost||check.deviceFingerprint!==input.fingerprint||!steps.every(s=>typeof check.steps?.[s]?.executionId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(check.steps[s].executionId)))throw Error('Feature plan identity mismatch');
@@ -60,7 +60,7 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
   }
   const proof=step==='search-unknown'?rejectionProof():null;
   if(proof){if(candidates.length)throw Error('Preflight rejection also has an execution record');return {...absent,state:'rejected',unknownRejected:true,rejectionProof:proof};}
-  if(!candidates.length)return step==='delegation-check'?probeDelegation(input,authority):absent;if(candidates.length!==1)throw Error('Original execution record is ambiguous');
+  if(!candidates.length)return step==='delegation-check'?probeDelegation(input,authority):['aide-hello','recent-chats','aide-work'].includes(step)?probeProduct(input,authority,step):absent;if(candidates.length!==1)throw Error('Original execution record is ambiguous');
   const raw=JSON.parse(readPrivate(candidates[0],2*1024**2,false)),meta=raw.metadata,args=raw.request?.arguments,response=raw.response;
   // The writer binds the execution through the unique filename in this canonical
   // session directory. Regular start/completion records persist agentId, request
@@ -135,6 +135,7 @@ async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-
   const fresh=await inventory();if(fresh.activeGenerationId!==check.generationId||fresh.deviceId!==check.deviceId||JSON.stringify(JSON.parse(readPrivate(configFile,16384)))!==JSON.stringify(sdk))throw Error('Original SDK owner changed before dispatch');
   if(input.step==='delegation-check')await probeDelegation(input,authority,null,true);
   else if(input.step==='proxy-response')await probeProxy(input,authority,true);
+  else if(['aide-hello','recent-chats','aide-work'].includes(input.step))await probeProduct(input,authority,input.step,true);
   else if(input.step==='search-unknown'){
    const binding=proofBinding();if(!Number.isSafeInteger(binding.attemptedAt)||binding.attemptedAt<check.createdAt)throw Error('Persisted attempted feature plan required');
    // O_EXCL prevents a second dispatch even if the original response/receipt is lost.

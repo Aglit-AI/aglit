@@ -50,8 +50,13 @@ class PipelineRunnerConnection {
     socket.terminate();
    });response.resume();
   });
-  socket.on('close',code=>{
-   if(code===1008){this.failure=Error('Pipeline authorization or protocol requires attention');this.stopped=true;this.wake();}
+  socket.on('close',(code,reason)=>{
+   if(code===1008){
+    // Record only fixed protocol diagnostics, never arbitrary peer text or headers.
+    const detail=reason.toString();
+    const nativeReasons=['Native qualification shape rejected','Native qualification timestamp future','Native qualification timestamp expired','Native qualification custody rejected'];
+    this.failure=Error(nativeReasons.includes(detail)?detail:'Pipeline authorization or protocol requires attention');this.stopped=true;this.wake();
+   }
    clearInterval(this.ping);clearInterval(this.qualificationWake);this.nativeQualificationSupported=false;
    for(const pending of this.pending.values()){clearTimeout(pending.timer);pending.reject(Error('Pipeline connection closed; operation outcome unconfirmed'));}this.pending.clear();
    if(!this.stopped){const delay=Math.min(5000,this.retry+Math.floor(Math.random()*500));this.retry=Math.min(5000,this.retry*2);this.reconnect=setTimeout(()=>this.connect(),delay);}

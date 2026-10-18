@@ -108,7 +108,7 @@ if(require.main===module){
   if(!platform||!(args.length===0||platform==='mac'&&args.length===2&&args[0]==='--verify-mobile-source'&&/^[a-f0-9]{40}$/.test(args[1])))throw Error('Native source observer and exact optional Mac mobile revision required');
   const configFile=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
   const custody=platform==='win'?require('./customer-controller-windows-custody.cjs'):null;
-  const config=JSON.parse(custody?custody.heldPrivateWindowsBytes(configFile,65536):fs.readFileSync(configFile,'utf8'));
+  const config=JSON.parse(custody?custody.heldProtectedWindowsFileBytes(configFile,65536):fs.readFileSync(configFile,'utf8'));
   if(!path.isAbsolute(config.repo)||!path.isAbsolute(config.buildCredentialPath)||!path.isAbsolute(config.ingressCredentialPath))throw Error('Existing source observer configuration required');
   const credentials=custody?custody.heldPrivateWindowsBatch([config.buildCredentialPath,config.ingressCredentialPath],65536):[config.buildCredentialPath,config.ingressCredentialPath].map(file=>fs.readFileSync(file));
   const [token,ingress]=credentials.map(bytes=>bytes.toString('utf8').trim());

@@ -17,7 +17,7 @@ export type FeatureObservation = {
   deviceFingerprint:string; packageSha256:string|null;
   sdkState:'ready'|'blocked'|'unknown'; sdkReason:string;
   scopeState:'ready'|'missing'|'paused'; agentId:string|null; taskId:string|null; sessionId:string|null;
-  records:FeatureRecord[];blockedSteps?:('proxy-response'|'delegation-check')[];
+  records:FeatureRecord[];blockedSteps?:('proxy-response'|'delegation-check'|'aide-hello'|'recent-chats'|'aide-work')[];
 };
 function gate(state:Gate['state']='pending',reason:Gate['reason']='not-run',checkedAt=0,executionIds:string[]=[],output='',exitCode:number|null=null):Gate {
   return {state,reason,checkedAt,executionIds,output,exitCode};
@@ -48,7 +48,7 @@ export function parseVerifyFeatures(value:unknown):{action:'verify-features';req
 export function parseFeatureObservation(value:unknown):FeatureObservation {
   strictObject(value,['checkedAt','deviceId','physicalHost','sourceCommit','generationId','deviceFingerprint','packageSha256','sdkState','sdkReason','scopeState','agentId','taskId','sessionId','records','blockedSteps']);
   if(![14,15].includes(Object.keys(value).length)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.generationId!=='string'||!idPattern.test(value.generationId)||typeof value.deviceFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(value.deviceFingerprint)||value.packageSha256!==null&&(typeof value.packageSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.packageSha256))||!['ready','blocked','unknown'].includes(String(value.sdkState))||typeof value.sdkReason!=='string'||value.sdkReason.length>100||!['ready','missing','paused'].includes(String(value.scopeState))||['agentId','taskId','sessionId'].some(k=>value[k]!==null&&(typeof value[k]!=='string'||!idPattern.test(value[k] as string)))||!Array.isArray(value.records)||value.records.length>featureSteps.length)throw Error('Bounded original-guest feature observation required');
-  if(value.blockedSteps!==undefined&&(!Array.isArray(value.blockedSteps)||value.blockedSteps.length>2||new Set(value.blockedSteps).size!==value.blockedSteps.length||value.blockedSteps.some(v=>!['proxy-response','delegation-check'].includes(String(v)))))throw Error('Closed native prerequisites required');
+  if(value.blockedSteps!==undefined&&(!Array.isArray(value.blockedSteps)||value.blockedSteps.length>5||new Set(value.blockedSteps).size!==value.blockedSteps.length||value.blockedSteps.some(v=>!['proxy-response','delegation-check','aide-hello','recent-chats','aide-work'].includes(String(v)))))throw Error('Closed native prerequisites required');
   if(value.scopeState==='ready'&&['agentId','taskId','sessionId'].some(k=>!value[k]))throw Error('Canonical original task/chat binding required');
   for(const r of value.records){
     strictObject(r,['executionId','toolName','action','agentId','sessionId','state','approvalPending','output','exitCode','resultSuccess','matchCount','unknownRejected','toolReason','rejectionProof']);
@@ -89,7 +89,8 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
     const records=new Map(o.records.map(r=>[r.executionId,r]));
     for(const r of o.records){
       const step=featureSteps.find(s=>current.steps[s].executionId===r.executionId);
-      if(!step||r.agentId!==o.agentId||r.sessionId!==o.sessionId||r.toolName!==(step.startsWith('terminal')?'p1_terminal':step.startsWith('search')?'p1_file':step==='proxy-response'?'aglit_signed_model_proxy':step==='delegation-check'?'p1_employee':'p1_chat')||r.action!==({'terminal-open':'open','terminal-view':'view','terminal-close':'close','search-paths':'search_paths','search-content':'search_content','search-unknown':'search_paths','recent-chats':'list','aide-hello':'send_message','aide-work':'send_message','proxy-response':'responses','delegation-check':'create'}[step])||r.toolReason!=='Verify the existing Pipeline feature workflow')throw Error('Audited execution differs from persisted plan');
+      const toolNames=step&&['aide-hello','recent-chats','aide-work'].includes(step)?['p1_chat','aglit_chat_http']:[step?.startsWith('terminal')?'p1_terminal':step?.startsWith('search')?'p1_file':step==='proxy-response'?'aglit_signed_model_proxy':step==='delegation-check'?'p1_employee':'p1_chat'];
+      if(!step||r.agentId!==o.agentId||r.sessionId!==o.sessionId||!toolNames.includes(r.toolName)||r.action!==({'terminal-open':'open','terminal-view':'view','terminal-close':'close','search-paths':'search_paths','search-content':'search_content','search-unknown':'search_paths','recent-chats':'list','aide-hello':'send_message','aide-work':'send_message','proxy-response':'responses','delegation-check':'create'}[step])||r.toolReason!=='Verify the existing Pipeline feature workflow')throw Error('Audited execution differs from persisted plan');
       if(current.steps[step].phase==='prepared'&&r.state!=='absent')throw Error('Execution was not admitted by the persisted feature owner');
       if(r.state==='rejected'){
         if(step!=='search-unknown'||!r.rejectionProof||r.approvalPending||r.exitCode!==null||r.resultSuccess||r.matchCount!==0||r.output!=='')throw Error('Preflight rejection cannot claim execution');

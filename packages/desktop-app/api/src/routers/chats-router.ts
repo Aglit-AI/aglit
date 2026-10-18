@@ -1701,6 +1701,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       await localScope?.assertCurrent();
       res.json({
         success: true,
+        messageAcceptanceVersion: 1,
         summaries:localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)):summaries,
         totalCount: localScope?summaries.filter(entry=>localScope.canReadSession(entry.id,entry.agentId)).length:result.totalCount,
         defaultSummaries: serializeRecentConversationSummaries(result.defaultConversations ?? [], activeSessionMap).filter(entry=>!localScope||localScope.canReadSession(entry.id,entry.agentId)),
