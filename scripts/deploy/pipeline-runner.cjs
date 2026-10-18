@@ -81,7 +81,9 @@ function run(exe,args,options={}){
   if(options.input!==undefined&&(typeof options.input!=='string'||Buffer.byteLength(options.input)>(options.runtimeTransfer===true?180*1024*1024:128000)))return reject(Error('Guest transport input exceeds limit'));
   if(options.inputFile){const stat=fs.lstatSync(options.inputFile);if(options.input!==undefined||!stat.isFile()||stat.isSymbolicLink()||stat.size>128*1024*1024)return reject(Error('Invalid runtime transfer'));}
   const outputArtifact=options.outputArtifact===undefined?null:require('./pipeline-host-artifact-stream.cjs').createArtifactOutput(options.outputArtifact);
-  let child;try{child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe'],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});}catch(error){outputArtifact?.abort();return reject(error);}ownedChildren.add(child);
+  if(options.superviseLease)env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID=String(process.pid);else delete env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID;
+  let child;try{child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe',...(options.superviseLease?['ipc']:[])],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});}catch(error){outputArtifact?.abort();return reject(error);}ownedChildren.add(child);
+  if(options.superviseLease)require('./pipeline-build-lease-supervisor.cjs').superviseBuildLease({child,job:options.superviseLease,api});
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
    const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
@@ -151,7 +153,7 @@ async function deviceInventory(id,job){
  const input={action:['feature-check','host-feature-check'].includes(job?.action)?job.action:job?.action==='managed-runtime'?'managed-runtime':job?.action==='maintenance'?'maintenance':job?.action==='maintenance-status'?'maintenance-status':job?.action==='metrics'?'metrics':job?.action==='rollback'?'rollback':job?.action==='sanity'?'sanity':job?.action==='permission-reset'?'permission-reset':job?.action==='reconcile'&&job.verifyLegacyController?'verify-legacy-controller':'inventory',deviceId:id,fingerprint:device.deviceIdentity.publicKeyFingerprint,
   ...(['feature-check','host-feature-check'].includes(job?.action)?{check:job.check,context:config.featureAcceptanceContexts?.[id]??null,step:job.step??null,packageSha256:job.packageSha256,physicalHost:device.rolloutHostDns||device.dns}:{}),
   ...(job?.action==='managed-runtime'?{jobId:job.id,source:job.sha,archiveSha256:job.runtimeArtifact.sha256,baselineFingerprint:job.runtimeArtifact.baseline.fingerprint}:{}),
-  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id}:{}),
+  ...(['maintenance','maintenance-status'].includes(job?.action)?{jobId:job.id,context:config.featureAcceptanceContexts?.[id]?Object.fromEntries(['agentId','taskId','sessionId'].map(key=>[key,config.featureAcceptanceContexts[id][key]])):null}:{}),
   ...(job?.action==='maintenance'?{buildsOnly:!job.workflowForDeploy,maintenanceBundle:maintenanceBundle(path.resolve(__dirname,'../..'))}:{}),
   ...(job?.action==='permission-reset'?{expectedActiveGenerationId:job.expectedActiveGenerationId}:{}),
   ...(job?.action==='rollback'?{generationId:job.generationId,expectedActiveGenerationId:job.expectedActiveGenerationId,force:job.force===true}:{})};
@@ -497,13 +499,14 @@ function runnerOperationState(targetJobId,targetAction){
   })?'active':'idle';
  }catch{return 'unknown';}
 }
-async function execute(job){
+async function execute(job,supervision=null){
  const jobStartedAt=Date.now();
  const hostBuild=job.action==='build'&&job.deploymentTarget==='host-controller';
  if(hostBuild){if(hostNativeCustody?.closures.size)throw Error('Prior host native child custody unresolved');hostNativeCustody={closures:new Set(),uncertain:false};}
  let closeJobTooling,closePreparedTooling,closeDiskGuard,diskPressure,failedHostAcknowledged=false,finishedHostManifest=false;
  const completeJob=async body=>{
   const result=await api(body);
+  if(supervision&&body.action==='complete'&&result.job?.id===job.id&&result.job.sha===job.sha&&['succeeded','failed','uncertain'].includes(result.job.state))supervision.completed();
   if(hostBuild&&body.success===false&&result.job?.id===job.id&&result.job.sha===job.sha&&result.job.action==='build'&&result.job.deploymentTarget==='host-controller'&&result.job.state==='failed')failedHostAcknowledged=true;
   if(activeResource&&typeof body.success==='boolean'){
    try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:body.success===true?publicationSettlement({workspace:activeResource.workspace,sourceRoot:activeResource.sourceRoot,job,completion:result,resourceReceipt:body.resourceReceipt}):null});}
@@ -518,7 +521,8 @@ async function execute(job){
   return result;
  };
  let lostLease=false,heartbeatPending=false,executionFinished=false,lastConfirmedLease=Date.now();
- const heartbeat=setInterval(async()=>{
+ supervision?.onLost(()=>{lostLease=true;stop();});
+ const heartbeat=supervision?null:setInterval(async()=>{
   if(heartbeatPending)return;heartbeatPending=true;
   const sentAt=Date.now();
   try{await api({action:job.action==='resource-release'?'authorize':'heartbeat',jobId:job.id,lease:job.lease});lastConfirmedLease=sentAt;}
@@ -529,7 +533,7 @@ async function execute(job){
    else logger.error('Heartbeat temporarily unavailable; retrying within the runner lease');
   }finally{heartbeatPending=false;}
  },15000);
- const leaseDeadline=setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
+ const leaseDeadline=supervision?null:setInterval(()=>{if(Date.now()-lastConfirmedLease>=60000){lostLease=true;stop();}},5000);
  const results=[],maintenance=[];let useMarker,hostControllerReceipts=[];
  const authorize=async()=>{if(diskPressure)throw diskPressure;if(lostLease||stopping)throw Error('Runner lease lost');return await api({action:'authorize',jobId:job.id,lease:job.lease});};
  try{
@@ -876,7 +880,7 @@ async function execute(job){
   if(process.argv.length!==3||!buildPlatform||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||'')||!/^[a-f0-9]{40}$/.test(source||''))throw Error('Exact queued build job and source required');
   const {job}=await api({action:'claim-build',platform:buildPlatform,jobId});
   if(!job||job.id!==jobId||job.sha!==source||!['build','resource-release'].includes(job.action)||job.listenerUpdateOnly)throw Error('Queued build assignment differs; preserve its original ownership');
-  await execute(job);return;
+  await run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job});return;
  }
  if(executingBuild){
   const input=fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Build assignment exceeds limit');
@@ -886,8 +890,8 @@ async function execute(job){
   const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform==='mac'&&['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   const hostBuildInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'&&buildPlatform==='mac'&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   if(!['build','resource-release'].includes(job.action)&&!resourceInspection&&!hostBuildInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
-  await api({action:'authorize',jobId:job.id,lease:job.lease});
-  await execute(job);return;
+  const supervision=process.env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID?await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job):null;
+  try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision?.close();}return;
  }
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
@@ -958,7 +962,7 @@ async function execute(job){
     }
     const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);
     if(job&&listeningBuilds&&(['build','resource-release'].includes(job.action)||job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller')){
-     const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job)}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
+     const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
      buildWorkers.add(worker);
     }else if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}
     else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));

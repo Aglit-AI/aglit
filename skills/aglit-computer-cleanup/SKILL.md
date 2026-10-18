@@ -118,6 +118,19 @@ holding the archive's exclusive delete handle. Keep unknown/unfinished archives 
 their diagnostic payloads/results/logs. Use its read-only `-DryRun` before a bounded
 manual recovery pass and retain actual free-byte changes outside Git.
 
+Keep LaunchAgent backups outside `~/Library/LaunchAgents`: a backup ending in
+`.plist` remains eligible for login discovery, even when its label duplicates a
+serving listener. Retain original bytes, selector identity and private receipts.
+Completed emergency bootstrap jobs with `RunAtLoad` can replay on a later login;
+retire only an exact proven stopped occurrence, preserving its source, outputs and
+canonical outcome. Never boot out a duplicate backup by its shared serving label.
+For Agle's four identified legacy selectors, use
+`scripts/deploy/retire-legacy-pipeline-launchagents.py --evidence-dir <private-state-directory>`
+for a frozen native preview, then the same command with `--apply`. It preserves
+all five serving listener occurrences and configuration, unloads only the three
+stopped original bootstrap labels, and archives the selectors outside auto-load.
+Any changed source, selector, process or configuration defers the migration.
+
 ## Build accumulation prevention
 
 Storage fixes must cover the existing pool and the installed writers together.
