@@ -4198,7 +4198,7 @@ components:
               committedAt: { type: string }
               url: { type: string }
     PipelineCdChangeReport:
-      description: Exact GitHub comparison observed by the authenticated original Mac source listener.
+      description: Complete forward GitHub commit range observed by the authenticated original Mac source listener. Large comparisons use Git paths verified against the observed commit tree; incomplete ranges are rejected.
       type: object
       additionalProperties: false
       required: [action, baseSha, headSha, checkedAt, paths, truncated]
@@ -4209,7 +4209,7 @@ components:
         checkedAt: { type: integer, minimum: 0 }
         paths:
           type: array
-          maxItems: 500
+          maxItems: 2000
           uniqueItems: true
           items: { type: string, minLength: 1, maxLength: 300 }
         truncated: { type: boolean }
