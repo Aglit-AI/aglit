@@ -1,7 +1,8 @@
+import {VmDisplayVisibilityContext} from '../chat/live-stream/VmDisplayVisibilityContext';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {useEffect,useState,Suspense,lazy} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,Suspense,lazy} from 'react';
 import {CustomerSetupEntry} from '../../../../host-setup-shared/src/ui/CustomerSetupEntry';
 import {getCustomerLocalSetupBridge} from '../../../../host-setup-shared/src/ui/customerSetupBridge';
 import {customerHostBridge,readCustomerHostConnectionState,leaveCustomerHostGuestView} from '../../api/customer-host-transport';
@@ -12,6 +13,10 @@ const Product=lazy(()=>import('../../App'));
  * neither a URL nor this component authenticates any cloud/runtime request. */
 export function CustomerHostConsolePage(){
  const setup=getCustomerLocalSetupBridge();const host=customerHostBridge();
+ const [showVmDisplay,setShowVmDisplay]=useState(false);
+ const displayVisible=useRef(false);
+ const isDisplayVisible=useCallback(()=>displayVisible.current,[]);
+ const display=useMemo(()=>({visible:showVmDisplay,isVisible:isDisplayVisible}),[showVmDisplay,isDisplayVisible]);
  const [queryClient]=useState(()=>{
   const root=window as unknown as {__reactQueryClient?:QueryClient};
   const client=root.__reactQueryClient??new QueryClient({defaultOptions:{queries:{retry:1,staleTime:300000}}});
@@ -39,8 +44,12 @@ export function CustomerHostConsolePage(){
  if(connectionState!=='ready')return <CustomerHostConnectionRecovery/>;
  return <QueryClientProvider client={queryClient}>
   <div className="flex items-center justify-between border-b border-neutral-200 bg-white px-4 py-2 text-sm text-neutral-950">
-   <span>Your mini computer</span><a href="/devices?cloud=1" className="underline">Other devices / Anywhere Access</a>
+   <span>Your mini computer</span>
+   <label className="flex items-center gap-2"><input type="checkbox" checked={showVmDisplay} onChange={event=>{displayVisible.current=event.target.checked;setShowVmDisplay(event.target.checked);}}/>Show VM</label>
+   <a href="/devices?cloud=1" className="underline">Other devices / Anywhere Access</a>
   </div>
-  <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
+  <VmDisplayVisibilityContext.Provider value={display}>
+   <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
+  </VmDisplayVisibilityContext.Provider>
  </QueryClientProvider>;
 }
