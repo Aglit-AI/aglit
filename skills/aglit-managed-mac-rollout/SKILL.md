@@ -138,6 +138,28 @@ original task/run identities and their actual owners, then inspect a real captur
 before claiming display recovery. Do not automatically replay deployment or
 approval actions after a restart.
 
+A live Tart/VZ process does not prove the guest OS stayed up. After an unexpected
+disconnect, compare the guest boot time and machine UUID, pinned SSH host key and
+enrolled public-key fingerprint before restoration. In the October 18 incident,
+the guest kernel panicked while the original Tart process and VM configuration
+remained unchanged. Retain the bounded panic report; do not infer a VM move or
+lost tasks from missing old PIDs or temporary files. Verify the original durable
+task/run IDs and their normal supervisor lease recovery separately.
+
+For native Tart input returning `noWindowsAvailable`, inspect the current View
+menu and actual window state. A menu cancellation is not an exit from fullscreen.
+Use the exposed Exit Full Screen action and verify normal window geometry before
+retargeting input. Enter commands only after the actual guest Terminal is visible.
+
+Read fresh launch-agent state and current logs after login; RunAtLoad/KeepAlive may
+restore services automatically. Do not repeatedly kick a crash loop. A completed
+Pipeline handoff can retain the previous boot's filesystem device number even
+when every other credential stat and byte is unchanged. A restarted listener may
+recover authenticated but unqualified; the old handoff never qualifies its new
+PID. Preserve old records and use the normal paired update for fresh native proof.
+Pending/attempted handoffs and already acknowledged occurrences retain the full
+credential custody comparison.
+
 ## Validation
 
 For authorized deployment, select targeted checks for the changed surface; full-app E2E is not a default gate. Runtime promotion must still pass signing/identity, main/remote health, capture/extension readiness and preservation of active chat/tool work. When the change requires these journeys, use `aglit-remote-qa` against the stable scoped URL and verify chat, follow-up response, task launch, approval, desktop WebRTC, remote input, and terminal.
