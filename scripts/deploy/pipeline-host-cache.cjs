@@ -80,11 +80,8 @@ function dependencyIdentity(lock, yaml) {
  const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
  return digest(JSON.stringify(stable(selected)));
 }
-async function identity({source,producer,recipeSha256}) {
+async function identity({source,producer,recipeSha256,dependencyRoot}) {
  if(recipeSha256!==undefined&&(typeof recipeSha256!=='string'||!/^[a-f0-9]{64}$/.test(recipeSha256)))throw Error('Stable frozen host recipe policy digest required');
- const own=createRequire(path.join(source,'packages/host-app/package.json'));
- // tailwind's resolved YAML peer is part of the same frozen host dependency closure.
- const yaml=createRequire(own.resolve('tailwindcss/package.json'))('yaml');
  const commit=producer.sourceCommit;
  // Public Worker OpenAPI declarations are erased and are not host compiler or
  // managed viewer-policy inputs. Keep the three actual runtime/viewer schemas,
@@ -95,6 +92,13 @@ async function identity({source,producer,recipeSha256}) {
  const frozen=await frozenBatch(source,commit,[...names,'pnpm-lock.yaml']);
  const files=[];for(const name of names){files.push([name,digest(frozen.get(name))]);if(files.length%32===0)await new Promise(resolve=>setImmediate(resolve));}
  const lock=frozen.get('pnpm-lock.yaml').toString('utf8');
+ // Use the same provisioned, pinned build parser as the host dependency planner.
+ // UI packages removed from the thin host never supply build-tool dependencies.
+ if(!path.isAbsolute(dependencyRoot??'')||fs.realpathSync(dependencyRoot)!==dependencyRoot)throw Error('Canonical provisioned runner dependency root required');
+ const own=createRequire(path.join(dependencyRoot,'package.json')),parser=fs.realpathSync(own.resolve('yaml/package.json'));
+ const pin=JSON.parse(frozen.get('package.json').toString('utf8')).devDependencies?.yaml;
+ if(!parser.startsWith(dependencyRoot+path.sep)||!/^\d+\.\d+\.\d+$/.test(pin??'')||JSON.parse(fs.readFileSync(parser,'utf8')).version!==pin)throw Error('Exact frozen YAML parser must be provisioned in the runner runtime');
+ const yaml=own('yaml');
  const toolchain={node:process.version,nodeSha256:digest(await fs.promises.readFile(process.execPath)),platform:process.platform,arch:process.arch,osRelease:require('node:os').release()};
  if(process.platform==='darwin')toolchain.osBuild=(await executeFile('/usr/bin/sw_vers',['-buildVersion'],{encoding:'utf8',timeout:10000,maxBuffer:4096})).stdout.trim();
  if(process.platform==='darwin')toolchain.xcode=(await executeFile('/usr/bin/xcodebuild',['-version'],{encoding:'utf8',timeout:15000,maxBuffer:65536})).stdout.trim();
