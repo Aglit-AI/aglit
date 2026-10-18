@@ -18,7 +18,7 @@ import types
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 SCHEMA = HERE / "customer-desktop-signing.schema.json"
-SCHEMA_SHA = "c71d5e383b7865264c406a8376e34a14cf6d9e6b2c88a52494a416eea0327642"
+SCHEMA_SHA = "afa08fa14d646b64c5050e1845e4456f019736b17bf3a03e6f159dd7931240c5"
 SUPPORT = HERE / "sign-customer-bootstrap.py"
 SUPPORT_SHA = "abf4f7853396adbc0cfa4e3a0785666a4ba8db18ff3c11fb972c86e4e93c0bf6"
 PREREQUISITE_SHA = "34a89f331d1a4869107051f3919812f6700397636a76ed97807c64c04d4a11c5"
@@ -204,7 +204,11 @@ def initialize(input_path, raw_input, value, require_fifo):
     budget = os.environ.get("AGLIT_CUSTOMER_DESKTOP_SIGNING_BUDGET_SECONDS", "")
     need(re.fullmatch(r"[1-9][0-9]{0,2}", budget) is not None and int(budget) <= 900, "deadline")
     public = source_bytes(support["PREREQUISITE"])
-    need(sha(public) == PREREQUISITE_SHA == support["PREREQUISITE_SHA"], "source")
+    if active_profile:
+        expected = fixed(contracts["$defs"]["guardianCompilerProvenance"])["prerequisiteSourceSha256"]
+        need(sha(public) == expected, "source")
+    else:
+        need(sha(public) == PREREQUISITE_SHA == support["PREREQUISITE_SHA"], "source")
     ns = definitions(public, support["PREREQUISITE"], "reviewed_public_desktop_prerequisite")
     ns["ABORTED"] = aborted
     ns["ENV"] = {**support["BASE_ENV"], "GIT_NO_REPLACE_OBJECTS": "1",
