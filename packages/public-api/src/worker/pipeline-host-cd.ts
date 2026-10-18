@@ -71,10 +71,10 @@ export class PipelineHostCd{
  private store(r:Rollout){r.updatedAt=Date.now();this.ctx.storage.sql.exec('INSERT INTO host_cd_rollouts VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET data=excluded.data',r.platform,JSON.stringify(r));}
  desired():string|null{return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM host_cd_desired WHERE id=1')][0]?.source??null;}
  report(source:string,changed:boolean){
-  // Keep the latest desired head separate from an admitted, immutable rollout.
-  const desired=this.desired(),enabled=(['mac','win'] as const).filter(p=>this.policy(p).enabled);
-  const pending=desired!==null&&(!enabled.length||enabled.some(p=>{const r=this.rollout(p);return !r||r.source!==desired||r.state!=='verified';}));
-  if(changed||pending)this.ctx.storage.sql.exec('INSERT INTO host_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source',source);
+  // An authenticated unrelated head is no new host request, even while the
+  // first rollout is pending. Only actual host/cohort changes or explicit policy
+  // configuration can advance desired source; admitted jobs remain immutable.
+  if(changed)this.ctx.storage.sql.exec('INSERT INTO host_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source',source);
  }
  configure(value:unknown,actor:string):Policy{
   const c=parseHostCdControl(value);return this.ctx.storage.transactionSync(()=>{
