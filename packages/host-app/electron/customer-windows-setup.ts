@@ -154,6 +154,15 @@ export function createCustomerWindowsSetup(deps:CustomerWindowsSetupDependencies
         await runtime.recordActivation('installed',result.agentId);configuration={state:'installed',agentId:result.agentId};return result;
       }catch{if(configuration?.state==='bootstrapping'){await runtime.recordActivation('error').catch(()=>{});configuration={state:'error'};}throw new Error('Mini computer setup could not finish; open it and retry');}
     }),
+    readResources:() => exclusive(async () => custody.readResources()),
+    saveResources:(value:unknown) => exclusive(async () => custody.saveResources(value)),
+    stopForResources:() => exclusive(async signal => {
+      await custody.stop(); const deadline=Date.now()+75000;
+      for(;;){if(signal.aborted)throw new Error('Original VM stop cancelled');
+        const state=await custody.readResources();if(state.stopped)return state;
+        if(Date.now()>=deadline)throw new Error('Original graceful VM stop remains unconfirmed');
+        await new Promise(resolve=>setTimeout(resolve,1000));}
+    }),
     openVm:() => exclusive(async () => custody.open()),
     stopVm:() => exclusive(async () => custody.stop()),
     cancel:() => { operation?.abort(); },

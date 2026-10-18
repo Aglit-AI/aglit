@@ -1,3 +1,4 @@
+import { CustomerVmResourceSettings } from './CustomerVmResourceSettings';
 import { useEffect, useRef, useState } from 'react';
 import { PROVIDER_MODELS } from '@aglit-ai/types';
 import { getCustomerLocalSetupBridge, type CustomerLocalDraft, type CustomerLocalSetupState,
@@ -145,6 +146,7 @@ export function CustomerLocalSetupPage({ embedded = false }: { embedded?: boolea
       {!state && initializing && <p role="status">Getting setup ready…</p>}
       {!state && !initializing && bridge && <button className={primaryButton}
         onClick={() => setLoadAttempt(attempt => attempt + 1)}>Retry setup</button>}
+      {embedded && state?.vm.state === 'enrolled' && <CustomerVmResourceSettings />}
       <nav aria-label="Setup progress">
         <ol className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {steps.map((label, index) => {

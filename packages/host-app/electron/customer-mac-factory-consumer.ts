@@ -1,3 +1,4 @@
+import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import { isSharedAdmin, customerMacGuestUser } from './customer-mac-credential-policy';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -55,7 +56,40 @@ export class CustomerMacFactoryConsumer {
   private verifiedRuntime?: NativeCustomerMacFactoryRuntime;
   private verifyRuntimeDesktop?: () => Promise<void>;
   private runtimeChecking = false;
-  private transition?: { oldChild: ChildProcess; newChild?: ChildProcess; phase: 'requesting' | 'waiting' | 'starting'; deadline: number; closed: boolean };
+  private resourcePaused = false;
+  private resourceBusy = false;
+  private resourceStopAuthorized = false;
+  private resourceControllerClosed = false;
+  private resourceControl?: { read(): Promise<CustomerVmResourceState>; save(value: unknown): Promise<CustomerVmResourceState>;
+    stop(): Promise<void>; resume(): Promise<void> };
+  resourcesStopped() { return this.resourcePaused && this.resourceControllerClosed; }
+  async readResources() {
+    if (!this.resourceControl || this.resourceBusy) throw new Error('Owned VM resources unavailable');
+    return this.resourceControl.read();
+  }
+  async saveResources(value: unknown) {
+    if (!this.resourceControl || this.resourceBusy || this.busy || this.desktopBusy || this.runtimeChecking || !this.resourcesStopped()) throw new Error('Stop this VM before saving resources');
+    this.resourceBusy = true;
+    try { return await this.resourceControl.save(value); } finally { this.resourceBusy = false; }
+  }
+  async stopForResources(closeController: () => Promise<unknown>) {
+    if (!this.resourceControl || this.resourceBusy || this.busy || this.desktopBusy || this.runtimeChecking) throw new Error('Finish the current VM operation first');
+    this.resourceBusy = true; this.resourceStopAuthorized = true;
+    try {
+      // Close the existing guest services and transport while SSH is still live.
+      // Only this explicit native operation retains the original VM capability.
+      await closeController(); this.resourceControllerClosed = true;
+      await this.resourceControl.stop();
+    }
+    finally { this.resourceStopAuthorized = false; this.resourceBusy = false; }
+  }
+  async resumeResources() {
+    if (!this.resourcePaused) return;
+    if (!this.resourceControl || this.resourceBusy || !this.resourceControllerClosed) throw new Error('Original stopped VM custody unavailable');
+    this.resourceBusy = true;
+    try { await this.resourceControl.resume(); } finally { this.resourceBusy = false; }
+  }
+  private transition?: { oldChild: ChildProcess; newChild?: ChildProcess; phase: 'requesting' | 'waiting' | 'starting' | 'settings'; deadline: number; closed: boolean };
   private ownedRecord?: Record;
   private operationOwner?: Readonly<CustomerLocalOsPrincipal>;
   private readonly cancellation = new AbortController();
@@ -431,6 +465,24 @@ export class CustomerMacFactoryConsumer {
       await fs.promises.chmod(cloneDir, 0o700);
       await this.command(tart, ['set', vmId, '--random-mac', '--random-serial'], tartHome, live);
       const clone = await this.config(cloneDir);
+      // Historical first-desktop provenance remains immutable. Only a native
+      // stopped-resource operation may advance this separate operational pin.
+      let currentConfigurationSha256 = clone.sha256;
+      let resourceBefore: { [key: string]: unknown } | undefined;
+      let resourceExpected: { [key: string]: unknown } | undefined;
+      const resourceKeys = ['cpuCount', 'memorySize', 'display'];
+      const resourceConfig = async () => {
+        const config = await this.config(cloneDir);
+        const source = await this.file(path.join(cloneDir, 'config.json'), 32768);
+        if (source.sha256 !== config.sha256) throw new Error('Original resource configuration changed during read');
+        const raw = parseFactoryJson(source.bytes!.toString('utf8')) as { [key: string]: unknown };
+        const rest = (v: { [key: string]: unknown }) => Object.fromEntries(Object.entries(v).filter(([key]) => !resourceKeys.includes(key)));
+        if (config.mac !== clone.mac || config.vz !== clone.vz ||
+            (resourceBefore ? (!resourceExpected || canonicalDesktopJson(rest(raw)) !== canonicalDesktopJson(rest(resourceBefore)) ||
+              ![resourceBefore, resourceExpected].some(value => canonicalDesktopJson(value) === canonicalDesktopJson(raw))) : config.sha256 !== currentConfigurationSha256))
+          throw new Error('Original VM configuration identity changed');
+        return { ...config, raw };
+      };
       const first = parseInt(clone.mac.slice(0, 2), 16);
       if ((first & 3) !== 2 || clone.mac === factory.mac || clone.vz === factory.vz || clone.sha256 === factory.sha256 ||
           (await this.config(factoryDir)).sha256 !== factory.sha256) throw new Error('Independent fresh MAC and VZ machine identity required');
@@ -444,7 +496,7 @@ export class CustomerMacFactoryConsumer {
         if (this.signal.aborted || this.revoked) throw new Error('Original mini computer launch cancelled');
         if (this.child) throw new Error('The previous owned mini computer process must close before a cold start');
         const lifetime = await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart,
-          cloneDirectory: cloneDir, configurationSha256: clone.sha256, vmId, signal: this.signal, assertLive: live,
+          cloneDirectory: cloneDir, configurationSha256: currentConfigurationSha256, vmId, signal: this.signal, assertLive: live,
           onOwnedChild: child => { this.trackOwnedChild(child); } });
         const ownedChild = lifetime.child;
         this.lifetimes.set(ownedChild, lifetime);
@@ -453,7 +505,7 @@ export class CustomerMacFactoryConsumer {
         const capture = createPrivateTartVncCapture(ownedChild, async () => {
           await live();
           if (this.child !== ownedChild || ownedChild.exitCode !== null || ownedChild.signalCode !== null ||
-              (await this.config(cloneDir)).sha256 !== clone.sha256) throw new Error('Original private display process changed');
+              (await resourceConfig()).sha256 !== currentConfigurationSha256) throw new Error('Original private display process changed');
         }, this.signal, () => ({ tartPid: lifetime.tartPid, guardianPid: lifetime.guardianPid }));
         this.display = { child: ownedChild, capture };
         // This is the sole stdout receiver. Never attach a logger/renderer/progress sink.
@@ -471,7 +523,7 @@ export class CustomerMacFactoryConsumer {
       const ownedProcess = async (deadline?: number) => {
         await live(); await this.directory(cloneDir);
         if (deadline !== undefined && performance.now() >= deadline) throw new Error('Mini computer channel deadline expired');
-        if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null || (await this.config(cloneDir)).sha256 !== clone.sha256)
+        if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null || (await resourceConfig()).sha256 !== currentConfigurationSha256)
           throw new Error('Original owned VM process changed');
         const lifetime = this.lifetimes.get(this.child); if (!lifetime) throw new Error('Original native mini computer lifetime owner required');
         await lifetime.assertLive(); const pid = lifetime.tartPid;
@@ -551,14 +603,14 @@ export class CustomerMacFactoryConsumer {
       const identitySha = (await this.file(clientIdentity)).sha256;
       const knownHosts = path.join(directory, 'known_hosts'); const knownHostsSha = (await this.file(knownHosts)).sha256;
       const pending = { record, publication: undefined as { original: Record; next: Record; deadline: number } | undefined, assertLive: async () => {
-        await live(); await this.directory(cloneDir);
-        if (this.pending !== pending || (await this.config(cloneDir)).sha256 !== clone.sha256 ||
+        await live(); await this.directory(cloneDir); await resourceConfig();
+        if (this.pending !== pending ||
             (await this.file(clientIdentity)).sha256 !== identitySha || (await this.file(knownHosts)).sha256 !== knownHostsSha)
           throw new Error('Original desktop transport files changed');
         const transition = this.transition;
         if (!transition) await channel();
         else {
-          if (performance.now() >= transition.deadline) throw new Error('Original cold-start deadline expired');
+          if (transition.phase !== 'settings' && performance.now() >= transition.deadline) throw new Error('Original cold-start deadline expired');
           if (transition.phase === 'requesting') {
             if (this.child !== transition.oldChild) throw new Error('Original shutdown process changed');
             await channel();
@@ -568,6 +620,8 @@ export class CustomerMacFactoryConsumer {
             // private operation is allowed; the original live child must still
             // hold this exact clone until its own close event is observed.
             if (!transition.closed && transition.oldChild.exitCode === null && transition.oldChild.signalCode === null) await ownedProcess(transition.deadline);
+          } else if (transition.phase === 'settings') {
+            if (!this.resourcePaused || !transition.closed || this.child || this.display) throw new Error('Original stopped resource capability changed');
           } else {
             if (!transition.closed || this.child !== transition.newChild ||
                 (transition.newChild && (transition.newChild.exitCode !== null || transition.newChild.signalCode !== null)))
@@ -694,16 +748,18 @@ export class CustomerMacFactoryConsumer {
         options: Object.freeze({ vmId, sshUser: customerMacGuestUser(desktopContext.binding), sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
         provenance, signal: this.signal,
         assertLive: async () => {
-          if (this.verifiedRuntime !== runtime || !this.desktop || this.desktop.context !== desktopContext || pending.record.state !== 'desktop-verified') throw new Error('Original factory runtime capability revoked');
+          if (this.resourcePaused || this.verifiedRuntime !== runtime || !this.desktop || this.desktop.context !== desktopContext || pending.record.state !== 'desktop-verified') throw new Error('Original factory runtime capability revoked');
           await pending.assertLive();
           for (const [leaf, digest] of [['enrollment.json', provenance.enrollmentSha256], ['first-desktop.json', provenance.checkpointSha256]] as const)
             if ((await this.file(path.join(directory, leaf), 65536)).sha256 !== digest) throw new Error('Original factory runtime provenance changed');
         },
         privateAddress: async signal => { if (signal?.aborted) throw new Error('Original factory address cancelled'); await runtime.assertLive();
           const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); if (signal?.aborted) throw new Error('Original factory address cancelled'); return ip; },
-        stopOriginal: async () => { if (!await this.revokePending()) throw new Error('Original factory VM shutdown did not settle'); },
+        stopOriginal: async () => { if (this.resourceStopAuthorized) { await pending.assertLive(); return; } if (!await this.revokePending()) throw new Error('Original factory VM shutdown did not settle'); },
       });
       this.verifiedRuntime = runtime;
+      let operationalBootUuid = coldBootUuid;
+      let observingResourceRestart = false;
       this.verifyRuntimeDesktop = async () => {
         await runtime.assertLive(); const deadline = performance.now() + 30000; const requestNonce = randomBytes(32).toString('hex');
         const status = parseCustomerMacFactoryProof(await rpc('status', { ...enrollment, requestNonce }, {}, deadline), 'status', catalog, { ...enrollment, requestNonce });
@@ -717,10 +773,124 @@ export class CustomerMacFactoryConsumer {
         const raw = await this.desktopCredentials.withCredential(desktopContext, enrolled, () => runtime.assertLive(), password => ssh.observe(query, password, deadline));
         const value = parseFactoryJson(raw); checkCustomerMacDesktopContract(value, 'observation'); const observed = value as CustomerMacDesktopObservation;
         if (Object.keys(query).some(key => key !== 'kind' && observed[key as keyof CustomerMacDesktopObservation] !== query[key as keyof CustomerMacDesktopQuery]) ||
-            observed.bootSessionUuid !== coldBootUuid || observed.consoleUser !== customerMacGuestUser(desktopContext.binding) || observed.consoleUid !== 501 ||
+            (observingResourceRestart ? observed.bootSessionUuid === operationalBootUuid : observed.bootSessionUuid !== operationalBootUuid) || observed.consoleUser !== customerMacGuestUser(desktopContext.binding) || observed.consoleUid !== 501 ||
             !observed.aquaSession || !observed.dockRunning || !observed.finderRunning || observed.secureToken !== 'enabled' || observed.volumeOwner !== 'yes' ||
             !observed.sipEnabled || !observed.authenticatedRootEnabled || !observed.gatekeeperEnabled) throw new Error('Original factory desktop or ownership changed');
         await runtime.assertLive();
+        if (observingResourceRestart) operationalBootUuid = observed.bootSessionUuid;
+      };
+      let resourceRevision = 0;
+      let resourceJournal: unknown = null;
+      const resourceKey = `resources:${restoreId}`;
+      const limits = (raw?: { [key: string]: unknown }) => {
+        const value = customerVmResourceLimits(os.cpus().length, os.totalmem());
+        if (raw) {
+          if (!Number.isSafeInteger(raw.cpuCountMin) || !Number.isSafeInteger(raw.memorySizeMin)) throw new Error('Actual Tart resource minimums required');
+          value.cpuMin = Math.max(1, Number(raw.cpuCountMin)); value.memoryMinMiB = Math.max(2048, Number(raw.memorySizeMin) / 1048576);
+          if (!Number.isSafeInteger(value.memoryMinMiB) || value.cpuMin > value.cpuMax || value.memoryMinMiB > value.memoryMaxMiB) throw new Error('Native resource limits are incompatible');
+        }
+        return value;
+      };
+      const actualValues = (raw: { [key: string]: unknown }) => {
+        const display = raw.display as { width?: unknown; height?: unknown; unit?: unknown };
+        if (!display || !['px', 'pt'].includes(display.unit as string)) throw new Error('Native Tart display unavailable');
+        return parseCustomerVmResources({ cpuCount: raw.cpuCount, memoryMiB: Number(raw.memorySize) / 1048576,
+          display: { width: display.width, height: display.height } }, { cpuMax: 64, memoryMaxMiB: 131072 });
+      };
+      const diskIdentity = async () => Promise.all(['disk.img', 'nvram.bin'].map(async leaf => {
+        const st = await fs.promises.lstat(path.join(cloneDir, leaf), { bigint: true });
+        if (!st.isFile() || st.nlink !== 1n || st.uid !== BigInt(owner.uid)) throw new Error('Original VM disk custody changed');
+        return [leaf, st.dev, st.ino, st.size, st.mode, st.uid, st.mtimeNs, st.ctimeNs].map(String);
+      }));
+      let stoppedDisks: string[][] | undefined;
+      const stopped = async () => {
+        await pending.assertLive();
+        if (!stoppedDisks || canonicalDesktopJson(await diskIdentity()) !== canonicalDesktopJson(stoppedDisks)) throw new Error('Original stopped VM disk identity changed');
+        if (!this.resourcePaused || this.child || !this.transition?.closed || this.transition.phase !== 'settings') throw new Error('Original stopped VM required');
+        const leaves = await fs.promises.readdir(cloneDir);
+        if (leaves.some(leaf => !['config.json', 'disk.img', 'nvram.bin', 'control.sock'].includes(leaf))) throw new Error('Original VM without saved state required');
+        const info = JSON.parse(await this.command(tart, ['get', vmId, '--format', 'json'], tartHome, live));
+        if (info.State !== 'stopped' && info.Running !== false) throw new Error('Original VM is not stopped');
+        if (canonicalDesktopJson((await this.deps.storage.get(namespace, resourceKey)) ?? null) !== canonicalDesktopJson(resourceJournal)) throw new Error('Resource custody journal changed');
+      };
+      const read = async (): Promise<CustomerVmResourceState> => {
+        await pending.assertLive(); if (!this.resourcePaused) await runtime.assertLive(); else await stopped();
+        const config = await resourceConfig();
+        return { values: actualValues(config.raw), limits: limits(config.raw), stopped: this.resourcePaused,
+          editable: this.resourcesStopped(), revision: resourceRevision };
+      };
+      this.resourceControl = {
+        read,
+        stop: async () => {
+          if (this.resourcePaused) { await stopped(); return; }
+          await runtime.assertLive();
+          if (!this.resourceStopAuthorized || !this.child || this.transition) throw new Error('Deliberate native resource stop required');
+          const oldChild = this.child; const deadline = performance.now() + 75000;
+          const transition = { oldChild, phase: 'requesting' as 'requesting' | 'waiting' | 'starting' | 'settings', deadline, closed: false, newChild: undefined as ChildProcess | undefined };
+          this.transition = transition;
+          try {
+            await this.desktopCredentials.withCredential(desktopContext, enrolled, () => pending.assertLive(), password => ssh.shutdown(password, deadline));
+            await pending.assertLive(); transition.phase = 'waiting';
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            try { await Promise.race([new Promise<void>(resolve => { if (transition.closed) resolve(); else oldChild.once('close', () => resolve()); }),
+              new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('Original resource shutdown did not settle')), Math.max(1, deadline - performance.now())); })]); }
+            finally { clearTimeout(timer); }
+            if (!transition.closed || this.child !== oldChild || this.transition !== transition) throw new Error('Original resource shutdown custody changed');
+            this.display?.capture.dispose(); this.display = undefined; this.child = undefined; this.lifetimes.delete(oldChild);
+            this.resourcePaused = true; transition.phase = 'settings';
+            await this.settleOwnedChildren(); stoppedDisks = await diskIdentity(); await stopped();
+          } catch (error) { await this.revokePending(); throw error; }
+        },
+        save: async value => {
+          parseCustomerVmResources(value, limits());
+          await stopped(); const before = await resourceConfig();
+          const requested = parseCustomerVmResources(value, limits(before.raw));
+          const disks = await diskIdentity();
+          const previous = resourceJournal;
+          const journal = { kind: 'native-vm-resource-revision-v1', vmId, owner, historicalProvenanceSha256: desktopPublicDigest(provenance),
+            previousSha256: previous === null ? null : desktopPublicDigest(previous), revision: resourceRevision + 1,
+            beforeSha256: before.sha256, requested, state: 'pending' as 'pending' | 'settled' | 'failed', afterSha256: null as string | null };
+          await this.deps.storage.put(namespace, resourceKey, journal); resourceJournal = journal;
+          resourceBefore = before.raw;
+          const display = requested.display ?? actualValues(before.raw).display!;
+          resourceExpected = { ...before.raw, cpuCount: requested.cpuCount, memorySize: requested.memoryMiB * 1048576,
+            display: { ...(before.raw.display as object), width: display.width, height: display.height } };
+          try {
+            const args = ['set', vmId, '--cpu', String(requested.cpuCount), '--memory', String(requested.memoryMiB)];
+            args.push('--display', `${display.width}x${display.height}${(before.raw.display as { unit: string }).unit}`);
+            await this.command(tart, args, tartHome, live);
+            const after = await resourceConfig();
+            const actual = actualValues(after.raw);
+            if (canonicalDesktopJson(actual) !== canonicalDesktopJson({ ...requested, display }) || canonicalDesktopJson(await diskIdentity()) !== canonicalDesktopJson(disks))
+              throw new Error('Original VM resource readback differs');
+            journal.afterSha256 = after.sha256; journal.state = 'settled';
+            await this.deps.storage.put(namespace, resourceKey, journal); resourceJournal = journal;
+            currentConfigurationSha256 = after.sha256; resourceRevision = journal.revision;
+          } catch (error) {
+            // Keep the native journal and original VM stopped on any partial or
+            // uncertain setter result. No automatic resource replay or launch.
+            journal.state = 'failed'; await this.deps.storage.put(namespace, resourceKey, journal); resourceJournal = journal;
+            await this.revokePending(); throw error;
+          } finally { resourceBefore = undefined; resourceExpected = undefined; }
+          await stopped(); return read();
+        },
+        resume: async () => {
+          await stopped();
+          if (!this.resourceControllerClosed || (resourceJournal !== null && (resourceJournal as { state: string }).state !== 'settled')) throw new Error('Original resource revision is not settled');
+          const transition = this.transition!; transition.phase = 'starting'; transition.deadline = performance.now() + 180000;
+          this.resourcePaused = false;
+          try {
+            await launch();
+            for (;;) {
+              try { await channel(transition.deadline); break; }
+              catch (error) { if (this.signal.aborted || performance.now() >= transition.deadline || !this.child || this.child.exitCode !== null) throw error;
+                await new Promise(resolve => setTimeout(resolve, 250)); }
+            }
+            this.transition = undefined; await runtime.assertLive();
+            observingResourceRestart = true; await this.verifyRuntimeDesktop!(); observingResourceRestart = false;
+            this.resourceControllerClosed = false;
+          } catch (error) { observingResourceRestart = false; await this.revokePending(); throw error; }
+        },
       };
       await runtime.assertLive();
       return { vmId, restoreId };
@@ -786,7 +956,7 @@ export class CustomerMacFactoryConsumer {
     const pending = this.pending; this.pending = undefined;
     const firstDesktop = this.firstDesktop;
     this.desktop = undefined;
-    this.verifiedRuntime = undefined; this.verifyRuntimeDesktop = undefined;
+    this.verifiedRuntime = undefined; this.verifyRuntimeDesktop = undefined; this.resourceControl = undefined; this.resourcePaused = false; this.resourceControllerClosed = false;
     this.firstDesktop = undefined; this.transition = undefined;
     this.display?.capture.dispose(); this.display = undefined;
     this.credential?.fill(0); this.credential = undefined;

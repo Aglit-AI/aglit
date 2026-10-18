@@ -1,3 +1,4 @@
+import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import {customerWindowsDefaultGuestCredential,type CustomerWindowsGuestUser} from './customer-windows-guest-credential-policy';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +51,42 @@ if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installed
 $sig=Get-AuthenticodeSignature -LiteralPath $exe
 if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|,\s*)O=(Oracle Corporation|"Oracle America, Inc\.")(,|$)') { throw 'Verified Oracle publisher required' }
 [Console]::Write($exe)
+`;
+const resourceIdentityScript = String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json
+$stream=[IO.File]::Open($r.config,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+try{
+ if($stream.Length -gt 2097152){throw 'Bounded VM configuration required'}
+ $raw=New-Object byte[] ([int]$stream.Length);$offset=0
+ while($offset -lt $raw.Length){$count=$stream.Read($raw,$offset,$raw.Length-$offset);if($count -le 0){throw 'Complete VM configuration required'};$offset+=$count}
+}finally{$stream.Dispose()}
+$memory=[IO.MemoryStream]::new($raw,$false)
+$settings=New-Object Xml.XmlReaderSettings
+$settings.DtdProcessing=[Xml.DtdProcessing]::Prohibit;$settings.XmlResolver=$null
+$reader=[Xml.XmlReader]::Create($memory,$settings)
+try{$doc=New-Object Xml.XmlDocument;$doc.XmlResolver=$null;$doc.Load($reader)}finally{$reader.Dispose();$memory.Dispose()}
+$fullSha=[Security.Cryptography.SHA256]::Create()
+try{$configurationSha256=([BitConverter]::ToString($fullSha.ComputeHash($raw))).Replace('-','').ToLowerInvariant()}finally{$fullSha.Dispose()}
+$m=$doc.SelectSingleNode('//*[local-name()="Machine"]')
+if(!$m -or $m.uuid.Trim('{}') -ne $r.vmId){throw 'Original VM required'}
+foreach($n in $m.SelectNodes('.//*[local-name()="CPU"]')){$n.RemoveAttribute('count')}
+foreach($n in $m.SelectNodes('.//*[local-name()="Memory"]')){$n.RemoveAttribute('RAMSize')}
+$m.RemoveAttribute('lastStateChange')
+$display=$null
+foreach($n in @($m.SelectNodes('.//*[local-name()="ExtraDataItem"]'))){
+ if($n.GetAttribute('name') -ceq 'VBoxInternal2/EfiGraphicsResolution'){
+  if($n.GetAttribute('value') -notmatch '^([0-9]{3,4})x([0-9]{3,4})$'){throw 'Native display value unavailable'}
+  $display=@{width=[int]$Matches[1];height=[int]$Matches[2]};[void]$n.ParentNode.RemoveChild($n)
+ }
+}
+foreach($n in @($m.SelectNodes('.//*[local-name()="ExtraData"]'))){if(!$n.HasChildNodes){[void]$n.ParentNode.RemoveChild($n)}}
+$sha=[Security.Cryptography.SHA256]::Create()
+try{$digest=([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($doc.OuterXml)))).Replace('-','').ToLowerInvariant()}finally{$sha.Dispose()}
+$check=[Security.Cryptography.SHA256]::Create()
+try{$after=([BitConverter]::ToString($check.ComputeHash([IO.File]::ReadAllBytes($r.config)))).Replace('-','').ToLowerInvariant()}finally{$check.Dispose()}
+if($after -cne $configurationSha256){throw 'Original configuration changed during read'}
+@{identitySha256=$digest;configurationSha256=$configurationSha256;display=$display}|ConvertTo-Json -Compress
 `;
 const vmBoundaryScript = String.raw`
 $ErrorActionPreference='Stop'
@@ -380,6 +417,9 @@ export class CustomerWindowsGuestCustody {
   }
   async open(): Promise<void> {
     const record = await this.record();
+    if (record) { const journal = await this.resourceJournal(record);
+      if (journal) { const actual = await this.resourceSnapshot(record);
+        if (journal.state !== 'settled' || JSON.stringify(journal.actualValues) !== JSON.stringify(actual.values) || journal.identitySha256 !== actual.identitySha256) throw new Error('Original resource revision is not settled'); } }
     if (!record || record.phase !== 'setup') throw new Error('Completed local VM creation required');
     const state = await this.verifyVm(record);
     if (!['poweroff','saved','running'].includes(state)) throw new Error('Mini computer needs recovery before opening');
@@ -410,6 +450,67 @@ export class CustomerWindowsGuestCustody {
     }
     // A launched viewer is not proof of guest desktop/model readiness.
     await this.verifyVm(record);
+  }
+  private async resourceSnapshot(record: CustomerWindowsGuestRecord) {
+    const state = await this.verifyVm(record);
+    const raw = await this.run(['showvminfo', record.vmId, '--machinereadable']);
+    const value = (name: string) => { const match = new RegExp(`^${name}=([0-9]+)$`, 'm').exec(raw); if (!match) throw new Error('Actual VM resources unavailable'); return Number(match[1]); };
+    const file = path.win32.join(this.root, 'machines', 'aglit-' + record.vmId, 'aglit-' + record.vmId + '.vbox');
+    const identity = JSON.parse(await runCustomerWindowsVerification(resourceIdentityScript, { config: file, vmId: record.vmId }));
+    if (!identity || Object.keys(identity).sort().join(',') !== 'configurationSha256,display,identitySha256' || !/^[a-f0-9]{64}$/.test(identity.configurationSha256) || !/^[a-f0-9]{64}$/.test(identity.identitySha256)) throw new Error('Native resource identity unavailable');
+    const values = parseCustomerVmResources({ cpuCount: value('cpus'), memoryMiB: value('memory'), display: identity.display }, { cpuMax: 64, memoryMaxMiB: 131072 });
+    const disks = await Promise.all(['system.vdi'].map(async leaf => { const st = await fs.promises.lstat(path.win32.join(path.win32.dirname(file), leaf), { bigint: true });
+      if (!st.isFile() || st.nlink !== 1n) throw new Error('Original VM disk required');
+      return [st.dev, st.ino, st.size, st.mode, st.mtimeNs, st.ctimeNs].map(String); }));
+    return { state, values, identitySha256: identity.identitySha256 as string, configurationSha256: identity.configurationSha256 as string, disks };
+  }
+  private async resourceJournal(record: CustomerWindowsGuestRecord) {
+    const file = path.win32.join(this.root, 'resources.json');
+    try {
+      const st = await fs.promises.lstat(file);
+      if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.size > 8192) throw new Error('Private resource journal required');
+      const value = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+      if (!value || Object.keys(value).sort().join(',') !== 'actualValues,beforeSha256,configurationSha256,hostBinding,identitySha256,originalEnrollmentSha256,previousSha256,requested,revision,sid,state,vmId' ||
+          !['beforeSha256', 'configurationSha256', 'identitySha256', 'originalEnrollmentSha256'].every(key => /^[a-f0-9]{64}$/.test(value[key])) ||
+          !(value.previousSha256 === null || /^[a-f0-9]{64}$/.test(value.previousSha256)) || value.vmId !== record.vmId || value.sid !== record.sid || value.hostBinding !== record.hostBinding || !Number.isSafeInteger(value.revision) || value.revision < 1 || !['pending', 'settled', 'failed'].includes(value.state)) throw new Error('Original resource journal required');
+      parseCustomerVmResources(value.requested, { cpuMax: 64, memoryMaxMiB: 131072 });
+      parseCustomerVmResources(value.actualValues, { cpuMax: 64, memoryMaxMiB: 131072 });
+      if (value.originalEnrollmentSha256 !== createHash('sha256').update(JSON.stringify(record)).digest('hex')) throw new Error('Original resource enrollment changed');
+      return value;
+    } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
+  }
+  async readResources(): Promise<CustomerVmResourceState> {
+    const record = await this.ownerRecord(); const actual = await this.resourceSnapshot(record); const journal = await this.resourceJournal(record);
+    if (journal?.state === 'settled' && (JSON.stringify(journal.actualValues) !== JSON.stringify(actual.values) || journal.identitySha256 !== actual.identitySha256)) throw new Error('Original resource revision changed');
+    return { values: actual.values, limits: { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), memoryMinMiB: 4096 }, stopped: actual.state === 'poweroff',
+      editable: !this.busy && actual.state === 'poweroff' && (!journal || journal.state === 'settled'), revision: journal?.revision ?? 0 };
+  }
+  async saveResources(value: unknown): Promise<CustomerVmResourceState> {
+    const requested = parseCustomerVmResources(value, { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), memoryMinMiB: 4096 });
+    if (this.busy) throw new Error('Finish the current VM operation first');
+    this.busy = true;
+    try {
+      const record = await this.ownerRecord(); const before = await this.resourceSnapshot(record); const previous = await this.resourceJournal(record);
+      if (before.state !== 'poweroff' || (previous && previous.state !== 'settled')) throw new Error('Stopped original VM and settled resources required');
+      if (previous && (previous.identitySha256 !== before.identitySha256 || JSON.stringify(previous.actualValues) !== JSON.stringify(before.values))) throw new Error('Original resource revision changed');
+      const journal = { vmId: record.vmId, sid: record.sid, hostBinding: record.hostBinding, revision: (previous?.revision ?? 0) + 1,
+        previousSha256: previous ? createHash('sha256').update(JSON.stringify(previous)).digest('hex') : null,
+        identitySha256: before.identitySha256, configurationSha256: before.configurationSha256, beforeSha256: before.configurationSha256, actualValues: before.values,
+        originalEnrollmentSha256: createHash('sha256').update(JSON.stringify(record)).digest('hex'), requested, state: 'pending' };
+      const file = path.win32.join(this.root, 'resources.json');
+      const publish = async () => { const temp = path.win32.join(this.root, randomUUID() + '.tmp');
+        await fs.promises.writeFile(temp, JSON.stringify(journal), { flag: 'wx', mode: 0o600 }); await fs.promises.rename(temp, file); };
+      await publish();
+      try {
+        await this.run(['modifyvm', record.vmId, '--cpus', String(requested.cpuCount), '--memory', String(requested.memoryMiB)]);
+        if (requested.display) await this.run(['setextradata', record.vmId, 'VBoxInternal2/EfiGraphicsResolution', `${requested.display.width}x${requested.display.height}`]);
+        const after = await this.resourceSnapshot(record);
+        if (after.state !== 'poweroff' || after.identitySha256 !== before.identitySha256 || JSON.stringify(after.disks) !== JSON.stringify(before.disks) ||
+            JSON.stringify(after.values) !== JSON.stringify({ ...requested, display: requested.display ?? before.values.display })) throw new Error('Original VM resource readback differs');
+        journal.actualValues = after.values; journal.configurationSha256 = after.configurationSha256; journal.state = 'settled'; await publish();
+      } catch (error) { journal.state = 'failed'; await publish(); throw error; }
+    } finally { this.busy = false; }
+    return this.readResources();
   }
   async stop(): Promise<void> {
     const record = await this.record();

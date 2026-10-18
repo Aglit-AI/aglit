@@ -1,3 +1,5 @@
+import {useAgentConfigStore} from '../../stores/agentConfigStore';
+import {AgentMemoryDialog} from '../chat/dialog/AgentMemoryDialog';
 import {VmDisplayVisibilityContext} from '../chat/live-stream/VmDisplayVisibilityContext';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
@@ -13,6 +15,9 @@ const Product=lazy(()=>import('../../App'));
  * neither a URL nor this component authenticates any cloud/runtime request. */
 export function CustomerHostConsolePage(){
  const setup=getCustomerLocalSetupBridge();const host=customerHostBridge();
+ const agentSettingsOpen=useAgentConfigStore(state=>state.isOpen);
+ const agentSettingsTarget=useAgentConfigStore(state=>state.target);
+ const closeAgentSettings=useAgentConfigStore(state=>state.close);
  const [showVmDisplay,setShowVmDisplay]=useState(false);
  const displayVisible=useRef(false);
  const isDisplayVisible=useCallback(()=>displayVisible.current,[]);
@@ -41,6 +46,12 @@ export function CustomerHostConsolePage(){
   <a className="inline-block rounded-lg bg-neutral-950 px-4 py-2 text-white" href="https://aglit.ai/">Download Aglit</a>
   <a className="ml-4 text-neutral-700 underline" href="/">Open Console</a>
  </main>;
+ // Keep the same settings dialog available for its native stopped-VM controls.
+ // The guest App remains unmounted and runtime authorization remains revoked.
+ if(connectionState==='setup'&&setup&&agentSettingsOpen&&agentSettingsTarget)return <QueryClientProvider client={queryClient}>
+  <AgentMemoryDialog isOpen localVmSettingsOnly onClose={closeAgentSettings}
+   agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/>
+ </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
  if(connectionState!=='ready')return <CustomerHostConnectionRecovery/>;
  return <QueryClientProvider client={queryClient}>

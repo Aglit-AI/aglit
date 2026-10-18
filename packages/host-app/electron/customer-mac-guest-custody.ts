@@ -305,9 +305,14 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (!receipt || receipt.state !== 'created' || receipt.vmId !== vmId) throw new Error('Completed fresh restore required');
     return { owner, host, receipt };
   }
+  readResources() { return this.factory.readResources(); }
+  saveResources(value: unknown) { return this.factory.saveResources(value); }
+  stopForResources(closeController: () => Promise<unknown>) { return this.factory.stopForResources(closeController); }
+  resumeResources() { return this.factory.resumeResources(); }
   /** The original in-memory factory operation selects its exact child internally. */
   async cancelFactorySetup(): Promise<boolean> { return this.factory.cancelOwnedSetup(); }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
+    await this.factory.resumeResources();
     if (await this.factory.current()) return this.factory.openSetup(signal);
     if (this.setupOpening) throw new Error('VM setup window is already opening');
     this.setupOpening = true;
@@ -556,6 +561,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     const factory = await this.factory.current();
     if (factory) {
       if (factory.state === 'creating' || factory.factoryCheckpoint !== 'desktop-verified') return factory;
+      if (this.factory.resourcesStopped()) return { ...factory, state: 'enrolled', configuration: this.factoryIssued ? this.configurationStates.get(this.factoryIssued.saved.revision) : undefined };
       const issued = await this.ensureFactoryEnrollment();
       if (!issued) return { ...factory, phase: 'The original mini computer is preserved; native restart recovery is still required' };
       await this.assertFactoryLive(issued);
