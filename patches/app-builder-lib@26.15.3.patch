@@ -20,3 +20,30 @@ diff --git a/out/node-module-collector/pnpmNodeModulesCollector.js b/out/node-mo
      }
      /**
       * Locate a package version, preferring the dep's own reported path before falling back to rootDir.
+diff --git a/out/targets/nsis/NsisTarget.js b/out/targets/nsis/NsisTarget.js
+--- a/out/targets/nsis/NsisTarget.js
++++ b/out/targets/nsis/NsisTarget.js
+@@ -348,9 +348,13 @@
+         // to support parallel builds, the uninstaller path must be unique to each target and arch combination
+         const uninstallerPath = path.join(this.outDir, `${path.basename(installerPath, "exe")}__uninstaller.exe`);
+         const isWin = process.platform === "win32";
++        // Do not overwrite an executed Windows image with the final installer.
++        // Keep this job-local intermediate separate from emitted release artifacts.
++        const extractorPath = isWin ? path.join(this.outDir, `${path.basename(installerPath, ".exe")}.__uninstaller-builder.exe`) : installerPath;
++        const extractorCommands = isWin ? { ...commands, OutFile: `"${extractorPath}"` } : commands;
+         defines.BUILD_UNINSTALLER = null;
+         defines.UNINSTALLER_OUT_FILE = isWin ? uninstallerPath : path.win32.join("Z:", uninstallerPath);
+-        await this.executeMakensis(defines, commands, sharedHeader + (await this.computeFinalScript(script, false, archs)));
++        await this.executeMakensis(defines, extractorCommands, sharedHeader + (await this.computeFinalScript(script, false, archs)));
+         // http://forums.winamp.com/showthread.php?p=3078545
+         // TODO: remove workaround when wine is fully upgraded to 11
+         if ((0, macosVersion_1.isMacOsCatalina)()) {
+@@ -371,7 +375,7 @@
+         }
+         else {
+             const wineVm = new WineVm_1.WineVmManager((_a = packager.config.toolsets) === null || _a === void 0 ? void 0 : _a.wine);
+-            await wineVm.exec(installerPath, [], { env: { __COMPAT_LAYER: "RunAsInvoker" } });
++            await wineVm.exec(extractorPath, [], { env: { __COMPAT_LAYER: "RunAsInvoker" } });
+         }
+         await packager.signIf(uninstallerPath);
+         delete defines.BUILD_UNINSTALLER;
