@@ -20,6 +20,13 @@ provider, and recheck the unchanged active task immediately before continuation.
 Persist a private continuation intent before dispatch. Preserve ambiguous owners,
 pauses and interrupted intents; never create a substitute task or grant access.
 
+A failed Pipeline response can follow an accepted continuation. Inspect the exact
+original tool audit before retrying; Iris recorded the matching task, durable run,
+canonical chat and `followUpQueued:true` while its local journal still said
+`continuing`. Keep the task continuation output schema aligned with its backend
+receipt, including the durable run and execution binding. A queued follow-up or
+healthy model signer is not proof that cleanup tools ran or disk space returned.
+
 Measure free filesystem bytes, CPU, swap and the relevant failing operation before and
 after. Inspect fresh canonical task/run/provider state and user/pending interaction.
 Exclude only this maintenance run from the idle decision. Unknown or stale state is
