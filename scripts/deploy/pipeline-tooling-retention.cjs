@@ -111,6 +111,26 @@ function scopedNativeReference(parent) {
   if (files.status !== 1 || files.stdout.trim()) throw Error('Unknown scoped tooling open-file inventory');
   return false;
 }
+function nativeRecoveryPins(config) {
+  const root = path.join(config.stateDirectory, 'native-recovery');
+  try { fs.lstatSync(root); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  const native = require('./pipeline-native-recovery-store.cjs');
+  native.directory(config.stateDirectory); native.directory(root);
+  const schema = require('../../packages/types/schema/pipeline-native-recovery-job.schema.json');
+  const { validate } = require('./pipeline-native-recovery-contract.cjs');
+  const names = fs.readdirSync(root).filter(name => name.endsWith('.json'));
+  if (names.length > 100 || names.some(name => !/^[a-f0-9-]{36}\.json$/.test(name))) throw Error('Unknown native recovery history; tooling preserved');
+  const tooling = path.join(pipelineRoot(config), 'release-tooling');
+  if (fs.realpathSync(tooling) !== tooling) throw Error('Original native recovery tooling root required');
+  // Closed and failed records still need their exact source for publication
+  // proofs and continuation ancestry. A process exit does not retire that custody.
+  return [...new Set(names.map(name => {
+    const record = JSON.parse(native.read(path.join(root, name))); validate(record, schema);
+    const source = path.join(tooling, 'runner-' + record.source, 'source');
+    if (record.id !== name.slice(0, -5) || record.sourceRoot !== source) throw Error('Original native recovery source binding changed');
+    return source;
+  }))];
+}
 function retireTooling(config, options = {}) {
   if (Object.keys(options).some(key => !['sourceShas', 'assertIdle', 'onLedger'].includes(key))) throw Error('Unknown tooling retirement options');
   const selected = options.sourceShas;
@@ -152,7 +172,7 @@ function retireTooling(config, options = {}) {
     } catch { record({ name, disposition: 'protected', reason: 'unknown ownership or lifecycle' }); }
   }
   candidates.sort((a, b) => b.receipt.createdAt - a.receipt.createdAt);
-  const pins = [config.repo, config.runnerDependencyRoot, config.modelProxyCompilerRoot, config.operatorConfigRoot, path.resolve(__dirname, '../..')].filter(Boolean);
+  const pins = [config.repo, config.runnerDependencyRoot, config.modelProxyCompilerRoot, config.operatorConfigRoot, path.resolve(__dirname, '../..'), ...nativeRecoveryPins(config)].filter(Boolean);
   // Include installed service selectors, even when their process is stopped.
   const agents = path.join(require('node:os').homedir(), 'Library', 'LaunchAgents');
   const selectors = fs.existsSync(agents) ? fs.readdirSync(agents).filter(n => /^ai\.aglit\.pipeline.*\.plist$/.test(n)) : [];
@@ -220,6 +240,7 @@ function retireTooling(config, options = {}) {
     if (fresh.includes(s.parent)) throw Error('Fresh native tooling reference; retirement deferred');
     if (fs.readdirSync(s.uses).length || JSON.stringify(read(s.file)) !== JSON.stringify(s.receipt)) throw Error('Tooling owner changed; retirement deferred');
     if (selected) { options.assertIdle(); options.onLedger([...ledger, { name: path.basename(s.parent), disposition: 'retiring', source: s.source }]); }
+    if (nativeRecoveryPins(config).includes(s.source)) throw Error('Native recovery source remains pinned; retirement deferred');
     fs.rmSync(s.source, { recursive: true });
     retired++;
     record({ name: path.basename(s.parent), disposition: 'retired' });
@@ -228,4 +249,4 @@ function retireTooling(config, options = {}) {
   console.log(JSON.stringify({ pipelineToolingRetirement: ledger }));
   return ledger;
 }
-module.exports = { registerTooling, retireTooling };
+module.exports = { registerTooling, retireTooling, nativeRecoveryPins };
