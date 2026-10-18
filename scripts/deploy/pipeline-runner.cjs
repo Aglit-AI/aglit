@@ -28,7 +28,6 @@ if(role!=='inspect')runnerLog.on('error',()=>{stop();process.exitCode=1;});
 const logger=role==='inspect'?console:new (require('node:console').Console)({stdout:runnerLog,stderr:runnerLog});
 let activeBuild,activeResource,pipelineCache,pipelineLane,hostNativeCustody;
 const { acquireLane, installDependencies, pipelineRoot } = require('./pipeline-build-lane.cjs');
-const { storeOccupied } = require('./pipeline-package-store.cjs');
 const diskBudget = require('./pipeline-disk-budget.cjs');
 function recordChild(pid,add){
  if(!activeBuild)return;
@@ -38,7 +37,8 @@ function recordChild(pid,add){
 }
 function releaseState(releaseId){return fs.existsSync(path.join(artifacts,'candidates',releaseId))?artifacts:config.stateDirectory;}
 const updatingListeners=process.argv[2]==='update-listeners';
-const executingBuild=process.argv[2]==='execute-build';
+const oneShotBuild=process.argv[2]==='build';
+const executingBuild=process.argv[2]==='execute-build'||oneShotBuild;
 const buildMode=['build','listen-builds','execute-build','update-listeners'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
@@ -862,6 +862,15 @@ async function execute(job){
 
  // Each claimed build gets its own process, lease heartbeats and mutable build
  // state. Lane locks serialize only jobs sharing the same source/output lane.
+ if(oneShotBuild){
+  // Dispatch only the exact job already accepted by Pipeline. A one-shot worker
+  // is not a listener and must not contend for its singleton registration lock.
+  const jobId=process.env.PIPELINE_JOB_ID,source=process.env.PIPELINE_SOURCE_SHA;
+  if(process.argv.length!==3||!buildPlatform||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||'')||!/^[a-f0-9]{40}$/.test(source||''))throw Error('Exact queued build job and source required');
+  const {job}=await api({action:'claim-build',platform:buildPlatform,jobId});
+  if(!job||job.id!==jobId||job.sha!==source||!['build','resource-release'].includes(job.action)||job.listenerUpdateOnly)throw Error('Queued build assignment differs; preserve its original ownership');
+  await execute(job);return;
+ }
  if(executingBuild){
   const input=fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Build assignment exceeds limit');
   const job=JSON.parse(input);
@@ -879,9 +888,7 @@ async function execute(job){
  let closeTooling=()=>{};
  try{
   closeTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config);
-  if(buildMode&&!listeningBuilds)await run(process.execPath,[path.join(__dirname,'pipeline-artifact-retention.cjs'),configPath]);
   if(buildMode&&!buildPlatform)throw Error('A supported native build platform is required');
-  if(buildMode&&!listeningBuilds){const {job}=await api({action:'claim-build',platform:buildPlatform,jobId:process.env.PIPELINE_JOB_ID});if(job.sha!==process.env.PIPELINE_SOURCE_SHA)throw Error('Workflow source does not match queued build');await execute(job);return;}
   if(!process.argv.includes('--once')){
    const {PipelineRunnerConnection}=require('./pipeline-runner-connection.cjs');
    runnerConnection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:config.runnerDependencyRoot||config.repo,channel:listeningBuilds?'builds':watching?'inventory':'commands'});
@@ -920,20 +927,15 @@ async function execute(job){
    try{
     let claimed;do{
     if(listeningBuilds){
-     // Admit one native build worker at a time. Later requests retain their
-     // queued state and no lease while its dependency/store work can be busy.
-     if(buildWorkers.size)break;
+     // Independent target/ABI lanes may build together. Their own workers keep
+     // lease heartbeats and child custody; the lane lock protects writable
+     // sources/compiler outputs and a cold install alone locks the shared store.
+     // A store writer must not prevent another lane's warm-cache hit.
      const capacity=diskBudget.inspect(config);
      if(!capacity.admitted){
       logger.log(JSON.stringify({pipelineBuildAdmission:{state:'queued',reason:'insufficient-disk-headroom',...capacity}}));
       if(!storeWakeTimer)storeWakeTimer=setTimeout(()=>{storeWakeTimer=undefined;runnerConnection?.wake();},30000);
       if(!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Capacity retention deferred; queued work preserved'));
-      break;
-     }
-     const store=path.join(pipelineRoot(config),'shared','package-store');
-     if(storeOccupied(store)){
-      logger.log(JSON.stringify({pipelineBuildAdmission:{state:'queued',reason:'shared-package-store-occupied'}}));
-      if(!storeWakeTimer)storeWakeTimer=setTimeout(()=>{storeWakeTimer=undefined;runnerConnection?.wake();},5000);
       break;
      }
     }

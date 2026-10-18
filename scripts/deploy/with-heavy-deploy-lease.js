@@ -41,7 +41,7 @@ const sharedLeaseRoot = process.env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT ||
 // Pipeline compilers own isolated source/output lanes. Keep process-tree custody
 // without making independent builds wait for the machine-wide deployment lease.
 // Device activation and non-build operations keep their existing serialization.
-const pipelineBuild = label.match(/^pipeline-(?:build|resource|cleanup)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/);
+const pipelineBuild = label.match(/^pipeline-(?:build|resource|host|runtime-build|cleanup)-([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/);
 const leaseRoot = pipelineBuild && !process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID
   ? path.join(sharedLeaseRoot, 'pipeline-builds', pipelineBuild[1]) : sharedLeaseRoot;
 if (!path.isAbsolute(leaseRoot)) throw new Error('Heavy deploy lock root must be absolute');

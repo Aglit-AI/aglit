@@ -1,5 +1,43 @@
 # Pipeline build reuse and timing
 
+## Parallel build ownership
+
+The native listener claims independent builds concurrently. Every claimed job
+retains its own process, heartbeat, native child records and immutable release
+outputs. An exclusive target/platform/ABI lane protects the reusable checkout,
+installed dependency tree and compiler intermediates. Two jobs using that same
+lane still wait for its real owner; another package or native platform can run.
+
+Dependency fingerprints retain the frozen lockfile, package manifests, exact
+package-manager/Node versions, platform and selected dependency scope. A matching
+completed install returns before acquiring the shared package-store lock. A cold
+install holds that lock only for its install/admission transaction. Store
+occupancy no longer blocks unrelated warm jobs before claim. Pipeline lane
+children opt out of the separate machine finite-work queue, avoiding a
+store/lane owner waiting for an unrelated compiler slot. Host-controller and
+runtime builds use the same per-job heavy-work custody as other Pipeline builds.
+Device activation and maintenance retain their existing locks.
+
+The existing one-shot `pipeline-runner.cjs build` entry requires both
+`PIPELINE_JOB_ID` and `PIPELINE_SOURCE_SHA` for one already accepted Pipeline
+build/resource job. It claims through the ordinary authenticated native build
+API and executes the same per-job lifecycle as a listener child. It does not
+create another request or acquire the listener's singleton registration lock.
+This permits an authorized operator to dispatch an accepted independent build
+while an older listener drains; native listener replacement still waits for all
+original workers to close. A claimed assignment/source mismatch is preserved
+for ordinary inspection, never silently substituted or replayed.
+
+Each lane keeps its Gradle, ccache, Node compile and Nx caches between revisions;
+the content-addressed package download store and metadata cache remain shared.
+Signed host/desktop artifact caches still verify the exact inputs, native
+signatures and immutable receipt on reuse. Caches never substitute a release
+receipt or qualify a different native platform. Fresh disk-reserve checks apply
+to concurrent jobs and cache hits; idle retention cannot prune a live lane.
+Report the existing `pipelineDependencies.cacheHit` and native compiler cache
+statistics with stage timings when measuring adoption, rather than treating a
+persistent directory as evidence of a warm build.
+
 Native installer builds already reuse completed dependency trees with the same
 frozen lockfile in isolated committed-source checkouts. Existing action-tool
 component and prepared runtime payload caches remain enabled. Native enrollment
