@@ -79,7 +79,7 @@ function Native-Inspect {
  $query=@'
 $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue'
 try{
- $p=ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__ORIGINAL_QUERY_SCOPE__')))
+ $p=[Console]::In.ReadToEnd()|ConvertFrom-Json
  function Physical {
   $h=([string](CimCmdlets\Get-CimInstance Win32_ComputerSystemProduct).UUID).ToLowerInvariant();$s=[Security.Cryptography.SHA256]::Create()
   try{$b='customer-windows:'+([BitConverter]::ToString($s.ComputeHash([Text.Encoding]::UTF8.GetBytes($h)))).Replace('-','').ToLowerInvariant()}finally{$s.Dispose()}
@@ -100,17 +100,13 @@ try{
  if([Text.Encoding]::UTF8.GetByteCount($result) -gt 4096){throw 'Bounded native proof required'};[Console]::Write($result)
 }catch{exit 1}
 '@
- # Only these four public values enter fixed source; raw strings never become PowerShell syntax.
- $scopeBytes=[Text.Encoding]::UTF8.GetBytes((@{physicalHardwareId=$p.physicalHardwareId;hostBinding=$p.hostBinding;vmId=$p.vmId;vmName=$p.vmName}|ConvertTo-Json -Compress))
- if($scopeBytes.Length -gt 1024){throw 'Bounded public original VM scope required'}
- $query=$query.Replace('__ORIGINAL_QUERY_SCOPE__',[Convert]::ToBase64String($scopeBytes))
- $arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query));if($arguments.Length -gt 16384){throw 'Bounded fixed native query required'}
- $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.Arguments=$arguments;$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.WorkingDirectory=Split-Path -Parent $enrollment
+ $info=[Diagnostics.ProcessStartInfo]::new();$info.FileName=$exe;$info.Arguments='-NoLogo -NoProfile -NonInteractive -EncodedCommand '+[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($query));$info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.RedirectStandardInput=$true;$info.RedirectStandardOutput=$true;$info.RedirectStandardError=$true;$info.WorkingDirectory=Split-Path -Parent $enrollment
  $queryTemp=if($Mode -ceq 'Serve'){Join-Path $root 'compiler-temp'}else{$system+'\Temp'}
- $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',$system+'\System32'),@('PSModulePath',$system+'\System32\WindowsPowerShell\v1.0\Modules'),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
+ $info.EnvironmentVariables.Clear();foreach($pair in @(@('SystemRoot',$system),@('WINDIR',$system),@('PATH',($system+'\System32')),@('PSModulePath',($system+'\System32\WindowsPowerShell\v1.0\Modules')),@('TEMP',$queryTemp),@('TMP',$queryTemp))){$info.EnvironmentVariables[$pair[0]]=$pair[1]}
  $child=[Diagnostics.Process]::new();$child.StartInfo=$info;$started=$false
  try{
   if(!$child.Start()){throw 'Native read-only query unavailable'};$started=$true;$stdout=$child.StandardOutput.ReadToEndAsync();$stderr=$child.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+  $child.StandardInput.Write(($p|ConvertTo-Json -Compress));$child.StandardInput.Close()
   if(!$child.WaitForExit(8000)){throw 'Native read-only query deadline'}
   if(!$stdout.Wait(2000) -or !$stderr.Wait(2000) -or $child.ExitCode -ne 0){throw 'Native read-only query failed'}
   $raw=$stdout.GetAwaiter().GetResult();$null=$stderr.GetAwaiter().GetResult();if([Text.Encoding]::UTF8.GetByteCount($raw) -gt 4096){throw 'Bounded query result required'};$result=$raw|ConvertFrom-Json
