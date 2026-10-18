@@ -34,6 +34,19 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
       (process.platform === 'darwin' && (directory.uid !== process.getuid() ||
         (directory.mode & 0o022)))) throw new Error('Owned canonical host build directory required');
   const output = process.argv[2] || path.join(repo, 'packages/host-app/.build/customer-controller-' + randomUUID());
+  const inheritedPipeline = inheritsPipelineBuild();
+  const env = { ...process.env, NODE_ENV: 'production', AGLIT_LOW_RESOURCE_SERIALIZE: '1',
+    AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: inheritedPipeline ? '1' : '0', AGLIT_LOW_RESOURCE_NICE: '19' };
+  if (process.platform === 'win32' && inheritedPipeline) {
+    // Windows native custody admits the actual standalone compiler queues.
+    // The outer Pipeline lease is per job; acquire the distinct global and
+    // finite leases here rather than presenting that outer lease as either.
+    env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT = '0';
+    env.AGLIT_LOW_RESOURCE_LEASE_HELD = '0';
+    delete env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID;
+    delete env.AGLIT_HEAVY_DEPLOY_LOCK_ROOT;
+    delete env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH;
+  }
   const result = spawnSync(process.execPath, [
     path.join(repo, 'scripts/deploy/with-heavy-deploy-lease.js'),
     '--label', 'host-app-build', '--wait-ms', '1800000', '--',
@@ -42,8 +55,7 @@ if (process.argv.length > 3 || !['darwin', 'win32'].includes(process.platform)) 
   ], {
     cwd: repo,
     stdio: 'inherit',
-    env: { ...process.env, NODE_ENV: 'production', AGLIT_LOW_RESOURCE_SERIALIZE: '1',
-      AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT: inheritsPipelineBuild() ? '1' : '0', AGLIT_LOW_RESOURCE_NICE: '19' },
+    env,
   });
   if (result.error) console.error('Host build could not start its resource queues');
   process.exitCode = result.status ?? 1;
