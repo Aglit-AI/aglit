@@ -4,7 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {execFileSync,spawnSync}=require('node:child_process');
 const argv=process.argv.slice(2),apply=argv.length===3&&argv[2]==='--apply';
-if(![2,3].includes(argv.length)||argv[0]!=='--kind'||!['xcode','gradle'].includes(argv[1])||argv.length===3&&!apply)throw Error('Select --kind xcode|gradle and optional --apply');
+if(![2,3].includes(argv.length)||argv[0]!=='--kind'||!['xcode','gradle','android-native-intermediates','android-bundle-intermediates'].includes(argv[1])||argv.length===3&&!apply)throw Error('Select a supported --kind and optional --apply');
 const root=path.resolve(__dirname,'../..');
 function custody(){
  if(process.platform!=='darwin'||os.homedir()!=='/Users/admin'||process.getuid()!==501)throw Error('Original Agle guest account required');

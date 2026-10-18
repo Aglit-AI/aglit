@@ -16,6 +16,17 @@ competing managed installers. An unrelated warm lane is not ownership of these
 exact manual caches; all selected-source native guards still apply. The Gradle
 selection additionally requires no Java/Gradle processes.
 
+The same original tagged Android producer also supports two bounded kinds:
+`android-native-intermediates` selects only `cxx`, `merged_native_libs` and
+`stripped_native_libs`; `android-bundle-intermediates` selects only
+`intermediary_bundle` and `module_bundle`. All five are beneath
+`packages/mobile-app/android/app/build/intermediates`. Require the exact measured
+direct layout (`RelWithDebInfo` for cxx, `release` for the other four), no tracked
+content, and all original source, native, Java/Gradle, configuration and lease
+guards. Final outputs, signing metadata, other intermediates and producer markers
+stay outside the selection. Each kind has its own plan and intent; completed
+Xcode/Gradle receipts are never replayed or cleared.
+
 Require original Git common registry, registration, HEAD/ref, unchanged index,
 tracked status/diff and producer bytes, no tracked files in the selected paths, and
 no configured runtime/source/artifact pins. Full sudo-native source lsof and

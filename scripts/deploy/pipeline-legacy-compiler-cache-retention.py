@@ -25,6 +25,10 @@ PROOF = Path('/private/var/tmp/agle-disk-recovery-01a14ba7-20261017/legacy-compi
 TARGETS = {
     'xcode': ('native-build/Build/Intermediates.noindex', 'native-build/ModuleCache.noindex', 'native-build/Index.noindex'),
     'gradle': ('.gradle-local/caches/8.14.3',),
+    'android-native-intermediates': tuple('packages/mobile-app/android/app/build/intermediates/' + name
+                                         for name in ('cxx', 'merged_native_libs', 'stripped_native_libs')),
+    'android-bundle-intermediates': tuple('packages/mobile-app/android/app/build/intermediates/' + name
+                                         for name in ('intermediary_bundle', 'module_bundle')),
 }
 
 
@@ -168,6 +172,11 @@ def generated_layout(target):
         'Intermediates.noindex': {'Pods.build', 'XCBuildData', 'EagerLinkingTBDs', 'SwiftExplicitPrecompiledModules',
                                  'AglitAI.build', 'PrecompiledHeaders', 'ExplicitPrecompiledModules'},
         'Index.noindex': {'DataStore'},
+        'cxx': {'RelWithDebInfo'},
+        'merged_native_libs': {'release'},
+        'stripped_native_libs': {'release'},
+        'intermediary_bundle': {'release'},
+        'module_bundle': {'release'},
         '8.14.3': {'file-changes', 'fileContent', 'gc.properties', 'groovy-dsl', 'dependencies-accessors',
                    'kotlin-dsl', 'javaCompile', 'transforms', 'md-supplier', 'jvms', 'fileHashes', 'md-rule',
                    'generated-gradle-jars'},
