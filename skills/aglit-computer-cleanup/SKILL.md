@@ -86,6 +86,14 @@ versions; do not create alternate copies or infer tool authority from this skill
 A missing shipped collector is a concrete packaging blocker, never permission to bypass
 native ownership, mapping, release-pin or approval checks.
 
+Measure the complete serialized Windows maintenance bundle when changing its tools.
+The installed six-file bundle produced a 109,720-character compressed/base64 control
+payload and was rejected by the old 64,000-character ingress limit before device
+cleanup. The private-file transport supports a bounded 512,000-character ingress;
+the sender and decompressor also cap expanded control at 1 MiB. Preserve private
+temporary-file closure and every native cleanup guard. A successful metrics call
+does not prove the larger maintenance request fits or reaches its original task.
+
 Managed Windows bundles use `scripts/deploy/remove-managed-windows-deployments.ps1`.
 It includes the installer's exact `idle-probe-recovery-<32 hex>` generations, which
 previously fell outside the `deploy-...` candidate pattern. Preserve active/rollback,
