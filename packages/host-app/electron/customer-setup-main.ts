@@ -1,3 +1,5 @@
+import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import os from 'node:os';
 import { isCustomerHostSetupRequestEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import path from 'node:path';
 import { app, ipcMain, BrowserWindow, dialog } from 'electron';
@@ -23,7 +25,7 @@ import type { CustomerLocalNativeValidation } from '../../host-setup-shared/src/
 // Internal first-party IPC contract. The read-only task inspection preload does
 // not expose this channel. No principals, file paths or launch commands are inputs.
 export const customerSetupRequestSchema = {
-  actions: ['state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
+  actions: ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'create-vm', 'open-vm-setup', 'vm-instructions', 'enroll-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const,
   fields: ['action', 'input'] as const,
   providers: ['codex', 'grok', 'gemini', 'claude'] as const,
   connectionSources: ['new-login', 'existing-login'] as const,
@@ -139,9 +141,10 @@ export function mountCustomerSetup(deps: {
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !customerSetupRequestSchema.fields.includes(key as 'action' | 'input')) ||
         !customerSetupRequestSchema.actions.some(action => action === fields.action) ||
-        (!['save', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
+        (!['save', 'save-resources', 'enroll-vm'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid customer setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
     if (fields.action === 'enroll-vm' && (!fields.input || typeof fields.input !== 'object' || Array.isArray(fields.input) ||
         Object.keys(fields.input).join(',') !== 'sshUser' ||
         typeof (fields.input as Record<string, unknown>).sshUser !== 'string' ||
@@ -153,6 +156,11 @@ export function mountCustomerSetup(deps: {
         throw new Error('Customer setup window closed');
       await assertScope(scope);
     };
+    if (fields.action === 'read-resources') { await assertOwner(); return custody.readResources(); }
+    if (fields.action === 'save-resources' || fields.action === 'stop-for-resources') {
+      await assertOwner();
+      throw new Error('Mac VM resource changes require native restart recovery');
+    }
     if (fields.action === 'state') {
       const draft = await configuration.read();
       let current = await custody.current();

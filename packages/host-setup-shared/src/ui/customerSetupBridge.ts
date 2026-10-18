@@ -1,3 +1,4 @@
+import type { CustomerVmResources, CustomerVmResourceState } from '../contracts/customer-vm-resources';
 import type { components } from '@aglit-ai/types';
 import type { UnmanagedProviderAccount } from '../../../shared-ui/src/components/UnmanagedEmployeeSetup';
 
@@ -43,6 +44,9 @@ import type { CustomerLocalDraft, CustomerLocalSetupState } from '../contracts/c
 export type { CustomerLocalDraft, CustomerLocalSetupState, CustomerLocalDetection, CustomerLocalProvider } from '../contracts/customer-local-setup-contract';
 
 export type CustomerLocalSetupBridge = {
+  getVmResources?(): Promise<CustomerVmResourceState>;
+  saveVmResources?(input: CustomerVmResources): Promise<CustomerVmResourceState>;
+  stopVmForResources?(): Promise<unknown>;
   getState(): Promise<CustomerLocalSetupState>;
   detectAccounts(): Promise<unknown>;
   saveConfiguration(input: CustomerLocalDraft): Promise<unknown>;

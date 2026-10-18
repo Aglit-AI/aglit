@@ -283,6 +283,7 @@ const formatAccessList = (values: unknown, fallback: string): string[] => {
 
 interface AgentMemoryDialogProps {
   isOpen: boolean;
+  localVmSettingsOnly?: boolean;
   onClose: () => void;
   agentId: string;
   agentName?: string;
@@ -290,7 +291,7 @@ interface AgentMemoryDialogProps {
   equipmentDevices?: readonly RemoteHeaderDeviceOption[];
 }
 
-export const AgentMemoryDialog = memo(function AgentMemoryDialog({
+const AgentMemoryDialogContent = memo(function AgentMemoryDialogContent({
   isOpen,
   onClose,
   agentId,
@@ -2694,4 +2695,12 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       </div>
     </Dialog>
   );
+});
+
+/** Stopped native VM settings do not mount guest data hooks or imply runtime readiness. */
+export const AgentMemoryDialog = memo(function AgentMemoryDialog(props: AgentMemoryDialogProps) {
+  return props.localVmSettingsOnly ? <Dialog isOpen={props.isOpen} onClose={props.onClose}
+    title="Agent Settings" description="Virtual machine" maxWidth="3xl" zIndex={100015}>
+    <CustomerLocalSetupPage embedded />
+  </Dialog> : <AgentMemoryDialogContent {...props} />;
 });

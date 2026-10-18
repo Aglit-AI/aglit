@@ -29,6 +29,9 @@ contextBridge.exposeInMainWorld('electronAPI', Object.freeze({
     },
   }),
   customerSetup: Object.freeze({
+    getVmResources: () => request('read-resources'),
+    saveVmResources: (input: unknown) => request('save-resources', input),
+    stopVmForResources: () => request('stop-for-resources'),
     getState: () => request('state'), detectAccounts: () => request('detect-accounts'),
     saveConfiguration: (input: unknown) => request('save', input),
     prepareWindows: () => request('prepare-windows'), installVmEngine: () => request('install-vm-engine'),

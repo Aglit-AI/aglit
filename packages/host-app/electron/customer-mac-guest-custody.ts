@@ -305,6 +305,7 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     if (!receipt || receipt.state !== 'created' || receipt.vmId !== vmId) throw new Error('Completed fresh restore required');
     return { owner, host, receipt };
   }
+  readResources() { return this.factory.readResources(); }
   /** The original in-memory factory operation selects its exact child internally. */
   async cancelFactorySetup(): Promise<boolean> { return this.factory.cancelOwnedSetup(); }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {

@@ -1,3 +1,5 @@
+import { customerVmResourceLimits, parseCustomerVmResources } from '../../host-setup-shared/src/contracts/customer-vm-resources';
+import os from 'node:os';
 import type { CustomerHostProductConnection } from './customer-host-sdk';
 import { isCustomerHostSetupEntry, isCustomerHostSetupRequestEntry, isCustomerHostVmSettingsEntry } from '../../host-setup-shared/src/contracts/customer-host-console';
 import { app, BrowserWindow, dialog, ipcMain, safeStorage, shell } from 'electron';
@@ -9,7 +11,7 @@ import { createCustomerWindowsAccounts } from './customer-windows-accounts';
 import { openCustomerDeviceConsole } from './customer-device-console';
 import { parseCustomerNativeValidation, type CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
-const actions = ['state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
+const actions = ['read-resources', 'save-resources', 'stop-for-resources', 'state', 'save', 'detect-accounts', 'prepare-windows', 'install-vm-engine',
   'open-windows-download', 'create-vm', 'open-vm-setup', 'enroll-windows-vm', 'activate-vm', 'stop-vm', 'open-devices', 'check-native-setup'] as const;
 
 /** OS-owned Windows setup, exposed only to the app's fixed first-party main frame. */
@@ -136,9 +138,13 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
       throw new Error('Native setup requires its own main frame');
     const fields = request as Record<string, unknown>;
     if (Object.keys(fields).some(key => !['action', 'input'].includes(key)) ||
-        !actions.some(action => action === fields.action) || (fields.action !== 'save' && fields.input !== undefined))
+        !actions.some(action => action === fields.action) || (!['save', 'save-resources'].includes(fields.action as string) && fields.input !== undefined))
       throw new Error('Invalid Windows setup request');
     if (fields.action === 'save') parseCustomerLocalDraft(fields.input);
+    if (fields.action === 'save-resources') parseCustomerVmResources(fields.input, customerVmResourceLimits(os.cpus().length, os.totalmem()));
+    if (fields.action === 'read-resources') { const state = await setup.readResources(); assertWindow(); return state; }
+    if (fields.action === 'save-resources') { const state = await setup.saveResources(fields.input); assertWindow(); return state; }
+    if (fields.action === 'stop-for-resources') { const state = await setup.stopForResources(deps.onGuestDisconnected); assertWindow(); return state; }
     if (fields.action === 'state') {
       let state = await setup.getState();
       const draft = await choices.read();

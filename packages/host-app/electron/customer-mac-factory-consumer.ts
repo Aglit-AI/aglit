@@ -1,3 +1,4 @@
+import { customerVmResourceLimits, parseCustomerVmResources, type CustomerVmResourceState } from '../../host-setup-shared/src/contracts/customer-vm-resources';
 import { isSharedAdmin, customerMacGuestUser } from './customer-mac-credential-policy';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -55,6 +56,11 @@ export class CustomerMacFactoryConsumer {
   private verifiedRuntime?: NativeCustomerMacFactoryRuntime;
   private verifyRuntimeDesktop?: () => Promise<void>;
   private runtimeChecking = false;
+  private resourceReader?: () => Promise<CustomerVmResourceState>;
+  async readResources(): Promise<CustomerVmResourceState> {
+    if (!this.resourceReader) throw new Error('Original native VM resources unavailable');
+    return this.resourceReader();
+  }
   private transition?: { oldChild: ChildProcess; newChild?: ChildProcess; phase: 'requesting' | 'waiting' | 'starting'; deadline: number; closed: boolean };
   private ownedRecord?: Record;
   private operationOwner?: Readonly<CustomerLocalOsPrincipal>;
@@ -722,6 +728,22 @@ export class CustomerMacFactoryConsumer {
             !observed.sipEnabled || !observed.authenticatedRootEnabled || !observed.gatekeeperEnabled) throw new Error('Original factory desktop or ownership changed');
         await runtime.assertLive();
       };
+      this.resourceReader = async () => {
+        await runtime.assertLive();
+        const config = await this.config(cloneDir);
+        const source = await this.file(path.join(cloneDir, 'config.json'), 32768);
+        if (source.sha256 !== config.sha256 || config.sha256 !== clone.sha256) throw new Error('Original VM configuration changed');
+        const raw = parseFactoryJson(source.bytes!.toString('utf8')) as { [key: string]: unknown };
+        const display = raw.display as { width?: unknown; height?: unknown; unit?: unknown };
+        if (!display || !['px', 'pt'].includes(display.unit as string) || !Number.isSafeInteger(raw.cpuCountMin) || !Number.isSafeInteger(raw.memorySizeMin))
+          throw new Error('Actual Tart resource values required');
+        const limits = { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), cpuMin: Math.max(1, Number(raw.cpuCountMin)),
+          memoryMinMiB: Math.max(2048, Number(raw.memorySizeMin) / 1048576) };
+        const values = parseCustomerVmResources({ cpuCount: raw.cpuCount, memoryMiB: Number(raw.memorySize) / 1048576,
+          display: { width: display.width, height: display.height } }, { cpuMax: 64, memoryMaxMiB: 131072 });
+        await runtime.assertLive();
+        return { values, limits, stopped: false, editable: false, revision: 0, changeUnavailableReason: 'native-restart-recovery-unavailable' };
+      };
       await runtime.assertLive();
       return { vmId, restoreId };
     } catch (error) {
@@ -786,7 +808,7 @@ export class CustomerMacFactoryConsumer {
     const pending = this.pending; this.pending = undefined;
     const firstDesktop = this.firstDesktop;
     this.desktop = undefined;
-    this.verifiedRuntime = undefined; this.verifyRuntimeDesktop = undefined;
+    this.verifiedRuntime = undefined; this.verifyRuntimeDesktop = undefined; this.resourceReader = undefined;
     this.firstDesktop = undefined; this.transition = undefined;
     this.display?.capture.dispose(); this.display = undefined;
     this.credential?.fill(0); this.credential = undefined;
