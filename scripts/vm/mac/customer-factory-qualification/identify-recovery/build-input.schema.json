@@ -71,7 +71,8 @@
         "distributionEligible",
         "buildInputSha256",
         "archive",
-        "sealedPayload"
+        "sealedPayload",
+        "signedTreeSha256"
       ],
       "properties": {
         "kind": {
@@ -239,6 +240,10 @@
               "pattern": "^[a-f0-9]{64}$"
             }
           }
+        },
+        "signedTreeSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
         }
       }
     },

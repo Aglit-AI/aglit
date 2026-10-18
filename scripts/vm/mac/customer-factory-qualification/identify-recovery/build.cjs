@@ -13,6 +13,7 @@ const { tooling: t } = require('../build.cjs');
 const supervision = require('../build-supervision.cjs');
 const buildSchema = require('./build-input.schema.json');
 const recoverySchema = require('./recovery-input.schema.json');
+const { describeSignedPayload } = require('./signed-payload.cjs');
 const repo = path.resolve(__dirname, '../../../../..');
 const desktop = path.join(repo, 'packages/desktop-app');
 const flag = '--confirm-native-preserved-identify-build';
@@ -186,6 +187,14 @@ async function main(argv, worker = false) {
     const copy = path.join(directory, 'Aglit AI.app'); capacity(candidate, appBytes(app)); phase = 'qualification-package';
     c.native('/usr/bin/ditto', [app, copy], 300000); signature(copy); assertOriginalApp(app, accepted, recovery, rows, custody);
     const resourcesPath = path.join(copy, 'Contents/Resources'); const newAsar = path.join(resourcesPath, 'app.asar');
+    // Remove only the copied app's previous staple ticket before its new seal.
+    const previousTicket = path.join(copy, 'Contents/CodeResources');
+    if (fs.existsSync(previousTicket)) {
+      const ticket = fs.lstatSync(previousTicket);
+      c.need(ticket.isFile() && !ticket.isSymbolicLink() && ticket.uid === process.getuid() && ticket.nlink === 1 &&
+        !(ticket.mode & 0o022) && ticket.size > 0 && ticket.size <= 1048576 && fs.realpathSync(previousTicket) === previousTicket);
+      fs.unlinkSync(previousTicket);
+    }
     // Normal packaging into a distinct unsigned output, followed by a new parent seal.
     fs.unlinkSync(newAsar); await asar.module.createPackage(application, newAsar); fs.chmodSync(newAsar, 0o644);
     t.copyHeld(recoveryItem, path.join(resourcesPath, recoveryName), 0o600);
@@ -218,20 +227,23 @@ async function main(argv, worker = false) {
       hash(newAsar, 2 * 1024 ** 2);
       for (const row of allRows) c.need(hash(path.join(resourcesPath, row.name), row.size) === row.sha256);
       assertOriginalApp(app, accepted, recovery, rows, custody); t.frozen(input.toolingSourceCommit); custody.stable(); sealed.stable();
+      const signedPayload = describeSignedPayload(copy);
+      c.need(/^[a-f0-9]{64}$/.test(signedPayload.sha256) && Number.isSafeInteger(signedPayload.bytes) && signedPayload.bytes > 0);
       const archive = path.join(directory, 'signed-package.zip'); c.need(!fs.existsSync(archive));
       // Worst-case ZIP storage can exceed raw bytes slightly; preserve reserve
       // for an uncompressed copy plus bounded ZIP/resource-fork overhead.
-      capacity(candidate, appBytes(copy) + 64 * 1024 ** 2);
+      capacity(candidate, signedPayload.bytes + 64 * 1024 ** 2);
       phase = 'qualification-package';
       c.native('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', copy, archive], 300000);
       fs.chmodSync(archive, 0o600); const archiveItem = custody.file(archive, 3 * 1024 ** 3, true);
       const archiveBinding = { file: archive, sha256: custody.hash(archiveItem), bytes: archiveItem.size };
       fs.fsyncSync(archiveItem.fd); signature(copy, false); resources(copy, allRows);
       t.packagedMain(copy, asar.module, mainBytes, packageManifest, 'final'); sealed.stable();
+      c.need(describeSignedPayload(copy).sha256 === signedPayload.sha256);
       assertOriginalApp(app, accepted, recovery, rows, custody); t.frozen(input.toolingSourceCommit); custody.stable(); capacity(candidate);
       const toolVersions = Object.fromEntries([esbuild, builder, electron, notarizer, asar, protobuf].map((item, index) => [['esbuild', 'electron-builder', 'electron', '@electron/notarize', '@electron/asar', 'protobufjs'][index], item.version]));
       const receipt = closed({ kind: 'aglit-customer-mac-identify-recovery-signed-package-v1', sourceCommit: input.toolingSourceCommit,
-        buildInputSha256: c.sha(inputBytes), originalAcceptanceReceiptSha256: input.originalAcceptanceReceiptSha256,
+        buildInputSha256: c.sha(inputBytes), signedTreeSha256: signedPayload.sha256, originalAcceptanceReceiptSha256: input.originalAcceptanceReceiptSha256,
         originalAsarSha256: accepted.asarSha256, recoveryInputSha256: input.recoveryInputSha256, materialSha256: input.materialSha256,
         mainSha256: packed.mainSha256, asarSha256: packed.asarSha256, signedApp: copy, archive: archiveBinding, sealedPayload, toolVersions,
         copiedAcceptedRuntime: true, notarized: false, nativeExecuted: false, qualificationExecuted: false, distributionEligible: false }, buildSchema.$defs.receipt);
