@@ -8,7 +8,7 @@ const {measure}=require('../../../scripts/deploy/release-timings.cjs');
 const git=args=>execFileSync('git',['-C',repo,...args],{stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim();
 const windows=process.platform==='win32'?require('../../../scripts/deploy/customer-controller-windows-custody.cjs'):null;
 const admitCanonicalQueues=process.platform==='darwin'?require('../../../scripts/vm/mac/customer-factory-qualification/build-supervision.cjs').admitCanonicalQueues:null;
-function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real);
+function own(name){const file=require.resolve(name+'/package.json',{paths:[controller]});const real=fs.realpathSync(file),relative=path.relative(repo,real).split(path.sep).join('/');
  if(!relative||relative.startsWith('..')||path.isAbsolute(relative)||!relative.includes('node_modules/'))throw Error('Own task dependency installation required');
  const p=JSON.parse(fs.readFileSync(real));const lock=fs.readFileSync(path.join(repo,'pnpm-lock.yaml'),'utf8'),section=lock.split('  packages/host-app:\n')[1]?.split(/\n  [^ ]/)[0];
  const lines=section?.split('\n'),at=lines?.indexOf('      '+name+':'),version=at>=0?lines.slice(at+1,at+5).find(x=>x.startsWith('        version: '))?.slice(17).split('(')[0]:undefined;
