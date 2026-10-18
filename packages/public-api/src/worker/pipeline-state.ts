@@ -22,7 +22,7 @@ import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
 import registry from '../../../pipeline/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
-import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
+import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -575,6 +575,10 @@ export class PipelineState {
       const blocked=this.policies.blocking({action:command.action,deviceIds,releaseId:'releaseId' in command?command.releaseId:undefined});
       if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
       if(!['inventory','sanity','build'].includes(command.action)&&deviceIds.some(id=>[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',id,id,Date.now())].length))throw new Conflict('An audited feature worker owns this original device; inspect its original outcome');
+      // Freeze and validate the fresh exact-source native admission before it
+      // can relax artifact-only concurrency. Existing jobs remain untouched.
+      const hostProducer=this.freezeHostProducer(command,deviceIds);
+      const nativeBuild={...command,...hostProducer,deviceIds};
       const active = this.active();
       for (const other of active) {
         if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
@@ -585,11 +589,11 @@ export class PipelineState {
         // pins, native approvals and active/unknown owners.
         if(command.action==='maintenance'&&other.state==='uncertain'&&other.action!=='maintenance')continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
-        if (command.action === 'build' && other.action === 'build' && other.state === 'uncertain') throw new Conflict('Reconcile the unconfirmed GitHub build before requesting another');
+        if(command.action==='build'&&other.action==='build'&&hostProducer.hostProducerAdmission&&other.deploymentTarget==='host-controller'&&other.sha===command.sha)throw new Conflict('An original host build already owns this source; inspect its existing outcome');
+        if(command.action==='build'&&other.action==='build'&&other.state==='uncertain'&&!pipelineIndependentNativeHostBuild(nativeBuild,other))throw new Conflict('Reconcile the unconfirmed build before requesting this source');
         if (command.action !== 'build' && other.action !== 'build') throw new Conflict('A command already owns these devices; reconcile it before rollback or promotion');
       }
       if (active.length >= 20) throw new Conflict('Pipeline queue is full');
-      const hostProducer=this.freezeHostProducer(command,deviceIds);
       const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor,
         ...hostProducer,
         ...('releaseId' in command?{buildMode:this.read(command.releaseId)?.buildMode,...(this.read(command.releaseId)?.hostProducerAdmission?{hostProducerAdmission:this.read(command.releaseId)!.hostProducerAdmission,hostProducerRecipeId:this.read(command.releaseId)!.hostProducerRecipeId,hostProducerObservedAt:this.read(command.releaseId)!.hostProducerObservedAt}:{})}:{}),
