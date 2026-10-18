@@ -201,8 +201,10 @@ def require_legacy_guard(state, store_job="idle-legacy-failed-dependency-retenti
     require(store.get("pid") == os.getppid() and store.get("jobId") == store_job,
             "original-legacy-store-lease-required")
     node = guards.run(["/bin/ps", "-p", str(os.getppid()), "-o", "comm="], timeout=5).stdout.strip()
-    guards.run([node, "-e", "require(process.argv[1]).assertIdleLanes(process.argv[2])",
-                str(Path(__file__).with_name("pipeline-package-store.cjs")), str(root)], timeout=5)
+    idle = guards.run([node, "-e", "require(process.argv[1]).assertIdleLanes(process.argv[2])",
+                       str(Path(__file__).with_name("pipeline-package-store.cjs")), str(root)],
+                      timeout=5, check=False)
+    require(idle.returncode == 0, "original-legacy-idle-lane-admission-unavailable")
 
 
 def scoped_manual_references(source):
@@ -219,7 +221,7 @@ def scoped_manual_references(source):
             "manual-live-open-cwd-map-reference-or-incomplete-inventory")
 
 
-def manual_inspect(repo, state, source, sha):
+def manual_source_identity(repo, source, sha):
     require(source.is_absolute(), "absolute-manual-worktree-required")
     directory(source)
     common = Path(guards.git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
@@ -246,6 +248,11 @@ def manual_inspect(repo, state, source, sha):
             target = Path(selected).resolve()
             require(target != source and source not in target.parents, "manual-configured-runtime-root-pin")
     scoped_manual_references(source)
+    return branch
+
+
+def manual_inspect(repo, state, source, sha):
+    branch = manual_source_identity(repo, source, sha)
     snapshot = dependency_snapshot(source, sha, int(time.time() * 1000))
     modules = json.loads((source / "node_modules/.modules.yaml").read_text())
     require(set(modules) == {"allowBuilds", "hoistPattern", "hoistedLocations", "ignoredBuilds", "included",
@@ -341,6 +348,166 @@ def manual_inspect(repo, state, source, sha):
             "sparseWorkspaceLinks": sorted(sparse_workspace_links, key=lambda row: row["path"])}
 
 
+def private_manual_record(path):
+    initial = path.lstat()
+    require(stat.S_ISREG(initial.st_mode) and not path.is_symlink(),
+            "manual-private-original-record-required")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1
+                and before.st_uid == os.getuid() and not (before.st_mode & 0o077)
+                and 0 < before.st_size <= 65536
+                and (initial.st_dev, initial.st_ino) == (before.st_dev, before.st_ino),
+                "manual-private-original-record-required")
+        raw = stream.read(65537)
+        after = os.fstat(stream.fileno())
+        require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)
+                and path.lstat().st_ino == before.st_ino, "manual-original-record-changed")
+    return json.loads(raw), raw
+
+
+def manual_source_unchanged(source, selection):
+    status = guards.git(source, "status", "--porcelain=v1", "--untracked-files=normal", timeout=15).stdout
+    diff = guards.git(source, "diff", "HEAD", "--binary", "--full-index", "--abbrev=40", "--no-ext-diff", timeout=15).stdout
+    require(hashlib.sha256(status.encode()).hexdigest() == selection["preservedSourceStatusSha256"]
+            and hashlib.sha256(diff.encode()).hexdigest() == selection["preservedSourceDiffSha256"],
+            "manual-preserved-source-changed")
+
+
+def manual_resume_selection(repo, state, source, sha, plan_path, intent):
+    """Resume an original accepted intent, never infer ownership from leftovers."""
+    plan, _ = private_manual_record(plan_path)
+    original, raw = private_manual_record(intent)
+    require(isinstance(plan, dict) and set(plan) == {"version", "scope", "selection"}
+            and plan["version"] == 1 and plan["scope"] == "explicit-manual-generated-dependencies"
+            and isinstance(original, dict) and set(original) == {"state", "plan"}
+            and original["state"] == "retiring" and original["plan"] == plan,
+            "manual-original-retiring-intent-required")
+    selection = plan["selection"]
+    fields = {"path", "head", "branch", "metadata", "packageInputs", "targets",
+              "preservedSourceStatusSha256", "preservedSourceDiffSha256"}
+    require(isinstance(selection, dict) and fields <= set(selection) <= fields | {"sparseWorkspaceLinks"}
+            and selection["path"] == str(source) and selection["head"] == sha,
+            "manual-original-selection-required")
+    require(manual_source_identity(repo, source, sha) == selection["branch"],
+            "manual-original-recovery-branch-changed")
+    manual_source_unchanged(source, selection)
+    metadata = selection["metadata"]
+    require(isinstance(metadata, dict) and set(metadata) == {".modules.yaml", ".pnpm-workspace-state-v1.json"},
+            "manual-original-pnpm-evidence-required")
+    for stamp in metadata.values():
+        require(isinstance(stamp, dict) and set(stamp) == {"sha256", "dev", "ino", "mtimeNs", "ctimeNs"}
+                and isinstance(stamp["sha256"], str) and re.fullmatch(r"[a-f0-9]{64}", stamp["sha256"])
+                and all(type(stamp[k]) is int and stamp[k] > 0 for k in ("dev", "ino", "mtimeNs", "ctimeNs")),
+                "manual-original-pnpm-evidence-invalid")
+    inputs = selection["packageInputs"]
+    require(isinstance(inputs, dict) and 4 <= len(inputs) <= 256
+            and {str(source / n) for n in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc")} <= set(inputs),
+            "manual-original-package-inputs-required")
+    for name, digest in inputs.items():
+        path = Path(name)
+        relative = path.relative_to(source)
+        require(relative.parts in [(n,) for n in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", ".npmrc")]
+                or len(relative.parts) == 3 and relative.parts[0] == "packages"
+                and relative.parts[-1] == "package.json", "manual-original-input-outside-source")
+        directory(path.parent)
+        st = path.lstat()
+        require(stat.S_ISREG(st.st_mode) and not path.is_symlink() and st.st_uid == os.getuid()
+                and 0 < st.st_size <= 32 * 1024 ** 2 and isinstance(digest, str)
+                and re.fullmatch(r"[a-f0-9]{64}", digest), "manual-original-input-protected")
+        value = path.read_bytes()
+        require(hashlib.sha256(value).hexdigest() == digest
+                and value.decode().rstrip("\n") == guards.git(source, "show", sha + ":" + str(relative), timeout=10).stdout.rstrip("\n"),
+                "manual-original-input-changed")
+    targets = selection["targets"]
+    require(isinstance(targets, list) and 1 <= len(targets) <= 128,
+            "manual-original-targets-required")
+    seen, present = set(), False
+    for target in targets:
+        require(isinstance(target, dict) and set(target) == {"path", "dev", "ino", "mtimeNs", "ctimeNs"},
+                "manual-original-target-identity-required")
+        path = Path(target["path"])
+        relative = path.relative_to(source)
+        require(relative.parts == ("node_modules",) or len(relative.parts) == 3
+                and relative.parts[0] == "packages" and relative.parts[-1] == "node_modules",
+                "manual-original-target-outside-generated-dependencies")
+        require(str(path) not in seen and str(path.parent / "package.json") in inputs
+                and all(type(target[k]) is int and target[k] > 0 for k in ("dev", "ino", "mtimeNs", "ctimeNs"))
+                and target["dev"] == source.stat().st_dev == metadata[".modules.yaml"]["dev"],
+                "manual-original-target-invalid")
+        seen.add(str(path))
+        directory(path.parent)
+        if os.path.lexists(path):
+            present = True
+            directory(path)
+            st = path.lstat()
+            require(st.st_uid == os.getuid() and (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+                    == (target["dev"], target["ino"], target["mtimeNs"], target["ctimeNs"]),
+                    "manual-interrupted-target-changed-protected")
+        else:
+            require(not present, "manual-target-absence-is-not-original-deletion-prefix")
+    require(targets[0]["path"] == str(source / "node_modules"), "manual-original-root-target-required")
+    if os.path.lexists(source / "node_modules"):
+        require(manual_inspect(repo, state, source, sha) == selection,
+                "manual-original-unstarted-selection-changed")
+    return plan, raw
+
+
+def manual_record_atomic(path, value):
+    temporary = path.with_name(path.name + "." + str(time.time_ns()) + ".tmp")
+    with open(temporary, "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as stream:
+        json.dump(value, stream); stream.flush(); os.fsync(stream.fileno())
+    os.replace(temporary, path)
+    fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def resume_manual_dependencies(args, plan_path, intent, ledger, record):
+    source, sha = args.manual_worktree, args.expected_head
+    plan, original = manual_resume_selection(args.repo, args.state_directory, source, sha, plan_path, intent)
+    digest = hashlib.sha256(original).hexdigest()
+    backup = ledger / (intent.stem + "-original-" + digest + ".json")
+    if not os.path.lexists(backup):
+        with open(backup, "xb", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+            out.write(original); out.flush(); os.fsync(out.fileno())
+    require(private_manual_record(backup)[1] == original, "manual-original-intent-backup-changed")
+    receipt = ledger / (intent.stem + "-resume-" + str(time.time_ns()) + ".json")
+    progress = {"state": "retiring", "originalIntentSha256": digest, "originalIntentBackup": str(backup),
+                "planPath": str(plan_path), "removedTargets": []}
+    manual_record_atomic(receipt, progress)
+    record.update(intentPath=str(intent), recoveryReceiptPath=str(receipt), resumed=True)
+    selection = plan["selection"]
+    for target in selection["targets"]:
+        path = Path(target["path"])
+        require_legacy_guard(args.state_directory, "idle-manual-worktree-dependency-retention")
+        scoped_manual_references(source)
+        require(private_manual_record(intent)[1] == original, "manual-original-intent-changed")
+        if os.path.lexists(path):
+            directory(path)
+            st = path.lstat()
+            require(st.st_uid == os.getuid() and (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns)
+                    == (target["dev"], target["ino"], target["mtimeNs"], target["ctimeNs"]),
+                    "manual-interrupted-target-changed-protected")
+            shutil.rmtree(path)
+        require(not os.path.lexists(path), "manual-original-target-removal-unconfirmed")
+        progress["removedTargets"].append(str(path))
+        manual_record_atomic(receipt, progress)
+    require_legacy_guard(args.state_directory, "idle-manual-worktree-dependency-retention")
+    require(manual_source_identity(args.repo, source, sha) == selection["branch"],
+            "manual-original-recovery-branch-changed")
+    manual_source_unchanged(source, selection)
+    require(private_manual_record(intent)[1] == original, "manual-original-intent-changed")
+    manual_record_atomic(intent, {"state": "completed", "plan": plan})
+    progress["state"] = "completed"
+    manual_record_atomic(receipt, progress)
+    record.update(action="retired-manual-generated-dependencies", selection=selection, planPath=str(plan_path))
+
+
 def manual_main(args):
     """Explicit generated-only operator selection; never assert failed-job authority."""
     require(args.owner_observation is None and not args.legacy_dependencies_only
@@ -364,6 +531,19 @@ def manual_main(args):
         record = {"action": "keep", "scope": "explicit-manual-generated-dependencies", "path": str(source), "head": sha}
         try:
             guards.git(args.repo, "fetch", "origin", "master", timeout=15)
+            if os.path.lexists(intent):
+                if args.apply:
+                    resume_manual_dependencies(args, plan_path, intent, ledger, record)
+                else:
+                    plan, _ = manual_resume_selection(args.repo, state, source, sha, plan_path, intent)
+                    record.update(action="would-retire-manual-generated-dependencies", selection=plan["selection"],
+                                  planPath=str(plan_path), intentPath=str(intent), resumed=True)
+                record.update(freeBytesBefore=before, freeBytesAfter=free_bytes(state))
+                record["netFreeBytes"] = record["freeBytesAfter"] - before
+                with open(ledger / (str(time.time_ns()) + ".json"), "x", opener=lambda file, flags: os.open(file, flags, 0o600)) as out:
+                    json.dump(record, out); out.flush(); os.fsync(out.fileno())
+                print(json.dumps(record, sort_keys=True))
+                return 0
             selection = manual_inspect(args.repo, state, source, sha)
             plan = {"version": 1, "scope": record["scope"], "selection": selection}
             if args.apply:
