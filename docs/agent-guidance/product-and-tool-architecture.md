@@ -214,6 +214,14 @@ unknown. Never infer process count or current PID from an old inventory sample.
 
 Gemini CLI is retired: it is not a sign-in option, provider alias, local-home discovery source, account-import target or routed fallback. Legacy stored provider values remain readable with no executable models; retired setup endpoints return 410. CLI-status and installation contracts omit Gemini fields. Do not import, authenticate or retry Gemini from persisted legacy settings.
 
+Native host installer builds use immutable job-owned scratch outputs. A fresh
+exact-master producer admission can queue a distinct source beside an earlier
+native host artifact build, including an uncertain one. The original job, output
+custody and quarantine stay intact; the same source cannot be replayed while its
+host build is active or uncertain. This does not reconcile a job, change a VM,
+relax deployment ownership, admit legacy GitHub builds, or replace native lane
+and output isolation.
+
 ### Persisted chat work admission
 
 Substantial authenticated chat requests use the existing task scheduler and AIDE

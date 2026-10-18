@@ -1,6 +1,13 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 export type PipelineCommand = components['schemas']['PipelineCommand'];
 export type PipelineJob = components['schemas']['PipelineJob'] & { lease?:string; leaseExpiresAt?:number };
+// Artifact builds own immutable scratch outputs, never the original VM or an
+// earlier build's quarantine. Both jobs must carry their native admission;
+// legacy/GitHub work and replay of the same source remain exclusive.
+export function pipelineIndependentNativeHostBuild(candidate:Pick<PipelineJob,'action'|'deploymentTarget'|'sha'|'hostProducerRecipeId'|'hostProducerAdmission'|'deviceIds'>,prior:PipelineJob):boolean {
+  const native=(job:typeof candidate)=>job.action==='build'&&job.deploymentTarget==='host-controller'&&job.hostProducerAdmission?.buildFlavor==='managed-existing-vm'&&job.hostProducerAdmission.sourceCommit===job.sha&&job.hostProducerAdmission.recipeId===job.hostProducerRecipeId&&job.deviceIds.length>0&&job.deviceIds.every(id=>job.hostProducerAdmission!.deviceIds.includes(id));
+  return native(candidate)&&native(prior)&&candidate.sha!==prior.sha;
+}
 export function pipelineOwnedDeviceIds(job: PipelineJob): string[] {
   return job.state==='uncertain'?job.deviceIds.filter(id=>!job.reconciledDeviceIds?.includes(id)):job.deviceIds;
 }
