@@ -99,3 +99,24 @@ enrollment, VMs or live jobs. Before activation the native owner must:
 Missing publisher configuration or either admitted listener leaves Windows
 unqualified. Do not synthesize a predecessor, publisher ID, native receipt,
 backend ticket or physical host proof.
+
+## Native command routing integration
+
+The Windows command loop must request `{action: 'claim', platform: 'win'}`. The
+backend applies this optional filter before preparing deploy workflows and
+before selecting a command: every device must have exactly one original target
+entry matching Windows, and empty, mixed or unknown targets are excluded.
+Omitting the filter retains the existing authenticated runner behavior. The
+filter narrows routing; it grants no device or physical-host authority.
+
+The exclusive native owner must also scope background guest-feature and
+host-acceptance collectors to their supported Windows/original-host targets, or
+keep those collectors disabled. A qualified socket pair does not authorize an
+unscoped Windows worker to consume Mac tasks or inspect unsupported hosts.
+Native per-device identity, host/VM custody and all release gates still apply.
+
+Windows collectors must likewise send `platform: win` with `feature-pending` and
+`host-feature-pending`. Both selectors read each original Windows device through
+a `(device_id, created_at, job_id)` index, contribute at most four candidates per
+device, then merge a bounded result of four. Filtering occurs before pagination
+and cursor wrapping. Omitted platform retains existing fleet-wide reads.

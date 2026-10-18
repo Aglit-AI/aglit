@@ -1,15 +1,50 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {parsePipelineCommand} from './pipeline-contract';
-import {parseNativeDesktopQualification,matchingNativeDesktopPair,parseWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor} from './pipeline-desktop-qualification';
+import {parseNativeDesktopQualification,matchingNativeDesktopPair,parseWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches} from './pipeline-desktop-qualification';
 import {PipelineRunnerSockets} from './pipeline-runner-sockets';
 import {runnerCredentialDigest} from './pipeline-runner-auth';
+import {DatabaseSync} from 'node:sqlite';
+import {nativePlatformDeviceIds,nativePendingQuery} from './pipeline-native-command-routing';
 
 const now=Date.now(),sha='a'.repeat(40),digest='b'.repeat(64),id='12345678-1234-1234-1234-123456789012';
 const profile={configurationDigest:digest,publisherKeyId:'c'.repeat(64),physicalHardwareId:id,runtimeSid:'S-1-5-21-1778931381-4266543411-850914771-1001'};
 const windows={version:2 as const,platform:'win' as const,producer:'managed-shell-v1' as const,jobId:id,source:sha,planDigest:digest,pid:123,birthDigest:digest,checkedAt:now,deviceId:'ecc0ab8810cb1ebf' as const,physicalHost:'allens-windows.tailnet.ts.net' as const,...profile};
 const mac={version:1 as const,platform:'mac' as const,producer:'managed-shell-v1' as const,jobId:id,source:sha,configurationDigest:digest,planDigest:digest,pid:456,birthDigest:digest,checkedAt:now};
 const command={action:'resource-release',requestId:'windows-admission',sha,flowId:'public-api',resourceId:'public-worker',channel:'production',listenerUpdateOnly:true,listenerPlatform:'win'};
+test('Windows command routing excludes Mac, mixed, empty, unknown and ambiguous original targets',()=>{
+ const targets=[{deviceId:'win-device',platform:'win'},{deviceId:'mac-device',platform:'mac'}];
+ const jobs=[{deviceIds:['mac-device']},{deviceIds:['win-device']},{deviceIds:['win-device','mac-device']},{deviceIds:[]},{deviceIds:['unknown']}];
+ assert.deepEqual(jobs.filter(j=>nativeCommandScopeMatches(j.deviceIds,'win',targets)),[jobs[1]]);
+ assert.deepEqual(jobs.filter(j=>nativeCommandScopeMatches(j.deviceIds,undefined,targets)),jobs);
+ assert.equal(nativeCommandScopeMatches(['win-device'],'win',[...targets,targets[0]]),false);
+ assert.equal(nativeCommandScopeMatches(['win-device'],'linux',targets),false);
+ assert.equal(nativeCommandScopeMatches(['mac-device'],'mac',targets),true);
+});
+test('scoped acceptance reads filter before limits, use device indexes, and wrap the original cursor',()=>{
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec('CREATE TABLE jobs(id TEXT PRIMARY KEY,data TEXT);CREATE TABLE feature_waiters(created_at INTEGER,job_id TEXT,device_id TEXT,PRIMARY KEY(job_id,device_id));CREATE TABLE host_feature_waiters(created_at INTEGER,job_id TEXT,device_id TEXT,PRIMARY KEY(job_id,device_id));CREATE INDEX feature_native_cursor ON feature_waiters(device_id,created_at,job_id);CREATE INDEX host_feature_native_cursor ON host_feature_waiters(device_id,created_at,job_id);');
+  const macId='1'.repeat(16),winId='2'.repeat(16),otherWinId='3'.repeat(16);db.exec('BEGIN');
+  for(let n=0;n<1010;n++){const id='job-'+String(n).padStart(4,'0'),device=n<1000?macId:n%2?otherWinId:winId;db.prepare('INSERT INTO jobs VALUES (?,?)').run(id,'{}');for(const table of ['feature_waiters','host_feature_waiters'])db.prepare('INSERT INTO '+table+' VALUES (?,?,?)').run(n,id,device);}
+  for(const table of ['feature_waiters','host_feature_waiters'])for(let n=1;n<10;n++)db.prepare('INSERT INTO '+table+' VALUES (?,?,?)').run(n,'orphan-'+n,winId);
+  db.exec('COMMIT');
+  const ids=nativePlatformDeviceIds('win',[{deviceId:macId,platform:'mac'},{deviceId:winId,platform:'win'},{deviceId:otherWinId,platform:'win'}]);
+  for(const kind of ['guest','host'] as const){
+   const read=(cursor:any,direction:'after'|'through',limit:number)=>{const q=nativePendingQuery(kind,ids,cursor,direction,limit)!;return db.prepare(q.sql).all(...q.params) as any[];};
+   const first=nativePendingQuery(kind,ids,{created_at:0,job_id:'',device_id:''},'after',4)!;
+   assert.deepEqual(db.prepare(first.sql).all(...first.params).map((r:any)=>r.device_id),[winId,otherWinId,winId,otherWinId]);
+   const plan=db.prepare('EXPLAIN QUERY PLAN '+first.sql).all(...first.params).map((r:any)=>r.detail).join('\n');assert.match(plan,/SEARCH .* USING COVERING INDEX (feature|host_feature)_native_cursor/);
+   const cursor={created_at:1008,job_id:'job-1008',device_id:winId},tail=read(cursor,'after',4);tail.push(...read(cursor,'through',4-tail.length));assert.deepEqual(tail.map(r=>r.job_id),['job-1009','job-1000','job-1001','job-1002']);
+   const legacy=nativePendingQuery(kind,undefined,{created_at:0,job_id:'',device_id:''},'after',4)!;assert.equal((db.prepare(legacy.sql).all(...legacy.params)[0] as any).device_id,macId);
+  }
+  assert.equal(nativePendingQuery('guest',[],{created_at:0,job_id:'',device_id:''},'after',4),null);
+  assert.throws(()=>nativePlatformDeviceIds('claimed-role',[]));
+  assert.throws(()=>nativePendingQuery('guest',['untrusted'],{created_at:0,job_id:'',device_id:''},'after',4));
+  const maximum=nativePendingQuery('guest',[winId,otherWinId,...Array.from({length:30},(_,i)=>(i+1).toString(16).padStart(16,'0'))],{created_at:0,job_id:'',device_id:''},'after',4)!;
+  assert.equal(maximum.params.length,36);assert.equal(db.prepare(maximum.sql).all(...maximum.params).length,4);
+ }finally{db.close();}
+});
 
 test('Windows admission requires an explicit listener-only operator command',()=>{
  assert.equal((parsePipelineCommand(command) as any).listenerPlatform,'win');
