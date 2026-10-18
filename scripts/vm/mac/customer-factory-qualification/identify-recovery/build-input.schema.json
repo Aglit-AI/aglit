@@ -290,8 +290,18 @@
       }
     },
     "currentLifetimeCompileBinding": {
-      "description": "Unadmitted until an actual canonical compiler receipt and exact frozen corrected guardian source/output/code-prefix binding are reviewed. Historical 8988 bindings above remain unchanged.",
-      "const": null
+      "description": "Actual canonical e978 original-physical compilation: new guardian includes headless launch and exact config-content custody. Historical 8988 source/receipt bindings remain unchanged. Signed admission additionally requires the existing strict publisher, hardened runtime and empty entitlements.",
+      "const": {
+        "compileSourceCommit": "e9784ee490801ab93cd88c68d3bb7486f0c0bd1e",
+        "compilerReceiptSha256": "354fd26c58c8d9698b6d7a4ba4cf0dceb0c788748d2bb86ce0e63cef241acdce",
+        "sourcePath": "packages/desktop-app/electron/customer-tart-lifetime.swift",
+        "sourceGitBlob": "b475409ed63eac296c479922ea68fbe616d66d99",
+        "sourceBytes": 29188,
+        "sourceSha256": "4abdce6cf5899d8bb1426ba5cc4ee18d4f09c5778d5589172faf8f212e522581",
+        "unsignedBytes": 161848,
+        "unsignedSha256": "abdfd783f939d025cfabe694424f8dbe8df8974c74690e85979ea267329b7a52",
+        "codePrefixSha256": "3b2893e3e4d1602632e7257ebd20397efc061f3f62a5f4f3140f921a49e21747"
+      }
     }
   }
 }
