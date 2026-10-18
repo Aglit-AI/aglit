@@ -110,6 +110,19 @@ func stable(_ fd: Int32, _ name: String, _ original: stat) throws {
     var held = stat(); var named = stat()
     try need(fstat(fd, &held) == 0 && lstat(name, &named) == 0 && same(original, held) && same(original, named))
 }
+// Tart/OS metadata may update ctime without changing this fixed configuration.
+// Admit that only after our child starts, with exact held bytes and all other
+// identity/content stamps pinned. Ctime must remain stable during each read.
+func stableConfiguration(_ fd: Int32, _ name: String, _ original: stat, _ expectedHash: String) throws -> stat {
+    func sameRead(_ a: stat, _ b: stat) -> Bool { same(a, b) && a.st_gid == b.st_gid && a.st_flags == b.st_flags }
+    var before = stat(); var named = stat(); var after = stat(); var final = stat()
+    try need(fstat(fd, &before) == 0 && lstat(name, &named) == 0)
+    var baseline = original; baseline.st_ctimespec = before.st_ctimespec
+    try need(sameRead(baseline, before) && sameRead(before, named))
+    try need(hash(fd, maximum: 65536) == expectedHash)
+    try need(fstat(fd, &after) == 0 && lstat(name, &final) == 0 && sameRead(before, after) && sameRead(before, final))
+    return after
+}
 func hash(_ fd: Int32, maximum: Int64) throws -> String {
     var digest = SHA256(); var offset: Int64 = 0; var bytes = [UInt8](repeating: 0, count: 65536)
     while true {
@@ -330,10 +343,13 @@ func run() throws {
     try need(tartStamp.st_size == tartBytes && tartStamp.st_uid == getuid() && tartStamp.st_mode & 0o022 == 0 && hash(tartFD, maximum: tartBytes) == tartHash && hash(configFD, maximum: 65536) == configurationHash)
     lifetimeDiagnosticPhase = .tart_publisher
     try publisher(executable, rule: tartRule, noEntitlements: false)
+    var ownedChildStarted = false; var observedConfigStamp = configStamp
     let custody = {
         lifetimeDiagnosticPhase = .parent_custody
         try owner(); lifetimeDiagnosticPhase = .config_stability
-        try stable(configFD, config, configStamp); lifetimeDiagnosticPhase = .tart_stability
+        if ownedChildStarted { observedConfigStamp = try stableConfiguration(configFD, config, configStamp, configurationHash) }
+        else { try stable(configFD, config, configStamp) }
+        lifetimeDiagnosticPhase = .tart_stability
         try stable(tartFD, executable, tartStamp)
         lifetimeDiagnosticPhase = .directory_stability
         for (name, original) in heldDirectories { try need(sameDirectory(original, directory(name))) }
@@ -352,19 +368,20 @@ func run() throws {
     let tart = OwnedTart(); var settled = false
     defer { if !settled { do { try tart.stop(); try groupSettled() } catch { emitLifetimeDiagnostic(.owned_child_cleanup); _exit(3) } } }
     try tart.start(executable: executable, vm: vm, home: home)
-    try custody(); lifetimeDiagnosticPhase = .child_live
+    lifetimeDiagnosticPhase = .child_live
     try tart.live(); lifetimeDiagnosticPhase = .child_path
     try need(processPath(tart.pid) == executable)
     lifetimeDiagnosticPhase = .child_publisher
     try publisher(executable, rule: tartRule, noEntitlements: false, pid: tart.pid)
+    ownedChildStarted = true; try custody()
     let lockDeadline = now() + 15; var configChildFD: Int32?
     while configChildFD == nil {
         try custody(); lifetimeDiagnosticPhase = .config_lock_deadline
         try need(now() < lockDeadline)
         lifetimeDiagnosticPhase = .config_child_descriptor
-        if let fd = try tart.configDescriptor(configStamp), try exclusiveLock(configFD, owner: tart.pid) {
+        if let fd = try tart.configDescriptor(observedConfigStamp), try exclusiveLock(configFD, owner: tart.pid) {
             try custody(); lifetimeDiagnosticPhase = .config_lock_proof
-            try need(try tart.configDescriptor(configStamp, originalFD: fd) != nil && exclusiveLock(configFD, owner: tart.pid))
+            try need(try tart.configDescriptor(observedConfigStamp, originalFD: fd) != nil && exclusiveLock(configFD, owner: tart.pid))
             configChildFD = fd
         }
         else { usleep(50000) }
@@ -379,9 +396,9 @@ func run() throws {
         try tart.live(); lifetimeDiagnosticPhase = .lease_deadline
         try need(now() < leaseDeadline)
         lifetimeDiagnosticPhase = .config_lock_proof
-        try need(try tart.configDescriptor(configStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
+        try need(try tart.configDescriptor(observedConfigStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
         try custody(); lifetimeDiagnosticPhase = .config_lock_proof
-        try need(try tart.configDescriptor(configStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
+        try need(try tart.configDescriptor(observedConfigStamp, originalFD: configChildFD) != nil && exclusiveLock(configFD, owner: tart.pid))
         lifetimeDiagnosticPhase = .lease_input
         var input = pollfd(fd: 0, events: Int16(POLLIN), revents: 0)
         let ready = poll(&input, 1, 100); if ready < 0 && errno == EINTR { continue }; try need(ready >= 0 && input.revents & Int16(POLLERR | POLLNVAL) == 0)

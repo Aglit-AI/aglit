@@ -12,7 +12,7 @@ const sameFile = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.in
 export class PhysicalCustody {
   constructor(private readonly reject: () => Error) {}
   private directories = new Map<string, { fd: FileHandle; stamp: fs.Stats }>();
-  private files = new Map<string, { fd: FileHandle; stamp: fs.Stats }>();
+  private files = new Map<string, { fd: FileHandle; stamp: fs.Stats; configuration?: { sha256: string; stamp: fs.BigIntStats } }>();
   async directory(file: string, privateDirectory = false) {
     const st = await physicalFs.promises.lstat(file);
     if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== uid || (st.mode & (privateDirectory ? 0o077 : 0o022)) ||
@@ -36,8 +36,37 @@ export class PhysicalCustody {
       const fd = await physicalFs.promises.open(file, physicalFs.constants.O_RDONLY | physicalFs.constants.O_NOFOLLOW);
       held = { fd, stamp: await fd.stat() }; this.files.set(file, held);
     }
-    if (!sameFile(held.stamp, named) || !sameFile(held.stamp, await held.fd.stat())) throw this.reject();
+    if (held.configuration) await this.configurationStable(file, held);
+    else if (!sameFile(held.stamp, named) || !sameFile(held.stamp, await held.fd.stat())) throw this.reject();
     return held;
+  }
+  /** Only the already held, hash-bound Tart config may cross native metadata access. */
+  async pinConfigurationContent(file: string, sha256: string) {
+    if (!file.endsWith('/config.json') || !/^[a-f0-9]{64}$/.test(sha256)) throw this.reject();
+    const held = await this.file(file, 32768, true);
+    const stamp = await held.fd.stat({ bigint: true });
+    if (held.configuration || await this.hash(file, 32768, true) !== sha256) throw this.reject();
+    const exact = (value: fs.BigIntStats) => (['dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtimeNs', 'ctimeNs'] as const)
+      .every(key => value[key] === stamp[key]);
+    if (!exact(await held.fd.stat({ bigint: true })) || !exact(await physicalFs.promises.lstat(file, { bigint: true }))) throw this.reject();
+    held.configuration = { sha256, stamp }; await this.configurationStable(file, held);
+  }
+  private async configurationStable(file: string, held: { fd: FileHandle; configuration?: { sha256: string; stamp: fs.BigIntStats } }) {
+    const pin = held.configuration; if (!pin) throw this.reject();
+    const before = await held.fd.stat({ bigint: true });
+    const named = await physicalFs.promises.lstat(file, { bigint: true });
+    const keys = ['dev', 'ino', 'uid', 'gid', 'mode', 'nlink', 'size', 'mtimeNs', 'ctimeNs'] as const;
+    const same = (a: fs.BigIntStats, b: fs.BigIntStats) => keys.every(key => a[key] === b[key]);
+    if (!before.isFile() || !named.isFile() || keys.some(key => key !== 'ctimeNs' && before[key] !== pin.stamp[key]) || !same(before, named)) throw this.reject();
+    const bytes = Buffer.alloc(Number(before.size));
+    try {
+      for (let at = 0; at < bytes.length;) {
+        const { bytesRead } = await held.fd.read(bytes, at, bytes.length - at, at);
+        if (!bytesRead) throw this.reject(); at += bytesRead;
+      }
+      if (createHash('sha256').update(bytes).digest('hex') !== pin.sha256 || !same(before, await held.fd.stat({ bigint: true })) ||
+          !same(before, await physicalFs.promises.lstat(file, { bigint: true }))) throw this.reject();
+    } finally { bytes.fill(0); }
   }
   async hash(file: string, limit: number, privateFile = false) {
     const held = await this.file(file, limit, privateFile); const hash = createHash('sha256'); const chunk = Buffer.alloc(1048576);
@@ -64,8 +93,11 @@ export class PhysicalCustody {
       if (named.dev !== held.stamp.dev || named.ino !== held.stamp.ino || current.dev !== named.dev || current.ino !== named.ino ||
           named.uid !== uid || named.mode !== held.stamp.mode || named.isSymbolicLink()) throw this.reject();
     }
-    for (const [file, held] of this.files) if (!sameFile(held.stamp, await held.fd.stat()) ||
-        !sameFile(held.stamp, await physicalFs.promises.lstat(file))) throw this.reject();
+    for (const [file, held] of this.files) {
+      if (held.configuration) await this.configurationStable(file, held);
+      else if (!sameFile(held.stamp, await held.fd.stat()) ||
+          !sameFile(held.stamp, await physicalFs.promises.lstat(file))) throw this.reject();
+    }
   }
   async sync(file: string) { const held = this.directories.get(file); if (!held) throw this.reject(); await this.stable(); await held.fd.sync(); await this.stable(); }
   async close() { for (const h of [...this.files.values(), ...this.directories.values()]) await h.fd.close(); this.files.clear(); this.directories.clear(); }

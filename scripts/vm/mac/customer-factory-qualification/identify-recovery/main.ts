@@ -214,6 +214,9 @@ async function main() {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     await app.whenReady(); app.setActivationPolicy('prohibited');
     activeDeadline = performance.now() + 180000; activeTimer = setTimeout(() => { deadlineExpired = true; interrupt(); }, 180000);
+    // Preserve strict pre-launch custody, then retain exact config content while the
+    // authenticated guardian starts Tart. Native guardian stays strict until spawn.
+    await custody.pinConfigurationContent(configPath, input.configurationSha256);
     lifetime = await stage('guardian-admission', () => bounded(30000, () => CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart,
       cloneDirectory: clone, configurationSha256: input.configurationSha256, vmId: input.vmId, signal: cancellation.signal, assertLive: assertOriginal, onOwnedChild: child => track(child, true),
       onAdmission: a => event('observation', { guardianPid: a.guardianPid, tartPid: a.tartPid, tartBirthSha256: sha(`${a.tartStartSeconds}:${a.tartStartMicros}`) }),
