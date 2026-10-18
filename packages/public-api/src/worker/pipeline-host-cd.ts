@@ -59,6 +59,7 @@ export class PipelineHostCd{
   ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS host_cd_policies(platform TEXT PRIMARY KEY,data TEXT NOT NULL,actor TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_events(request_id TEXT PRIMARY KEY,actor TEXT NOT NULL,inputs TEXT NOT NULL,result TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_desired(id INTEGER PRIMARY KEY CHECK(id=1),source TEXT NOT NULL);
+   CREATE TABLE IF NOT EXISTS host_cd_platform_desired(platform TEXT PRIMARY KEY CHECK(platform IN ('mac','win')),source TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_rollouts(platform TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_history(id TEXT PRIMARY KEY,data TEXT NOT NULL);
    CREATE TABLE IF NOT EXISTS host_cd_waiting(platform TEXT PRIMARY KEY,reason TEXT NOT NULL);
@@ -69,12 +70,27 @@ export class PipelineHostCd{
  private rollout(platform:Platform):Rollout|undefined{const r=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM host_cd_rollouts WHERE platform=?',platform)][0];return r?JSON.parse(r.data):undefined;}
  private bindings(platform:Platform,channel:'canary'|'production'):Binding[]{return pipelineTargets().filter(t=>t.channel==='canary'||channel==='production').flatMap(t=>t.devices.filter(d=>d.platform===platform).map(d=>{if(!d.host)throw new HostCdConflict("Original physical host binding is unavailable");return {deviceId:d.deviceId,host:d.host,channel:t.channel};})).sort((a,b)=>a.deviceId.localeCompare(b.deviceId));}
  private store(r:Rollout){r.updatedAt=Date.now();this.ctx.storage.sql.exec('INSERT INTO host_cd_rollouts VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET data=excluded.data',r.platform,JSON.stringify(r));}
- desired():string|null{return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM host_cd_desired WHERE id=1')][0]?.source??null;}
- report(source:string,changed:boolean){
-  // An authenticated unrelated head is no new host request, even while the
-  // first rollout is pending. Only actual host/cohort changes or explicit policy
-  // configuration can advance desired source; admitted jobs remain immutable.
-  if(changed)this.ctx.storage.sql.exec('INSERT INTO host_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source',source);
+ desired(platform?:Platform):string|null{
+  if(platform){const row=[...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM host_cd_platform_desired WHERE platform=?',platform)][0];if(row)return row.source;}
+  return [...this.ctx.storage.sql.exec<{source:string}>('SELECT source FROM host_cd_desired WHERE id=1')][0]?.source??null;
+ }
+ report(source:string,changed:boolean,configuredPlatform?:Platform){
+  this.ctx.storage.transactionSync(()=>{
+   // Freeze each admitted platform independently. A not-yet-admitted platform
+   // still needs a fresh current-head producer observation; it may follow an
+   // unrelated head without replacing another platform's admitted request.
+   for(const platform of ['mac','win'] as const){
+    const previous=this.desired(platform),rollout=this.rollout(platform);
+    const newRequest=changed&&(!configuredPlatform||configuredPlatform===platform);
+    const unadmitted=!changed&&this.policy(platform).enabled&&previous!==null&&
+     (!rollout||rollout.source!==previous||!rollout.buildJobId);
+    const desired=newRequest||unadmitted?source:previous;
+    if(desired)this.ctx.storage.sql.exec('INSERT INTO host_cd_platform_desired VALUES (?,?) ON CONFLICT(platform) DO UPDATE SET source=excluded.source WHERE host_cd_platform_desired.source!=excluded.source',platform,desired);
+   }
+   // Retain the public latest actual host/cohort request separately from these
+   // platform admission pins and the immutable original deployment receipts.
+   if(changed)this.ctx.storage.sql.exec('INSERT INTO host_cd_desired VALUES (1,?) ON CONFLICT(id) DO UPDATE SET source=excluded.source WHERE host_cd_desired.source!=excluded.source',source);
+  });
  }
  configure(value:unknown,actor:string):Policy{
   const c=parseHostCdControl(value);return this.ctx.storage.transactionSync(()=>{
@@ -139,7 +155,7 @@ export class PipelineHostCd{
  async schedule(source:Source|undefined):Promise<void>{
   for(const platform of ['mac','win'] as const){
    const p=this.policy(platform);if(!p.enabled)continue;
-   const old=this.rollout(platform),desired=this.desired();
+   const old=this.rollout(platform),desired=this.desired(platform);
    if(old&&!['verified','failed'].includes(old.state)){this.advance(platform);continue;}
    if(!desired||!source||source.headSha!==desired||source.checkedAt>Date.now()||Date.now()-source.checkedAt>180000)continue;
    const bindings=this.bindings(platform,p.channel),canary=bindings.filter(b=>b.channel==='canary'),production=bindings.filter(b=>b.channel==='production');
@@ -150,7 +166,7 @@ export class PipelineHostCd{
    if(preserveAttempt(old,p,desired,admission.admissionSha256))continue;
    try{this.ctx.storage.transactionSync(()=>{
     const current=this.rollout(platform),policy=this.policy(platform);
-    if(this.desired()!==desired||policy.revision!==p.revision||!policy.enabled||current&&!['verified','failed'].includes(current.state)||preserveAttempt(current,p,desired,admission.admissionSha256))return;
+    if(this.desired(platform)!==desired||policy.revision!==p.revision||!policy.enabled||current&&!['verified','failed'].includes(current.state)||preserveAttempt(current,p,desired,admission.admissionSha256))return;
     const generation=[...this.ctx.storage.sql.exec<{value:number}>('INSERT INTO host_cd_sequence VALUES (?,1) ON CONFLICT(platform) DO UPDATE SET value=value+1 RETURNING value',platform)][0].value;
     const actor=this.policyRow(platform)!.actor,id='hcd-'+platform+'-'+generation+'-'+admission.admissionSha256;
     const r:Rollout={id,platform,channel:p.channel,source:desired,policyRevision:p.revision,recipeId:p.recipeId,admissionSha256:admission.admissionSha256,admission,actor,bindings,canaryDeviceIds:canary.map(b=>b.deviceId),productionDeviceIds:production.map(b=>b.deviceId),state:'building',buildJobId:'',canaryJobIds:[],productionJobIds:[],createdAt:Date.now(),updatedAt:Date.now()};

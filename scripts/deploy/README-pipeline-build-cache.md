@@ -35,10 +35,12 @@ public Worker changes keep the installed host and its original acceptance
 receipts. The two erased public API declaration files also leave the signed host
 input identity unchanged. Host source, the three runtime/viewer schemas, native
 resources, signing inputs, original device/cohort authority and unknown package
-inputs remain conservative. Unrelated source observations also preserve an
-initial pending rollout's desired source. Actual host/cohort changes and explicit
-policy configuration can advance the desired source, while admitted jobs and
-receipts remain immutable. This does not prove an installer exists.
+inputs remain conservative. Unrelated source observations preserve each admitted
+platform's pending or verified desired source. A platform without an admitted job
+may follow the fresh observed head so its native recipe remains admissible;
+enabling that platform does not move another platform's desired source. Actual
+host/cohort changes can advance both desired sources. Admitted jobs and receipts
+remain immutable. This does not prove an installer exists.
 
 Signed host/desktop artifact caches still verify the exact inputs, native
 signatures and immutable receipt on reuse. Caches never substitute a release
