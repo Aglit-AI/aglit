@@ -4,7 +4,7 @@ export type BuiltinCompanyAllowlistEntry = {
   companyLogoUrl?: string;
 };
 
-import generatedEnterpriseWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
 
 const GENERATED_COMPANIES =
   (generatedEnterpriseWorkspaces.companies as BuiltinCompanyAllowlistEntry[] | undefined) ?? [];

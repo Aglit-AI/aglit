@@ -8,7 +8,7 @@ const HOST='mike.tailnet.ts.net',USER='aglit',DEVICE='17c125cde5b5f413',PUBLIC='
 const ACCOUNT='8ccd8a0c0c37fbe50594937c55680004';
 function assertMike(config){
  const root=path.resolve(__dirname,'../..');
- const rows=JSON.parse(fs.readFileSync(path.join(root,'packages/pipeline/data/managed-device-registry.json')));
+ const rows=JSON.parse(fs.readFileSync(path.join(root,'packages/pipeline-app/data/managed-device-registry.json')));
  const d=rows.filter(d=>d.deviceId===DEVICE);
  if(d.length!==1||(d[0].rolloutHostDns||d[0].dns)!==HOST||d[0].platform!=='mac'||!d[0].deviceIdentity?.publicKeyFingerprint)throw Error('Original registered Mike required');
 }

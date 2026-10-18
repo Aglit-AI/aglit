@@ -16,13 +16,14 @@ const repoRoot = path.resolve(new URL('../..', import.meta.url).pathname);
 export const resolveManagedDevicesSecretsRoot = () => {
   const override = process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT?.trim();
   if (override) return path.resolve(override);
-  const current = path.join(repoRoot, 'packages', 'pipeline', 'secrets');
-  // Existing operator credentials stay in place until explicitly migrated.
-  const legacy = path.join(repoRoot, 'packages', 'managed-devices', 'secrets');
-  if (fs.existsSync(current) && fs.existsSync(legacy)) {
-    throw new Error('Both Pipeline and legacy secret stores exist; select AGLIT_MANAGED_DEVICES_SECRETS_ROOT explicitly');
+  const current = path.join(repoRoot, 'packages', 'pipeline-app', 'secrets');
+  // Source renames never move or silently replace an operator's credentials.
+  const existing = [current, path.join(repoRoot, 'packages', 'pipeline', 'secrets'),
+    path.join(repoRoot, 'packages', 'managed-devices', 'secrets')].filter(root => fs.existsSync(root));
+  if (existing.length > 1) {
+    throw new Error('Multiple Pipeline secret stores exist; select AGLIT_MANAGED_DEVICES_SECRETS_ROOT explicitly');
   }
-  return fs.existsSync(legacy) ? legacy : current;
+  return existing[0] ?? current;
 };
 
 export const resolveIdentityRoot = () =>

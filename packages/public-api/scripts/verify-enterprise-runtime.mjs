@@ -1,4 +1,4 @@
-import generatedEnterpriseWorkspaces from '../../pipeline/data/generated-enterprise-workspaces.json' with { type: 'json' };
+import generatedEnterpriseWorkspaces from '../../pipeline-app/data/generated-enterprise-workspaces.json' with { type: 'json' };
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
@@ -146,8 +146,8 @@ const syncPayloadToRemote = async args => {
       repoRoot,
       '-czf',
       archivePath,
-      'packages/pipeline/workspaces/enterprise/dist/defaults',
-      'packages/pipeline/workspaces/aglit/dist',
+      'packages/pipeline-app/workspaces/enterprise/dist/defaults',
+      'packages/pipeline-app/workspaces/aglit/dist',
       'packages/sdk/dist',
       'scripts/workspaces/ensure-managed-workspaces.mts',
     ],
@@ -166,8 +166,8 @@ const syncPayloadToRemote = async args => {
     [
       'set -e',
       `mkdir -p ${args.remoteRepoRoot}`,
-      `rm -rf ${args.remoteRepoRoot}/packages/pipeline/workspaces/enterprise/dist/defaults`,
-      `rm -rf ${args.remoteRepoRoot}/packages/pipeline/workspaces/aglit/dist`,
+      `rm -rf ${args.remoteRepoRoot}/packages/pipeline-app/workspaces/enterprise/dist/defaults`,
+      `rm -rf ${args.remoteRepoRoot}/packages/pipeline-app/workspaces/aglit/dist`,
       `rm -rf ${args.remoteRepoRoot}/packages/sdk/dist`,
       `tar -xzf ${remoteArchive} -C ${args.remoteRepoRoot}`,
       `cd ${args.remoteRepoRoot} && ${shQuote(args.remoteAppNode)} --experimental-strip-types scripts/workspaces/ensure-managed-workspaces.mts --json`,

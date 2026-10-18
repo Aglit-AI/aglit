@@ -11,14 +11,23 @@
       "import": "./src/index.ts",
       "require": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./management": {
+      "types": "./dist/management/index.d.ts",
+      "import": "./dist/management/index.js",
+      "require": "./dist/management/index.js",
+      "default": "./dist/management/index.js"
     }
   },
   "files": [
-    "src"
+    "src",
+    "dist/management"
   ],
   "scripts": {
     "type-check": "tsc --noEmit --skipLibCheck",
-    "lint": "eslint src --ext .ts,.tsx"
+    "lint": "eslint src --ext .ts,.tsx",
+    "build:management": "tsc -p tsconfig.management.json",
+    "watch:management": "tsc -p tsconfig.management.json --watch --preserveWatchOutput"
   },
   "peerDependencies": {
     "lucide-react": ">=0.400.0",

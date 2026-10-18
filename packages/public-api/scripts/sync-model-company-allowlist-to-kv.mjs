@@ -12,11 +12,11 @@ const __dirname = path.dirname(__filename);
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const GENERATED_WORKSPACES_PATH = path.resolve(
   PACKAGE_DIR,
-  '../pipeline/data/generated-enterprise-workspaces.json'
+  '../pipeline-app/data/generated-enterprise-workspaces.json'
 );
 const MANAGED_DEVICE_REGISTRY_PATH = path.resolve(
   PACKAGE_DIR,
-  '../pipeline/data/managed-device-registry.json'
+  '../pipeline-app/data/managed-device-registry.json'
 );
 const WRANGLER_CWD = PACKAGE_DIR;
 const require = createRequire(import.meta.url);

@@ -3,7 +3,7 @@ import { strictObject, idPattern, type PipelineJob } from './pipeline-contract';
 import { pipelineTargets } from './pipeline-targets';
 import {delegationGate} from './pipeline-feature-delegation-evidence';
 import { featureProductGate } from './pipeline-feature-product-evidence';
-import registry from '../../../pipeline/data/managed-device-registry.json';
+import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 export const featureNames = ['identity','sdk','audited-terminal','file-search','native-control','delegation','aide-hello','aide-work','proxy','browser-thumbnails','terminal-lifecycle','recent-chats','chat-ui'] as const;

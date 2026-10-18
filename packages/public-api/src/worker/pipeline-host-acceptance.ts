@@ -1,7 +1,7 @@
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {strictObject,idPattern,type PipelineJob} from './pipeline-contract';
 import {pipelineTargets} from './pipeline-targets';
-import registry from '../../../pipeline/data/managed-device-registry.json';
+import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import {normalizeManagedDeviceRegistry} from './managed-device-registry-types';
 export type HostAcceptance=components['schemas']['PipelineHostAcceptance'];
 export type HostObservation=components['schemas']['PipelineHostAcceptanceObservation'];

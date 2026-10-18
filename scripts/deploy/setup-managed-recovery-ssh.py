@@ -82,7 +82,7 @@ def main():
         return
     if args.preflight or args.resume:
         parser.error("--preflight/--resume require an operator target host")
-    registry = json.loads((root / "packages/pipeline/data/managed-device-registry.json").read_text())
+    registry = json.loads((root / "packages/pipeline-app/data/managed-device-registry.json").read_text())
 
     def device(device_id):
         matches = [d for d in registry if d.get("deviceId") == device_id and d.get("platform") == "mac"]

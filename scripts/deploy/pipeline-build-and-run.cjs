@@ -42,7 +42,7 @@ function run(executable, args, options = {}) {
   // unrelated and can strand dependency installation before compilation.
   let restore=()=>{};
   if(['desktop','public-worker'].includes(resourceId)){
-    const paths=resourceId==='public-worker'?['packages/pipeline/data/generated-enterprise-workspaces.json','packages/public-api-client/src/generated-routes.ts','packages/public-api/remote-access-dist']:['packages/public-api-client/src/generated-routes.ts'];
+    const paths=resourceId==='public-worker'?[path.relative(lane.source,require('./pipeline-package-root.cjs').pipelinePackageRoot(lane.source)).split(path.sep).join('/')+'/data/generated-enterprise-workspaces.json','packages/public-api-client/src/generated-routes.ts','packages/public-api/remote-access-dist']:['packages/public-api-client/src/generated-routes.ts'];
     const generatedNames=execFileSync('git',['ls-files','-z','--',...paths],{cwd:lane.source}).toString().split('\0').filter(Boolean);
     const crypto=require('node:crypto');
     const files=Object.fromEntries(generatedNames.map(name=>[name,crypto.createHash('sha256').update(fs.readFileSync(path.join(lane.source,name))).digest('hex')]));

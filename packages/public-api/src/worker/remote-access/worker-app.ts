@@ -48,13 +48,13 @@ import {
   BUILTIN_COMPANY_ALLOWLIST,
   type BuiltinCompanyAllowlistEntry,
 } from '../builtin-company-allowlist';
-import generatedEnterpriseWorkspaces from '../../../../pipeline/data/generated-enterprise-workspaces.json';
+import generatedEnterpriseWorkspaces from '../../../../pipeline-app/data/generated-enterprise-workspaces.json';
 import {
   alignResolvedEmployeeAuthContext,
   applyEmployeeAuthAgent,
   resolveEmployeeAuthContext,
 } from './employee-auth-context';
-import managedDeviceRegistryRaw from '../../../../pipeline/data/managed-device-registry.json';
+import managedDeviceRegistryRaw from '../../../../pipeline-app/data/managed-device-registry.json';
 import { isManagedDeviceViewerAuthorizedWithTeamAccess, authorizedManagedDeviceIds } from './managed-device-viewer-access';
 import { createAuthorizedRemoteMiddleware, getAuthorizedRemoteContext, remoteHuman, authorizedRemoteDevice } from './authorized-context';
 import { authenticateRemotePrincipal } from './principal-adapter';

@@ -42,7 +42,7 @@ EOF
 }
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline/data/managed-device-registry.json"
+MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/pipeline-app/data/managed-device-registry.json"
 HOST_ID=""
 TARGET_DEVICE_ID=""
 DIRECT_SSH_HOST=""

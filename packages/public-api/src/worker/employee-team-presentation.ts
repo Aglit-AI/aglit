@@ -1,5 +1,5 @@
-import generatedWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
-import managedRegistry from '../../../pipeline/data/managed-device-registry.json';
+import generatedWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
+import managedRegistry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
 type Team = { id: string; name: string; managerDeviceId: string; icDeviceIds: string[] };

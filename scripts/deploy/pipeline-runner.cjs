@@ -121,8 +121,8 @@ function trustedDevices(){
  // Managed metadata belongs to the reviewed Pipeline package independently.
  const configurationRoot=config.managedConfigurationRoot||path.resolve(__dirname,'../..');
  if(!path.isAbsolute(configurationRoot))throw Error('Invalid Pipeline configuration root');
- const registry=JSON.parse(fs.readFileSync(path.join(configurationRoot,'packages/pipeline/data/managed-device-registry.json'),'utf8'));
- const workspaces=JSON.parse(fs.readFileSync(path.join(configurationRoot,'packages/pipeline/data/generated-enterprise-workspaces.json'),'utf8'));
+ const registry=JSON.parse(fs.readFileSync(path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(configurationRoot),'data/managed-device-registry.json'),'utf8'));
+ const workspaces=JSON.parse(fs.readFileSync(path.join(require('./pipeline-package-root.cjs').pipelinePackageRoot(configurationRoot),'data/generated-enterprise-workspaces.json'),'utf8'));
  const teams=workspaces.workspaces.filter(w=>w.companyId==='aglit.ai').flatMap(w=>w.employeeTeams||[]).filter(t=>['aglit-squad','demo-team','family-assistant'].includes(t.id));
  if(teams.length!==3||new Set(teams.map(t=>t.id)).size!==3)throw Error('Team catalog mismatch');
  const result={};for(const id of teams.flatMap(t=>[t.managerDeviceId,...t.icDeviceIds])){
@@ -136,7 +136,7 @@ function trustedDevices(){
 function managedWindowsCredential(id){
  const root=config.operatorConfigRoot||config.repo;
  const configured=process.env.AGLIT_MANAGED_DEVICES_SECRETS_ROOT;
- const roots=configured?[configured]:['packages/pipeline/secrets','packages/managed-devices/secrets'].map(p=>path.join(root,p)).filter(p=>fs.existsSync(p));
+ const roots=configured?[configured]:['packages/pipeline-app/secrets','packages/pipeline/secrets','packages/managed-devices/secrets'].map(p=>path.join(root,p)).filter(p=>fs.existsSync(p));
  if(roots.length>1)throw Error('Select the existing managed device secret root explicitly');
  if(!roots.length)return null;
  const filename=path.join(roots[0],'accounts',id,'accounts.json');

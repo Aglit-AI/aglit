@@ -411,7 +411,7 @@ try {
   run('mkdir', ['-p', join(bundleRoot, 'src')]);
   copyModelProxyRuntime(dirname(localServerPath), join(bundleRoot, 'src'));
   copyManagedDeviceRegistry(
-    new URL('../../pipeline/data/managed-device-registry.json', import.meta.url).pathname,
+    new URL('../../pipeline-app/data/managed-device-registry.json', import.meta.url).pathname,
     join(bundleRoot, 'managed-device-registry.json')
   );
   if (glmTokenFile) {

@@ -5,7 +5,9 @@
     "@aglit-ai/types",
     "@aglit-ai/crypto",
     "@aglit-ai/public-api-client",
-    "@aglit-ai/pipeline"
+    "@aglit-ai/pipeline-app",
+    "@aglit-ai/shared-ui",
+    "@aglit-ai/team-app"
   ],
   "targets": {
     "build-prerequisites": {
@@ -21,10 +23,13 @@
       ],
       "outputs": [
         "{workspaceRoot}/packages/types/dist",
-        "{workspaceRoot}/packages/pipeline/workspaces/enterprise/dist",
-        "{workspaceRoot}/packages/pipeline/workspaces/aglit/dist",
+        "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/dist",
+        "{workspaceRoot}/packages/pipeline-app/workspaces/aglit/dist",
         "{workspaceRoot}/packages/crypto/dist",
-        "{workspaceRoot}/packages/public-api-client/dist"
+        "{workspaceRoot}/packages/public-api-client/dist",
+        "{workspaceRoot}/packages/shared-ui/dist/management",
+        "{workspaceRoot}/packages/pipeline-app/dist",
+        "{workspaceRoot}/packages/team-app/dist"
       ],
       "options": {
         "cwd": "packages/public-api",

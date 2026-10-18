@@ -3,7 +3,7 @@
   "name": "@aglit-ai/desktop-app",
   "implicitDependencies": [
     "@aglit-ai/public-api-client",
-    "@aglit-ai/pipeline"
+    "@aglit-ai/pipeline-app"
   ],
   "namedInputs": {
     "uiInputs": [
@@ -22,8 +22,8 @@
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
       "{workspaceRoot}/packages/public-api/company-assets/**/*",
-      "{workspaceRoot}/packages/pipeline/workspaces/aglit/src/**/*",
-      "{workspaceRoot}/packages/pipeline/workspaces/enterprise/src/**/*",
+      "{workspaceRoot}/packages/pipeline-app/workspaces/aglit/src/**/*",
+      "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/src/**/*",
       "{projectRoot}/scripts/ui-build-environment-fingerprint.cjs",
       {
         "runtime": "node packages/desktop-app/scripts/ui-build-environment-fingerprint.cjs"
@@ -42,8 +42,8 @@
       "{workspaceRoot}/packages/types/**/*",
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
-      "{workspaceRoot}/packages/pipeline/workspaces/defaults/**/*",
-      "{workspaceRoot}/packages/pipeline/workspaces/enterprise/**/*",
+      "{workspaceRoot}/packages/pipeline-app/workspaces/defaults/**/*",
+      "{workspaceRoot}/packages/pipeline-app/workspaces/enterprise/**/*",
       "{projectRoot}/scripts/build-api.js",
       "{projectRoot}/scripts/write-build-info.js",
       "!{workspaceRoot}/packages/**/dist/**",
@@ -77,7 +77,7 @@
       "{projectRoot}/scripts/sync-runtime-scripts.js",
       "{projectRoot}/resources/**/*",
       "{projectRoot}/package.json",
-      "{workspaceRoot}/packages/pipeline/workspaces/defaults/**/*",
+      "{workspaceRoot}/packages/pipeline-app/workspaces/defaults/**/*",
       "!{workspaceRoot}/packages/**/dist/**",
       "!{workspaceRoot}/packages/**/dist-*/**",
       "!{workspaceRoot}/packages/**/node_modules/**",
@@ -90,7 +90,7 @@
     "interfaceInputs": [
       "{workspaceRoot}/packages/root-workspace/**/*",
       "{workspaceRoot}/scripts/sync/**/*",
-      "{workspaceRoot}/packages/pipeline/workspaces/defaults/src/tools/**/*",
+      "{workspaceRoot}/packages/pipeline-app/workspaces/defaults/src/tools/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/**/*",
       "{workspaceRoot}/packages/desktop-app/src/generated/**/*",
       "{workspaceRoot}/packages/desktop-app/api/src/generated/**/*",

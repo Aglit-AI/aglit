@@ -120,7 +120,7 @@ no signing or publication fallback is selected. ZIP64 and split ZIP archives are
 currently refused explicitly. Create a supported ordinary ZIP under 4 GiB for
 this bundled path. These build-only ZIP admission helpers are not shipped.
 Prepare one reviewed registry-derived enrollment from a development checkout
-that includes `packages/pipeline/data/managed-device-registry.json`:
+that includes `packages/pipeline-app/data/managed-device-registry.json`:
 
 ```sh
 node packages/host-app/scripts/prepare-managed-mac-enrollment.mjs \

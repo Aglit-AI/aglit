@@ -160,12 +160,15 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   const profile = JSON.parse(git(source, ['show', sha + ':scripts/dev/task-worktree-profile.json'], sourceEnvironment));
   // A new lane owns this narrower source profile. Never rewrite an older
   // revision's sparse index or uncertain package/dependency evidence.
+  const pipelineManifests = git(source, ['ls-tree', '--name-only', sha, 'packages/pipeline-app/package.json', 'packages/pipeline/package.json']).split('\n').filter(Boolean);
+  if (pipelineManifests.length !== 1) throw Error('One frozen Pipeline package required');
+  const pipelineSourcePackage = path.posix.dirname(pipelineManifests[0]);
   const packageSources = hostApp ? [
     '/packages/host-app/', '/packages/host-setup-shared/',
     '/packages/types/src/', '/packages/types/schema/',
     '/packages/desktop-app/scripts/gcp-sign-windows.js',
     '/packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js',
-  ] : modelProxy ? ['/packages/model-proxy-service/','/packages/pipeline/data/managed-device-registry.json'] : ['/packages/'];
+  ] : modelProxy ? ['/packages/model-proxy-service/','/'+pipelineSourcePackage+'/data/managed-device-registry.json'] : ['/packages/'];
   const patterns = [...profile.rootFiles.map(p => '/' + p), ...profile.workspaceManifests.map(p => '/' + p), ...packageSources, '/scripts/', '/patches/', '/skills/aglit-computer-cleanup/', ...(hostApp ? ['/assets/icons/icon.icns','/assets/icons/icon.ico'] : []), ...profile.alwaysExcludes.map(p => '!' + p), ...profile.mediaExcludes.map(p => '!/' + p + '/')];
   if(preservedHostSource){
     // A v2 lane keeps its original full package profile and index. Only a new
@@ -237,7 +240,8 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const packageName = job.deploymentTarget === 'host-controller' ? 'host-app' : deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
-  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...'] : deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/pipeline...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
+  const pipelineName = path.basename(require('./pipeline-package-root.cjs').pipelinePackageRoot(lane.source));
+  const filters = packageName === 'host-app' ? ['@aglit-ai/host-app...'] : deployment ? ['@aglit-ai/desktop-app...'] : packageName === 'desktop-app' ? ['@aglit-ai/desktop-app...', '@aglit-ai/'+pipelineName+'...', '@aglit-ai/public-api...'] : ['@aglit-ai/' + packageName + '...'];
   // Hoisted installs materialize unrelated workspace importers even when filtered.
   // The thin host compiler resolves its own pinned packages inside this lane.
   const nodeLinker = packageName === 'host-app' ? 'isolated' : undefined;

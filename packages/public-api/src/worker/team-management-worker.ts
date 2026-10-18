@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
-import registry from '../../../pipeline/data/managed-device-registry.json';
+import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { TEAM_ACCESS_CATALOG, type TeamDefinition } from './team-access-catalog';
 import { requestTeamPolicy, TeamPolicyError, type TeamAccessEnv, type TeamPolicy } from './team-access-state';

@@ -1,4 +1,4 @@
-import registry from '../../../pipeline/data/managed-device-registry.json';
+import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { pipelineTargets } from './pipeline-targets';
 import type { components } from '@aglit-ai/types/generated/public-api-types';

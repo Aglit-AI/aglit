@@ -27,7 +27,7 @@
   - the physical host is transport/orchestration only; the Aglit app must run inside the managed guest VM, not on the physical host
   - managed guests may use a fresh OS install followed by the existing bootstrap and full managed app deploy. Prepare the guest login and management access first; browser/account sign-ins and OS permissions are first-run setup, not image dependencies. See `docs/agent-guidance/fresh-os-bootstrap.md`. Captured R2 images are optional recovery artifacts, not the default bootstrap path.
 - Managed VM images and bootstrap:
-  - `packages/pipeline/data/managed-vm-images.json` is the source of truth for managed demo VM image metadata; VM bytes live in the private R2 bucket managed by `@aglit-ai/host-app`, not in git and not in ad hoc host-to-host transfers
+  - `packages/pipeline-app/data/managed-vm-images.json` is the source of truth for managed demo VM image metadata; VM bytes live in the private R2 bucket managed by `@aglit-ai/host-app`, not in git and not in ad hoc host-to-host transfers
   - VM image tool paths may be relative: local artifact paths are repo/package relative as defined by the tool, and remote managed-host restore paths are host-home relative unless they start with `/` or `~`
   - if a VM setup, restore, migration, or image update needs new behavior, fix the existing `packages/host-app` tool or the existing bootstrap/deploy scripts; do not add one-off copy scripts, sparse-transfer helpers, or manual relay workflows
   - updating a captured VM image means stop/verify the source VM, run the relevant `pnpm --filter @aglit-ai/host-app run vm:stage:<os>` command, then `pnpm --filter @aglit-ai/host-app run vm:upload:<os>`; keep object keys and source metadata in `vm-images.json`

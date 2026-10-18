@@ -6,7 +6,7 @@ const { createPublicKey } = require('node:crypto');
 
 // Deployment-private metadata; never add this payload to an application archive.
 function runtimeDataBase64(repoRoot, deviceId) {
-  const read = name => JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/pipeline/data', name + '.json'), 'utf8'));
+  const read = name => JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/pipeline-app/data', name + '.json'), 'utf8'));
   const sourceRegistry = read('managed-device-registry');
   const own = sourceRegistry.filter(entry => entry.deviceId === deviceId);
   if (!/^[a-f0-9]{16}$/.test(deviceId) || own.length !== 1 || !own[0].deviceIdentity?.publicKey) {

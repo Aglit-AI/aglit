@@ -1,7 +1,7 @@
 import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 import { validateEmployeeManagement } from '@aglit-ai/types/device-registration';
 
-import enterpriseWorkspaces from '../../../pipeline/data/generated-enterprise-workspaces.json';
+import enterpriseWorkspaces from '../../../pipeline-app/data/generated-enterprise-workspaces.json';
 
 export type VerifiedNotificationSource = {
   role: 'ic' | 'manager';

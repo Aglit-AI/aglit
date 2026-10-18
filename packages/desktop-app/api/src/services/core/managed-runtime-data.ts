@@ -3,9 +3,9 @@ import * as path from 'node:path';
 import { createPublicKey } from 'node:crypto';
 import { PathManager } from '../../utils/path-manager';
 
-type Registry = typeof import('../../../../../pipeline/data/managed-device-registry.json');
-type Workspaces = typeof import('../../../../../pipeline/data/generated-enterprise-workspaces.json');
-type Catalog = typeof import('../../../../../pipeline/data/registered-device-catalog.json');
+type Registry = typeof import('../../../../../pipeline-app/data/managed-device-registry.json');
+type Workspaces = typeof import('../../../../../pipeline-app/data/generated-enterprise-workspaces.json');
+type Catalog = typeof import('../../../../../pipeline-app/data/registered-device-catalog.json');
 
 /** Private setup data is installed by Pipeline, never shipped in the application code. */
 function loadManagedRuntimeData(): { registry: Registry; workspaces: Workspaces; catalog: Catalog } {
