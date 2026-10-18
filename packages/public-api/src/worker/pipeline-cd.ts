@@ -14,10 +14,12 @@ const packageResources: Record<string, readonly CdResourceId[]> = {
   'public-api': ['public-worker'],
   // Pipeline's hosted app shares the public Worker and its verified publication.
   'pipeline': ['public-worker'],
+  'pipeline-app': ['public-worker'],
+  'team-app': ['public-worker'],
   'public-api-client': ['public-worker', 'testflight', 'google-play', 'website', 'web-app'],
   'mobile-app': ['testflight', 'google-play'],
   'web-app': ['website', 'web-app'],
-  'shared-ui': ['testflight', 'google-play', 'website', 'web-app'],
+  'shared-ui': ['public-worker', 'testflight', 'google-play', 'website', 'web-app'],
   'types': cdResourceIds,
   'crypto': cdResourceIds,
 };
