@@ -26,7 +26,10 @@ def run(argv, *, timeout=30, check=True):
     return result
 
 
-def git(repo, *args, timeout=5, check=True):
+# Native Agle adoption exceeded five seconds even for rev-parse under load.
+# Keep every metadata/merge check bounded without treating that load as dirty
+# state or preventing the installer from reaching its guarded configuration.
+def git(repo, *args, timeout=15, check=True):
     return run(["git", "--no-optional-locks", "-C", str(repo), *args], timeout=timeout, check=check)
 
 
