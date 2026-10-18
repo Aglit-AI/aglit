@@ -260,6 +260,7 @@ packages/desktop-app/src/generated/
 packages/desktop-app/api/src/generated/
 packages/types/src/generated/
 packages/pipeline-app/workspaces/defaults/src/tools/shared-runtime/generated/
+packages/root-workspace/src/tools/shared-runtime/generated/
 packages/pipeline-app/workspaces/defaults/src/tools/**/shared/generated/
 
 # Playwright browser staging (bundled during build, not source code)
@@ -388,6 +389,7 @@ deploy-*/
 
 # Canonical email presentation materialized by action-tool sync
 /packages/pipeline-app/workspaces/defaults/src/tools/custom_web_gmail/shared/email-presentation/
+/packages/root-workspace/src/tools/custom_web_gmail/shared/email-presentation/
 
 # Retired root output/scratch directories; source belongs in packages, scripts or docs.
 /.generated/
