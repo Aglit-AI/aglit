@@ -463,6 +463,8 @@ runSqliteStartup(`
     ON task_runtime_runs(task_id, state, updated_at DESC);
   CREATE INDEX IF NOT EXISTS task_runtime_run_session
     ON task_runtime_runs(session_id, enqueued_at DESC, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS task_runtime_run_owner_active
+    ON task_runtime_runs(owner_id, state, lease_expires_at);
 `);
 
 const taskRuntimeRunColumns = new Set(
@@ -1622,6 +1624,16 @@ function executeTaskRuntime(action, payload) {
        ORDER BY enqueued_at ASC, id ASC LIMIT ?`
       )
       .all(limit);
+  }
+  if (action === 'run.has-live-owner') {
+    if (!Number.isSafeInteger(now) || now <= 0 || typeof payload.ownerId !== 'string' || !payload.ownerId || payload.ownerId.length > 256 ||
+        Object.keys(payload).some(key => !['ownerId', 'now'].includes(key))) {
+      throw new Error('Exact internal task runtime owner required');
+    }
+    return Boolean(database.prepare(`SELECT 1 FROM task_runtime_runs
+      WHERE owner_id = ? AND state IN ('starting', 'running')
+        AND (lease_expires_at IS NULL OR lease_expires_at > ?)
+      LIMIT 1`).get(payload.ownerId, now));
   }
   if (action === 'run.list-active') {
     const limit = Math.max(1, Math.min(500, Number(payload.limit || 100)));

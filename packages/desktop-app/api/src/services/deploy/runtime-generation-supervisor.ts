@@ -7701,6 +7701,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if ([...this.getCustomerWorkerLeases().values()].some(lease => lease.generationId === generation.id)) continue;
       if (!force && (this.getGenerationConnections().get(generation.id) ?? 0) > 0) continue;
 
+      // Network and in-process task runs can hold a durable lease without a
+      // native provider PID or an open request. Keep their actual runtime owner
+      // alive until that work drains; a missing lease expiry is not proof of idle.
+      if (!force && generation.pid) {
+        try {
+          if (await FileStorageManager.getInstance().taskRuntime<boolean>('run.has-live-owner', {
+            ownerId: `${generation.id}:${generation.pid}`,
+          })) continue;
+        } catch (error) {
+          console.warn(`[DeploySupervisor] Deferring retirement of ${generation.id}: durable task ownership is unknown`, error);
+          continue;
+        }
+      }
+
       // The fresh process inventory yields; promotion/rollback may have selected
       // this generation while ownership inspection was outstanding.
       if (
