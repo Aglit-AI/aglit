@@ -306,7 +306,10 @@ async function control(input) {
         if(value.taskId!==task.id||value.run?.id!==prior.receipt.runId||value.run.taskId!==task.id)throw Error('Existing cleanup run binding changed');
         if(value.run.status==='paused')throw Error('Existing cleanup run is paused; preserve it');
         const durable=value.durable_state;
-        if(prior.reconciled&&(value.activity?.provider_owner_present!==false||durable?.status!=='running'||durable.wait_reason!==null||durable.wait_condition!==null))throw Error('Existing cleanup owner is unconfirmed; preserve it');
+        if(prior.reconciled){
+          const observedAt=Date.parse(value.activity?.observed_at);
+          if(!Number.isSafeInteger(observedAt)||observedAt>Date.now()+120000||Date.now()-observedAt>120000||value.activity?.provider_owner_present!==false||durable?.status!=='running'||durable.wait_reason!==null||durable.wait_condition!==null)throw Error('Existing cleanup owner is unconfirmed; preserve it');
+        }
         // A null wait reason does not distinguish a completed provider turn
         // from an explicit user pause. Cleanup never resumes a paused durable
         // run, including a standalone builds-only request. Native resume remains
