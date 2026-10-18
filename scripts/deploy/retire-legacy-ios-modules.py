@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Retire selected compiled modules from the original failed TestFlight cohort."""
 import argparse
+import datetime
 import hashlib
 import importlib.util
 import json
@@ -130,6 +131,10 @@ def inventory(config, value):
             and type(m['build']) is int and m['build'] > 0
             and value['createdAt'] * 1000000 <= before[6] <= value['failedUpdatedAt'] * 1000000,
             'Original reserved output producer required')
+    require(isinstance(m['createdAt'], str) and len(m['createdAt']) <= 64, 'Original producer timestamp required')
+    created = datetime.datetime.fromisoformat(m['createdAt'].replace('Z', '+00:00'))
+    require(created.utcoffset() == datetime.timedelta(0)
+            and value['createdAt'] <= created.timestamp() * 1000 <= value['failedUpdatedAt'], 'Producer timestamp outside original job')
     base = ios / 'DerivedData/Build/Intermediates.noindex'
     for p in (ios / 'DerivedData', ios / 'DerivedData/Build', base):
         custody.directory(p)
@@ -171,7 +176,10 @@ def main():
     guard(config); value, proof_sha = observation(args.owner_observation)
     g.git(Path(config['repo']), 'fetch', '--quiet', 'origin', 'refs/heads/master:refs/remotes/origin/master', timeout=120)
     job = ARTIFACTS / 'jobs' / value['jobId']; source = STATE.parent / 'pipeline-sources' / value['jobId']
-    closed(job, source); plan = {'version': 1, 'jobId': value['jobId'], 'sha': value['sha'], 'observationSha256': proof_sha, **inventory(config, value)}
+    # Fresh observation time may advance between preview/apply without changing
+    # the original terminal owner or immutable compiler selection.
+    owner_identity = {key: item for key, item in value.items() if key not in ('observedAt', 'evidence')}
+    closed(job, source); plan = {'version': 1, 'jobId': value['jobId'], 'sha': value['sha'], 'ownerIdentity': owner_identity, **inventory(config, value)}
     evidence = STATE / 'legacy-ios-module-retention'; evidence.mkdir(mode=0o700, exist_ok=True); custody.directory(evidence)
     require(evidence.stat().st_uid == os.getuid() and not evidence.stat().st_mode & 0o077, 'Private original compiler ledger required')
     plan_file = evidence / (value['jobId'] + '.plan.json'); intent = evidence / (value['jobId'] + '.intent.json')
