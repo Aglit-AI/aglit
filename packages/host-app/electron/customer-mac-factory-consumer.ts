@@ -10,13 +10,14 @@ import { Readable, Transform } from 'node:stream';
 import type { FileStorageManager } from '../../host-setup-shared/src/contracts/customer-host-record-storage';
 import { parseCustomerLocalOsPrincipal, sameLocalOsIdentity, sameLocalOsSession, type CustomerLocalOsPrincipal } from './customer-local-os-owner';
 import { parseCustomerMacFactoryCatalog, parseCustomerMacFactoryProof, parseFactoryJson,
-  type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
+  validateCustomerMacFactorySourceValue, type CustomerMacFactoryMaterial, type FactoryRequestBinding } from './customer-mac-factory-contract';
+import recoverySchema from './customer-mac-factory-recovery.schema.json';
 import { runCustomerTartBootstrap } from './customer-tart-bootstrap-client';
 import { CustomerMacDesktopCredentialStore, desktopStableOwner, canonicalDesktopJson, desktopPublicDigest, checkCustomerMacDesktopContract,
   type CustomerMacDesktopContext, type CustomerMacDesktopEnrollment } from './customer-mac-desktop-credential-store';
 import type { MacProtectedStorage } from './local-account-key-store';
 import { createPrivateTartVncCapture, CustomerMacFirstDesktop,
-  type PrivateTartVncCapture, type PrivateTartVncEndpoint, type CustomerMacDesktopQuery, type CustomerMacDesktopObservation } from './customer-mac-first-desktop';
+  type PrivateTartVncCapture, type PrivateTartVncEndpoint, type CustomerMacDesktopQuery, type CustomerMacDesktopObservation, type CustomerMacFirstDesktopCheckpoint } from './customer-mac-first-desktop';
 import { CustomerMacFactoryDesktopSsh } from './customer-mac-factory-desktop-ssh';
 import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime } from './customer-mac-factory-runtime-handoff';
 import { CustomerTartLifetime, customerTartLifetimeSchemaSha256 } from './customer-tart-lifetime';
@@ -68,7 +69,8 @@ export class CustomerMacFactoryConsumer {
   private readonly signal: AbortSignal;
   private busy = false;
   private readonly directories = new Map<string, { dev: number; ino: number }>();
-  private pending?: { record: Record; publication?: { original: Record; next: Record; deadline: number }; assertLive(): Promise<void> };
+  private pending?: { record: Record; publication?: { original: Record; next: Record; deadline: number }; assertLive(): Promise<void>;
+    recoveryClosed?(settled: boolean): Promise<void> };
   private readonly pendingPoll: ReturnType<typeof setInterval>;
   private pendingChecking = false;
   private revoked = false;
@@ -294,14 +296,19 @@ export class CustomerMacFactoryConsumer {
     const record = this.parseRecord(stored); const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal());
     if (!sameLocalOsIdentity(owner, record.owner)) throw new Error('Factory clone belongs to another native owner');
     await this.directory(this.root);
+    const checkpoint = this.verifiedRuntime ? 'desktop-verified' as const : record.state;
     return { state: this.busy ? 'creating' as const : 'setup' as const, vmId: record.vmId, setupMethod: 'factory' as const,
-      factoryCheckpoint: record.state, phase: record.state === 'desktop-verified' ? 'Your mini computer’s desktop and restart are verified' :
+      factoryCheckpoint: checkpoint, phase: checkpoint === 'desktop-verified' ? 'Your mini computer’s desktop and restart are verified' :
+        record.firstGuiLoginVerified ? 'Open your mini computer to continue' :
         record.state === 'account-enrolled' ? 'Waiting for the mini computer’s first desktop sign-in' :
         record.state === 'interrupted' ? 'Setup was interrupted; the original mini computer is preserved' : 'Preparing your mini computer',
-      renewalRequired: !sameLocalOsSession(owner, record.owner) };
+      renewalRequired: !this.verifiedRuntime && !sameLocalOsSession(owner, record.owner) };
   }
   async openSetup(signal?: AbortSignal): Promise<{ vmId: string }> {
     const record = this.parseRecord(await this.deps.storage.get(namespace, 'current'));
+    if (!this.child && record.firstGuiLoginVerified && ['desktop-verified', 'interrupted'].includes(record.state)) {
+      await this.recoverOriginal(record, signal); return { vmId: record.vmId };
+    }
     await this.scope(record.owner);
     if (signal?.aborted || !['account-enrolled', 'desktop-verified'].includes(record.state) || !this.child ||
         this.child.exitCode !== null || this.child.signalCode !== null)
@@ -309,6 +316,167 @@ export class CustomerMacFactoryConsumer {
     if (record.state === 'account-enrolled') await this.finishDesktop();
     // The retained original/same-clone cold-start Tart child owns the native VM window.
     return { vmId: record.vmId };
+  }
+  private async readRuntimeResources(runtime: NativeCustomerMacFactoryRuntime, cloneDir: string, configurationSha256: string): Promise<CustomerVmResourceState> {
+    await runtime.assertLive();
+    const config = await this.config(cloneDir);
+    const source = await this.file(path.join(cloneDir, 'config.json'), 32768);
+    if (source.sha256 !== config.sha256 || config.sha256 !== configurationSha256) throw new Error('Original VM configuration changed');
+    const raw = parseFactoryJson(source.bytes!.toString('utf8')) as { [key: string]: unknown };
+    const display = raw.display as { width?: unknown; height?: unknown; unit?: unknown };
+    if (!display || !['px', 'pt'].includes(display.unit as string) || !Number.isSafeInteger(raw.cpuCountMin) || !Number.isSafeInteger(raw.memorySizeMin))
+      throw new Error('Actual Tart resource values required');
+    const limits = { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), cpuMin: Math.max(1, Number(raw.cpuCountMin)),
+      memoryMinMiB: Math.max(2048, Number(raw.memorySizeMin) / 1048576) };
+    const values = parseCustomerVmResources({ cpuCount: raw.cpuCount, memoryMiB: Number(raw.memorySize) / 1048576,
+      display: { width: display.width, height: display.height } }, { cpuMax: 64, memoryMaxMiB: 131072 });
+    await runtime.assertLive();
+    return { values, limits, stopped: false, editable: false, revision: 0, changeUnavailableReason: 'native-restart-recovery-unavailable' };
+  }
+  private async recoverOriginal(record: Record, signal?: AbortSignal): Promise<void> {
+    if (this.busy || this.pending || this.child || this.verifiedRuntime || this.revoked || this.signal.aborted || signal?.aborted)
+      throw new Error('Finish the current mini computer operation first');
+    this.busy = true;
+    const abort = () => { void this.revokePending(); };
+    signal?.addEventListener('abort', abort, { once: true });
+    let recoveryFailed = false;
+    let recordAttempt: ((state: 'opening' | 'verified' | 'closed' | 'failed') => Promise<void>) | undefined;
+    try {
+      const owner = parseCustomerLocalOsPrincipal(await this.deps.localPrincipal()); this.operationOwner = owner;
+      if (!sameLocalOsIdentity(owner, record.owner)) throw new Error('Open this mini computer on its original Mac and account');
+      const admitted = await this.catalog(); const catalog = admitted.catalog;
+      if (!isSharedAdmin(catalog) || record.catalogSha256 !== admitted.sha256 || record.archiveSha256 !== catalog.archive.sha256)
+        throw new Error('This mini computer needs its matching Aglit release');
+      await this.directory(this.root);
+      const directory = path.join(this.root, record.restoreId); await this.directory(directory);
+      const tartHome = path.join(directory, 'tart'); await this.directory(tartHome); await this.directory(path.join(tartHome, 'vms'));
+      const cloneDir = path.join(tartHome, 'vms', record.vmId); const clone = await this.config(cloneDir);
+      const checkpointFile = await this.file(path.join(directory, 'first-desktop.json'), 65536);
+      const checkpoint = parseFactoryJson(checkpointFile.bytes!.toString('utf8')) as CustomerMacFirstDesktopCheckpoint;
+      checkCustomerMacDesktopContract(checkpoint, 'checkpoint');
+      const binding = checkpoint.binding;
+      if (binding.vmId !== record.vmId || binding.restoreId !== record.restoreId || binding.catalogSha256 !== admitted.sha256 ||
+          binding.factoryId !== catalog.manifest.factoryId || binding.workerSourceCommit !== catalog.factorySourceCommit ||
+          binding.cloneConfigurationSha256 !== clone.sha256 || binding.cloneVZIdentifierSha256 !== clone.vz || binding.actualMac !== clone.mac ||
+          canonicalDesktopJson(binding.owner) !== canonicalDesktopJson(desktopStableOwner(owner)) ||
+          canonicalDesktopJson(checkpoint.enrolled.binding) !== canonicalDesktopJson(binding) ||
+          checkpoint.firstBoot.bootSessionUuid === checkpoint.coldBoot.bootSessionUuid)
+        throw new Error('The original mini computer could not be verified');
+      const context: CustomerMacDesktopContext = { owner, catalog, binding };
+      const clientIdentity = path.join(directory, 'identity'); const identitySha = (await this.file(clientIdentity)).sha256;
+      const knownHosts = path.join(directory, 'known_hosts'); const knownHostsSha = (await this.file(knownHosts)).sha256;
+      const enrollmentFile = await this.file(path.join(directory, 'enrollment.json'), 65536);
+      const request: FactoryRequestBinding = { factoryId: binding.factoryId, ownerVmId: record.vmId.slice(6), requestNonce: binding.enrollmentNonce,
+        workerSourceCommit: binding.workerSourceCommit, expectedMac: clone.mac, expectedSerial: binding.actualSerial,
+        cloneVZIdentifierSha256: clone.vz, cloneConfigurationSha256: clone.sha256 };
+      const historical = parseCustomerMacFactoryProof(enrollmentFile.bytes!.toString('utf8'), 'enroll', catalog, request, binding.sshClientPublicKey);
+      const lifetimeHelper = await this.verifyLifetimePayload(catalog);
+      let tart: string | undefined, tartSha: string | undefined;
+      const original = async () => {
+        await this.scope(owner); if (signal?.aborted) throw new Error('Opening the mini computer was cancelled');
+        if (canonicalDesktopJson(await this.deps.storage.get(namespace, 'current')) !== canonicalDesktopJson(record) ||
+            (await this.catalog()).sha256 !== admitted.sha256 || (await this.config(cloneDir)).sha256 !== clone.sha256 ||
+            (await this.file(clientIdentity)).sha256 !== identitySha || (await this.file(knownHosts)).sha256 !== knownHostsSha ||
+            (await this.file(path.join(directory, 'enrollment.json'), 65536)).sha256 !== enrollmentFile.sha256 ||
+            (await this.file(path.join(directory, 'first-desktop.json'), 65536)).sha256 !== checkpointFile.sha256 ||
+            (await this.file(lifetimeHelper, 1048576, false)).sha256 !== catalog.lifetimeHelper!.sha256 ||
+            (tart && (await this.file(tart, undefined, false)).sha256 !== tartSha)) throw new Error('The original mini computer changed while opening');
+      };
+      const enrolled = await this.desktopCredentials.load(context, original);
+      if (canonicalDesktopJson(enrolled) !== canonicalDesktopJson(checkpoint.enrolled) || historical.guestGeneratedUid !== enrolled.guestGeneratedUid ||
+          historical.sshHostPublicKey !== enrolled.sshHostPublicKey || historical.sshHostFingerprint !== enrolled.sshHostFingerprint ||
+          (await this.file(knownHosts, 65536)).bytes!.toString('utf8') !== `aglit-guest-${record.vmId} ${enrolled.sshHostPublicKey}\n`)
+        throw new Error('The original mini computer login could not be verified');
+      tart = await this.deps.tartExecutable(record.vmId, original, this.signal); tartSha = (await this.file(tart, undefined, false)).sha256;
+      if (await this.command('/usr/bin/ssh-keygen', ['-y', '-f', clientIdentity], tartHome, original) !== binding.sshClientPublicKey)
+        throw new Error('The original mini computer key changed');
+      const metadata = parseFactoryJson(await this.command(tart, ['get', record.vmId, '--format', 'json'], tartHome, original)) as { Running?: unknown };
+      const leaves = await fs.promises.readdir(cloneDir);
+      if (metadata.Running !== false || leaves.some(leaf => !['config.json', 'disk.img', 'nvram.bin', 'control.sock'].includes(leaf)))
+        throw new Error('Stop the original mini computer before reopening it');
+      for (const leaf of ['disk.img', 'nvram.bin']) {
+        const st = await fs.promises.lstat(path.join(cloneDir, leaf));
+        if (!st.isFile() || st.isSymbolicLink() || st.nlink !== 1 || st.uid !== owner.uid || (st.mode & 0o077)) throw new Error('The original mini computer files are unavailable');
+      }
+      const attemptId = randomUUID(); const attemptKey = `recovery:${attemptId}`;
+      const attempt = { kind: 'aglit-customer-mac-factory-recovery-v1', attemptId, vmId: record.vmId, restoreId: record.restoreId,
+        nativeOwnerSha256: desktopPublicDigest(owner), enrollmentSha256: enrollmentFile.sha256, checkpointSha256: checkpointFile.sha256,
+        configurationSha256: clone.sha256, startedAtUTC: new Date().toISOString(), state: 'opening',
+        bootSessionUuid: null as string | null, guardianPid: null as number | null, tartPid: null as number | null, desktopFrameSha256: null as string | null };
+      recordAttempt = async state => { attempt.state = state; validateCustomerMacFactorySourceValue(attempt, recoverySchema); await this.deps.storage.put(namespace, attemptKey, { ...attempt }); };
+      await original(); await recordAttempt('opening');
+      const deadline = performance.now() + 360000;
+      const lifetime = await CustomerTartLifetime.start({ helper: lifetimeHelper, tartExecutable: tart, cloneDirectory: cloneDir,
+        configurationSha256: clone.sha256, vmId: record.vmId, signal: this.signal, assertLive: original,
+        onOwnedChild: child => { this.trackOwnedChild(child); } });
+      const child = lifetime.child; this.child = child; this.lifetimes.set(child, lifetime);
+      const channel = async () => {
+        await original();
+        if (this.child !== child || child.exitCode !== null || child.signalCode !== null) throw new Error('The mini computer stopped while opening');
+        await lifetime.assertLive();
+        const socket = await fs.promises.lstat(path.join(cloneDir, 'control.sock'));
+        if (!socket.isSocket() || socket.uid !== owner.uid || socket.isSymbolicLink()) throw new Error('The mini computer connection is unavailable');
+      };
+      const capture = createPrivateTartVncCapture(child, channel, this.signal, () => ({ tartPid: lifetime.tartPid, guardianPid: lifetime.guardianPid }));
+      this.display = { child, capture }; child.stdout!.on('data', (bytes: Buffer) => capture.accept(bytes));
+      child.stdout!.once('error', () => { capture.dispose(); void this.revokePending(); });
+      child.once('close', () => { if (this.child === child && !this.revoking) { recoveryFailed = true; void this.revokePending(); } });
+      const bootDeadline = Math.min(deadline, performance.now() + 180000);
+      for (;;) {
+        try { await channel(); break; }
+        catch (error) { if (this.signal.aborted || signal?.aborted || performance.now() >= bootDeadline || child.exitCode !== null || child.signalCode !== null) throw error;
+          await new Promise(resolve => setTimeout(resolve, Math.min(250, Math.max(1, bootDeadline - performance.now())))); }
+      }
+      const pending = { record, assertLive: channel, recoveryClosed: async (settled: boolean) => { await recordAttempt!(settled && !recoveryFailed ? 'closed' : 'failed'); } };
+      this.pending = pending; this.desktop = { context, enrolled };
+      const assertContext = async (candidate: CustomerMacDesktopContext) => { if (this.pending !== pending || candidate !== context || this.desktop?.context !== context) throw new Error('The mini computer connection changed'); await channel(); };
+      const assertOriginal = async (candidate: CustomerMacDesktopContext, actual: CustomerMacDesktopEnrollment) => {
+        await assertContext(candidate); if (canonicalDesktopJson(actual) !== canonicalDesktopJson(enrolled)) throw new Error('The mini computer login changed');
+      };
+      const ssh = new CustomerMacFactoryDesktopSsh({ credentialPolicy: catalog.credentialPolicy, vmId: record.vmId, restoreId: record.restoreId,
+        tart, tartHome, identity: clientIdentity, knownHosts, observerSha256: catalog.desktopPayload.observerSha256, observerBytes: catalog.desktopPayload.observerBytes,
+        assertOriginal: channel, observerBytesVerified: async () => { await channel(); await this.verifyDesktopPayload(catalog); return (await this.file(path.join(this.deps.appBundle, 'Contents/Resources/customer-guest-desktop-observer'), 1048576, false)).bytes!; },
+        command: (executable, args, timeout, input, end) => this.command(executable, args, tartHome, channel, timeout, input, end) });
+      const status = async (_context: CustomerMacDesktopContext, requestNonce: string, end: number) => {
+        await channel(); const input = Buffer.from(JSON.stringify({ kind: 'aglit-customer-mac-pristine-enrollment-v3', credentialPolicy: 'shared-admin-v1', setupMode: 'pristine-first-boot', action: 'status', ...request, requestNonce }) + '\n');
+        try { return await runCustomerTartBootstrap({ helper: path.join(this.deps.appBundle, 'Contents/Resources/customer-tart-channel'), cloneDirectory: cloneDir,
+          vmChild: child, tartPid: lifetime.tartPid, input, signal: this.signal, deadline: end, onOwnedChild: value => { this.trackOwnedChild(value); }, assertLive: channel }); }
+        finally { input.fill(0); }
+      };
+      this.firstDesktop = new CustomerMacFirstDesktop({ credentialStore: this.desktopCredentials, signal: this.signal, assertContext, assertOriginal, status,
+        verifyDesktopPayload: async () => { await channel(); await this.verifyDesktopPayload(catalog); },
+        nativeVncHelper: async () => { await channel(); return path.join(this.deps.appBundle, 'Contents/Resources/customer-mac-vnc-client'); },
+        takeDisplayEndpoint: async end => { await channel(); return capture.take(Math.max(1, Math.min(180000, Math.floor(end - performance.now())))); },
+        observeGuest: async (candidate, actual, query, password, end) => { await assertOriginal(candidate, actual); return ssh.observe(query, password, end); },
+        progress: phase => this.deps.progress({ vmId: record.vmId, phase }) });
+      const observed = await this.firstDesktop.recover(context, checkpoint.coldBoot.bootSessionUuid, deadline);
+      const provenance = validateCustomerMacFactoryRuntimeProvenance({ kind: 'aglit-customer-mac-factory-runtime-provenance-v1', vmId: record.vmId,
+        cloneId: record.restoreId, factoryId: catalog.manifest.factoryId, workerSourceCommit: catalog.factorySourceCommit,
+        catalogSha256: admitted.sha256, archiveSha256: catalog.archive.sha256, enrollmentSha256: enrollmentFile.sha256, checkpointSha256: checkpointFile.sha256,
+        cloneConfigurationSha256: clone.sha256, cloneVZIdentifierSha256: clone.vz, knownHostsSha256: knownHostsSha, guestGeneratedUid: enrolled.guestGeneratedUid });
+      const runtime: NativeCustomerMacFactoryRuntime = Object.freeze({ vmId: record.vmId, restoreId: record.restoreId, owner, provenance, recovered: true as const, signal: this.signal,
+        options: Object.freeze({ vmId: record.vmId, sshUser: customerMacGuestUser(binding), sshIdentityFile: clientIdentity, sshKnownHostsFile: knownHosts, guestApiPort: 49117 }),
+        assertLive: async () => { if (this.verifiedRuntime !== runtime || this.pending !== pending) throw new Error('The mini computer connection closed'); await channel(); },
+        privateAddress: async end => { await runtime.assertLive(); if (end?.aborted) throw new Error('Opening the mini computer was cancelled'); const ip = await ssh.privateAddress(performance.now() + 15000); await runtime.assertLive(); return ip; },
+        stopOriginal: async () => { if (!await this.revokePending()) throw new Error('The mini computer could not stop cleanly'); } });
+      this.verifiedRuntime = runtime;
+      this.verifyRuntimeDesktop = async () => {
+        await runtime.assertLive();
+        if (!this.firstDesktop) throw new Error('The mini computer desktop is unavailable');
+        await this.firstDesktop.verifyCurrentDesktop(context, observed.observation.bootSessionUuid);
+        await runtime.assertLive();
+      };
+      await this.verifyRuntimeDesktop();
+      attempt.bootSessionUuid = observed.observation.bootSessionUuid; attempt.guardianPid = lifetime.guardianPid; attempt.tartPid = lifetime.tartPid; attempt.desktopFrameSha256 = observed.frame;
+      await recordAttempt('verified'); await runtime.assertLive();
+      this.resourceReader = () => this.readRuntimeResources(runtime, cloneDir, clone.sha256);
+    } catch (error) {
+      recoveryFailed = true;
+      const settled = await this.revokePending();
+      if (recordAttempt) await recordAttempt('failed');
+      if (!settled) throw new Error('The mini computer could not finish closing; keep this app open');
+      throw error;
+    } finally { signal?.removeEventListener('abort', abort); this.busy = false; this.operationOwner = undefined; }
   }
   /** Native-only capability: metadata or persisted IDs cannot recreate it after app loss. */
   async runtimeHandoff(): Promise<NativeCustomerMacFactoryRuntime | undefined> {
@@ -728,22 +896,7 @@ export class CustomerMacFactoryConsumer {
             !observed.sipEnabled || !observed.authenticatedRootEnabled || !observed.gatekeeperEnabled) throw new Error('Original factory desktop or ownership changed');
         await runtime.assertLive();
       };
-      this.resourceReader = async () => {
-        await runtime.assertLive();
-        const config = await this.config(cloneDir);
-        const source = await this.file(path.join(cloneDir, 'config.json'), 32768);
-        if (source.sha256 !== config.sha256 || config.sha256 !== clone.sha256) throw new Error('Original VM configuration changed');
-        const raw = parseFactoryJson(source.bytes!.toString('utf8')) as { [key: string]: unknown };
-        const display = raw.display as { width?: unknown; height?: unknown; unit?: unknown };
-        if (!display || !['px', 'pt'].includes(display.unit as string) || !Number.isSafeInteger(raw.cpuCountMin) || !Number.isSafeInteger(raw.memorySizeMin))
-          throw new Error('Actual Tart resource values required');
-        const limits = { ...customerVmResourceLimits(os.cpus().length, os.totalmem()), cpuMin: Math.max(1, Number(raw.cpuCountMin)),
-          memoryMinMiB: Math.max(2048, Number(raw.memorySizeMin) / 1048576) };
-        const values = parseCustomerVmResources({ cpuCount: raw.cpuCount, memoryMiB: Number(raw.memorySize) / 1048576,
-          display: { width: display.width, height: display.height } }, { cpuMax: 64, memoryMaxMiB: 131072 });
-        await runtime.assertLive();
-        return { values, limits, stopped: false, editable: false, revision: 0, changeUnavailableReason: 'native-restart-recovery-unavailable' };
-      };
+      this.resourceReader = () => this.readRuntimeResources(runtime, cloneDir, clone.sha256);
       await runtime.assertLive();
       return { vmId, restoreId };
     } catch (error) {
@@ -820,7 +973,8 @@ export class CustomerMacFactoryConsumer {
       if (pending) {
         try {
           // Cleanup may update only this exact in-memory owned receipt, never a replacement.
-          await this.markOriginalInterrupted(pending.record);
+          if (!pending.recoveryClosed) await this.markOriginalInterrupted(pending.record);
+          else await pending.recoveryClosed(!cleanupFailed);
         } catch { cleanupFailed = true; }
         try { this.deps.progress({ vmId: pending.record.vmId, phase: cleanupFailed ?
           'Mini computer access stopped; its original setup needs native cleanup' : 'Mini computer access stopped; its original setup is preserved' }); }

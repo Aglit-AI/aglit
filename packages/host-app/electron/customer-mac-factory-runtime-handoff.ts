@@ -18,6 +18,8 @@ export interface NativeCustomerMacFactoryRuntime {
   readonly vmId: string; readonly restoreId: string; readonly owner: Readonly<CustomerLocalOsPrincipal>;
   readonly options: Readonly<LocalMacGuestOptions>; readonly provenance: Readonly<CustomerMacFactoryRuntimeProvenance>;
   readonly signal: AbortSignal;
+  /** Set only after a stopped original VM received a fresh native lifetime and desktop proof. */
+  readonly recovered?: true;
   assertLive(): Promise<void>;
   privateAddress(signal?: AbortSignal): Promise<string>;
   /** Cleanup remains exact-owned even after normal activation revocation. */

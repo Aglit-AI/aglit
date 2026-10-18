@@ -420,9 +420,20 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
       const runtime = await this.factory.runtimeHandoff();
       if (!runtime) return undefined;
       await runtime.assertLive(); await this.scope(runtime.owner, runtime.owner.hostBinding);
-      // Persisted metadata cannot adopt a lost native child or overwrite a prior activation.
-      if (await this.deps.storage.get<unknown>(factoryRuntimeNamespace, runtime.vmId))
-        throw new Error('The original factory activation is preserved; native recovery is still required');
+      const previous = await this.deps.storage.get<StoredFactoryEnrollment>(factoryRuntimeNamespace, runtime.vmId);
+      // Only the fresh native recovery capability can renew an earlier activation.
+      // Persisted IDs/metadata never adopt a lost or still-running child.
+      if (previous != null) {
+        if (!runtime.recovered || Object.keys(previous).sort().join(',') !== 'artifact,expiresAt,factoryProvenance,hostEnrollmentId,installedAsarSha256,kind,options,owner,publisherTeamId,restoreId,revision' ||
+            previous.kind !== 'customer-local-factory-runtime-v1' || !sameIdentity(parseCustomerLocalOsPrincipal(previous.owner), runtime.owner) ||
+            previous.hostEnrollmentId !== runtime.owner.hostBinding || previous.restoreId !== runtime.restoreId || previous.publisherTeamId !== team ||
+            !Number.isSafeInteger(previous.expiresAt) || previous.expiresAt <= 0 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(previous.revision) ||
+            !/^[a-f0-9]{64}$/.test(previous.installedAsarSha256) || !previous.artifact || Object.keys(previous.artifact).sort().join(',') !== 'file,sha256' ||
+            typeof previous.artifact.file !== 'string' || !previous.artifact.file.startsWith(this.root + path.sep) || path.resolve(previous.artifact.file) !== previous.artifact.file ||
+            !/^[a-f0-9]{64}$/.test(previous.artifact.sha256) || canonicalDesktopJson(validateLocalMacGuestOptions(previous.options)) !== canonicalDesktopJson(runtime.options) ||
+            canonicalDesktopJson(validateCustomerMacFactoryRuntimeProvenance(previous.factoryProvenance)) !== canonicalDesktopJson(runtime.provenance))
+          throw new Error('The original mini computer could not be reopened');
+      }
       const artifact = await this.appArtifact(); await runtime.assertLive();
       const saved: StoredFactoryEnrollment = { kind: 'customer-local-factory-runtime-v1', owner: runtime.owner,
         hostEnrollmentId: runtime.owner.hostBinding, restoreId: runtime.restoreId, revision: randomUUID(),
@@ -430,7 +441,16 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
         publisherTeamId: team, expiresAt: Date.now() + 24 * 60 * 60 * 1000,
         factoryProvenance: validateCustomerMacFactoryRuntimeProvenance(runtime.provenance), installedAsarSha256: this.installedDigest! };
       await this.scope(runtime.owner, runtime.owner.hostBinding); await runtime.assertLive();
-      if (await this.deps.storage.get<unknown>(factoryRuntimeNamespace, runtime.vmId)) throw new Error('Original factory enrollment changed before publication');
+      const current = await this.deps.storage.get<unknown>(factoryRuntimeNamespace, runtime.vmId);
+      if (canonicalDesktopJson(current ?? null) !== canonicalDesktopJson(previous ?? null)) throw new Error('The mini computer connection changed while opening');
+      if (previous != null) {
+        const historyKey = `previous:${runtime.vmId}:${previous.revision}`;
+        const history = await this.deps.storage.get<unknown>(factoryRuntimeNamespace, historyKey);
+        if (history != null && canonicalDesktopJson(history) !== canonicalDesktopJson(previous)) throw new Error('The original mini computer connection history changed');
+        if (history == null) await this.deps.storage.put(factoryRuntimeNamespace, historyKey, previous);
+        await runtime.assertLive(); await this.scope(runtime.owner, runtime.owner.hostBinding);
+        if (canonicalDesktopJson(await this.deps.storage.get(factoryRuntimeNamespace, runtime.vmId)) !== canonicalDesktopJson(previous)) throw new Error('The mini computer connection changed while opening');
+      }
       await this.deps.storage.put(factoryRuntimeNamespace, runtime.vmId, saved);
       this.factoryIssued = { runtime, saved }; await this.assertFactoryLive(saved); return saved;
     })();
