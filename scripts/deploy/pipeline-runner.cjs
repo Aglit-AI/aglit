@@ -40,6 +40,7 @@ const updatingListeners=process.argv[2]==='update-listeners';
 const inspectingListeners=process.argv[2]==='inspect-listeners';
 const oneShotBuild=process.argv[2]==='build';
 const executingBuild=process.argv[2]==='execute-build'||oneShotBuild;
+const executingCommand=process.argv[2]==='execute-command';
 const buildMode=['build','listen-builds','execute-build','update-listeners','inspect-listeners'].includes(process.argv[2]);
 const listeningBuilds=process.argv[2]==='listen-builds';
 const buildPlatform=process.platform==='darwin'&&process.arch==='arm64'?'mac':process.platform==='win32'&&process.arch==='x64'?'win':null;
@@ -947,6 +948,15 @@ async function execute(job,supervision=null){
   const supervision=process.env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID?await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job):null;
   try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision?.close();}return;
  }
+ if(executingCommand){
+  const input=fs.readFileSync(0,'utf8');if(Buffer.byteLength(input)>128000)throw Error('Command assignment exceeds limit');
+  const job=JSON.parse(input);
+  if(process.argv.length!==3||!['canary','promote'].includes(job.action)||job.listenerUpdateOnly||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed capacity command assignment');
+  // Keep the command credential and exact claimed job; the existing private
+  // guardian must admit a fresh capacity frame before this worker can act.
+  const supervision=await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job);
+  try{await api({action:'authorize',jobId:job.id,lease:job.lease});await execute(job,supervision);}finally{supervision.close();}return;
+ }
  fs.mkdirSync(config.stateDirectory,{recursive:true});
  const lock=path.join(config.stateDirectory,buildMode?'build-runner.lock':watching?'inventory-runner.lock':'command-runner.lock');
  const fd=fs.openSync(lock,'wx');fs.writeSync(fd,String(process.pid));
@@ -1025,7 +1035,12 @@ async function execute(job,supervision=null){
     if(job&&listeningBuilds&&(['build','resource-release'].includes(job.action)||job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller')){
      const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
      buildWorkers.add(worker);
-    }else if(job){runnerBusy=true;try{await execute(job).catch(error=>logger.error(error.message));}finally{runnerBusy=false;}}
+    }else if(job){runnerBusy=true;try{
+     // Await one command worker at a time. Synchronous source/cleanup work in
+     // that worker cannot pause its claimant's capacity stream or lease timer.
+     if(['canary','promote'].includes(job.action)&&!job.listenerUpdateOnly)await run(process.execPath,[__filename,'execute-command'],{input:JSON.stringify(job),superviseLease:job});
+     else await execute(job);
+    }catch(error){logger.error(error.message);}finally{runnerBusy=false;}}
     else if(listeningBuilds&&!buildWorkers.size)await retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));
     }while(claimed&&!stopping&&!process.argv.includes('--once'));
    }catch(error){logger.error(String(error.message).slice(0,500));}
