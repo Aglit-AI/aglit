@@ -167,11 +167,11 @@ def cached_watchman_reference(refs, path):
         aliases.add(str(path).removeprefix("/private"))
     if any(alias in refs.processes for alias in aliases):
         return None
-    pid = command = kind = None
+    pid = command = kind = descriptor = None
     matching, sockets, blocks = [], {}, {}
     for line in refs.files.splitlines():
         if line.startswith("p") and line[1:].isdigit():
-            pid, command, kind = int(line[1:]), None, None
+            pid, command, kind, descriptor = int(line[1:]), None, None, None
             blocks.setdefault(pid, [])
         if pid is None:
             continue
@@ -179,7 +179,7 @@ def cached_watchman_reference(refs, path):
         if line.startswith("c"):
             command = line[1:]
         elif line.startswith("f"):
-            kind = None
+            descriptor, kind = line[1:], None
         elif line.startswith("t"):
             kind = line[1:]
         elif line.startswith("n"):
@@ -187,7 +187,7 @@ def cached_watchman_reference(refs, path):
             if command == "watchman" and kind == "unix" and name.startswith("/") and Path(name).name == "sock":
                 sockets.setdefault(pid, set()).add(name)
             if any(alias in name for alias in aliases):
-                if (command != "watchman" or kind != "DIR" or
+                if (command != "watchman" or kind != "DIR" or not descriptor or not descriptor.isdigit() or
                         not any(name == alias or name.startswith(alias + "/") for alias in aliases)):
                     return None
                 matching.append(pid)
