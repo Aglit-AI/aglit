@@ -67,6 +67,16 @@ def digest(path, before):
     return h.hexdigest()
 
 
+def has_attributes(path, before):
+    # macOS Python does not expose Linux's os.listxattr. Keep the native query
+    # bounded and preserve any attribute or uncertain/changed file identity.
+    require(regular(path) == before, 'Compiler file changed before attribute inspection')
+    result = g.run(['/usr/bin/xattr', '-s', str(path)], timeout=5)
+    require(not result.stderr.strip() and regular(path) == before,
+            'Compiler attributes or identity unavailable')
+    return bool(result.stdout.strip())
+
+
 def observation(path):
     raw = read(path, 8192); value = json.loads(raw)
     require(set(value) == {'jobId', 'sha', 'action', 'resourceId', 'status', 'createdAt',
@@ -156,7 +166,9 @@ def inventory(config, value):
             if file.is_symlink() or not file.is_file() or file.suffix != suffix:
                 preserved += 1; continue
             stamp = regular(file)
-            if not 0 < stamp[2] <= 512 * 1024**2 or stamp[8] != 0 or os.listxattr(file) or not value['createdAt'] * 1000000 <= stamp[6] <= value['failedUpdatedAt'] * 1000000:
+            if not 0 < stamp[2] <= 512 * 1024**2 or stamp[8] != 0 or not value['createdAt'] * 1000000 <= stamp[6] <= value['failedUpdatedAt'] * 1000000:
+                preserved += 1; continue
+            if has_attributes(file, stamp):
                 preserved += 1; continue
             require(stamp[0] == base.stat().st_dev, 'Compiler cache device changed')
             selected.append({'path': str(file), 'identity': stamp, 'sha256': digest(file, stamp)})

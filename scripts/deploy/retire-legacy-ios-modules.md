@@ -25,6 +25,8 @@ unchanged source, reserved output producer and closed native source/job output.
 Only original same-owner, single-link, unflagged, attribute-free files created
 inside the canonical job's producer window qualify; ACLs and unknown siblings
 remain protected. Each selected file's bytes and identity are frozen in the plan.
+Attribute checks use the bounded native macOS `xattr` command, with unchanged
+file identity before and after; macOS Python lacks Linux's `os.listxattr` API.
 
 The outside-Git intent and per-file unlink journal precede removal. Parent
 directories and completion evidence are synced. An interrupted or changed plan
