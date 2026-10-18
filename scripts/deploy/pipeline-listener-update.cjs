@@ -59,7 +59,7 @@ import ctypes,errno,json,os,struct,sys
 request=json.load(sys.stdin);result=[]
 libc=ctypes.CDLL(None,use_errno=True);libproc=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True)
 expected=os.path.realpath(request['node'])
-def script(value):return value=='scripts/deploy/pipeline-runner.cjs' or value.endswith('/scripts/deploy/pipeline-runner.cjs') and os.path.isabs(value)
+def script(value):return value=='scripts/deploy/pipeline-runner.cjs' or value.endswith('/scripts/deploy/pipeline-runner.cjs')
 for pid in request['pids']:
  mib=(ctypes.c_int*3)(1,49,pid);size=ctypes.c_size_t()
  if libc.sysctl(mib,3,None,ctypes.byref(size),None,0):
