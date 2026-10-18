@@ -44,6 +44,40 @@ budget, preserves a full original copy on an unavailable donor/clone, and report
 actual shared/skipped counts. Native creator adoption is a separate acceptance
 check from manual recovery.
 
+## Independent original review sources
+
+A separate October 18 inventory completed the original `Documents/Codex` scope:
+33,486,802,944 nonexclusive allocated bytes, including 20,353,200,128 private bytes.
+This is an old task pool, not a measured recent growth interval. Seven inspected
+source copies have independent `.git` directories and exactly one registration
+each, so the main repository's registered-worktree census cannot cover them.
+Their seven Google inputs have 42 duplicate metadata candidates with 1,469,329,408
+positive private bytes. Metadata alone is not byte-content/native admission or
+actual recovered capacity.
+
+Use the same heavy-lease command with `--independent-review-sources` only for a
+private roots file containing two to eight exact objects:
+
+```json
+[{"path":"/Users/admin/Documents/Codex/2026-10-03/task-28/source12e","head":"ce879949fe22377a8a98a60196a53a0cb5f93dd1"},
+ {"path":"/Users/admin/Documents/Codex/2026-10-03/task-28/source-agle131","head":"bca786dad8493a20afdaee57698c87780e336b07"}]
+```
+
+Every root must be an original owned, nonaliased `date/task-N/source-name`
+repository with its own original Git administration, exact supplied HEAD and
+only its own unlocked registration. The collector uses that repository's registry
+and index; it never substitutes the main repository's registry. The shared
+configured-source guard preserves all configured/default Pipeline roots and
+fails closed when that inventory is unavailable. Ship the guard from the same
+reviewed source. All existing blob/HEAD/index, native-reference, attribute,
+heavy-lease, preview, intent and atomic clone checks still apply.
+
+This mode shares only the seven named generated inputs. It preserves each
+independent primary repository, all source/history/recovery objects, dependencies,
+builds and release artifacts. It grants no checkout/artifact disposal and is not
+scheduled. Qualify a bounded preview and one real native file before larger batches;
+record actual free-byte readback separately from candidate private allocation.
+
 Native checks on original Agle: a seven-file manual pilot completed in 37.9s,
 with unchanged source index hashes and free bytes 77,583,347,712 to
 77,968,474,112 during the interval. A real fresh sparse task checkout completed
