@@ -46,7 +46,7 @@ int wmain(int argc,wchar_t **argv) {
   * No caller-selected code, path, mode or VM is accepted. */
  code=20;SetLastError(ERROR_SUCCESS);script=HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,32768*sizeof(wchar_t));if(!script)goto done;
  if(_snwprintf_s(script,32768,_TRUNCATE,
-  L"$ErrorActionPreference='Stop';$root='%ls';$plan=Join-Path $root 'plan.json';$helper=Join-Path $root 'broker.ps1';"
+  L"$ErrorActionPreference='Stop';try{$root='%ls';$plan=Join-Path $root 'plan.json';$helper=Join-Path $root 'broker.ps1';"
   L"$ps=[IO.File]::Open($plan,'Open','Read','Read');$hs=[IO.File]::Open($helper,'Open','Read','Read');"
   L"try{$h=[Security.Cryptography.SHA256]::Create();try{"
   L"if($ps.Length-lt 1-or$ps.Length-gt 16384-or$hs.Length-lt 1-or$hs.Length-gt 65536){throw 'Bounded source required'};"
@@ -56,7 +56,8 @@ int wmain(int argc,wchar_t **argv) {
   L"$m=[IO.MemoryStream]::new();try{$hs.CopyTo($m);$hb=$m.ToArray()}finally{$m.Dispose()};"
   L"if(([BitConverter]::ToString($h.ComputeHash($hb))).Replace('-','').ToLowerInvariant()-cne$p.helperSha256){throw 'Frozen source required'};"
   L"&([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString($hb))) -Mode Serve -PlanFile $plan -PlanSha256 '%ls' -FrozenSourcePath $helper"
-  L"}finally{$h.Dispose()}}finally{$ps.Dispose();$hs.Dispose()}",ROOT,argv[1],argv[1])<0)goto done;
+  L"}finally{$h.Dispose()}}finally{$ps.Dispose();$hs.Dispose()}}catch{"
+  L"exit (0x76000000 -bor (([Math]::Min(65535,[Math]::Max(0,[int]$_.InvocationInfo.ScriptLineNumber))) -shl 8) -bor ($_.Exception.HResult -band 255))}",ROOT,argv[1],argv[1])<0)goto done;
  code=21;SetLastError(ERROR_SUCCESS);if(!CryptBinaryToStringW((BYTE*)script,(DWORD)(wcslen(script)*sizeof(wchar_t)),CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,NULL,&size))goto done;
  code=22;SetLastError(ERROR_SUCCESS);base64=HeapAlloc(GetProcessHeap(),0,size*sizeof(wchar_t));if(!base64)goto done;
  code=23;SetLastError(ERROR_SUCCESS);if(!CryptBinaryToStringW((BYTE*)script,(DWORD)(wcslen(script)*sizeof(wchar_t)),CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,base64,&size))goto done;
