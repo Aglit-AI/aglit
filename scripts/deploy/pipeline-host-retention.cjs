@@ -13,6 +13,7 @@ function metadata(file,maximum=65536){
 function sourceOwner(config,source,revision){
  const abi=`${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`;
  const ownedLanes=[abi,abi+'-dependencies-v2',abi+'-host-source-v3',abi+'-host-source-v4'].map(name=>path.join(pipelineRoot(config),'host-app',name));
+ if(process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24')ownedLanes.push(path.join(pipelineRoot(config),'h'));
  if(!ownedLanes.some(lane=>require('./pipeline-lane-layout.cjs').laneSourceMatches(lane,source,revision))||fs.realpathSync(source)!==source)throw Error('Exact host build lane source required');
  const value=JSON.parse(metadata(path.join(path.dirname(source),'source-owner.json')));
  if(!require('./pipeline-source-owner.cjs').sourceOwnerMatches(config,source,value))throw Error('Original host source owner changed');

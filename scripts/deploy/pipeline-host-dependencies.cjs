@@ -4,7 +4,8 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {execFileSync}=require('node:child_process');
 const {createRequire}=require('node:module');
-const PROTOCOL='aglit-host-dependencies-v3-copy';
+const shortWindows=process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24';
+const PROTOCOL=shortWindows?'aglit-host-dependencies-v4-win-short-copy':'aglit-host-dependencies-v3-copy';
 const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function planHostDependencies(source,revision,dependencyRoot){
  if(!/^[a-f0-9]{40}$/.test(revision)||!path.isAbsolute(source)||fs.realpathSync(source)!==source)throw Error('Canonical frozen host source required');
@@ -96,8 +97,14 @@ function planHostDependencies(source,revision,dependencyRoot){
  // The reusable install belongs to those bytes, not to a particular commit.
  const identity=JSON.stringify({protocol:PROTOCOL,files:[...files].map(([name,bytes])=>[name,digest(bytes)])});
  const owner=Buffer.from(identity+'\n');
- const projects=path.join(source,'node_modules/.pipeline-host-projects');
+ const projects=path.join(source,shortWindows?'node_modules/h':'node_modules/.pipeline-host-projects');
  const directory=path.join(projects,digest(owner));
+ if(shortWindows)for(const key of Object.keys(packages)){
+  const match=/^(@esbuild\/win32-x64|@cloudflare\/workerd-windows-64)@(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)$/.exec(key);
+  if(!match)continue;
+  const executable=path.join(directory,'node_modules/.pnpm',key.replace('/','+'),'node_modules',match[1],match[1]==='@esbuild/win32-x64'?'esbuild.exe':'bin/workerd.exe');
+  if(executable.length>=260)throw Error('Frozen Windows host executable path exceeds CreateProcess limit; preserve source and use the short native host lane');
+ }
  const ownedDirectory=dir=>{
   if(!fs.existsSync(dir))fs.mkdirSync(dir,{mode:0o700});
   const s=fs.lstatSync(dir);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(dir)!==dir||process.getuid&&(s.uid!==process.getuid()||(s.mode&0o077)))throw Error('Private owned host dependency directory required');
@@ -120,7 +127,7 @@ function planHostDependencies(source,revision,dependencyRoot){
  };
  const prepare=()=>{
   const modules=path.join(source,'node_modules');ownedDirectory(modules);
-  if(fs.readdirSync(modules).some(name=>!['.pipeline-host','.pipeline-host-projects'].includes(name)))throw Error('Host dependency root contains another installation; preserve original');
+  if(fs.readdirSync(modules).some(name=>!['.pipeline-host','.pipeline-host-projects',...(shortWindows?['h']:[])].includes(name)))throw Error('Host dependency root contains another installation; preserve original');
   // A changed frozen graph gets its own install. Retain the previous projection
   // and its pnpm store; identical bytes continue to select the same project.
   ownedDirectory(projects);
