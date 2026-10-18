@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private original Windows Pipeline listener handoff",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plan",
+    "planDigest",
+    "ticket",
+    "phase"
+  ],
+  "properties": {
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "listenerKind",
+        "jobId",
+        "source",
+        "sourceTree",
+        "deviceId",
+        "physicalHost",
+        "physicalHardwareId",
+        "runtimeSid",
+        "configurationPath",
+        "configurationDigest",
+        "publisherKeyId",
+        "credentials",
+        "oldPid",
+        "oldBirthDigest",
+        "oldScript",
+        "nodeExecutable",
+        "nodeSha256",
+        "sourceRoot",
+        "newScript",
+        "newScriptSha256",
+        "taskName",
+        "taskXmlSha256",
+        "nextTaskXmlSha256",
+        "preparedAt",
+        "initialCommandListener",
+        "oldScriptSha256"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "aglit-private-windows-listener-handoff-v1"
+        },
+        "listenerKind": {
+          "enum": [
+            "build",
+            "commands"
+          ]
+        },
+        "jobId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "sourceTree": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "deviceId": {
+          "const": "ecc0ab8810cb1ebf"
+        },
+        "physicalHost": {
+          "const": "allens-windows.tailnet.ts.net"
+        },
+        "physicalHardwareId": {
+          "const": "89a8789a-a446-7914-ad3d-d843ae4e4089"
+        },
+        "runtimeSid": {
+          "const": "S-1-5-21-1778931381-4266543411-850914771-1001"
+        },
+        "configurationPath": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\"
+        },
+        "configurationDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "publisherKeyId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "credentials": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "file",
+              "sha256"
+            ],
+            "properties": {
+              "role": {
+                "enum": [
+                  "build",
+                  "commands",
+                  "ingress"
+                ]
+              },
+              "file": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 4096,
+                "pattern": "^[A-Za-z]:\\\\"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          }
+        },
+        "oldPid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "oldBirthDigest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "oldScript": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\"
+        },
+        "nodeExecutable": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\"
+        },
+        "nodeSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceRoot": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\"
+        },
+        "newScript": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4096,
+          "pattern": "^[A-Za-z]:\\\\"
+        },
+        "newScriptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "taskName": {
+          "enum": [
+            "Aglit-Pipeline-Windows-Build",
+            "Aglit-Pipeline-Windows-Commands"
+          ]
+        },
+        "taskXmlSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "nextTaskXmlSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "preparedAt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "initialCommandListener": {
+          "type": "boolean"
+        },
+        "oldScriptSha256": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "planDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "ticket": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"
+    },
+    "phase": {
+      "enum": [
+        "prepared",
+        "attempted",
+        "verified"
+      ]
+    }
+  }
+}
