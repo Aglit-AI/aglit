@@ -88,6 +88,13 @@ async function produce({producer,job,source,workspace,run,authorize,log,allowUns
  const compiledAt=Date.now();await admitInputs(producer);
  const own=createRequire(path.join(source,'packages/host-app/package.json'));
  const builder=own.resolve('electron-builder/cli.js');
+ // Parallel Windows packages must not share extraction/signing scratch files.
+ if(producer.platform==='win'){
+  await authorize();
+  const packagingTemp=path.join(workspace.root,'host-package-temp');
+  require('./pipeline-windows-private.cjs').createExclusiveDirectory(packagingTemp);
+  env.TEMP=packagingTemp;env.TMP=packagingTemp;
+ }
  // A listener can outlive the keychain unlock from a previous job. Prepare the
  // existing keys immediately before native packaging in this same SSH session;
  // the canonical helper keeps credentials on stdin and preserves key ACLs.
