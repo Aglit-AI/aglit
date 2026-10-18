@@ -134,6 +134,10 @@ named by the original pnpm hoisted-location metadata; unknown additions defer th
 Exact selected-path pgrep and recursive scoped lsof protect live commands, cwd, mapped
 and open files. Missing, partial, warning or timed-out native queries defer collection;
 raw global process or open-file inventories are not collected or reported.
+The explicit manual fetch has the same bounded 120-second window as the worktree
+collector's fresh-master fetch. Agle's first accepted dependency recovery stopped
+before creating an intent when the former 15-second Git timeout expired. A failed
+refresh still preserves every target; it never permits cached ancestry as a fallback.
 An original relative workspace link may point to an unmaterialized sparse package.
 The collector recognizes it only inside the selected checkout's exact `packages/`
 directory when that frozen commit's package manifest names the same dependency.

@@ -606,7 +606,9 @@ def manual_main(args):
         before = free_bytes(state)
         record = {"action": "keep", "scope": "explicit-manual-generated-dependencies", "path": str(source), "head": sha}
         try:
-            guards.git(args.repo, "fetch", "origin", "master", timeout=15)
+            # An explicit network refresh needs the worktree collector's bounded
+            # fetch window, rather than the short local-metadata query timeout.
+            guards.git(args.repo, "fetch", "origin", "master", timeout=120)
             if os.path.lexists(intent):
                 if args.apply:
                     resume_manual_dependencies(args, plan_path, intent, ledger, record)
