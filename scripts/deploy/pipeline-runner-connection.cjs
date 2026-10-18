@@ -17,19 +17,29 @@ class PipelineRunnerConnection {
  get ready(){return !this.stopped&&(this.httpFallback||this.socket?.readyState===this.WebSocket.OPEN);}
  wake(){this.wakePending=true;for(const resolve of this.waiters)resolve();this.waiters.clear();}
  async waitForWake(){this.qualificationEnabled=true;this.refreshNativeQualification();if(!this.wakePending&&!this.stopped)await new Promise(resolve=>this.waiters.add(resolve));if(this.failure)throw this.failure;this.wakePending=false;}
- refreshNativeQualification(){
-  if(!this.qualificationEnabled||!this.nativeQualificationSupported||this.httpFallback||this.socket?.readyState!==this.WebSocket.OPEN||Date.now()-(this.lastQualificationAttempt||0)<60000)return;
+ async refreshNativeQualification(){
+  const windows=process.platform==='win32',socket=this.socket;
+  if(!this.qualificationEnabled||this.qualificationPending||!(windows?this.nativeWindowsQualificationVersion===2:this.nativeQualificationSupported)||this.httpFallback||socket?.readyState!==this.WebSocket.OPEN||Date.now()-(this.lastQualificationAttempt||0)<60000)return;
   this.lastQualificationAttempt=Date.now();
-  try{const qualification=require('./pipeline-native-desktop-qualification.cjs').nativeDesktopQualification(this.channel);if(qualification)this.socket.send(JSON.stringify({type:'native-desktop-qualification',...qualification}));}catch{/* Missing or changed native custody remains unqualified; normal host work continues. */}
+  this.qualificationPending=true;
+  try{
+   const qualification=windows
+    ?await require('./pipeline-windows-listener-handoff.cjs').nativeWindowsDesktopQualification(this.channel,{supportedVersion:this.nativeWindowsQualificationVersion})
+    :require('./pipeline-native-desktop-qualification.cjs').nativeDesktopQualification(this.channel);
+   // Native Windows admission is asynchronous. Never send its receipt on a
+   // replacement connection or after the authenticated capability disappeared.
+   if(qualification&&!this.stopped&&!this.httpFallback&&this.socket===socket&&socket.readyState===this.WebSocket.OPEN&&(windows?this.nativeWindowsQualificationVersion===2:this.nativeQualificationSupported))socket.send(JSON.stringify({type:'native-desktop-qualification',...qualification}));
+  }catch{/* Missing or changed native custody remains unqualified; normal host work continues. */}
+  finally{this.qualificationPending=false;}
  }
  connect(){
   if(this.stopped)return;
   const socket=this.socket=new this.WebSocket(this.endpoint,{headers:this.headers,handshakeTimeout:20000,maxPayload:1000000});
-  socket.on('open',()=>{this.nativeQualificationSupported=false;this.lastQualificationAttempt=0;clearInterval(this.qualificationWake);this.qualificationWake=setInterval(()=>{this.refreshNativeQualification();this.wake();},60000);this.httpFallback=false;clearInterval(this.httpWake);this.httpWake=undefined;this.retry=1000;this.wake();this.alive=true;this.ping=setInterval(()=>{if(!this.alive)return socket.terminate();this.alive=false;socket.ping();},60000);});
+  socket.on('open',()=>{this.nativeQualificationSupported=false;this.nativeWindowsQualificationVersion=undefined;this.lastQualificationAttempt=0;clearInterval(this.qualificationWake);this.qualificationWake=setInterval(()=>{this.refreshNativeQualification();this.wake();},60000);this.httpFallback=false;clearInterval(this.httpWake);this.httpWake=undefined;this.retry=1000;this.wake();this.alive=true;this.ping=setInterval(()=>{if(!this.alive)return socket.terminate();this.alive=false;socket.ping();},60000);});
   socket.on('pong',()=>{this.alive=true;});
   socket.on('message',data=>{
    let frame;try{frame=JSON.parse(data.toString());}catch{return socket.close(1008,'Invalid runner response');}
-   if(frame.type==='wake'){if(frame.nativeDesktopQualification===1)this.nativeQualificationSupported=true;this.wake();return;}
+   if(frame.type==='wake'){if(frame.nativeDesktopQualification===1)this.nativeQualificationSupported=true;if(frame.nativeWindowsDesktopQualification===2)this.nativeWindowsQualificationVersion=2;this.wake();return;}
    if(frame.type!=='response'||typeof frame.id!=='string')return socket.close(1008,'Invalid runner response');
    const pending=this.pending.get(frame.id);if(!pending)return;
    this.pending.delete(frame.id);clearTimeout(pending.timer);
@@ -57,7 +67,7 @@ class PipelineRunnerConnection {
     const nativeReasons=['Native qualification shape rejected','Native qualification timestamp future','Native qualification timestamp expired','Native qualification custody rejected'];
     this.failure=Error(nativeReasons.includes(detail)?detail:'Pipeline authorization or protocol requires attention');this.stopped=true;this.wake();
    }
-   clearInterval(this.ping);clearInterval(this.qualificationWake);this.nativeQualificationSupported=false;
+   clearInterval(this.ping);clearInterval(this.qualificationWake);this.nativeQualificationSupported=false;this.nativeWindowsQualificationVersion=undefined;
    for(const pending of this.pending.values()){clearTimeout(pending.timer);pending.reject(Error('Pipeline connection closed; operation outcome unconfirmed'));}this.pending.clear();
    if(!this.stopped){const delay=Math.min(5000,this.retry+Math.floor(Math.random()*500));this.retry=Math.min(5000,this.retry*2);this.reconnect=setTimeout(()=>this.connect(),delay);}
   });

@@ -912,9 +912,18 @@ async function execute(job,supervision=null){
   }
   if(watching){await watchDevices();return;}
   if(!buildMode||listeningBuilds){
-   const handoff=require('./pipeline-listener-update.cjs'),kind=listeningBuilds?'build':'commands';
-   await handoff.acknowledgeListenerStartup({config,configPath,api,kind});
-   while(!stopping&&!handoff.listenerHandoffPairReady({config,configPath,kind}))await pause(500);
+   const kind=listeningBuilds?'build':'commands';
+   if(process.platform==='win32'){
+    const handoff=require('./pipeline-windows-listener-handoff.cjs');
+    await handoff.acknowledgeWindowsListenerStartup();
+    // The native operator persists the verified wrappers after the real ready
+    // receipts. Neither successor may claim work while its pair is incomplete.
+    while(!stopping&&process.env.AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF&&!handoff.windowsHandoffPairReady())await pause(500);
+   }else{
+    const handoff=require('./pipeline-listener-update.cjs');
+    await handoff.acknowledgeListenerStartup({config,configPath,api,kind});
+    while(!stopping&&!handoff.listenerHandoffPairReady({config,configPath,kind}))await pause(500);
+   }
    if(stopping)return;
   }
   // A build successor acknowledges its original readiness before housekeeping;
