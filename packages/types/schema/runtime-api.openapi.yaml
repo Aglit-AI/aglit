@@ -93,6 +93,7 @@ components:
         to widen the terminal profile.
 
   schemas:
+    ChatMessageAcceptanceReceipt: {"type":"object","additionalProperties":false,"required":["requestId","agentId","sessionId","action","completionMode"],"properties":{"requestId":{"type":"string","format":"uuid"},"agentId":{"type":"string","minLength":1,"maxLength":128},"sessionId":{"type":"string","format":"uuid"},"action":{"enum":["queue_message","send_message"]},"completionMode":{"enum":["queued","finalized"]},"provider":{"type":"string","maxLength":100},"finalMessage":{"type":"string","maxLength":65536},"finalMessageSource":{"type":"string","maxLength":100},"awaitFinalMessage":{"type":"boolean"},"awaitFinalMessageTimedOut":{"type":"boolean"},"awaitFinalMessageBlockedByUnresolvedTodos":{"type":"boolean"},"aideController":{"type":"boolean"},"taskId":{"type":"string","format":"uuid"},"runId":{"type":"string","format":"uuid"},"status":{"enum":["pending","admitted","accepted"]}}}
     LocalSdkIpcHandshakeSuccess:
       type: object
       additionalProperties: false
@@ -2918,9 +2919,21 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 message:
                   type: string
+                  minLength: 1
+                agentId:
+                  type: string
+                  description: Routing selector checked against the authenticated chat owner.
+                clientMessageId:
+                  type: string
+                  format: uuid
+                  description: Stable acceptance identifier; never grants chat or task access.
+                completionMode:
+                  enum: [queued, finalized]
+                  description: Opt into a receipt from the existing chat controller. Omission preserves queue delivery.
               required: [message]
       responses:
         '200':
@@ -2936,6 +2949,10 @@ paths:
                     $ref: '#/components/schemas/SessionId'
                   queued:
                     type: boolean
+                  resumed:
+                    type: boolean
+                  receipt:
+                    $ref: '#/components/schemas/ChatMessageAcceptanceReceipt'
 
   /chats/{sessionId}/avatar/mimic-data:
     post:
@@ -5072,6 +5089,10 @@ paths:
                   total:
                     type: integer
                     deprecated: true
+                  messageAcceptanceVersion:
+                    type: integer
+                    enum: [1]
+                    description: This loaded controller returns original chat request and completion receipts.
                   summaries:
                     type: array
                     items:
