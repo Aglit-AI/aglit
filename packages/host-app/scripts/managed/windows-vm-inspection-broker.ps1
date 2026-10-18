@@ -91,7 +91,7 @@ try{
  if(!$module -or !$module.Path.StartsWith($moduleRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'Native Hyper-V module required'}
  for($at=$module.Path;$at;$at=Split-Path -Parent $at){$item=Get-Item -LiteralPath $at -Force;if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Canonical native module required'}}
  Import-Module -Name $module.Path -ErrorAction Stop
- $vm=@(Hyper-V\Get-VM -Id ([guid]$p.vmId));if($vm.Count -ne 1 -or $vm[0].Name -cne $p.vmName){throw 'Exact original VM required'}
+ $vm=@(Hyper-V\Get-VM -ComputerName ([Environment]::MachineName) -Id ([guid]$p.vmId));if($vm.Count -ne 1 -or $vm[0].Name -cne $p.vmName){throw 'Exact original VM required'}
  $addresses=@(Hyper-V\Get-VMNetworkAdapter -VM $vm[0]|ForEach-Object {$_.IPAddresses}|ForEach-Object {$ip=$null;if([Net.IPAddress]::TryParse([string]$_,[ref]$ip)){[string]$_}}|Sort-Object -Unique)
  if($addresses.Count -gt 32){throw 'Bounded native addresses required'}
  $power=if($vm[0].State -eq 'Running'){'running'}elseif($vm[0].State -in @('Off','Saved')){'stopped'}else{'other'}
