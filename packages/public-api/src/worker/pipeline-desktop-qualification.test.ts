@@ -40,6 +40,8 @@ test('scoped acceptance reads filter before limits, use device indexes, and wrap
   assert.equal(nativePendingQuery('guest',[],{created_at:0,job_id:'',device_id:''},'after',4),null);
   assert.throws(()=>nativePlatformDeviceIds('claimed-role',[]));
   assert.throws(()=>nativePendingQuery('guest',['untrusted'],{created_at:0,job_id:'',device_id:''},'after',4));
+  const maximum=nativePendingQuery('guest',[winId,otherWinId,...Array.from({length:30},(_,i)=>(i+1).toString(16).padStart(16,'0'))],{created_at:0,job_id:'',device_id:''},'after',4)!;
+  assert.equal(maximum.params.length,36);assert.equal(db.prepare(maximum.sql).all(...maximum.params).length,4);
  }finally{db.close();}
 });
 

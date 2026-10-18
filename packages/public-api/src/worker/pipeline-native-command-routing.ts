@@ -13,6 +13,9 @@ export function nativePendingQuery(kind:'guest'|'host',ids:readonly string[]|und
  if(ids===undefined)return {sql:`SELECT w.created_at,w.job_id,w.device_id,jobs.data FROM ${table} w JOIN jobs ON jobs.id=w.job_id WHERE (w.created_at,w.job_id,w.device_id) ${comparison} (?,?,?) ORDER BY w.created_at,w.job_id,w.device_id LIMIT ?`,params:[cursor.created_at,cursor.job_id,cursor.device_id,limit]};
  if(ids.length>32||new Set(ids).size!==ids.length||ids.some(id=>!/^[a-f0-9]{16}$/.test(id)))throw Error('Original native pending targets required');
  if(!ids.length)return null;
- const selects=ids.map(()=>`SELECT * FROM (SELECT ${order} FROM ${table} WHERE device_id=? AND (created_at,job_id,device_id) ${comparison} (?,?,?) ORDER BY ${order} LIMIT ?)`);
- return {sql:`SELECT s.created_at,s.job_id,s.device_id,jobs.data FROM (${selects.join(' UNION ALL ')}) s JOIN jobs ON jobs.id=s.job_id ORDER BY s.created_at,s.job_id,s.device_id LIMIT ?`,params:[...ids.flatMap(id=>[id,cursor.created_at,cursor.job_id,cursor.device_id,limit]),limit]};
+ // Share the cursor/limit bindings: at most 36 parameters for 32 devices,
+ // beneath Durable Object SQLite's 100-parameter limit.
+ const boundary='(SELECT created_at FROM bounds),(SELECT job_id FROM bounds),(SELECT device_id FROM bounds)',maximum='(SELECT maximum FROM bounds)';
+ const selects=ids.map(()=>`SELECT * FROM (SELECT ${order} FROM ${table} WHERE device_id=? AND (created_at,job_id,device_id) ${comparison} (${boundary}) ORDER BY ${order} LIMIT ${maximum})`);
+ return {sql:`WITH bounds(created_at,job_id,device_id,maximum) AS (VALUES (?,?,?,?)) SELECT s.created_at,s.job_id,s.device_id,jobs.data FROM (${selects.join(' UNION ALL ')}) s JOIN jobs ON jobs.id=s.job_id ORDER BY s.created_at,s.job_id,s.device_id LIMIT ${maximum}`,params:[cursor.created_at,cursor.job_id,cursor.device_id,limit,...ids]};
 }
