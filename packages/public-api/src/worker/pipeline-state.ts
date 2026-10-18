@@ -1,3 +1,4 @@
+import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,validNativeListenerPredecessor,recordNativeListenerPredecessor,windowsDesktopDevice,windowsDesktopHost} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
 import { latestCdJob } from './pipeline-cd-job-query';
 import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
@@ -20,7 +21,9 @@ import { pipelineFlows } from './pipeline-catalog';
 import { changedCdResources, cdResourceIds, carryPendingCdTargetsSql, isMobileCdResource, retainMobileCapabilities, retainPinnedMobileSources, mobileCdRetryAllowed, type CdResourceId } from './pipeline-cd';
 import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
-import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCompletion, pipelineCleanupCompleted, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
+import registry from '../../../pipeline/data/managed-device-registry.json';
+import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
+import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -76,13 +79,13 @@ export class PipelineState {
   private featureHostProof:PipelineFeatureHostProof;
   private runnerSockets:PipelineRunnerSockets;
   private nativeMacDesktopQualified=false;
+  private nativeWindowsDesktopQualified=false;
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
-      const job=this.read(proof.jobId),u=job?.listenerUpdate,build=channel==='builds';
+      const job=this.read(proof.jobId),build=channel==='builds';
       const stage=[...ctx.storage.sql.exec<{plan_digest:string;ticket:string}>('SELECT plan_digest,ticket FROM listener_stage_handoffs WHERE job_id=? AND kind=?',proof.jobId,build?'build':'commands')][0];
-      return Boolean(job?.listenerUpdateOnly&&u?.version===2&&u.state==='verified'&&u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&job.sha===proof.source&&u.source===proof.source&&stage?.plan_digest===proof.planDigest&&(ticket===undefined||stage.ticket===ticket)&&
-        proof.pid===(build?u.buildNewPid:u.newPid)&&proof.birthDigest===(build?u.buildBirthDigest:u.newBirthDigest));
+      return nativeDesktopAdmissionMatches(job,stage,proof,channel,ticket);
     });
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_master (id INTEGER PRIMARY KEY CHECK(id=1), head_sha TEXT NOT NULL, checked_at INTEGER NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS host_producer_observations (platform TEXT PRIMARY KEY, observed_at INTEGER NOT NULL, head_sha TEXT NOT NULL, data TEXT NOT NULL)');
@@ -118,7 +121,7 @@ export class PipelineState {
     });
     this.desktopCd=new PipelineDesktopCd(ctx,{
       read:id=>this.read(id),save:job=>this.save(job),policy:channel=>this.policies.read('desktop',channel),
-      builder:platform=>platform==='mac'&&this.nativeMacDesktopQualified,
+      builder:platform=>platform==='mac'?this.nativeMacDesktopQualified:this.nativeWindowsDesktopQualified,
       enqueue:command=>{try{return this.command(command,'pipeline-cd',true).job;}catch(error){if(error instanceof Conflict)throw new DesktopCdConflict(error.message);throw error;}},
       acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
       installed:(release,devices)=>devices.every(id=>{
@@ -461,7 +464,10 @@ export class PipelineState {
         const job:PipelineJob & {command:PipelineCommand}={...command,command,...(resourceResume?{resourceResume}:{}),...(listenerContinuation?{listenerContinuation}:{}),id,actor,releaseId:id,deviceIds:[],createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
         if(command.listenerUpdateOnly&&this.unresolvedListenerHandoff(id,listenerContinuation?.parentJobId))throw new Conflict('Original prepared listener handoff remains unresolved');
         if(listenerContinuation)this.ctx.storage.sql.exec('INSERT INTO listener_continuations VALUES (?,?,?)',listenerContinuation.parentJobId,id,JSON.stringify(listenerContinuation));
-        if(command.listenerUpdateOnly)job.listenerUpdate={version:2,buildOldPid:null,buildNewPid:null,buildBirthDigest:null,newBirthDigest:null,state:'waiting-idle',source:command.sha,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net',revision:0,requestedAt:Date.now(),updatedAt:Date.now(),oldPid:null,newPid:null,reason:'none'};
+        if(command.listenerUpdateOnly){
+          const initial={buildOldPid:null,buildNewPid:null,buildBirthDigest:null,newBirthDigest:null,state:'waiting-idle' as const,source:command.sha,revision:0,requestedAt:Date.now(),updatedAt:Date.now(),oldPid:null,newPid:null,reason:'none' as const};
+          job.listenerUpdate=command.listenerPlatform==='win'?{...initial,version:3,deviceId:windowsDesktopDevice,physicalHost:windowsDesktopHost}:{...initial,version:2,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net'};
+        }
         this.save(job);return {job,created:true};
       }
       if(command.action==='cancel'){
@@ -573,6 +579,10 @@ export class PipelineState {
       const blocked=this.policies.blocking({action:command.action,deviceIds,releaseId:'releaseId' in command?command.releaseId:undefined});
       if(blocked && !inTransaction && (blocked.includes('disabled')||blocked==='Unknown transition target'))throw new Conflict(blocked);
       if(!['inventory','sanity','build'].includes(command.action)&&deviceIds.some(id=>[...this.ctx.storage.sql.exec('SELECT 1 FROM feature_holds WHERE device_id=? UNION ALL SELECT 1 FROM feature_leases WHERE device_id=? AND expires_at>? LIMIT 1',id,id,Date.now())].length))throw new Conflict('An audited feature worker owns this original device; inspect its original outcome');
+      // Freeze and validate the fresh exact-source native admission before it
+      // can relax artifact-only concurrency. Existing jobs remain untouched.
+      const hostProducer=this.freezeHostProducer(command,deviceIds);
+      const nativeBuild={...command,...hostProducer,deviceIds};
       const active = this.active();
       for (const other of active) {
         if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
@@ -583,11 +593,11 @@ export class PipelineState {
         // pins, native approvals and active/unknown owners.
         if(command.action==='maintenance'&&other.state==='uncertain'&&other.action!=='maintenance')continue;
         if (command.action === 'rollback' && other.state === 'queued') { other.state = 'cancelled'; this.save(other); continue; }
-        if (command.action === 'build' && other.action === 'build' && other.state === 'uncertain') throw new Conflict('Reconcile the unconfirmed GitHub build before requesting another');
+        if(command.action==='build'&&other.action==='build'&&hostProducer.hostProducerAdmission&&other.deploymentTarget==='host-controller'&&other.sha===command.sha)throw new Conflict('An original host build already owns this source; inspect its existing outcome');
+        if(command.action==='build'&&other.action==='build'&&other.state==='uncertain'&&!pipelineIndependentNativeHostBuild(nativeBuild,other))throw new Conflict('Reconcile the unconfirmed build before requesting this source');
         if (command.action !== 'build' && other.action !== 'build') throw new Conflict('A command already owns these devices; reconcile it before rollback or promotion');
       }
       if (active.length >= 20) throw new Conflict('Pipeline queue is full');
-      const hostProducer=this.freezeHostProducer(command,deviceIds);
       const job: PipelineJob & { command: PipelineCommand } = { ...command, command, id: crypto.randomUUID(), actor,
         ...hostProducer,
         ...('releaseId' in command?{buildMode:this.read(command.releaseId)?.buildMode,...(this.read(command.releaseId)?.hostProducerAdmission?{hostProducerAdmission:this.read(command.releaseId)!.hostProducerAdmission,hostProducerRecipeId:this.read(command.releaseId)!.hostProducerRecipeId,hostProducerObservedAt:this.read(command.releaseId)!.hostProducerObservedAt}:{})}:{}),
@@ -596,7 +606,7 @@ export class PipelineState {
           baselineBuildMode:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineBuildMode:runtimeBaseline.buildMode==='managed-shell'?'managed-shell' as const:'native' as const,
           baselineSource:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineSource:runtimeBaseline.sha,
           baselineReceiptDigest:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReceiptDigest:runtimeBaseline.build!.receiptDigest}:{}),
-        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && !(actor==='pipeline-cd'&&command.deploymentTarget==='guest-desktop'&&command.buildMode==='managed-shell') && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
+        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && command.hostProducerRecipeId===undefined && !(actor==='pipeline-cd'&&command.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(command.buildMode??'')) && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       this.prepareWorkflows(job);
       return { job, created:true };
@@ -622,6 +632,7 @@ export class PipelineState {
   }
   private async dispatchPayload(value: unknown): Promise<Response> {
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
+    this.nativeWindowsDesktopQualified=await this.runnerSockets.nativeWindowsQualified();
     const payload = value as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
     const result = await this.handleRequest(value);
     if(result.ok&&payload&&(payload.operation==='control'||['complete','observe','maintenance-observe','host-feature-observe','feature-observe'].includes(payload.body?.action??'')))await this.scheduleCd();
@@ -670,6 +681,7 @@ export class PipelineState {
   }
   private async scheduleCd():Promise<void>{
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
+    this.nativeWindowsDesktopQualified=await this.runnerSockets.nativeWindowsQualified();
     const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
     if(this.env.PIPELINE_BUILD_TOKEN&&this.env.PIPELINE_RUNNER_TOKEN){await this.hostCd.schedule(source);for(const job of this.desktopCd.schedule(source))if(job.state==='dispatching')this.ctx.waitUntil(this.dispatchBuild(job));}
     if(!source||Date.now()-source.checkedAt>180000||!this.env.PIPELINE_BUILD_TOKEN)return;
@@ -1129,11 +1141,12 @@ export class PipelineState {
       }
       if(['listener-prepare','listener-attempt','listener-status','listener-ready'].includes(String((body as {action?:string})?.action))){
         const input=body as Record<string,unknown>,action=input.action,kind=input.listenerKind;
-        strictObject(input,action==='listener-prepare'?['action','jobId','lease','planDigest','oldPid','listenerKind']:action==='listener-ready'?['action','jobId','ticket','planDigest','source','pid','birthDigest','listenerKind']:['action','jobId','lease','ticket','planDigest','listenerKind']);
+        strictObject(input,action==='listener-prepare'?['action','jobId','lease','planDigest','oldPid','listenerKind','profile','initialCommandListener']:action==='listener-ready'?['action','jobId','ticket','planDigest','source','pid','birthDigest','listenerKind']:['action','jobId','lease','ticket','planDigest','listenerKind']);
         if(!['build','commands'].includes(String(kind))||typeof input.jobId!=='string'||!idPattern.test(input.jobId)||typeof input.planDigest!=='string'||!/^[a-f0-9]{64}$/.test(input.planDigest))throw Error('Original listener plan required');
         return this.ctx.storage.transactionSync(()=>{
           const job=this.read(input.jobId as string),update=job?.listenerUpdate;
-          if(!job||job.action!=='resource-release'||job.resourceId!=='public-worker'||!job.listenerUpdateOnly||update?.version!==2)throw new Conflict('Original versioned listener-only workflow required');
+          if(!job||job.action!=='resource-release'||job.resourceId!=='public-worker'||!job.listenerUpdateOnly||!(update?.version===2&&job.listenerPlatform===undefined||update?.version===3&&job.listenerPlatform==='win'))throw new Conflict('Original versioned listener-only workflow required');
+          if(input.profile!==undefined&&(action!=='listener-prepare'||update.version!==3))throw Error('Windows profile is preparation-only');
           const build=kind==='build',staging=build?'staging-build':'staging',attempted=build?'handoff-build':'handoff',ready=build?'build-ready':'verified';
           const handoff=[...this.ctx.storage.sql.exec<{ticket:string;plan_digest:string}>('SELECT ticket,plan_digest FROM listener_stage_handoffs WHERE job_id=? AND kind=?',job.id,kind)][0];
           if(action==='listener-ready'){
@@ -1147,11 +1160,16 @@ export class PipelineState {
           if(action!=='listener-status'&&this.policies.blocking(job))throw new Conflict('Original listener workflow is paused or awaiting approval');
           if(action==='listener-prepare'){
             this.assertContinuationParent(job);
-            if(!Number.isSafeInteger(input.oldPid)||Number(input.oldPid)<1||update.state!==(build?'waiting-idle':'build-ready')||handoff)throw new Conflict('Listener stage already has an owner or predecessor is unverified');
+            if(!validNativeListenerPredecessor(update.version,kind,input.oldPid,input.initialCommandListener)||update.state!==(build?'waiting-idle':'build-ready')||handoff)throw new Conflict('Listener stage already has an owner or predecessor is unverified');
             if(this.unresolvedListenerHandoff(job.id,job.listenerContinuation?.parentJobId))throw new Conflict('Another original handoff remains unresolved');
             const busy=this.listenerBusy();if(busy)throw new Conflict(busy);
+            if(update.version===3){
+              const profile=parseWindowsDesktopProfile(input.profile);
+              if(build){if(update.profile)throw new Conflict('Original Windows publisher profile already has an owner');update.profile=profile;}
+              else if(!update.profile||!sameWindowsDesktopProfile(update.profile,profile))throw new Conflict('Original Windows publisher or native configuration changed');
+            }
             const ticket=crypto.randomUUID();this.ctx.storage.sql.exec('INSERT INTO listener_stage_handoffs VALUES (?,?,?,?)',job.id,kind,ticket,input.planDigest);
-            update.state=staging;if(build)update.buildOldPid=Number(input.oldPid);else update.oldPid=Number(input.oldPid);update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({ticket,listenerUpdate:update});
+            update.state=staging;recordNativeListenerPredecessor(update,kind as 'build'|'commands',input.oldPid,input.initialCommandListener);update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({ticket,listenerUpdate:update});
           }
           if(!handoff||input.ticket!==handoff.ticket||input.planDigest!==handoff.plan_digest)throw new Conflict('Original private handoff changed');
           if(action==='listener-status')return Response.json({listenerUpdate:update});
@@ -1160,13 +1178,13 @@ export class PipelineState {
           update.state=attempted;update.reason='native-outcome-unconfirmed';update.revision++;update.updatedAt=Date.now();this.save(job);return Response.json({listenerUpdate:update});
         });
       }
-      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'resourceReceipt']);
+      strictObject(body, ['action', 'jobId', 'platform', 'listenerCapability','listenerSource', 'lease', 'success', 'error', 'results', 'build', 'reconciliation', 'maintenance', 'maintenanceCapacity', 'resourceReceipt', 'hostControllerReceipts']);
       if(body.action==='claim-resource-inspection'){
         strictObject(body,['action','platform']);
         if(operation!=='build-runner'||body.platform!=='mac')throw new Conflict('Resource inspection requires the native Mac build credential');
         if(this.listenerFence())return Response.json({job:null});
         this.expireRunnerLeases();
-        const job=this.active().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&j.state==='queued');
+        const job=this.queued().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='resource-release'&&j.state==='queued');
         if(!job)return Response.json({job:null});
         job.state='running';job.lease=crypto.randomUUID();job.leaseExpiresAt=Date.now()+90000;this.save(job);
         return Response.json({job});
@@ -1176,13 +1194,14 @@ export class PipelineState {
       if (body.action === 'claim' || body.action === 'claim-build') {
         strictObject(body, body.action === 'claim' ? ['action'] : ['action', 'jobId', 'platform','listenerCapability','listenerSource']);
         if(body.platform!==undefined&&(typeof body.platform!=='string'||!['mac','win'].includes(body.platform)))throw Error('Invalid native build platform');
-        const listenerClaim=body.listenerCapability==='guarded-listeners-v2';
-        if(body.listenerCapability!==undefined&&(!listenerClaim||body.action!=='claim-build'||typeof body.jobId!=='string'||body.platform!=='mac'||typeof body.listenerSource!=='string'||!/^[a-f0-9]{40}$/.test(body.listenerSource)))throw Error('Exact original listener updater capability required');
+        const windowsListenerClaim=body.listenerCapability==='guarded-windows-listeners-v1';
+        const listenerClaim=body.listenerCapability==='guarded-listeners-v2'||windowsListenerClaim;
+        if(body.listenerCapability!==undefined&&(!listenerClaim||body.action!=='claim-build'||typeof body.jobId!=='string'||body.platform!==(windowsListenerClaim?'win':'mac')||typeof body.listenerSource!=='string'||!/^[a-f0-9]{40}$/.test(body.listenerSource)))throw Error('Exact original listener updater capability required');
         if(body.listenerSource!==undefined&&!listenerClaim)throw Error('Listener source requires exact updater capability');
         const nativePlatform=body.platform??'mac';
         const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&(candidate.reconciliationTargetAction==='resource-release'||candidate.reconciliationTargetAction==='build'&&candidate.deploymentTarget==='host-controller');
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
-        const matchesPlatform=(candidate:PipelineJob)=>candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
+        const matchesPlatform=(candidate:PipelineJob)=>candidate.listenerUpdateOnly?nativePlatform===(candidate.listenerPlatform??'mac'):candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         this.expireRunnerLeases();
         let job: PipelineJob | undefined;
@@ -1194,19 +1213,22 @@ export class PipelineState {
             if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
             const hostCdBlocked=this.cdBlocking(job);if(hostCdBlocked)throw new Conflict(hostCdBlocked);
-            if(Boolean(job.listenerUpdateOnly)!==listenerClaim||listenerClaim&&(job.listenerUpdate?.version!==2||job.sha!==body.listenerSource))throw new Conflict('Original one-shot listener updater required');
+            if(Boolean(job.listenerUpdateOnly)!==listenerClaim||listenerClaim&&(job.listenerUpdate?.version!==(windowsListenerClaim?3:2)||job.sha!==body.listenerSource))throw new Conflict('Original one-shot listener updater required');
           }else{
+            // One fresh queued snapshot for this synchronous selection. Retained
+            // publications and running leases cannot be claim candidates.
+            const queued=this.queued();
             // Resource releases always belong to the managed Mac listener;
             // a GitHub credential only changes dispatch for desktop candidates.
-            job=this.active().find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified);
-            if(!job)job=this.active().find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
+            job=queued.find(j=>j.action==='reconcile'&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified);
+            if(!job)job=queued.find(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy()));
             if(!job){
-              job=this.active().find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&j.buildMode==='managed-shell'||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
+              job=queued.find(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(j.buildMode??'')||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }
           }
-        } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.active().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)&&!this.cdBlocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.active().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
+        } else {if(this.listenerFence())return Response.json({job:null});for(const queued of this.queued().filter(j=>j.state==='queued'&&['canary','promote'].includes(j.action)&&!this.cdBlocking(j)))this.ctx.storage.transactionSync(()=>this.prepareWorkflows(queued));job = this.queued().filter(j => j.state === 'queued' && !isBuildJob(j) && !this.policies.blocking(j)&&!this.workflowBlocking(j)).sort((a,b) => Number(b.action === 'rollback') - Number(a.action === 'rollback') || a.createdAt-b.createdAt)[0];}
         if (!job) return Response.json({ job: null });
         this.assertContinuationParent(job);
         if(job.listenerUpdateOnly&&this.listenerBusy())return Response.json({job:null});
@@ -1214,7 +1236,7 @@ export class PipelineState {
         job.state = 'running'; job.lease = crypto.randomUUID(); job.leaseExpiresAt = Date.now() + 90_000; this.save(job);
         return Response.json({ job });
       }
-      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','resourceReceipt','hostControllerReceipts'] : ['action','jobId','lease']);
+      strictObject(body, body.action === 'complete' ? ['action','jobId','lease','success','error','results','build','reconciliation','maintenance','maintenanceCapacity','resourceReceipt','hostControllerReceipts'] : ['action','jobId','lease']);
       if (!['heartbeat','authorize','complete'].includes(String(body.action)) || typeof body.jobId !== 'string') throw new Error('Invalid runner operation');
       const job = this.read(body.jobId);
       const resourceReconciliation=job?.action==='reconcile'&&(job.reconciliationTargetAction==='resource-release'||job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller');
@@ -1309,8 +1331,18 @@ export class PipelineState {
       const maintenance=body.maintenance===undefined?[]:body.maintenance;
       if(!Array.isArray(maintenance)||maintenance.length>20)throw Error('Invalid maintenance request count');
       const requests=maintenance.map(parseMaintenanceRequest);
+      if(body.maintenanceCapacity!==undefined&&job.action!=='maintenance')throw Error('Only deploy maintenance reports native capacity');
+      const rawCapacity=body.maintenanceCapacity===undefined?[]:body.maintenanceCapacity;
+      if(!Array.isArray(rawCapacity)||rawCapacity.length>20)throw Error('Invalid native capacity receipt count');
+      const capacities=rawCapacity.map(parseMaintenanceCapacity),capacityParent=job.workflowForDeploy?this.read(job.workflowForDeploy):undefined;
+      if(capacities.length&&(!body.success||requests.length||job.maintenance||job.maintenanceCompletion||job.deviceIds.length!==1||!capacityParent||!['canary','promote'].includes(capacityParent.action)||capacityParent.state!=='queued'||!job.deviceIds.every(id=>capacityParent.deviceIds.includes(id))))throw Error('Native capacity requires the original queued deploy workflow without a prior task receipt');
+      const registeredCapacity=normalizeManagedDeviceRegistry(registry);
+      if(new Set(capacities.map(r=>r.deviceId)).size!==capacities.length||capacities.some(receipt=>{
+        const matches=registeredCapacity.filter(device=>device.deviceId===receipt.deviceId&&device.rolloutEnabled&&device.runtimeTarget!=='host');
+        return !job.deviceIds.includes(receipt.deviceId)||matches.length!==1||receipt.physicalHost!==(matches[0].rolloutHostDns||matches[0].dns)||receipt.deviceFingerprint!==matches[0].deviceIdentity?.publicKeyFingerprint||receipt.checkedAt<job.createdAt-120000;
+      }))throw Error('Native capacity differs from the original registered guest');
       if(new Set(requests.map(r=>r.deviceId)).size!==requests.length||requests.some(r=>!job.deviceIds.includes(r.deviceId)||r.requestedAt<job.createdAt-120000))throw Error('Unexpected maintenance request device');
-      if(body.success&&job.action==='maintenance'&&!job.deviceIds.every(id=>requests.some(r=>r.deviceId===id)))throw new Conflict('Accepted task launch required for every maintenance target');
+      if(body.success&&job.action==='maintenance'&&!job.deviceIds.every(id=>requests.some(r=>r.deviceId===id)||capacities.some(r=>r.deviceId===id)))throw new Conflict('Accepted task launch required for every maintenance target');
       const hostReceipts=body.hostControllerReceipts===undefined?[]:body.hostControllerReceipts;
       if(!Array.isArray(hostReceipts)||hostReceipts.length>20)throw Error('Invalid host installer result count');
       if(hostReceipts.length&&(job.deploymentTarget!=='host-controller'||!['canary','promote'].includes(job.action)))throw Error('Host receipts require an explicit host deployment');
@@ -1334,6 +1366,7 @@ export class PipelineState {
       return this.ctx.storage.transactionSync(()=>{
       for (const inventory of parsed) this.ctx.storage.sql.exec('INSERT INTO inventory VALUES (?,?) ON CONFLICT(device_id) DO UPDATE SET data=excluded.data', inventory.deviceId, JSON.stringify(inventory));
       if(requests.length){job.maintenance=Object.fromEntries(requests.map(r=>[r.deviceId,r]));if(body.success)this.ctx.storage.sql.exec('INSERT OR IGNORE INTO maintenance_waiters VALUES (?)',job.id);}
+      if(capacities.length)job.maintenanceCapacity=Object.fromEntries(capacities.map(receipt=>[receipt.deviceId,receipt]));
       if(parsedHosts.length)job.hostControllerReceipts=Object.fromEntries(parsedHosts.map(receipt=>[receipt.deviceId,receipt]));
       // A current authenticated listener-only preparation that never obtained
       // a handoff ticket cannot have changed the installed selector. Keep its

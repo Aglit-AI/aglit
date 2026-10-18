@@ -111,7 +111,7 @@ export class PipelineDesktopCd{
  }
  status():components['schemas']['PipelineDesktopCdStatus']{
   const canaryEnabled=this.policyEnabled('canary'),productionEnabled=this.policyEnabled('production');
-  const platforms=(['mac','win'] as const).map(platform=>({platform,canaryEnabled,productionEnabled,builder:this.hooks.builder(platform)?'native-mac' as const:'unqualified' as const,
+  const platforms=(['mac','win'] as const).map(platform=>({platform,canaryEnabled,productionEnabled,builder:this.hooks.builder(platform)?platform==='mac'?'native-mac' as const:'native-win' as const:'unqualified' as const,
    reason:[...this.ctx.storage.sql.exec<{reason:string}>('SELECT reason FROM desktop_cd_waiting WHERE platform=?',platform)][0]?.reason||(!this.hooks.builder(platform)?platform==='win'?'Native Windows desktop builder qualification is missing. No Windows build is dispatched.':'The canonical Mac build and command connection is not configured.':!canaryEnabled?'Guest desktop Staging automatic deployment is disabled.':!productionEnabled?'Guest desktop Production automatic deployment is disabled.':'')}));
   const rollouts=(['mac','win'] as const).flatMap(platform=>{const r=this.rollout(platform);if(!r)return [];const {bindings,...projection}=r;return [projection];});
   return {desiredSource:this.desired(),platforms,rollouts};

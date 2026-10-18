@@ -1,5 +1,26 @@
 # Aglit guidance
 
+## Native deploy capacity
+
+Deploy maintenance first measures original-guest filesystem free bytes through its
+authenticated native collector. A fresh sample at or above exactly 50 decimal GB
+returns a closed `capacity-satisfied` receipt with the original host and device key
+fingerprint. It creates no cleanup task/run and changes no existing task, approval,
+journal or provider. Backend admission accepts it only for its original queued
+deployment workflow and registered identity. The UI shows measured capacity rather
+than claiming cleanup completion. Unknown/low capacity uses the existing guarded
+cleanup workflow; explicit builds-only cleanup always requires that real workflow.
+Installer capacity remains a separate admission check.
+
+```mermaid
+flowchart LR
+  Deploy[Queued original deployment] --> Native[Native guest filesystem counters]
+  Native -->|Fresh and at least 50 GB| Receipt[Capacity satisfied receipt]
+  Native -->|Low or unknown| Cleanup[Existing guarded cleanup task]
+  Receipt --> Identity[Backend verifies original workflow and identity]
+  Cleanup --> Completion[Real original task completion]
+```
+
 ## Managed employee chat acceptance
 
 Pipeline chat acceptance uses the authenticated composer and recent-chat controllers,
@@ -192,6 +213,14 @@ is reachable. A failed alias check is unhealthy; a missing or timed-out check is
 unknown. Never infer process count or current PID from an old inventory sample.
 
 Gemini CLI is retired: it is not a sign-in option, provider alias, local-home discovery source, account-import target or routed fallback. Legacy stored provider values remain readable with no executable models; retired setup endpoints return 410. CLI-status and installation contracts omit Gemini fields. Do not import, authenticate or retry Gemini from persisted legacy settings.
+
+Native host installer builds use immutable job-owned scratch outputs. A fresh
+exact-master producer admission can queue a distinct source beside an earlier
+native host artifact build, including an uncertain one. The original job, output
+custody and quarantine stay intact; the same source cannot be replayed while its
+host build is active or uncertain. This does not reconcile a job, change a VM,
+relax deployment ownership, admit legacy GitHub builds, or replace native lane
+and output isolation.
 
 ### Persisted chat work admission
 

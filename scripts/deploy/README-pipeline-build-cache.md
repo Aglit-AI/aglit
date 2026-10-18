@@ -1,5 +1,14 @@
 # Pipeline build reuse and timing
 
+Build claimants supervise their exact `execute-build` child over a private Node IPC
+channel and renew the existing job lease independently of blocking native probes.
+The child requires the actual parent PID, exact job/source/lease digest and a fresh
+authenticated renewal before execution; it retains its deadline, disconnect stop
+and normal API authorization before side effects. The held ChildProcess and IPC
+channel identify the process occurrence without trusting a PID alone. A real
+backend terminal receipt stops renewals; the parent retains custody until native
+child close. No completion or publication proof is synthesized by this supervisor.
+
 ## Parallel build ownership
 
 The native listener claims independent builds concurrently. Every claimed job
