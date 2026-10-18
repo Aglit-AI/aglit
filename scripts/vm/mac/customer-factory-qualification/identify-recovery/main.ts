@@ -194,7 +194,7 @@ async function main() {
       await publicCheck('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', tartPublisher, tartBundle]);
       await publicCheck('/usr/sbin/spctl', ['--assess', '--type', 'execute', tartBundle]);
       need(/(?:^|\s)2\.32\.1(?:\s|$)/.test(await publicCheck(tart, ['--version'])));
-      for (const [file, expected] of [[lifetimeHelper, material.lifetimeHelper!.sha256], [channelHelper, material.transportHelperSha256]]) {
+      for (const [file, expected] of [[lifetimeHelper, material.lifetimeHelper!.sha256], [channelHelper, input.transportHelperSha256]]) {
         need(await custody.hash(file, 1048576) === expected);
         await publicCheck('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, file]);
         need(await publicCheck('/usr/bin/lipo', ['-archs', file]) === 'arm64');

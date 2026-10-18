@@ -11,7 +11,8 @@
     "originalAcceptanceReceipt",
     "originalAcceptanceReceiptSha256",
     "materialSha256",
-    "recoveryInputSha256"
+    "recoveryInputSha256",
+    "transportHelperFile"
   ],
   "properties": {
     "kind": {
@@ -47,6 +48,11 @@
     "recoveryInputSha256": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"
+    },
+    "transportHelperFile": {
+      "type": "string",
+      "pattern": "^/[^\\u0000\\r\\n]+/customer-tart-channel$",
+      "maxLength": 4096
     }
   },
   "$defs": {

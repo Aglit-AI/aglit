@@ -18,7 +18,8 @@
     "configurationSha256",
     "postFailedBootDiskSha256",
     "postFailedBootNvramSha256",
-    "tartSha256"
+    "tartSha256",
+    "transportHelperSha256"
   ],
   "properties": {
     "kind": {
@@ -84,6 +85,10 @@
     "tartSha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "transportHelperSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
     }
   }
 }
