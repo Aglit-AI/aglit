@@ -184,7 +184,7 @@ def main():
                         'Configured runtime/build source protected')
                 if a.independent_review_sources:
                     independent_review_common(root)
-                    original = g.worktrees(root)
+                    original = list(g.worktrees(root))
                     require(len(original) == 1 and original[0].get('worktree') == str(root)
                             and original[0].get('HEAD') == heads[root],
                             'Original independent registration or frozen HEAD changed')
