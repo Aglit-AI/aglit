@@ -7776,7 +7776,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // alive until that work drains; a missing lease expiry is not proof of idle.
       if (!force && generation.pid) {
         try {
-          if (await FileStorageManager.getInstance().taskRuntime<boolean>('run.has-live-owner', {
+          if (await this.storageManager.taskRuntime<boolean>('run.has-live-owner', {
             ownerId: `${generation.id}:${generation.pid}`,
           })) continue;
         } catch (error) {
