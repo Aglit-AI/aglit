@@ -974,7 +974,7 @@ async function execute(job,supervision=null){
   let sourceTimer,retentionTimer,featureTimer,storeWakeTimer;
   let runnerBusy=false;const buildWorkers=new Set();
   if(!listeningBuilds&&!watching&&runnerConnection)featureTimer=setInterval(()=>runnerConnection.wake(),30000);
-  if(listeningBuilds){await reportSourceOnce();sourceTimer=setInterval(()=>{if(!sourceObservation)void reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));},60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},30000);}
+  if(listeningBuilds){await reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));sourceTimer=setInterval(()=>{if(!sourceObservation)void reportSourceOnce().catch(()=>logger.error('GitHub source observation unavailable'));},60000);retentionTimer=setInterval(()=>{if(!runnerBusy&&!buildWorkers.size)void retainIdleCandidates().catch(()=>logger.error('Automatic retention deferred; original owners preserved'));},30000);}
   try{
   while(!stopping){
    if(runnerConnection)await runnerConnection.waitForWake();
