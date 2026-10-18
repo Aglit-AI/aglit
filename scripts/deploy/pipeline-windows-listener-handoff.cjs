@@ -24,7 +24,7 @@ function parseHandoff(bytes){
  const h=JSON.parse(bytes);validate(h,schema);const p=h.plan;
  if(sha(Buffer.from(JSON.stringify(p)))!==h.planDigest||p.taskName!==tasks[p.listenerKind]||p.initialCommandListener&&p.listenerKind!=='commands')throw Error('Original Windows handoff scope changed');
  for(const k of ['configurationPath','nodeExecutable','sourceRoot','newScript'])windowsPath(p[k]);
- if(p.newScript!==path.win32.join(p.sourceRoot,'scripts','deploy','pipeline-runner.cjs')||p.preparedAt>Date.now()+5000||Date.now()-p.preparedAt>86400000)throw Error('Original Windows handoff source/freshness changed');
+ if(p.newScript!==path.win32.join(p.sourceRoot,'scripts','deploy','pipeline-runner.cjs')||p.preparedAt>Date.now()+5000||h.phase!=='verified'&&Date.now()-p.preparedAt>86400000)throw Error('Original Windows handoff source/freshness changed');
  for(const k of ['oldPid','oldBirthDigest','oldScript','oldScriptSha256','taskXmlSha256'])if(p.initialCommandListener?p[k]!==null:p[k]===null)throw Error('Initial Windows command listener shape changed');
  if(p.oldScript!==null)windowsPath(p.oldScript);
  if(p.credentials.map(c=>c.role).join(',')!=='build,commands,ingress'||new Set(p.credentials.map(c=>c.file.toLowerCase())).size!==3)throw Error('Original Windows listener credential roles changed');

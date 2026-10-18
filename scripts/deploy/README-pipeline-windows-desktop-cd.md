@@ -139,7 +139,10 @@ Do **not** enable ordinary Windows command claims until that owner has integrate
 explicit platform/host routing. The existing unscoped `action: claim` queue may
 contain macOS/Tart work; an authenticated Windows command socket must not consume
 it. Listener handoff readiness and safe ordinary command routing are distinct
-activation gates.
+activation gates. The integration owner must send `platform: win` on command
+`claim`, `feature-pending` and `host-feature-pending` hooks once the matching
+backend routing contract is deployed; other global inventory/control hooks also
+need explicit original-host scope or must remain held.
 
 New module: `pipeline-windows-listener-handoff.cjs`. All native/backend methods
 are **async**. Existing owner wiring must await them while continuing lease and
@@ -182,7 +185,10 @@ socket heartbeats; it must not synchronously block those protocols.
 - `nativeWindowsDesktopQualification(channel,{supportedVersion:2})` returns
   `{ticket,proof}` only for `builds`/`commands`, the actually acknowledged current
   process and the fresh verified pair. It re-admits both private wrapper files
-  and original source/config/credentials/publisher/native process. Both separate
+  and original source/config/credentials/publisher/native process. A verified pair does not
+  expire because its original preparation timestamp gets older; preparation
+  expiry applies only while prepared/attempted. Fresh actual native evidence and
+  the same acknowledged process occurrence remain required. Both separate
   authenticated sockets must be accepted by the backend, which checks Windowsv3
   profile/job/source/per-kind ticket/PIDbirth. Files alone cannot qualify.
 
