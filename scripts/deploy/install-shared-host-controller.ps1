@@ -12,6 +12,17 @@ param(
  [switch]$VerifyInstalled
 )
 $ErrorActionPreference='Stop'
+# Only fixed phases and bounded native numbers may cross captured runner stderr.
+$installPhase='input';$installerExit='none'
+trap {
+ $nativeCode=0;$failure=$_.Exception
+ for($depth=0;$failure -and $depth -lt 8;$depth++){
+  if($failure -is [ComponentModel.Win32Exception]){$nativeCode=$failure.NativeErrorCode -band 65535;break}
+  $failure=$failure.InnerException
+ }
+ [Console]::Error.WriteLine(('AGLIT_WINDOWS_HOST_INSTALL_FAILURE={0};win32={1};hresult={2};installerExit={3}' -f $installPhase,$nativeCode,($_.Exception.HResult -band 65535),$installerExit))
+ exit 1
+}
 foreach($file in @($Installer,$Manifest)){$item=Get-Item -LiteralPath $file -Force;if(![IO.Path]::IsPathRooted($file) -or $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Canonical shared installer input required'}}
 if((Get-Item -LiteralPath $Manifest).Length -gt 16384){throw 'Bounded installer manifest required'}
 $m=Get-Content -LiteralPath $Manifest -Raw|ConvertFrom-Json
@@ -69,7 +80,7 @@ if($enrollmentHash){if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256)
 return [ordered]@{kind='aglit-shared-host-controller-install-v1';platform='win';checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();sourceCommit=$Source;installerSha256=$Sha256;installedVersion=$m.version;nativeSignatureAdmitted=$nativeSignature;hostEntryAdmitted=$true;enrollmentPreserved=$true;vmPreserved=$true;guestRuntimeModified=$false;desktopVerified=$false;modelAccountsVerified=$false;enrolledDeviceId=$enrolledDevice;enrolledPublicKeyFingerprint=$enrolledKey}|ConvertTo-Json -Compress
 
 }
-if($VerifyInstalled){Read-InstalledHostController;exit}
+if($VerifyInstalled){$installPhase='verify';Read-InstalledHostController;exit}
 function Prepare-InstalledHostUpdate {
  $running=@(Get-CimInstance Win32_Process|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($target+'\',[StringComparison]::OrdinalIgnoreCase)})
  if(!$running.Count){return}
@@ -136,7 +147,9 @@ public static class AglitHostUpdatePipePeer {
  if((Get-FileHash -LiteralPath $enrollment -Algorithm SHA256).Hash -cne $enrollmentHash -or (Get-VM -Id $vmId).State -ne $vmState){throw 'Original VM/enrollment changed during detach'}
 }
 
+$installPhase='detach'
 Prepare-InstalledHostUpdate
+$installPhase='backup'
 $parent=Split-Path -Parent $target
 if(!(Test-Path -LiteralPath $parent)){New-Item -ItemType Directory -Path $parent|Out-Null}
 $parentItem=Get-Item -LiteralPath $parent -Force;if(!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Original installation parent required'}
@@ -149,13 +162,19 @@ if(Test-Path -LiteralPath $target){
  Copy-Item -LiteralPath $target -Destination (Join-Path $stage 'previous') -Recurse
 }
 # Default same-user install; no per-machine elevation, VM account or new credential.
+$installPhase='installer-custody'
 $held=[IO.File]::Open($Installer,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 try{
  $hash=[Security.Cryptography.SHA256]::Create()
  try{$digest=([BitConverter]::ToString($hash.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$hash.Dispose()}
  if($digest -cne $Sha256){throw 'Installer changed before execution'}
+ $installPhase='launch'
  $process=Start-Process -FilePath $Installer -ArgumentList @('/S',('/D='+$target)) -PassThru
+ $installPhase='wait'
  if(!$process.WaitForExit(1200000)){throw 'Installer did not finish; retained candidate and backup require review'}
+ $installPhase='installer-exit'
+ if($null -ne $process.ExitCode){$installerExit=[int]$process.ExitCode}
  if($process.ExitCode -ne 0){throw 'Shared installer failed; original backup retained'}
 }finally{$held.Dispose()}
+$installPhase='verify'
 Read-InstalledHostController
