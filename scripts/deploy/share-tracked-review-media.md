@@ -44,3 +44,11 @@ unknown lifecycle records.
 
 Retain actual before/after free bytes separately from nominal media sizes and
 directory accounting: other writers and APFS sharing affect the observed recovery.
+
+The byte verifier streams the exact Git SHA-1 blob header and unfiltered file
+bytes in-process, rechecking original native file identity after hashing. This
+removes four Git subprocesses per image while retaining HEAD/index blob checks,
+native process/reference admission and complete before/after clone verification.
+Qualify it against native `git hash-object --no-filters` on actual selected files.
+The owned maintenance child retains nice>=15 and clears only its Darwin
+background role before native inspection; no other process priority is changed.

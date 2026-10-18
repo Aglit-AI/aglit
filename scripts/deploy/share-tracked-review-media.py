@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -134,10 +135,21 @@ def attrs(file):
 def identity(root, name, blob):
     file = root / name
     before = stamp(file)
-    require(git(root, 'hash-object', '--no-filters', '--', str(file)) == blob
+    require(raw_blob(file) == blob
             and stamp(file) == before, 'Committed media bytes changed')
     require(len(run(['/bin/ls', '-le', str(file)]).splitlines()) == 1, 'ACL-bearing media is protected')
     return before
+
+
+def raw_blob(file):
+    """Git SHA-1 --no-filters identity, without a subprocess for every image."""
+    before = stamp(file)
+    digest = hashlib.sha1(('blob ' + str(before[2]) + '\0').encode())
+    with file.open('rb') as value:
+        for block in iter(lambda: value.read(1024 * 1024), b''):
+            digest.update(block)
+    require(stamp(file) == before, 'Media changed during raw blob hashing')
+    return digest.hexdigest()
 
 
 def free(root):
@@ -147,6 +159,12 @@ def free(root):
 
 def main():
     require(sys.platform == 'darwin', 'Native macOS APFS required')
+    # Keep maintenance CPU priority; clear only this child's Darwin background
+    # role so its bounded native inspections can actually spawn under load.
+    current_nice = os.getpriority(os.PRIO_PROCESS, 0)
+    if current_nice < 15:
+        os.nice(15 - current_nice)
+    os.setpriority(4, 0, 0)
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--donor', required=True)
     p.add_argument('--donor-head', required=True)
@@ -221,7 +239,7 @@ def main():
                     require((made.st_mode, made.st_uid, made.st_gid, made.st_mtime_ns) ==
                             (metadata.st_mode, metadata.st_uid, metadata.st_gid, metadata.st_mtime_ns)
                             and attrs(temporary) == attributes
-                            and git(target, 'hash-object', '--no-filters', '--', str(temporary)) == blob,
+                            and raw_blob(temporary) == blob,
                             'Cloned media metadata/content mismatch')
                     require(stamp(source) == source_stamp and stamp(file) == original
                             and stamp(donor_index) == donor_index_stamp and stamp(target_index) == target_index_stamp,
@@ -235,7 +253,7 @@ def main():
                     directory = os.open(file.parent, os.O_RDONLY)
                     try: os.fsync(directory)
                     finally: os.close(directory)
-                    if git(target, 'hash-object', '--no-filters', '--', str(file)) != blob:
+                    if raw_blob(file) != blob:
                         raise RuntimeError('Shared media content verification failed; preserve the original intent')
                     record({**row, 'action': 'shared-apfs-media', 'newIdentity': stamp(file),
                             'netFreeBytes': free(target) - before_free})
