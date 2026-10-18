@@ -1,3 +1,5 @@
+import { teamManagementApp } from './team-management-worker';
+import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementActor } from './team-management-access';
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
@@ -483,6 +485,7 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
 const ALLOWED_ORIGINS = [
   // Production
   'https://console.aglit.ai',
+  'https://team.aglit.ai',
   'https://app.aglit.ai',
   'https://aglit.ai',
   // Development
@@ -571,6 +574,21 @@ app.use('*', createRemoteRequestMiddleware());
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
+  if (isTeamManagementRequest(url, c.req.path)) {
+    c.header('Cache-Control', 'private, no-store');
+    if (c.req.path === '/team/login' && c.req.method === 'GET') return next();
+    if (url.hostname === 'team.aglit.ai' && c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST') return next();
+    ensureUserManagementAuthServices(c as never);
+    const result = await requireAuth(c as never, async () => {
+      const denial = authorizeTeamManagementActor(c as Context);
+      if (denial) { c.res = denial; return; }
+      const known = isTeamManagementPage(url, c.req.path) || c.req.path === '/api/team/access';
+      if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
+      await next();
+    });
+    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return c.redirect('/team/login', 302);
+    return result;
+  }
   if (isPipelineRequest(url,c.req.path)) {
     if (!(url.pathname==='/api/pipeline/runner/connection' && c.req.header('Upgrade')?.toLowerCase()==='websocket')) c.header('Cache-Control', 'private, no-store');
     if (url.pathname === '/pipeline/login' && c.req.method === 'GET') return next();
@@ -665,11 +683,12 @@ app.all('/remote-access/api/notification-assets/*', async c => {
   return c.env.NOTIFICATION_CAPABILITIES.fetch(c.req.raw);
 });
 
-// Pipeline has already passed the consolidated operator boundary above. Finish
-// its hostname before Console's root handler, which requires a remote context.
+// Management pages have already passed their consolidated human boundary. Finish
+// their hostnames before Console root handling or release-route dispatch.
+app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
-  if (new URL(c.req.url).hostname === 'pipeline.aglit.ai' && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(new URL(c.req.url).hostname) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 
@@ -769,6 +788,7 @@ app.route('/api/models', modelsApp);
 validatePublicApiRouteSpecCoverage({
   topLevelRouteKeys: [
     ...PUBLIC_API_ROUTE_SPEC_VALIDATION_CONFIG.topLevelRouteKeys,
+    ...teamManagementApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
     ...pipelineApp.routes.filter(route => route.method !== 'ALL').map(route => `${route.method.toUpperCase()} ${route.path}`),
   ],
   serviceConfigs: [

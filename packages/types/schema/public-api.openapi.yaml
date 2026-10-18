@@ -29,6 +29,7 @@ x-aglit-public-api-client:
     - /api/subscriptions/
     - /remote-access/api/employees/{employeeId}/chats/{sessionId}/remote-desktop/realtime/
   includeExact:
+    - /api/team/access
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
     - /api/downloads/customer/windows
@@ -204,6 +205,76 @@ paths:
           description: Stale state or conflict
         "503":
           description: Pipeline dependency unavailable
+  /team:
+    get:
+      operationId: team_management_page
+      responses:
+        '200': { description: Authenticated team-management page }
+        '302': { description: Sign-in required }
+        '403': { description: Human authentication required }
+  /team/login:
+    get:
+      operationId: team_management_login
+      security: []
+      responses:
+        '302': { description: Fixed return to the canonical Aglit sign-in page }
+  /api/team/access:
+    get:
+      operationId: team_management_snapshot
+      summary: Read agent access and legacy migration previews for teams administered by the authenticated user
+      description: Returns only teams where the authenticated human has a current accepted team_admin membership. Authorization is checked before returning team, workspace, agent or member metadata. Pending, revoked, legacy-only and ordinary member access do not qualify; no global directory or operator bypass is provided.
+      responses:
+        '200':
+          description: Fresh access policies; failed team reads are explicit
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamManagementSnapshot' }
+        '401': { description: Human authentication required }
+        '403': { description: Authenticated human required }
+        '503': { description: Team access storage unavailable }
+    post:
+      operationId: update_team_management_access
+      summary: Invite or revoke team members, retry failed invitations, or migrate a reviewed legacy policy
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, expectedRevision, email]
+                  properties:
+                    action: { type: string, enum: [invite, retry_invitation] }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, expectedRevision, email]
+                  properties:
+                    action: { type: string, const: revoke }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    expectedRevision: { type: integer, minimum: 0 }
+                    email: { type: string, format: email, maxLength: 254 }
+                - type: object
+                  additionalProperties: false
+                  required: [action, teamId, expectedRevision]
+                  properties:
+                    action: { type: string, const: migrate_legacy }
+                    teamId: { type: string, minLength: 1, maxLength: 128 }
+                    expectedRevision: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Current team policy and invitation delivery status; pending invitations grant no access
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TeamManagementTeam' }
+        '400': { description: Invalid or unknown inputs }
+        '401': { description: Human authentication required }
+        '403': { description: Accepted team administrator required }
+        '409': { description: Stale preview or invalid membership transition }
+        '503': { description: Consistent team storage unavailable }
   /api/pipeline/native-recovery-capabilities:
     get:
       operationId: get_api_pipeline_native_recovery_capabilities
@@ -224,7 +295,7 @@ paths:
                   version: { type: integer, const: 1 }
                   listenerCapability: { type: string, const: guarded-listeners-v2 }
         '401': { description: Human authentication required }
-        '403': { description: Pipeline operator required }
+        '403': { description: Authenticated human required }
   /api/pipeline/commits:
     get:
       operationId: pipeline_commits
@@ -606,7 +677,7 @@ paths:
         '503': { description: Consistent storage unavailable }
     post:
       operationId: update_team_access
-      summary: Invite an individual, add an eligibility pattern, revoke access or retry failed invitation delivery
+      summary: Invite an individual, revoke access or retry failed invitation delivery
       requestBody:
         required: true
         content:
@@ -624,9 +695,7 @@ paths:
                         invite,
                         approve_invite,
                         reject_invite,
-                        add_pattern,
                         revoke,
-                        remove_pattern,
                         retry_invitation,
                       ],
                   }
@@ -5095,9 +5164,76 @@ components:
         status: { type: string, enum: [queued, restart_started, failed, expired] }
         expires_at: { type: string, format: date-time }
         poll_interval_seconds: { type: integer, const: 60 }
+    TeamManagementSnapshot:
+      type: object
+      additionalProperties: false
+      required: [teams, partial, coverage]
+      properties:
+        coverage: { type: string, const: managed_teams }
+        teams: { type: array, maxItems: 100, description: Only teams with a current accepted team_admin membership for the authenticated user., items: { $ref: '#/components/schemas/TeamManagementTeam' } }
+        partial: { type: boolean }
+    TeamManagementTeam:
+      type: object
+      additionalProperties: false
+      required: [teamId, teamName, workspaceId, workspaceName, revision, agents, members, migration]
+      properties:
+        teamId: { type: string }
+        teamName: { type: string }
+        workspaceId: { type: string }
+        workspaceName: { type: string }
+        revision: { type: integer, minimum: 0 }
+        invitationWarning: { type: string }
+        agents:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [deviceId, name]
+            properties:
+              deviceId: { type: string }
+              name: { type: string }
+        members:
+          type: array
+          maxItems: 250
+          items:
+            type: object
+            additionalProperties: false
+            required: [email, role, status, scope]
+            properties:
+              email: { type: string, format: email }
+              role: { type: string, enum: [team_admin, member] }
+              status: { type: string, enum: [pending, accepted, revoked] }
+              scope: { type: string, enum: [team, legacy] }
+              invitedBy: { type: string }
+              acceptedAt: { type: string }
+              delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
+        migration:
+          type: object
+          additionalProperties: false
+          required: [completed, candidates, retiredPatterns, preservedEmails]
+          properties:
+            completed: { type: boolean }
+            completedAt: { type: string }
+            completedBy: { type: string }
+            candidates:
+              type: array
+              maxItems: 250
+              items:
+                type: object
+                additionalProperties: false
+                required: [email]
+                properties:
+                  email: { type: string, format: email }
+            retiredPatterns: { type: array, maxItems: 100, items: { type: string } }
+            preservedEmails:
+              description: Existing accepted, pending and revoked membership records win over legacy entries.
+              type: array
+              maxItems: 250
+              items: { type: string, format: email }
     PublicApiTeamAccess:
       type: object
-      required: [teamId, teamName, managerName, managerEmail, members, patterns]
+      required: [teamId, teamName, managerName, managerEmail, members]
       properties:
         canManage: { type: boolean }
         canApprove: { type: boolean }
@@ -5154,8 +5290,10 @@ components:
               delivery: { type: string, enum: [not_sent, sending, sent, failed, uncertain] }
               deliveryError: { type: string }
         patterns:
+          description: Retired compatibility field; always empty. Use team.aglit.ai to migrate legacy access.
+          deprecated: true
           type: array
-          maxItems: 100
+          maxItems: 0
           items:
             type: object
             required: [id, pattern, grandfathered, deviceIds]

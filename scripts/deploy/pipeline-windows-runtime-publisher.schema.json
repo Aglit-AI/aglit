@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Read-only native Windows runtime publisher proof",
+  "type": "object", "additionalProperties": false,
+  "required": ["kind", "configurationDigest", "keyId", "publicKey", "challenge", "signature", "checkedAt"],
+  "properties": {
+    "kind": {"const": "aglit-windows-runtime-publisher-v1"},
+    "configurationDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "keyId": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "publicKey": {"type": "string", "maxLength": 512},
+    "challenge": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "signature": {"type": "string", "pattern": "^[A-Za-z0-9+/]{86}==$"},
+    "checkedAt": {"type": "integer", "minimum": 1}
+  },
+  "description": "A fixed-domain challenge proves the private Ed25519 publisher exists under native custody. It grants no runner, device or publication authority. Existing backend job/stage tickets and authenticated sockets remain mandatory."
+}

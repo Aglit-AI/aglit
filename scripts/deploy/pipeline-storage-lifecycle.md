@@ -238,3 +238,18 @@ checkout and every overlapping ancestor/descendant are unwatched. This proof
 is repeated immediately before non-force removal; any new watch or other native
 reference protects the checkout. Keep the outside-Git proof receipts. Never
 exempt Watchman globally or stop its active daemon to close these descriptors.
+
+Agle also checks its original physical host's backing volume before admission and
+throughout owned build writes. Guest free blocks do not establish physical host
+capacity. The existing registered SSH account reads native statistics from the
+original dev-base disk image; an owned streaming connection expires stale evidence
+after five seconds and closes with the build. Low, unknown or changed host capacity
+keeps work queued or stops its owned writers at the existing 25 GB reserve.
+No additional service or schedule is installed.
+
+The private `physical-host-capacity-known-hosts` file in the existing Pipeline state
+directory must contain only the original host's verified Ed25519 public host key.
+Verify it directly on that physical host and bind it to the original device/Tart
+assignment before installation. Preserve existing SSH credentials and access grants.
+Do not accept an unknown key, use unverified ssh-keyscan output, change the host, or
+bypass strict checking to make this guard pass.

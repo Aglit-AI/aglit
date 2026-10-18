@@ -99,7 +99,9 @@
             "file",
             "private-child-file",
             "create-directory",
-            "queues"
+            "queues",
+            "private-child-files",
+            "files"
           ]
         },
         "file": {
@@ -111,7 +113,16 @@
               "pattern": "^[A-Za-z]:\\\\[^\\x00-\\x1f\\x7f]+$"
             },
             {
-              "type": "null"
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 4096,
+                "pattern": "^[A-Za-z]:\\\\[^\\x00-\\x1f\\x7f]+$"
+              }
             }
           ]
         },
@@ -127,7 +138,35 @@
           "type": "integer",
           "minimum": 2
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "enum": [
+                  "files",
+                  "private-child-files"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "file": {
+                "type": "array"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "file": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      ]
     },
     "privateFilesProof": {
       "type": "object",
@@ -139,6 +178,27 @@
       "properties": {
         "kind": {
           "const": "aglit-windows-build-private-files-proof-v1"
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/fileProof"
+          }
+        }
+      }
+    },
+    "filesProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "files"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-windows-build-files-proof-v1"
         },
         "files": {
           "type": "array",
@@ -194,6 +254,9 @@
     },
     {
       "$ref": "#/$defs/privateFilesProof"
+    },
+    {
+      "$ref": "#/$defs/filesProof"
     }
   ]
 }

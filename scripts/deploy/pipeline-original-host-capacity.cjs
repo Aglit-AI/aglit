@@ -1,0 +1,52 @@
+'use strict';
+// Guest free blocks do not establish capacity on the original VM backing disk.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {spawn,spawnSync}=require('node:child_process');
+const DEVICE='6274c588cc041450',HOST='allens-macbook-pro.tailnet.ts.net';
+const cache=new Map();
+const quote=s=>"'"+s.replace(/'/g,"'\\''")+"'";
+function profile(config){
+ const d=config.devices?.[DEVICE];if(!d||d.transport!=='local'||process.platform!=='darwin')return null;
+ if(d.physicalHost!==HOST||d.physicalHostSshUser!=='allen'||d.vmName!=='dev-base'||d.guestDns!=='agle.tailnet.ts.net'||!path.isAbsolute(config.stateDirectory))throw Error('Original Agle physical host binding unavailable');
+ const pin=path.join(config.stateDirectory,'physical-host-capacity-known-hosts'),s=fs.lstatSync(pin);
+ if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o077)||s.size>4096||fs.realpathSync(pin)!==pin)throw Error('Verified private original host key pin required');
+ const fd=fs.openSync(pin,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let bytes;
+ try{const held=fs.fstatSync(fd),buffer=Buffer.alloc(4097);if(held.ino!==s.ino||held.dev!==s.dev||held.size!==s.size)throw Error('Original host key pin changed');const count=fs.readSync(fd,buffer,0,buffer.length,0),after=fs.fstatSync(fd),named=fs.lstatSync(pin);if(count!==s.size||count>4096||after.ino!==s.ino||after.mtimeMs!==s.mtimeMs||after.ctimeMs!==s.ctimeMs||named.ino!==s.ino||named.dev!==s.dev)throw Error('Original host key pin changed');bytes=buffer.subarray(0,count);}finally{fs.closeSync(fd);}
+ const text=bytes.toString('utf8');
+ if(!/^allens-macbook-pro\.tailnet\.ts\.net ssh-ed25519 [A-Za-z0-9+/=]+\n$/.test(text))throw Error('Exact verified original host key pin required');
+ const key=crypto.createHash('sha256').update(bytes).digest('hex');
+ return{pin,key};
+}
+function command(p,nonce,stream){
+ const python=`import json,os,stat,time\np=os.path.expanduser('~/.tart/vms/dev-base/disk.img')\ns=os.lstat(p)\nassert os.getuid()==501 and stat.S_ISREG(s.st_mode) and s.st_uid==501 and os.path.realpath(p)==p\nidentity=[s.st_dev,s.st_ino,s.st_size]\nwhile True:\n s=os.lstat(p)\n assert [s.st_dev,s.st_ino,s.st_size]==identity and stat.S_ISREG(s.st_mode)\n v=os.statvfs(p)\n print(json.dumps({'kind':'aglit-original-host-capacity-v1','nonce':${JSON.stringify(nonce)},'deviceId':'${DEVICE}','physicalHost':'${HOST}','vmName':'dev-base','observedAt':int(time.time()*1000),'freeBytes':v.f_bavail*v.f_frsize,'diskIdentity':identity}),flush=True)\n if not ${stream?'True':'False'}: break\n time.sleep(1)\n`;
+ return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+HOST,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
+}
+function decode(line,nonce){
+ const v=JSON.parse(line),keys=['kind','nonce','deviceId','physicalHost','vmName','observedAt','freeBytes','diskIdentity'];
+ if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==DEVICE||v.physicalHost!==HOST||v.vmName!=='dev-base'||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||Date.now()-v.observedAt>5000||v.observedAt-Date.now()>2000||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw Error('Fresh original host backing-volume capacity unavailable');
+ return v;
+}
+function inspect(config){
+ const p=profile(config);if(!p)return null;
+ const old=cache.get(p.key);if(old&&Date.now()-old.observedAt>=-2000&&Date.now()-old.observedAt<2000)return old;
+ const nonce=crypto.randomUUID(),r=spawnSync('/usr/bin/ssh',command(p,nonce,false),{encoding:'utf8',timeout:10000,maxBuffer:8192,stdio:['ignore','pipe','pipe']});
+ if(r.error||r.status!==0||r.stderr.trim()||r.stdout.trim().split('\n').length!==1)throw Error('Authenticated original host capacity probe unavailable; keep build queued');
+ const value=decode(r.stdout.trim(),nonce);if(profile(config)?.key!==p.key)throw Error('Original host trust pin changed during capacity probe');cache.set(p.key,value);return value;
+}
+function watch(config,onPressure,minimum){
+ if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<25000000000)throw Error('Bounded original-host reserve and pressure handler required');
+ const p=profile(config);if(!p)return()=>{};
+ let last=inspect(config),buffer='',closed=false,failed=false;
+ const nonce=crypto.randomUUID(),child=spawn('/usr/bin/ssh',command(p,nonce,true),{stdio:['ignore','pipe','pipe']});
+ const close=()=>{if(closed)return;closed=true;clearInterval(timer);child.kill('SIGTERM');};
+ const fail=()=>{if(closed||failed)return;failed=true;close();onPressure(Error('Original physical host disk reserve reached or unavailable; stopping owned build work'));};
+ const check=()=>{try{if(!last||last.observedAt-Date.now()>2000||Date.now()-last.observedAt>5000||last.freeBytes<minimum||profile(config)?.key!==p.key)fail();}catch{fail();}};
+ const timer=setInterval(check,1000);timer.unref?.();
+ child.stdout.on('data',bytes=>{try{
+  buffer+=bytes.toString('utf8');if(buffer.length>8192)throw Error('Unbounded host capacity frame');
+  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity)||next.observedAt<last.observedAt)throw Error('Original backing disk occurrence changed');last=next;cache.set(p.key,next);check();}
+ }catch{fail();}});
+ child.stderr.on('data',fail);child.on('error',fail);child.on('exit',()=>{if(!closed)fail();});
+ check();return close;
+}
+module.exports={inspect,watch};

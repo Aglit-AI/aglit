@@ -183,6 +183,12 @@ under the same cache-stage lock even when retained release artifacts protect the
 stage. Preserve locked or unknown installs. The committed-source installer uses a
 job-local pnpm download store and removes it in `finally`; do not copy writable
 `node_modules` between task worktrees or create permanent per-job download stores.
+A guest filesystem reserve does not prove physical backing capacity. Agle also
+requires fresh capacity from its original host's exact dev-base backing disk through
+the existing registered SSH account and verified private public-host-key pin.
+Preserve host identity and credentials; unknown/stale host evidence queues admission
+or stops owned writes. Close the owned counter stream with the build, and never
+expand a VM beyond available physical backing capacity.
 A count bound does not guarantee a byte bound: compare actual allocation and filesystem
 free bytes and block build admission when retention cannot meet its configured floor
 (`minimumBuildFreeBytes`, with the native 25 decimal GB admission baseline and
@@ -417,6 +423,15 @@ patterns/config for rollback, persist exact exclusions, and verify HEAD/staged d
 removed paths and actual free-byte delta. Never use blanket source-tree protection as
 evidence that disposable generated files require retention, or blanket media deletion
 as a substitute for these file-level checks.
+
+When an old independent review HEAD is absent from the main repository, inspect
+its original local recovery objects before treating the media allocation as
+unrecoverable. For exact identical committed screenshots, the explicit native
+`scripts/deploy/share-tracked-review-media.py` operation can preserve both
+repositories and every file while sharing APFS bytes. Use its adjacent runbook,
+review a bounded preview, qualify one actual file, and retain net free bytes.
+This grants no source deletion or lifecycle adoption; unavailable recovery objects,
+active native references, changed media/indexes and unknown metadata stay protected.
 
 Report every category with completed counts or observed skipped reasons. Record before
 and after free bytes and signed net delta separately from logical/allocated object sizes;

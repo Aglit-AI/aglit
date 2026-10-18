@@ -3161,15 +3161,14 @@ const handleSessionSync = async (c: HonoRequestContext) => {
   const sessionSyncOrigins = buildSessionSyncOrigins(env);
   try {
     const origin = c.req.header('Origin');
-    // Pipeline starts on the shared marketing login, which is a different
-    // origin from its operator app. This exception is only a session
-    // handoff source; persisted session + CSRF and Pipeline operator checks
-    // still authorize the resulting request.
-    const pipelineHomepageHandoff = origin === 'https://aglit.ai' &&
-      new URL(c.req.url).origin === 'https://pipeline.aglit.ai';
+    // Management pages start on the shared marketing login. This exact-origin
+    // handoff still validates the persisted session and CSRF; the receiving
+    // page and API independently enforce human and team-admin permission.
+    const managementHomepageHandoff = origin === 'https://aglit.ai' &&
+      ['https://pipeline.aglit.ai', 'https://team.aglit.ai'].includes(new URL(c.req.url).origin);
     if (
       !origin ||
-      (!pipelineHomepageHandoff && !sessionSyncOrigins.has(origin))
+      (!managementHomepageHandoff && !sessionSyncOrigins.has(origin))
     ) {
       return respondWithError(
         c,
