@@ -27,15 +27,35 @@ function lifecycleLock(parent) {
   return () => fs.rmdirSync(lock);
 }
 function registerTooling(config, source = path.resolve(__dirname, '../..'), jobId) {
+  const explicitNewSource = arguments.length >= 2 && source !== undefined && source !== path.resolve(__dirname, '../..');
   if (!source.startsWith(path.join(pipelineRoot(config), 'release-tooling') + path.sep)) return () => {};
   const s = snapshot(config, source), unlock = lifecycleLock(s.parent);
   try {
   // Creation is exclusive; an existing completion receipt is never overwritten
   // by a process arriving during another runtime's shutdown.
-  try { fs.writeFileSync(s.file, JSON.stringify({ version: 1, source, sha: s.sha, createdAt: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 }); }
+  let created = false;
+  try { fs.writeFileSync(s.file, JSON.stringify({ version: 1, source, sha: s.sha, createdAt: Date.now() }) + '\n', { flag: 'wx', mode: 0o600 }); created = true; }
   catch (error) { if (error.code !== 'EEXIST') throw error; }
   const receipt = read(s.file);
   if (receipt.version !== 1 || receipt.source !== source || receipt.sha !== s.sha) throw Error('Tooling lifecycle identity mismatch');
+  // Only original fresh successor preparation owns this unselected checkout.
+  // Sharing reads the donor; an installed/retained source is never rewritten.
+  if (created && explicitNewSource && jobId && process.platform === 'darwin') {
+    const intent = path.join(s.parent, 'fresh-input-sharing.json');
+    const value = { version: 1, state: 'sharing', pid: process.pid, source, sha: s.sha,
+      donor: fs.realpathSync(path.resolve(__dirname, '../..')), lifecycleSha256: crypto.createHash('sha256').update(fs.readFileSync(s.file)).digest('hex'),
+      sourceInode: fs.statSync(source).ino };
+    const fd = fs.openSync(intent, 'wx', 0o600);
+    try { fs.writeFileSync(fd, JSON.stringify(value) + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    const result = spawnSync('python3', [path.join(__dirname, 'pipeline-fresh-tooling-inputs.py')], {
+      input: intent + '\n', encoding: 'utf8', timeout: 20000, maxBuffer: 32768,
+    });
+    if (result.stdout) console.log(result.stdout.trim());
+    write(intent, { ...value, state: result.status === 0 && !result.error ? 'completed' : 'deferred', finishedAt: Date.now() });
+    if (result.error || result.status !== 0) console.error('Fresh tooling input sharing deferred; original source and registration preserved');
+    snapshot(config, source);
+    if (git(source, ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=all'])) throw Error('Fresh tooling source changed; preserve it before publication');
+  }
   fs.mkdirSync(s.uses, { recursive: true, mode: 0o700 });
   const stat = fs.lstatSync(s.uses);
   if (!stat.isDirectory() || stat.isSymbolicLink() || (stat.mode & 0o077)) throw Error('Unsafe tooling use directory');
