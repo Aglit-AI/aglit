@@ -353,6 +353,12 @@ and multiply linked files remain separately unknown. Clone IDs identify pure clo
 An observed 78 MB generated input had zero private bytes and recloning produced no net
 recovery. A private-byte count still requires original ownership, native pins and cleanup
 authority; deleting a complete clone group can free more than its individual private bytes.
+Keep the diagnostic's stderr scope checkpoints as well as its final JSON. An observed
+full-home call outlasted its native budget and the outer watchdog terminated it before
+the final report. SIGTERM/SIGINT now request a partial report; a blocked native call may
+still require the owning watchdog to stop it. Completed scope checkpoints remain usable;
+unfinished scopes remain unknown. Clear only the caller's own Darwin background role
+before spawning native accounting, preserving CPU nice, to avoid unbounded spawn delay.
 
 The code-owned daily default is one retained maintenance task and chat per registered
 device, titled `<Canonical Agent Name> Device Cleanup`, scheduled at 03:00 in that
