@@ -20,6 +20,8 @@ class PipelineRunnerConnection {
  async refreshNativeQualification(){
   const windows=process.platform==='win32',socket=this.socket;
   if(!this.qualificationEnabled||this.qualificationPending||!(windows?this.nativeWindowsQualificationVersion===2:this.nativeQualificationSupported)||this.httpFallback||socket?.readyState!==this.WebSocket.OPEN||Date.now()-(this.lastQualificationAttempt||0)<60000)return;
+  const clock=this.nativeServerClock,clockAge=clock?performance.now()-clock.receivedAt:NaN;
+  if(!clock||!(clockAge>=0&&clockAge<90000))return;
   this.lastQualificationAttempt=Date.now();
   this.qualificationPending=true;
   try{
@@ -28,20 +30,36 @@ class PipelineRunnerConnection {
     :require('./pipeline-native-desktop-qualification.cjs').nativeDesktopQualification(this.channel);
    // Native Windows admission is asynchronous. Never send its receipt on a
    // replacement connection or after the authenticated capability disappeared.
-   if(qualification&&!this.stopped&&!this.httpFallback&&this.socket===socket&&socket.readyState===this.WebSocket.OPEN&&(windows?this.nativeWindowsQualificationVersion===2:this.nativeQualificationSupported))socket.send(JSON.stringify({type:'native-desktop-qualification',...qualification}));
+   // The last authenticated response time is a conservative lower bound. Never
+   // extrapolate server time with a VM's local wall or monotonic clock.
+   const age=performance.now()-clock.receivedAt;
+   if(qualification&&age>=0&&age<90000&&!this.stopped&&!this.httpFallback&&this.socket===socket&&socket.readyState===this.WebSocket.OPEN&&(windows?this.nativeWindowsQualificationVersion===2:this.nativeQualificationSupported)){
+    this.nativeQualificationAck={socket,checkedAt:clock.serverCheckedAt};
+    socket.send(JSON.stringify({type:'native-desktop-qualification',...qualification,serverClock:1,proof:{...qualification.proof,checkedAt:clock.serverCheckedAt}}));
+   }
   }catch{/* Missing or changed native custody remains unqualified; normal host work continues. */}
   finally{this.qualificationPending=false;}
  }
  connect(){
   if(this.stopped)return;
+  this.nativeServerClock=undefined;this.nativeQualificationAck=undefined;
   const socket=this.socket=new this.WebSocket(this.endpoint,{headers:this.headers,handshakeTimeout:20000,maxPayload:1000000});
   socket.on('open',()=>{this.nativeQualificationSupported=false;this.nativeWindowsQualificationVersion=undefined;this.lastQualificationAttempt=0;clearInterval(this.qualificationWake);this.qualificationWake=setInterval(()=>{this.refreshNativeQualification();this.wake();},60000);this.httpFallback=false;clearInterval(this.httpWake);this.httpWake=undefined;this.retry=1000;this.wake();this.alive=true;this.ping=setInterval(()=>{if(!this.alive)return socket.terminate();this.alive=false;socket.ping();},60000);});
   socket.on('pong',()=>{this.alive=true;});
   socket.on('message',data=>{
    let frame;try{frame=JSON.parse(data.toString());}catch{return socket.close(1008,'Invalid runner response');}
    if(frame.type==='wake'){if(frame.nativeDesktopQualification===1)this.nativeQualificationSupported=true;if(frame.nativeWindowsDesktopQualification===2)this.nativeWindowsQualificationVersion=2;this.wake();return;}
+   if(frame.type==='native-desktop-qualified'){
+    const expected=this.nativeQualificationAck;
+    if(this.socket===socket&&expected?.socket===socket&&frame.qualificationCheckedAt===expected.checkedAt&&Object.keys(frame).sort().join(',')==='qualificationCheckedAt,serverCheckedAt,type'){
+     this.nativeQualificationAck=undefined;
+     this.nativeServerClock=Number.isSafeInteger(frame.serverCheckedAt)&&frame.serverCheckedAt>0?{serverCheckedAt:frame.serverCheckedAt,receivedAt:performance.now()}:undefined;
+    }
+    return;
+   }
    if(frame.type!=='response'||typeof frame.id!=='string')return socket.close(1008,'Invalid runner response');
    const pending=this.pending.get(frame.id);if(!pending)return;
+   if(this.socket===socket)this.nativeServerClock=Number.isSafeInteger(frame.serverCheckedAt)&&frame.serverCheckedAt>0?{serverCheckedAt:frame.serverCheckedAt,receivedAt:performance.now()}:undefined;
    this.pending.delete(frame.id);clearTimeout(pending.timer);
    if(frame.status>=200&&frame.status<300)pending.resolve(frame.body);
    else{const error=Error(frame.body?.error||'Pipeline request failed');error.status=frame.status;pending.reject(error);}
@@ -61,6 +79,7 @@ class PipelineRunnerConnection {
    });response.resume();
   });
   socket.on('close',(code,reason)=>{
+   if(this.socket===socket){this.nativeServerClock=undefined;this.nativeQualificationAck=undefined;}
    if(code===1008){
     // Record only fixed protocol diagnostics, never arbitrary peer text or headers.
     const detail=reason.toString();
