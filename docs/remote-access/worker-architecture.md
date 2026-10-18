@@ -36,6 +36,26 @@ route assembler
 device-scoped runtime / Cloudflare Realtime / metadata-free response
 ```
 
+## Routing failure recovery
+
+For an authorized GET, HEAD, or OPTIONS request that receives Cloudflare 530, the HTTP
+proxy resolves the approved device origin once more. A changed origin is retried immediately.
+An unchanged managed alias retains one short retry (750 ms for a signed read), because its
+connector can reconnect without changing the alias. A second 530 returns through the existing
+error response path. The proxy does not repeat the full 10.25-second backoff against a failed
+origin. Signed mutations retain the existing no-replay rule; other transient statuses retain
+their existing retry policy. Local loopback requests do not refresh or retry.
+
+```text
+authorized safe read -> 530 -> resolve approved device origin once
+                                  |                 |
+                              changed           unchanged
+                                  |                 |
+                         retry immediately    one short retry
+                                  |                 |
+                                  +---- 530 --------+ -> existing error response
+```
+
 ## Local development
 
 Normal local development starts the Public API worker because remote-scoped requests must cross the

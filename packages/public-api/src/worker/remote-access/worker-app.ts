@@ -6108,11 +6108,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  while (true) {
+  proxyAttempt: while (true) {
     // Local desktop HMR briefly closes the loopback origin. Retrying every open mini-chat inside
     // Wrangler amplifies that normal gap into a CPU/log storm. Fail one request quickly and let
     // the browser's existing retry reconnect after the single desktop runtime is listening again.
-    const allowTunnelRefreshRetry = !tunnelRefreshAttempted && !localDevRemoteProxyBaseUrl;
+    let allowTunnelRefreshRetry = !tunnelRefreshAttempted && !localDevRemoteProxyBaseUrl;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const upstreamForwardedPath = resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
@@ -6307,6 +6307,32 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             response.status,
             'for signed request, not retrying'
           );
+          break;
+        }
+        // Bound routing failures to one authorized origin refresh and one retry.
+        // Replacement origins can be tried immediately; a stable managed alias
+        // keeps one brief retry for a connector that recovers in place.
+        if (response.status === 530 && isIdempotentMethod) {
+          if (allowTunnelRefreshRetry) {
+            tunnelRefreshAttempted = true;
+            allowTunnelRefreshRetry = false;
+            const refreshedAgentBaseOrResponse = await resolveRetryAgentBaseUrl();
+            if (typeof refreshedAgentBaseOrResponse !== 'string') {
+              await response.body?.cancel();
+              return refreshedAgentBaseOrResponse;
+            }
+            const refreshedOrigin = normalizeLoopbackBaseUrl(refreshedAgentBaseOrResponse)
+              .replace(/\/$/, '');
+            if (refreshedOrigin !== proxyAgentOrigin) {
+              await response.body?.cancel();
+              currentAgentBaseUrl = refreshedOrigin;
+              continue proxyAttempt;
+            }
+            if (attempt < retryDelays.length) {
+              await response.body?.cancel();
+              continue;
+            }
+          }
           break;
         }
         if (attempt >= retryDelays.length) {
