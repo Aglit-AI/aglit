@@ -292,7 +292,7 @@ async function observeDevice(id){
 }
 const ownedFeatureChecks=new Map();
 async function observeFeatureAcceptance(){
- const {checks}=await api({action:'feature-pending'});
+ const {checks}=await api({action:'feature-pending',...(process.platform==='win32'?{platform:'win'}:{})});
  if(!Array.isArray(checks)||checks.length>20)throw Error('Invalid pending feature workflow list');
  const devices=trustedDevices(),steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response','delegation-check'];
  for(const proposed of checks.slice(0,4)){
@@ -334,7 +334,7 @@ async function observeFeatureAcceptance(){
 }
 const hostAcceptanceArtifacts=new Map();
 async function observeHostAcceptance(){
- const {checks}=await api({action:'host-feature-pending'});if(!Array.isArray(checks)||checks.length>4)throw Error('Invalid host acceptance list');const devices=trustedDevices();
+ const {checks}=await api({action:'host-feature-pending',...(process.platform==='win32'?{platform:'win'}:{})});if(!Array.isArray(checks)||checks.length>4)throw Error('Invalid host acceptance list');const devices=trustedDevices();
  for(const proposed of checks){let check;try{
   const device=devices[proposed.deviceId];if(!device?.connection||proposed.physicalHost!==(device.rolloutHostDns||device.dns)||proposed.deviceFingerprint!==device.deviceIdentity.publicKeyFingerprint)throw Error('Original host acceptance identity differs');
   check=(await api({action:'host-feature-claim',deploymentId:proposed.deploymentId,deviceId:proposed.deviceId,expectedRevision:proposed.revision})).check;
@@ -966,7 +966,7 @@ async function execute(job,supervision=null){
       break;
      }
     }
-    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim'});claimed=Boolean(job);
+    const {job}=await api(listeningBuilds?{action:'claim-build',platform:buildPlatform}:{action:'claim',...(process.platform==='win32'?{platform:'win'}:{})});claimed=Boolean(job);
     if(job&&listeningBuilds&&(['build','resource-release'].includes(job.action)||job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller')){
      const worker=run(process.execPath,[__filename,'execute-build'],{input:JSON.stringify(job),superviseLease:job}).catch(()=>logger.error('Build worker stopped; job ownership and outputs retained')).finally(()=>{buildWorkers.delete(worker);runnerConnection?.wake();});
      buildWorkers.add(worker);

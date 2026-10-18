@@ -85,6 +85,15 @@ backend/device authority and cannot sign caller-selected release payloads. The
 helper re-admits unchanged bytes after a native snapshot. Secret buffers are
 cleared; worker output is hashes only.
 
+The frozen original config alone uses the existing
+`heldProtectedWindowsFileBytes` checker: its canonical single-link file must have
+original SID/SYSTEM ownership and a protected private DACL; its existing parent
+need not be private. This is an exact `configurationPath` selection, never a
+fallback after failed private-parent admission. Publisher keys, role credentials,
+job authorization, source-owner markers and handoff wrappers retain the existing
+held private-parent checks. Both initial admission and unchanged-byte rechecks
+apply the same distinction in the asynchronous owned custody child.
+
 The local owner must resolve the existing publisher through documented protected
 custody. If first-baseline publisher enrollment is needed, that is a separate
 reviewed canonical managed-shell setup action: native shell admission must pin the
@@ -139,9 +148,10 @@ Do **not** enable ordinary Windows command claims until that owner has integrate
 explicit platform/host routing. The existing unscoped `action: claim` queue may
 contain macOS/Tart work; an authenticated Windows command socket must not consume
 it. Listener handoff readiness and safe ordinary command routing are distinct
-activation gates. The integration owner must send `platform: win` on command
-`claim`, `feature-pending` and `host-feature-pending` hooks once the matching
-backend routing contract is deployed; other global inventory/control hooks also
+activation gates. The runner sends `platform: win` on Windows command
+`claim`, `feature-pending` and `host-feature-pending` hooks; the matching
+backend routing contract must be deployed before activation. Non-Windows hooks
+retain their existing request shape; other global inventory/control hooks also
 need explicit original-host scope or must remain held.
 
 New module: `pipeline-windows-listener-handoff.cjs`. All native/backend methods
