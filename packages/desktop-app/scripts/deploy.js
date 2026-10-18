@@ -11005,9 +11005,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     // The default exporters and demo specialization need their own workspace links;
     // a root node_modules tree alone does not prove that this build closure is installed.
     if (reusedDependencyTree) {
-      const defaultExporterPackages = ['pipeline'];
-      reusedDependencyTree = defaultExporterPackages.every(packageDirectory => {
-        const packageRoot = path.join(sourceRoot, 'packages', packageDirectory);
+      const defaultExporterRoots = [require('../../../scripts/deploy/pipeline-package-root.cjs').pipelinePackageRoot(sourceRoot)];
+      reusedDependencyTree = defaultExporterRoots.every(packageRoot => {
         const definition = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
         return Object.entries(definition.dependencies || {}).every(([name, version]) =>
           !String(version).startsWith('workspace:') ||
