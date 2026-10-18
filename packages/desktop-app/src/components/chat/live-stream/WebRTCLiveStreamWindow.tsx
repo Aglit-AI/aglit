@@ -1383,26 +1383,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
-  if (shouldAttachDedicatedWebRtc && !shouldAttachOwnedDedicatedWebRtc) {
-    return null;
-  }
-
-  if (!shouldAttachOwnedDedicatedWebRtc) {
-    return null;
-  }
-
-  const cursorOverlay = localCursorOverlay.visible
-    ? {
-        ...localCursorOverlay,
-        cursorShape: remoteCursorOverlay.visible
-          ? remoteCursorOverlay.cursorShape
-          : localCursorOverlay.cursorShape,
-      }
-    : remoteCursorOverlay;
-
-  return (
-    <>
-      {isCustomerHostGuestView() && (!webRtcConnected || !webRtcVideoRef.current?.videoWidth) ? (
+  const nativeConnectionDetails = isCustomerHostGuestView() && (!webRtcConnected || !webRtcVideoRef.current?.videoWidth) ? (
         <details className="absolute left-3 top-3 z-50 max-h-80 max-w-sm overflow-auto rounded bg-neutral-950 p-2 text-xs text-neutral-100 shadow">
           <summary className="cursor-pointer">Connection details</summary>
           <pre className="whitespace-pre-wrap">{JSON.stringify({
@@ -1430,7 +1411,28 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
             lastErrorCode: connectionDetails?.lastErrorCode ?? null,
           }, null, 2)}</pre>
         </details>
-      ) : null}
+      ) : null;
+
+  if (shouldAttachDedicatedWebRtc && !shouldAttachOwnedDedicatedWebRtc) {
+    return nativeConnectionDetails;
+  }
+
+  if (!shouldAttachOwnedDedicatedWebRtc) {
+    return nativeConnectionDetails;
+  }
+
+  const cursorOverlay = localCursorOverlay.visible
+    ? {
+        ...localCursorOverlay,
+        cursorShape: remoteCursorOverlay.visible
+          ? remoteCursorOverlay.cursorShape
+          : localCursorOverlay.cursorShape,
+      }
+    : remoteCursorOverlay;
+
+  return (
+    <>
+      {nativeConnectionDetails}
       <WebRTCLiveStreamPlayer
         key={JSON.stringify([ webRtcSignalingSessionId, deviceId, webrtcStreamId])}
         mediaScopeKey={mediaScopeKey}

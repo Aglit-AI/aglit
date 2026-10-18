@@ -760,15 +760,19 @@ export const useWebRtcLiveStreamViewer = ({
         ...(extra ?? {}),
       };
       if (isCustomerHostGuestView()) {
-        setConnectionDetails(previous => ({
-          step: connectionSteps.has(step) ? step : 'unknown',
-          peer: connectionState(webRtcPeerRef.current?.connectionState, 'peer'),
-          ice: connectionState(webRtcPeerRef.current?.iceConnectionState, 'ice'),
-          gathering: connectionState(webRtcPeerRef.current?.iceGatheringState, 'gathering'),
-          signaling: connectionState(webRtcPeerRef.current?.signalingState, 'signaling'),
-          lastHttpStatus: connectionHttpStatus(extra?.httpStatus) ?? previous?.lastHttpStatus ?? null,
-          lastErrorCode: connectionErrorCode(extra?.errorCode) ?? previous?.lastErrorCode ?? null,
-        }));
+        setConnectionDetails(previous => {
+          const next: NativeConnectionDetails = {
+            step: connectionSteps.has(step) ? step : 'unknown',
+            peer: connectionState(webRtcPeerRef.current?.connectionState, 'peer'),
+            ice: connectionState(webRtcPeerRef.current?.iceConnectionState, 'ice'),
+            gathering: connectionState(webRtcPeerRef.current?.iceGatheringState, 'gathering'),
+            signaling: connectionState(webRtcPeerRef.current?.signalingState, 'signaling'),
+            lastHttpStatus: connectionHttpStatus(extra?.httpStatus) ?? previous?.lastHttpStatus ?? null,
+            lastErrorCode: connectionErrorCode(extra?.errorCode) ?? previous?.lastErrorCode ?? null,
+          };
+          return previous && (Object.keys(next) as (keyof NativeConnectionDetails)[])
+            .every(key => previous[key] === next[key]) ? previous : next;
+        });
       }
       const current = ((window as any).__aglitRemoteDesktopWebRtcDebugState ?? {}) as Record<
         string,
