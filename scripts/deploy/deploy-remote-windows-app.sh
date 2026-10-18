@@ -40,6 +40,13 @@ REMOTE_HOST_RUNTIME_INSTALL_SCRIPT="$ROOT_DIR/scripts/deploy/install-managed-win
 REMOTE_HOST_READINESS_SCRIPT="$ROOT_DIR/scripts/deploy/managed-windows-host-readiness.cjs"
 REMOTE_HOST_RUNNER_SCRIPT="$ROOT_DIR/scripts/deploy/run-managed-windows-install-host.ps1"
 REMOTE_HOST_SSH_SCRIPT="$ROOT_DIR/scripts/deploy/ensure-managed-windows-host-ssh.ps1"
+REMOTE_GUEST_HELPERS=(
+  probe-managed-windows-guest.ps1
+  remove-managed-windows-deployments.ps1
+  inspect-managed-windows-deployment.ps1
+  remove-managed-windows-staging.ps1
+  managed-windows-native-controls.ps1
+)
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/win-unpacked/resources"
@@ -384,7 +391,7 @@ verify_managed_guest_anywhere_access() {
   # The installer can select a valid fallback account. Authenticate the same
   # bounded candidate list once rather than retrying the rejected preferred login.
   local probe_q vm_q guest_user_q config_q device_q resolved_user
-  probe_q="$(powershell_single_quote "${HOST_INSTALL_SCRIPT_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}")"
+  probe_q="$(powershell_single_quote "${HOST_GUEST_HELPER_DIRECTORY}\probe-managed-windows-guest.ps1")"
   vm_q="$(powershell_single_quote "$vm_name")"
   guest_user_q="$(powershell_single_quote "$guest_user")"
   config_q="$(powershell_single_quote "$HOST_CONFIG_PATH")"
@@ -547,6 +554,12 @@ if [[ ! -f "$REMOTE_INSTALL_SCRIPT" ]]; then
   echo "Managed Windows install helper not found: $REMOTE_INSTALL_SCRIPT" >&2
   exit 1
 fi
+for guest_helper in "${REMOTE_GUEST_HELPERS[@]}"; do
+  if [[ ! -f "$ROOT_DIR/scripts/deploy/$guest_helper" ]]; then
+    echo "Managed Windows guest helper not found: $guest_helper" >&2
+    exit 1
+  fi
+done
 if [[ ! -f "$REMOTE_HOST_RUNTIME_INSTALL_SCRIPT" ]]; then
   echo "Managed Windows host-runtime install helper not found: $REMOTE_HOST_RUNTIME_INSTALL_SCRIPT" >&2
   exit 1
@@ -782,6 +795,7 @@ HOST_STAGING_PATH="${HOST_STAGING_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_CHROME_EXTENSION_PATH="${HOST_CHROME_EXTENSION_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_REPAIR_PACKAGE_PATH="${HOST_REPAIR_PACKAGE_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_INSTALL_SCRIPT_PATH="${HOST_INSTALL_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
+HOST_GUEST_HELPER_DIRECTORY="$(node -e 'process.stdout.write(require("node:path").win32.dirname(process.argv[1]))' "$HOST_INSTALL_SCRIPT_PATH")"
 HOST_RUNNER_SCRIPT_PATH="${HOST_RUNNER_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_RUNTIME_INSTALL_SCRIPT_PATH="${HOST_RUNTIME_INSTALL_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
 HOST_SSH_SCRIPT_PATH="${HOST_SSH_SCRIPT_PATH/__REMOTE_HOME__/$REMOTE_HOME_WINDOWS}"
@@ -1019,9 +1033,10 @@ fi
 
 echo "Uploading managed Windows install helper to ${SSH_HOST}:${HOST_INSTALL_SCRIPT_PATH}"
 run_timed "upload-install-helper" run_scp "$REMOTE_INSTALL_SCRIPT" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH}"
-run_timed "upload-guest-probe" run_scp "$ROOT_DIR/scripts/deploy/probe-managed-windows-guest.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/probe-managed-windows-guest.ps1}"
-run_timed "upload-deployment-cleanup" run_scp "$ROOT_DIR/scripts/deploy/remove-managed-windows-deployments.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/remove-managed-windows-deployments.ps1}"
-run_timed "upload-native-controls-bootstrap" run_scp "$ROOT_DIR/scripts/deploy/managed-windows-native-controls.ps1" "${SSH_HOST}:${HOST_INSTALL_SCRIPT_SCP_PATH/install-managed-windows-app.ps1/managed-windows-native-controls.ps1}"
+for guest_helper in "${REMOTE_GUEST_HELPERS[@]}"; do
+  guest_helper_windows_path="$(node -e 'process.stdout.write(require("node:path").win32.join(process.argv[1], process.argv[2]))' "$HOST_GUEST_HELPER_DIRECTORY" "$guest_helper")"
+  run_timed "upload-${guest_helper%.ps1}" run_scp "$ROOT_DIR/scripts/deploy/$guest_helper" "${SSH_HOST}:$(to_scp_remote_path "$guest_helper_windows_path")"
+done
 echo "Uploading managed Windows host runner to ${SSH_HOST}:${HOST_RUNNER_SCRIPT_PATH}"
 run_timed "upload-host-runner" run_scp "$REMOTE_HOST_RUNNER_SCRIPT" "${SSH_HOST}:${HOST_RUNNER_SCRIPT_SCP_PATH}"
 for recovery_script in managed-vm-recovery.cjs install-managed-vm-recovery.cjs; do

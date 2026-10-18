@@ -6,7 +6,7 @@ param(
   [System.IO.FileStream]$ResourcesInstallLock,
   [ValidateRange(1,8)][int]$MaxRemovals = 4,
   [string[]]$CandidatePaths = @(),
-  [ValidateRange(10,300)][int]$NativeTimeoutSeconds = 60,
+  [ValidateRange(10,300)][int]$NativeTimeoutSeconds = 180,
   [string]$NativeInspectionScript,
   [switch]$OrphanRenderersOnly,
   [switch]$DryRun
@@ -151,7 +151,9 @@ function Get-ProtectedDeploymentPaths {
     $literals = @($ast.FindAll({param($node)
       $node -is [Management.Automation.Language.StringConstantExpressionAst] -or
       ($node -is [Management.Automation.Language.ExpandableStringExpressionAst] -and $node.NestedExpressions.Count -eq 0)
-    },$true) | ForEach-Object { [string]$_.Value } | Where-Object { [IO.Path]::IsPathRooted($_) })
+    },$true) | ForEach-Object { [string]$_.Value } | Where-Object {
+      $_ -match '^(?:[A-Za-z]:[\\/]|\\\\)' -and $_.IndexOfAny([IO.Path]::GetInvalidPathChars()) -lt 0
+    })
     $appPaths = @($literals | ForEach-Object { [Aglit.DeploymentTreeRemovalV8]::LongPath($_) } | Where-Object { [IO.Path]::GetFileName($_) -ieq 'Aglit AI.exe' })
     if (-not $appPaths.Count) { throw 'Persisted app selection is unknown; preserving bundles.' }
     $paths += $literals
