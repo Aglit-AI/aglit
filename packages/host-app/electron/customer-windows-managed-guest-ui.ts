@@ -7,6 +7,7 @@ import {customerWindowsPowerShell} from './customer-windows-native';
 import {isCustomerHostRuntime} from './customer-host-runtime';
 import {ensureCustomerWindowsPrivateDirectory} from './customer-windows-guest-custody';
 import {readCustomerManagedWindowsHyperV,type CustomerManagedWindowsHyperVState} from './customer-windows-managed-hyperv';
+import {managedWindowsKnownHostsOption} from './customer-windows-ssh-options';
 import {managedWindowsGuestSshProgram} from './customer-windows-managed-guest-program';
 import {managedWindowsDirectProgram} from './customer-windows-managed-direct-program';
 import {openCustomerWindowsGuestUi,type CustomerWindowsGuestUiLease} from './customer-windows-guest-ui';
@@ -63,7 +64,7 @@ try{
 `.replace('__SOURCE_SHA__',sourceSha);
   const command='powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
   args=['-F','NUL','-T','-i',t.sshIdentityFile,'-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-   '-o','UserKnownHostsFile='+t.sshKnownHostsFile,'-o','GlobalKnownHostsFile=NUL','-o','HostKeyAlias='+t.sshHostKeyAlias,
+   '-o',managedWindowsKnownHostsOption(t.sshKnownHostsFile),'-o','GlobalKnownHostsFile=NUL','-o','HostKeyAlias='+t.sshHostKeyAlias,
    '-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','ProxyCommand=none','-o','ProxyJump=none',
    '-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2',
    t.sshUser+'@'+t.guestAddress,command];
