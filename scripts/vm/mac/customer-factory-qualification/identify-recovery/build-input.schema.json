@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Private build-only retained-clone diagnostic packaging. Never a public release/catalog/runtime selector.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "toolingSourceCommit",
+    "candidateDirectory",
+    "originalAcceptedApp",
+    "originalAcceptanceReceipt",
+    "originalAcceptanceReceiptSha256",
+    "materialSha256",
+    "recoveryInputSha256"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-mac-identify-recovery-build-input-v1"
+    },
+    "toolingSourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "candidateDirectory": {
+      "type": "string",
+      "pattern": "^/[^\\u0000\\r\\n]+$",
+      "maxLength": 4096
+    },
+    "originalAcceptedApp": {
+      "type": "string",
+      "pattern": "^/[^\\u0000\\r\\n]+$",
+      "maxLength": 4096
+    },
+    "originalAcceptanceReceipt": {
+      "type": "string",
+      "pattern": "^/[^\\u0000\\r\\n]+$",
+      "maxLength": 4096
+    },
+    "originalAcceptanceReceiptSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "materialSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "recoveryInputSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    }
+  },
+  "$defs": {
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "originalAcceptanceReceiptSha256",
+        "originalAsarSha256",
+        "recoveryInputSha256",
+        "materialSha256",
+        "mainSha256",
+        "asarSha256",
+        "signedApp",
+        "toolVersions",
+        "copiedAcceptedRuntime",
+        "notarized",
+        "nativeExecuted",
+        "qualificationExecuted",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-identify-recovery-build-receipt-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "originalAcceptanceReceiptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "originalAsarSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "recoveryInputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "materialSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "mainSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "asarSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "signedApp": {
+          "type": "string",
+          "pattern": "^/[^\\u0000\\r\\n]+$",
+          "maxLength": 4096
+        },
+        "toolVersions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "esbuild",
+            "electron-builder",
+            "electron",
+            "@electron/notarize",
+            "@electron/asar",
+            "protobufjs"
+          ],
+          "properties": {
+            "esbuild": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "electron-builder": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "electron": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "@electron/notarize": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "@electron/asar": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            },
+            "protobufjs": {
+              "type": "string",
+              "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+            }
+          }
+        },
+        "copiedAcceptedRuntime": {
+          "const": true
+        },
+        "notarized": {
+          "const": true
+        },
+        "nativeExecuted": {
+          "const": false
+        },
+        "qualificationExecuted": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "sourceCommit",
+        "recoveryInputSha256",
+        "nativeExecuted",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-identify-recovery-build-plan-v1"
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "recoveryInputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "nativeExecuted": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    }
+  }
+}

@@ -9,8 +9,10 @@ const { performance } = require('node:perf_hooks');
 const root = path.resolve(__dirname, '../../../..');
 const entry = path.join(__dirname, 'build.cjs');
 const portableEntry = path.join(root, 'scripts/deploy/build-customer-mac-portable-git.cjs');
+const recoveryEntry = path.join(__dirname, 'identify-recovery/build.cjs');
 const programs = new Map([
   [entry, Object.freeze({entry,relative:'scripts/vm/mac/customer-factory-qualification/build.cjs',flag:'--confirm-native-qualification-build',receipt:'aglit-customer-mac-factory-qualification-build-receipt-v1'})],
+  [recoveryEntry, Object.freeze({entry:recoveryEntry,relative:'scripts/vm/mac/customer-factory-qualification/identify-recovery/build.cjs',flag:'--confirm-native-preserved-identify-build',receipt:'aglit-customer-mac-identify-recovery-build-receipt-v1'})],
   [portableEntry, Object.freeze({entry:portableEntry,relative:'scripts/deploy/build-customer-mac-portable-git.cjs',flag:'--confirm-native-portable-git-build',receipt:'aglit-customer-mac-portable-git-build-receipt-v1'})],
 ]);
 let workerProgram;
@@ -198,7 +200,7 @@ function nativeEnvironment(notary) {
   return env;
 }
 function existingKeychainEnvironment() { return nativeEnvironment(true); }
-function workerEnvironment(program) { return nativeEnvironment(program.entry === entry); }
+function workerEnvironment(program) { return nativeEnvironment(program.entry === entry || program.entry === recoveryEntry); }
 function context(value) {
   need(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => ['repo','entry','input','deadlineMs'].includes(key)) &&
     value.repo === root && programs.has(value.entry) && path.isAbsolute(value.input) && !/[\0\r\n]/.test(value.input));
@@ -269,8 +271,8 @@ async function sendWorkerResult(receipt) {
 }
 async function guardianMain(args) {
   guardianStage = 'guardian-arguments';
-  need((args.length === 4 || (args.length === 5 && args[4] === portableEntry)) && args[0] === '--guardian' && process.connected && process.channel && process.send);
-  const program = programs.get(args.length === 5 ? portableEntry : entry);
+  need((args.length === 4 || (args.length === 5 && [portableEntry,recoveryEntry].includes(args[4]))) && args[0] === '--guardian' && process.connected && process.channel && process.send);
+  const program = programs.get(args.length === 5 ? args[4] : entry);
   const owner = Number(args[1]); const group = { id: Number(args[2]), retired: false }; const budget = Number(args[3]);
   need(owner === process.ppid && Number.isSafeInteger(budget) && budget >= 1000 && budget <= 2700000);
   guardianStage = 'guardian-original-child'; const original = processRecord(group.id); group.birth = original;
@@ -326,7 +328,7 @@ async function runOwnedWorker(value) {
       else if (!acceptDiagnostic(message,child,group.birth,program.entry)) abort();
     });
     for (const stream of [child.stdout,child.stderr]) stream.on('data',bytes => { outputBytes += bytes.length; bytes.fill(0); if (outputBytes > 1048576) abort(); });
-    parentStage = 'parent-guardian-spawn'; guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget),...(program.entry === portableEntry ? [portableEntry] : [])],
+    parentStage = 'parent-guardian-spawn'; guardian = spawn(process.execPath,[__filename,'--guardian',String(process.pid),String(group.id),String(budget),...(program.entry === entry ? [] : [program.entry])],
       { cwd: root, env, detached: true, stdio: ['ignore','ignore','ignore','ipc'] });
     guardianDone = childCompletion(guardian); guardian.on('error',abort);
     need(Number.isSafeInteger(guardian.pid) && guardian.pid > 1); const guardianBirth = processRecord(guardian.pid); need(guardianBirth.parent === process.pid);
