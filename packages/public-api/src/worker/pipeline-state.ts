@@ -772,6 +772,18 @@ export class PipelineState {
         const visible=new Map([...history,...active,...resourceChecks,...active.flatMap(j=>['canary','promote'].includes(j.action)?this.workflows(j):[])].map(j=>[j.id,j]));
         const hostVisible=new Map<string,PipelineJob>();
         for(const device of pipelineTargets().flatMap(team=>team.devices)){
+          // Keep the latest original guest deployment and its reusable release
+          // visible after routine workflow jobs move it outside recent history.
+          const guestRow=[...this.ctx.storage.sql.exec<{data:string}>('SELECT jobs.data FROM desktop_cd_deployment_devices d JOIN jobs ON jobs.id=d.job_id WHERE d.device_id=? ORDER BY d.created_at DESC,d.job_id DESC LIMIT 1',device.deviceId)][0];
+          if(guestRow){
+            const guest=JSON.parse(guestRow.data) as PipelineJob;visible.set(guest.id,guest);
+            const release=guest.releaseId?this.read(guest.releaseId):undefined;
+            if(release?.action==='build'&&release.deploymentTarget!=='host-controller'){
+              visible.set(release.id,release);
+              const baseline=release.baselineReleaseId?this.read(release.baselineReleaseId):undefined;
+              if(baseline?.action==='build'&&baseline.deploymentTarget!=='host-controller')visible.set(baseline.id,baseline);
+            }
+          }
           const target="json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS(SELECT 1 FROM json_each(json_extract(jobs.data,'$.deviceIds')) WHERE value=?)";
           for(const filter of ["json_extract(data,'$.action')='build'", "json_extract(data,'$.action')='build' AND state='succeeded'", "json_extract(data,'$.action') IN ('canary','promote')", "json_extract(data,'$.action') IN ('canary','promote') AND state!='cancelled'", "json_extract(data,'$.action') IN ('canary','promote') AND state='succeeded' AND json_type(data,?)='object'"]){
             const receiptPath='$.hostControllerReceipts."'+device.deviceId+'"',hasReceipt=filter.includes('json_type');
