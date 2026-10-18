@@ -29,8 +29,8 @@ function recordStartupFailure(error: unknown) {
   if (startupFailureRecorded) return; startupFailureRecorded = true;
   const failure = error as { name?: unknown; code?: unknown; message?: unknown } | null;
   const classes = ['Error','TypeError','ReferenceError','SyntaxError','AggregateError'];
-  const codes = ['EACCES','EPERM','ENOENT','EEXIST','EADDRINUSE','ENAMETOOLONG','ETIMEDOUT','ECONNREFUSED','EPIPE','AGLIT_CUSTOMER_PROFILE_DENIED','ERR_ABORTED','ERR_FAILED','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CERT_AUTHORITY_INVALID','ERR_TIMED_OUT'];
-  const messages = ['Installed customer controller required','Original private controller profile required','Native controller ownership changed','This signed host artifact requires existing administrator-enrolled original VM','Original private host profile required','Native profile ownership changed','Local owner directory must be private and owned','Local owner identity must be private and owned','Invalid local owner identity','Invalid native local OS principal','Native runtime is not a recognized physical Mac','Native physical-host binding unavailable','Original managed host native verification failed','Existing official Tart application required for managed adoption','Original managed enrollment custody required','Managed host enrollment revoked','Original managed VM configuration changed','Managed device identity verification failed','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy','Native adopted host update handoff unavailable'];
+  const codes = ['EACCES','EPERM','ENOENT','EEXIST','EADDRINUSE','ENAMETOOLONG','ETIMEDOUT','ECONNREFUSED','EPIPE','ENOBUFS','AGLIT_CUSTOMER_PROFILE_DENIED','ERR_ABORTED','ERR_FAILED','ERR_NAME_NOT_RESOLVED','ERR_CONNECTION_REFUSED','ERR_CONNECTION_RESET','ERR_CERT_AUTHORITY_INVALID','ERR_TIMED_OUT'];
+  const messages = ['Installed customer controller required','Original private controller profile required','Native controller ownership changed','This signed host artifact requires existing administrator-enrolled original VM','Original private host profile required','Native profile ownership changed','Local owner directory must be private and owned','Local owner identity must be private and owned','Invalid local owner identity','Invalid native local OS principal','Native runtime is not a recognized physical Mac','Native physical-host binding unavailable','Original managed host native verification failed','Existing official Tart application required for managed adoption','Original managed enrollment custody required','Managed host enrollment revoked','Original managed VM configuration changed','Managed device identity verification failed','Guest local viewer credential unavailable','Authenticated guest SSH connection failed','Guest API did not become healthy','Native adopted host update handoff unavailable','Customer profile initialization denied','Native Windows verification failed','Native Windows verification unavailable','Windows capability verification unavailable','Invalid native Windows capability result','Closed original managed host enrollment required','Original signed guest UI authorization unavailable','Existing authenticated guest transport must be administratively enrolled','Registered original guest public key required','Closed existing guest SSH enrollment required'];
   try { const name=failure?.name, code=failure?.code, message=failure?.message;
     console.error(JSON.stringify({kind:'aglit-host-startup-failure-v1',phase:startupPhase,
       errorClass:typeof name==='string'&&classes.includes(name)?name:'unknown',
@@ -79,6 +79,7 @@ async function startController() {
   let setup: ReturnType<typeof mountCustomerSetup> | ReturnType<typeof mountCustomerWindowsFirstPartySetup> | undefined;
   startupPhase = 'managed-enrollment';
   const managed = ManagedMacGuestAuthority.open(assertRuntime);
+  if (process.platform === 'win32') startupPhase = 'windows-original-vm-inspection';
   const managedWindows = process.platform === 'win32' ? await readCustomerManagedWindowsHyperV() : null;
   const adopted = Boolean(managed || managedWindows);
   if(isManagedExistingVmPackage(process.resourcesPath)&&!adopted)throw new Error('This signed host artifact requires existing administrator-enrolled original VM');
@@ -102,19 +103,23 @@ async function startController() {
     if (managedWindowsOpening) return managedWindowsOpening;
     managedWindowsOpening = (async () => {
       try {
+        startupPhase = 'windows-guest-authorization';
         product=await openCustomerManagedWindowsProductUi(async () => {
           assertRuntime();
+          startupPhase = 'windows-existing-vm-consent';
           const result = await dialog.showMessageBox(window, { type: 'question', title: 'Open mini computer',
             message: 'Open your existing mini computer?', detail: 'Your apps and work will stay in place.',
             buttons: ['Open mini computer', 'Cancel'], defaultId: 0, cancelId: 1 });
           if (result.response !== 0) throw managedViewerCancelled;
+          startupPhase = 'windows-guest-authorization';
         });
       } catch (error) { if (error === managedViewerCancelled) return false; throw error; }
+      startupPhase = 'console-presentation';
       await showPrimary(); return true;
     })().finally(() => { managedWindowsOpening = undefined; });
     return managedWindowsOpening;
   };
-  startupPhase = 'local-os-owner';
+  startupPhase = process.platform === 'win32' ? 'windows-native-host-identity' : 'local-os-owner';
   const localPrincipal=process.platform==='darwin'?createCustomerLocalOsOwner(app.getPath('userData'),assertRuntime):undefined;
   const originalPrincipal=localPrincipal?await localPrincipal():await readCustomerWindowsNativeFacts();
   const assertHostOwner=async()=>{
