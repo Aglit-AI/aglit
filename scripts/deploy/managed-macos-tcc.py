@@ -774,6 +774,10 @@ try:
         os.fsync(handle.fileno())
         os.fchmod(handle.fileno(), 0o644)
     os.replace(temporary, target)
+    installed = target.lstat()
+    if (not stat.S_ISREG(installed.st_mode) or installed.st_uid != 0
+            or installed.st_mode & 0o022 or target.read_bytes() != source):
+        raise RuntimeError('Installed native consent helper did not retain its exact source')
 finally:
     if os.path.exists(temporary):
         os.unlink(temporary)
@@ -917,8 +921,16 @@ def main():
         verify_permissions(tcc_db, user_grants)
         native_grant_epoch = max(latest_native_grant_epoch(tcc_db, user_grants), system_result.get("nativeGrantEpoch", 0))
         helper_refresh = refresh_native_codex_helpers(native_grant_epoch) if not args.no_reload_tccd else None
-        capture_prompts = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
         consent_helper = install_native_capture_consent_helper(args.install_native_consent_helper_source)
+        # Managed native requests already own a bounded consent watcher in
+        # codex-computer-service. An unchanged prerequisite pass must not query AX
+        # just to discover whether a future capture request will show a dialog.
+        if (not changed and args.grant_system_services
+                and args.install_native_consent_helper_source
+                and consent_helper == '/Library/Application Support/Aglit AI/managed/native-capture-consent.py'):
+            capture_prompts = {"status": "deferred-to-native-request"}
+        else:
+            capture_prompts = resolve_managed_capture_prompts(include_native_codex=True, native_only=True)
         browser_host = install_native_browser_host()
         print(json.dumps({"success": True, "mode": "native-codex-only", "nativeCodexClients": sorted({g[1] for g in grants}), "permissionsChanged": changed, "systemGrants": system_result["grants"], "nativeHelperRefresh": helper_refresh, "capturePromptCleanup": capture_prompts, "nativeConsentHelper": consent_helper, "nativeBrowserHost": browser_host}))
         return
