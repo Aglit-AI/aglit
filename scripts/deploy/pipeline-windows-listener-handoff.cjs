@@ -31,7 +31,7 @@ function parseHandoff(bytes){
  p.credentials.forEach(c=>windowsPath(c.file));return h;
 }
 function expectedFile(config,p){windowsPath(config.stateDirectory);return path.win32.join(config.stateDirectory,'windows-listener-handoffs',p.jobId+'-'+p.listenerKind+'.json');}
-async function heldPrivate(files,fn){const rows=[];try{for(const file of files)rows.push(readHeld(file,65536));await admitWindowsFiles(rows);const value=await fn(rows);for(const r of rows)r.assert();return value;}finally{dispose(rows);}}
+async function heldPrivate(files,fn,configurationPath=null){const rows=[];try{for(const file of files)rows.push(readHeld(file,65536));await admitWindowsFiles(rows,{configurationPath});const value=await fn(rows);for(const r of rows)r.assert();return value;}finally{dispose(rows);}}
 function cleanEnv(){const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'};for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=windowsPath(process.env[name]);return env;}
 async function sourceIdentity(config,p){
  const marker=path.win32.join(path.win32.dirname(p.sourceRoot),'source-owner.json');
@@ -73,7 +73,7 @@ async function bindProfile(h,{successor=false,requireIdle=false}={}){
    script.assert();const snapshot=await nativeSnapshot(p,{successor,requireIdle});script.assert();for(const r of rows)r.assert();
    if(!Number.isSafeInteger(snapshot.checkedAt)||Math.abs(Date.now()-snapshot.checkedAt)>10000)throw Error('Actual Windows snapshot is no longer fresh');return{config,snapshot};
   }finally{dispose([script]);}
- });
+ },p.configurationPath);
 }
 async function operation(op,p){
  const configurationPath=p.configurationPath;
@@ -92,7 +92,7 @@ async function operation(op,p){
    let response;try{response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({...op,...(!ready?{lease}:{})}),redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('Windows listener operation uncertain; inspect status, never replay');}
    if(!response.ok)throw Error('Windows listener operation denied or uncertain');const text=await boundedResponse(response,32768);return JSON.parse(text);
   });
- });
+ },configurationPath);
 }
 async function boundedResponse(response,maximum){const reader=response.body.getReader();let size=0;const chunks=[];try{while(true){const r=await reader.read();if(r.done)break;size+=r.value.length;if(size>maximum)throw Error('Windows listener response exceeds bound');chunks.push(r.value);}return Buffer.concat(chunks).toString('utf8');}finally{await reader.cancel().catch(()=>{});}}
 function validateUpdate(result,p,states){const u=result?.listenerUpdate;if(u?.version!==3||u.source!==p.source||u.deviceId!==p.deviceId||u.physicalHost!==p.physicalHost||!states.includes(u.state)||!u.profile||Object.keys(u.profile).length!==4||Object.entries(profile(p)).some(([k,v])=>u.profile[k]!==v))throw Error('Original version3 Windows listener stage unconfirmed');return u;}
@@ -103,13 +103,13 @@ async function captureWindowsListenerProfile(input){
   const observed=JSON.parse(await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],{input:JSON.stringify({requesterPid:process.pid}),env:cleanEnv(),timeout:15000,maximum:512}));
   closed(observed,['physicalHardwareId','runtimeSid']);if(observed.runtimeSid!==original.runtimeSid||observed.physicalHardwareId!==original.physicalHardwareId)throw Error('Original observed native identity required');
   const publisher=await inspectWindowsRuntimePublisher({configurationPath:input.configurationPath,configurationDigest:rows[0].digest});return Object.freeze({configurationDigest:rows[0].digest,publisherKeyId:publisher.proof.keyId,...observed,publisher:publisher.proof});
- });
+ },input.configurationPath);
 }
 async function prepareWindowsListenerHandoff(input){
  closed(input,['configurationPath','listenerKind','jobId','source','sourceRoot','nextTaskXmlSha256','oldPid','oldBirthDigest','oldScript','taskXmlSha256','nodeExecutable','nodeSha256','initialCommandListener']);nativeOnly();
  const rows=[];try{
-  rows.push(readHeld(input.configurationPath,65536));await admitWindowsFiles(rows);const config=JSON.parse(rows[0].bytes);
-  const credentials=[];for(const[role,key]of [['build','buildCredentialPath'],['commands','commandCredentialPath'],['ingress','ingressCredentialPath']]){const r=readHeld(config[key],32768);rows.push(r);credentials.push({role,file:r.file,sha256:r.digest});}await admitWindowsFiles(rows);
+  rows.push(readHeld(input.configurationPath,65536));await admitWindowsFiles(rows,{configurationPath:input.configurationPath});const config=JSON.parse(rows[0].bytes);
+  const credentials=[];for(const[role,key]of [['build','buildCredentialPath'],['commands','commandCredentialPath'],['ingress','ingressCredentialPath']]){const r=readHeld(config[key],32768);rows.push(r);credentials.push({role,file:r.file,sha256:r.digest});}await admitWindowsFiles(rows,{configurationPath:input.configurationPath});
   const publisher=await inspectWindowsRuntimePublisher({configurationPath:input.configurationPath,configurationDigest:rows[0].digest});
   let oldScriptSha256=null;if(input.oldScript!==null){const old=readHeld(input.oldScript,1048576);try{await admitWindowsFiles([old],{privateFiles:false});oldScriptSha256=old.digest;}finally{dispose([old]);}}
   const newScript=path.win32.join(input.sourceRoot,'scripts','deploy','pipeline-runner.cjs'),script=readHeld(newScript,1048576);let scriptHash;try{await admitWindowsFiles([script],{privateFiles:false});scriptHash=script.digest;}finally{dispose([script]);}

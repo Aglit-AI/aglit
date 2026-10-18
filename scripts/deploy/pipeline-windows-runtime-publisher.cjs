@@ -18,16 +18,21 @@ function readHeld(file,maximum){windowsPath(file);const st=fs.lstatSync(file);if
  try{bytes=Buffer.alloc(st.size+1);let count=0;while(count<bytes.length){const n=fs.readSync(fd,bytes,count,bytes.length-count,count);if(!n)break;count+=n;}if(count!==st.size||stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Original Windows bytes changed');return{file,fd,bytes:bytes.subarray(0,count),digest:sha(bytes.subarray(0,count)),assert(){if(stamp(fs.fstatSync(fd))!==stamp(st)||stamp(fs.lstatSync(file))!==stamp(st))throw Error('Original Windows file occurrence changed');}};}catch(error){if(bytes)bytes.fill(0);fs.closeSync(fd);throw error;}}
 // Isolate existing synchronous NTFS custody in an owned child. The parent can
 // renew socket/job leases; the child's output contains hashes, never key/token bytes.
-async function admitWindowsFiles(rows,{privateFiles=true}={}){
+async function admitWindowsFiles(rows,{privateFiles=true,configurationPath=null}={}){
  nativeOnly();const maximum=privateFiles?65536:1048576;
  if(!Array.isArray(rows)||!rows.length||rows.length>12||rows.some(r=>!r||typeof r.file!=='string'||!Buffer.isBuffer(r.bytes)||r.bytes.length>maximum)||new Set(rows.map(r=>r.file.toLowerCase())).size!==rows.length||typeof privateFiles!=='boolean')throw Error('Bounded native Windows custody required');
- const request={files:rows.map(r=>windowsPath(r.file)),privateFiles,maximum};
- const program=`'use strict';const c=require(${JSON.stringify(path.join(__dirname,'customer-controller-windows-custody.cjs'))}),crypto=require('node:crypto');let s='';process.stdin.on('data',b=>{s+=b;if(s.length>65536)process.exit(1)});process.stdin.on('end',()=>{let buffers=[];try{const r=JSON.parse(s);buffers=r.privateFiles?c.heldPrivateWindowsBatch(r.files,65536):r.files.map(f=>c.heldBytes(f,r.maximum));process.stdout.write(JSON.stringify(buffers.map(b=>crypto.createHash('sha256').update(b).digest('hex'))));}catch{process.stderr.write('Native file custody unavailable');process.exitCode=1;}finally{for(const b of buffers)b.fill(0);}});`;
+ // Only the explicitly selected original config uses protected-file custody:
+ // its file DACL is private even though its existing parent is intentionally broader.
+ // Every other private row still requires the held private-parent batch proof.
+ const configurationIndex=configurationPath===null?-1:rows.findIndex(r=>r.file.toLowerCase()===windowsPath(configurationPath).toLowerCase());
+ if(configurationPath!==null&&(!privateFiles||configurationIndex<0))throw Error('Exact protected Windows configuration required');
+ const request={files:rows.map(r=>windowsPath(r.file)),privateFiles,maximum,configurationIndex};
+ const program=`'use strict';const c=require(${JSON.stringify(path.join(__dirname,'customer-controller-windows-custody.cjs'))}),crypto=require('node:crypto');let s='';process.stdin.on('data',b=>{s+=b;if(s.length>65536)process.exit(1)});process.stdin.on('end',()=>{let buffers=[];try{const r=JSON.parse(s);if(r.privateFiles){if(r.configurationIndex>=0)buffers[r.configurationIndex]=c.heldProtectedWindowsFileBytes(r.files[r.configurationIndex],65536);const indexes=r.files.map((_,i)=>i).filter(i=>i!==r.configurationIndex);if(indexes.length){const privateBuffers=c.heldPrivateWindowsBatch(indexes.map(i=>r.files[i]),65536);indexes.forEach((i,j)=>{buffers[i]=privateBuffers[j]});}}else{for(const f of r.files)buffers.push(c.heldBytes(f,r.maximum));}process.stdout.write(JSON.stringify(buffers.map(b=>crypto.createHash('sha256').update(b).digest('hex'))));}catch{process.stderr.write('Native file custody unavailable');process.exitCode=1;}finally{for(const b of buffers)if(b)b.fill(0);}});`;
  const env={SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules'};
  for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=windowsPath(process.env[name]);
  // The canonical worker owns its native 120s timeout/closure. Give it time to
  // settle that child before our independent outer failure boundary expires.
- const raw=await boundedChild(process.execPath,['-e',program],{input:JSON.stringify(request),env,timeout:privateFiles?130000:rows.length*30000+10000,maximum:4096});
+ const raw=await boundedChild(process.execPath,['-e',program],{input:JSON.stringify(request),env,timeout:privateFiles?(configurationIndex>=0&&rows.length>1?260000:130000):rows.length*30000+10000,maximum:4096});
  const values=JSON.parse(raw);if(!Array.isArray(values)||values.length!==rows.length||values.some((v,i)=>v!==rows[i].digest))throw Error('Native Windows bytes differ from held originals');for(const row of rows)row.assert();
 }
 function boundedChild(executable,args,{input,env,timeout=15000,maximum=8192}){return new Promise((resolve,reject)=>{
@@ -49,7 +54,7 @@ async function inspectWindowsRuntimePublisher(options){
  const held=[];try{
   const configuration=readHeld(options.configurationPath,65536);held.push(configuration);if(configuration.digest!==options.configurationDigest)throw Error('Original Windows configuration changed');const config=JSON.parse(configuration.bytes);
   if(!config.runtimeRelease||typeof config.runtimeRelease.signingKeyPath!=='string')throw Error('Existing protected Windows runtime publisher setup required');
-  const key=readHeld(config.runtimeRelease.signingKeyPath,16000);held.push(key);await admitWindowsFiles(held);
+  const key=readHeld(config.runtimeRelease.signingKeyPath,16000);held.push(key);await admitWindowsFiles(held,{configurationPath:options.configurationPath});
   const privateKey=crypto.createPrivateKey(key.bytes);if(privateKey.asymmetricKeyType!=='ed25519')throw Error('Existing Ed25519 runtime publisher required');
   const publicKey=crypto.createPublicKey(privateKey),keyId=sha(publicKey.export({type:'spki',format:'der'})),challenge=crypto.randomBytes(32).toString('hex');
   const body=Buffer.from('aglit-windows-runtime-publisher-v1\n'+configuration.digest+'\n'+keyId+'\n'+challenge),signature=crypto.sign(null,body,privateKey);
@@ -57,7 +62,7 @@ async function inspectWindowsRuntimePublisher(options){
   const proof={kind:'aglit-windows-runtime-publisher-v1',configurationDigest:configuration.digest,keyId,publicKey:publicKey.export({type:'spki',format:'pem'}),challenge,signature:signature.toString('base64'),checkedAt:Date.now()};
   verifyWindowsRuntimePublisherProof(proof);
   for(const row of held)row.assert();const originals=held.map(row=>({file:row.file,digest:row.digest,maximum:row===key?16000:65536}));
-  return Object.freeze({proof:Object.freeze(proof),async assertUnchanged(){const fresh=[];try{for(const original of originals){const row=readHeld(original.file,original.maximum);fresh.push(row);if(row.digest!==original.digest)throw Error('Original Windows publisher/configuration changed');}await admitWindowsFiles(fresh);}finally{for(const row of fresh){row.bytes.fill(0);fs.closeSync(row.fd);}}}});
+  return Object.freeze({proof:Object.freeze(proof),async assertUnchanged(){const fresh=[];try{for(const original of originals){const row=readHeld(original.file,original.maximum);fresh.push(row);if(row.digest!==original.digest)throw Error('Original Windows publisher/configuration changed');}await admitWindowsFiles(fresh,{configurationPath:options.configurationPath});}finally{for(const row of fresh){row.bytes.fill(0);fs.closeSync(row.fd);}}}});
  }finally{for(const row of held){row.bytes.fill(0);fs.closeSync(row.fd);}}
 }
 module.exports={inspectWindowsRuntimePublisher,verifyWindowsRuntimePublisherProof,admitWindowsFiles,admitWindowsExecutable,readHeld,boundedChild,windowsPath};
