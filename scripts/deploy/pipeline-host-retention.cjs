@@ -142,9 +142,12 @@ async function assertSealedCapacity(config,registered,additionalBytes){
  const s=fs.lstatSync(directory);if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(directory)!==directory)throw Error('Canonical sealed host store required');
  const names=fs.readdirSync(directory);if(names.length>256)throw Error('Sealed host store inventory bound reached; supported retirement required');
  for(const name of names){const item=fs.lstatSync(path.join(directory,name));if(item.isDirectory()&&(!ID.test(name)||!names.includes(name+'.json')))throw Error('Unsettled sealed host output retained; inspect original build');if(!item.isDirectory()&&!name.endsWith('.json'))throw Error('Unknown sealed host content retained');}
+ const nativePlatform=process.platform==='darwin'?'mac':process.platform==='win32'?'win':undefined;
+ if(!nativePlatform)throw Error('Native host retention platform required');
  let count=0,total=0;
  for(const name of names){if(!name.endsWith('.json'))continue;const receipt=metadata(path.join(directory,name)),binding=parseHostControllerUpdate(JSON.parse(receipt));
-  if(name!==binding.releaseId+'.json')throw Error('Unknown sealed host receipt; preserve');count++;
+  if(name!==binding.releaseId+'.json')throw Error('Unknown sealed host receipt; preserve');
+  if(binding.installers[nativePlatform])count++;
   if(process.platform==='darwin'&&binding.installers.win&&/^[A-Za-z]:\\/.test(binding.installers.win.installerPath)){
    // Imported Windows receipts retain their original native paths. Reuse the
    // strict read-only projection, including original host/configuration custody.
@@ -156,8 +159,10 @@ async function assertSealedCapacity(config,registered,additionalBytes){
    const raw=metadata(item.manifestPath,16384),value=JSON.parse(raw);if(sha(raw)!==item.manifestSha256||!Number.isSafeInteger(value.size)||value.size<1)throw Error('Unknown sealed host size; preserve');total+=value.size;
   }
  }
- // A hard admission bound stops disk growth. Current installed/pending/unknown
- // releases are never deleted to make room; retirement needs authoritative pins.
+ // Keep eight native release slots per producer. Imported other-platform
+ // receipts still pass custody and count toward the shared byte/inventory bounds.
+ // Current installed/pending/unknown releases are never deleted to make room;
+ // retirement needs authoritative pins.
  if(count>=8||total+additionalBytes>128*1024**3)throw Error('Sealed host retention budget reached; retire only an authoritatively inactive release');
 }
 module.exports={recordOutputs,planOutputs,capturePlannedOutputs,generatedTreeDigest,sourceOwner,retireFailedIntermediates,retireIntermediates,assertSealedCapacity};
