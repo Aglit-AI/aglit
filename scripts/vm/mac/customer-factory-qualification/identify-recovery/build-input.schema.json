@@ -288,6 +288,10 @@
           "const": false
         }
       }
+    },
+    "currentLifetimeCompileBinding": {
+      "description": "Unadmitted until an actual canonical compiler receipt and exact frozen corrected guardian source/output/code-prefix binding are reviewed. Historical 8988 bindings above remain unchanged.",
+      "const": null
     }
   }
 }

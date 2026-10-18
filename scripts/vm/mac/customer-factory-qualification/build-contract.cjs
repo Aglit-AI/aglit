@@ -178,7 +178,7 @@ function signedHelper(file, noEntitlements = false) {
 }
 function signedCurrentLifetimeHelper(file) {
   need(path.basename(file) === 'customer-tart-lifetime');
-  const binding = desktopSigningSchema.$defs.currentLifetimeCompileBinding.const;
+  const binding = require('./identify-recovery/build-input.schema.json').$defs.currentLifetimeCompileBinding.const;
   need(binding !== null); // An uncompiled/unreviewed current guardian never admits.
   signedCompiledHelper(file, binding.codePrefixSha256); signedPublisherHelper(file, true);
 }
