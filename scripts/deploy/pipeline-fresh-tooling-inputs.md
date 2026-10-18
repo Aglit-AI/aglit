@@ -44,3 +44,10 @@ or reuse it to modify an existing snapshot. Historical recovery remains the
 separate guarded `share-tooling-inputs.py` operation. A merge, read-only preview
 or earlier manual APFS recovery does not prove that the installed next fresh
 registration adopted this producer path; retain that acceptance gate.
+
+The retention catalog distinguishes materialized sources from preserved audit-only
+parents. Agle currently has 98 parent entries but 67 source checkouts. The existing
+128-source bound remains; absent sources keep all audit files without consuming
+that bound or contributing stale Git-object references. A separate 4,096-entry
+metadata bound and all original source/native/runtime/recovery guards remain.
+This does not adopt an unknown owner or create new source admission capacity.

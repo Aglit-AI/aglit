@@ -473,3 +473,9 @@ lease window; a final full source check precedes any use pin or publication.
 Existing snapshots continue
 through the separate guarded recovery helper. A source merge alone does not prove
 the installed next fresh registration adopted sharing.
+
+Count live materialized tooling sources separately from preserved audit-only
+parents. Agle's 98 parent entries represented only 67 source checkouts; including
+retired parents in a 128-source limit eventually disables retention. Keep the
+source bound and every audit byte, with a separate bounded metadata catalog.
+An absent source is not evidence of completed ownership.

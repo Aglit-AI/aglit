@@ -120,10 +120,28 @@ function retireTooling(config, options = {}) {
   const root = path.join(pipelineRoot(config), 'release-tooling');
   if (!fs.existsSync(root)) return;
   if (fs.realpathSync(root) !== root) throw Error('Unsafe tooling root');
-  const names = fs.readdirSync(root);
-  if (names.length > 128) throw Error('Tooling inventory exceeded its bound');
-  const ledger = [], candidates = [];
+  const entries = fs.readdirSync(root, { withFileTypes: true });
+  // Retired source parents retain their small audit files permanently. Counting
+  // them as live slots eventually disables retention even with few checkouts.
+  if (entries.length > 4096) throw Error('Tooling audit catalog exceeded its bound');
+  const ledger = [], candidates = [], names = [];
+  let absentSourceParents = 0;
   const record = row => { ledger.push(row); if (selected) options.onLedger(ledger); };
+  for (const entry of entries) {
+    if (!entry.isDirectory() || entry.isSymbolicLink()) {
+      throw Error('Unknown tooling catalog entry; original contents preserved');
+    }
+    try { fs.lstatSync(path.join(root, entry.name, 'source')); }
+    catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      // Absence is not ownership/completion evidence. Keep every audit byte;
+      // there is simply no checkout or Git object store here to retire or pin.
+      absentSourceParents++; continue;
+    }
+    names.push(entry.name);
+  }
+  if (names.length > 128) throw Error('Materialized tooling source inventory exceeded its bound');
+  if (absentSourceParents) record({ disposition: 'audit-retained', reason: 'source absent', count: absentSourceParents });
   for (const name of names) {
     try {
       const s = snapshot(config, path.join(root, name, 'source')), receipt = read(s.file);
