@@ -82,7 +82,12 @@ export class PipelineRunnerSockets {
       if (frame.type === 'native-desktop-qualification') {
         rejectionReason = 'Native qualification shape rejected';
         strictObject(frame, ['type','proof','ticket']);
-        const qualification=parseNativeDesktopQualification(frame.proof);
+        let qualification:Qualification;
+        try {qualification=parseNativeDesktopQualification(frame.proof);}
+        catch(error){
+          if(error instanceof Error&&['Native qualification timestamp future','Native qualification timestamp expired'].includes(error.message))rejectionReason=error.message;
+          throw error;
+        }
         if(!['builds','commands'].includes(attachment.channel)||typeof frame.ticket!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(frame.ticket))throw Error('Unverified native desktop qualification');
         rejectionReason = 'Native qualification custody rejected';
         if (!this.qualifies(qualification, attachment.channel, frame.ticket)) throw Error('Unverified native desktop qualification');
