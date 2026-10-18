@@ -41,10 +41,17 @@ export function parseHostCdRecovery(value:unknown):Recovery{
  return value as Recovery;
 }
 export function changesHostDelivery(paths:readonly string[]):boolean{
- // Conservatively include every package and build input. The native signed
- // cache decides whether a source change needs compilation; delivery must not
- // silently miss a newly added workspace dependency.
- return paths.some(p=>!p.includes('/')||/^(packages|scripts|patches)\//.test(p)||p.startsWith('assets/icons/'));
+ // The thin compiler admits only host-app, host-setup-shared and types source.
+ // Hosted UI/API and guest-only changes therefore keep the installed host and
+ // its original acceptance receipts. Unknown packages remain conservative.
+ return paths.some(p=>{
+  if(/^packages\/pipeline\/data\/(?:managed-device-registry|generated-enterprise-workspaces)\.json$/.test(p))return true;
+  if(/^packages\/public-api\/src\/worker\/(?:pipeline-targets|team-access-catalog|managed-device-registry-types)\.ts$/.test(p))return true;
+  if(/^packages\/(?:public-api|public-api-client|pipeline|mobile-app|web-app|shared-ui|model-proxy-service)\//.test(p))return false;
+  if(/^packages\/desktop-app\//.test(p)&&!/^packages\/desktop-app\/scripts\/(?:gcp-sign-windows\.js|utils\/managed-macos-signing-keychain\.js)$/.test(p))return false;
+  if(/^packages\/types\/(?:schema\/public-api\.openapi\.yaml|src\/generated\/public-api-types\.ts)$/.test(p))return false;
+  return !p.includes('/')||/^(packages|scripts|patches)\//.test(p)||p.startsWith('assets/icons/');
+ });
 }
 
 export class PipelineHostCd{
