@@ -351,68 +351,98 @@ const logDirectory = resolveLogDirectory();
 const enableFileLogging = /^(1|true|yes)$/i.test(
   `${process.env.AGLIT_ENABLE_MCP_FILE_LOG ?? ''}`.trim()
 );
-let logStream: fs.WriteStream | null = null;
-if (enableFileLogging) {
+const MCP_DEBUG_LOG_MAX_BYTES = 10 * 1024 * 1024;
+const MCP_DEBUG_LOG_CHUNK_CHARACTERS = 16 * 1024;
+let fileLoggingDisabled = !enableFileLogging;
+
+// Every MCP process shares one bounded optional diagnostic file. A short,
+// nonwaiting lock serializes the size check and append across providers.
+// Full stderr still goes to its original consumer below.
+function appendMcpDebugLog(snippet: string): void {
+  if (fileLoggingDisabled || !snippet.trim()) return;
+  let fd: number | undefined;
+  let lock: { path: string; dev: number; ino: number } | undefined;
   try {
-    fs.mkdirSync(logDirectory, { recursive: true });
-    const logFilePath = path.join(logDirectory, 'mcp-stdio.log');
+    fs.mkdirSync(logDirectory, { recursive: true, mode: 0o700 });
+    const directory = fs.realpathSync(logDirectory);
+    const logFilePath = path.join(directory, 'mcp-stdio.log');
+    const lockPath = path.join(directory, 'mcp-stdio.log.lock');
     try {
-      const stat = fs.existsSync(logFilePath) ? fs.statSync(logFilePath) : null;
-      if (stat && stat.size >= 10 * 1024 * 1024) {
-        fs.renameSync(logFilePath, path.join(logDirectory, `mcp-stdio.${Date.now()}.log`));
-      }
-    } catch {
-      // Logging must never prevent MCP startup.
+      fs.mkdirSync(lockPath, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
+      throw error;
     }
-    logStream = fs.createWriteStream(logFilePath, {
-      flags: 'a',
-    });
-    // Immediately write to log to confirm stream is working
-    logStream.write(
-      `[${new Date().toISOString()}] 📝 [MCP Stdio] Log stream initialized at ${logFilePath}\n`
+    const heldLock = fs.lstatSync(lockPath);
+    lock = { path: lockPath, dev: heldLock.dev, ino: heldLock.ino };
+    const existing = fs.lstatSync(logFilePath, { throwIfNoEntry: false });
+    if (existing && (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)) {
+      throw new Error('Unsafe MCP diagnostic file');
+    }
+    fd = fs.openSync(
+      logFilePath,
+      fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT |
+        (fs.constants.O_NOFOLLOW ?? 0),
+      0o600
     );
-  } catch (error) {
-    originalStderrWrite(
-      `⚠️  [MCP Stdio] Failed to initialize log file: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`
-    );
-    logStream = null;
+    const current = fs.fstatSync(fd);
+    const selected = fs.lstatSync(logFilePath);
+    if (!current.isFile() || current.nlink !== 1 || selected.isSymbolicLink() ||
+        current.dev !== selected.dev || current.ino !== selected.ino ||
+        (process.getuid && current.uid !== process.getuid())) {
+      throw new Error('MCP diagnostic file changed');
+    }
+    const timestamp = new Date().toISOString();
+    const lines = snippet.slice(0, MCP_DEBUG_LOG_CHUNK_CHARACTERS).split(/\r?\n/).slice(0, 8);
+    const record = lines.filter(line => line.trim()).map(line => {
+      const trimmed = line.trim();
+      const capped = trimmed.length > 2_000
+        ? `${trimmed.slice(0, 2_000)}… [truncated log line]` : trimmed;
+      return `[${timestamp}] ${capped}\n`;
+    }).join('');
+    const bytes = Buffer.from(record, 'utf8');
+    if (current.size + bytes.length > MCP_DEBUG_LOG_MAX_BYTES) {
+      fileLoggingDisabled = true;
+      return;
+    }
+    fs.writeSync(fd, bytes);
+  } catch {
+    fileLoggingDisabled = true;
+    originalStderrWrite('⚠️ [MCP Stdio] Optional diagnostic file unavailable; stderr continues.\n');
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd); } catch { fileLoggingDisabled = true; }
+    }
+    if (lock) {
+      try {
+        const current = fs.lstatSync(lock.path);
+        if (current.dev === lock.dev && current.ino === lock.ino) fs.rmdirSync(lock.path);
+        else fileLoggingDisabled = true;
+      } catch { fileLoggingDisabled = true; }
+    }
   }
 }
+
+if (enableFileLogging) appendMcpDebugLog('📝 [MCP Stdio] Optional diagnostic capture initialized');
 
 process.stderr.write = ((
   chunk: any,
   encoding?: BufferEncoding,
   callback?: (err?: Error) => void
 ) => {
-  try {
-    const snippet =
-      typeof chunk === 'string'
-        ? chunk
+  if (!fileLoggingDisabled) {
+    try {
+      const snippet = typeof chunk === 'string'
+        ? chunk.slice(0, MCP_DEBUG_LOG_CHUNK_CHARACTERS)
         : Buffer.isBuffer(chunk)
-          ? chunk.toString(encoding ?? 'utf8')
-          : String(chunk);
-    if (snippet && snippet.trim().length > 0 && logStream) {
-      const timestamp = new Date().toISOString();
-      for (const line of snippet.split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          continue;
-        }
-        const capped =
-          trimmed.length > 2_000 ? `${trimmed.slice(0, 2_000)}… [truncated log line]` : trimmed;
-        logStream.write(`[${timestamp}] ${capped}\n`);
-      }
+          ? chunk.subarray(0, MCP_DEBUG_LOG_CHUNK_CHARACTERS)
+              .toString(typeof encoding === 'string' ? encoding : 'utf8')
+          : String(chunk).slice(0, MCP_DEBUG_LOG_CHUNK_CHARACTERS);
+      appendMcpDebugLog(snippet);
+    } catch {
+      fileLoggingDisabled = true;
     }
-  } catch (loggingError) {
-    originalStderrWrite(
-      `⚠️  [MCP Stdio] Failed to forward log to file: ${
-        loggingError instanceof Error ? loggingError.message : String(loggingError)
-      }\n`
-    );
   }
-
   return originalStderrWrite(chunk as any, encoding as any, callback as any);
 }) as any;
 

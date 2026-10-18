@@ -1137,8 +1137,8 @@ ${aglitModelProviderConfig}`;
       // runtime module roots so native dependencies (notably sharp) resolve when environment
       // inheritance is disabled.
       ...(nodePath ? { NODE_PATH: nodePath } : {}),
-      // Enable MCP stdio server file logging to help diagnose process spawning issues
-      AGLIT_ENABLE_MCP_FILE_LOG: '1',
+      // File diagnostics are explicit opt-in; normal provider traffic stays on stderr.
+      AGLIT_ENABLE_MCP_FILE_LOG: process.env.AGLIT_ENABLE_MCP_FILE_LOG ?? '0',
       // Also suppress any stdout logging from shared utilities so Codex always
       // receives clean JSON on stdout.
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
