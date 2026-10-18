@@ -49,8 +49,7 @@ export function parseCustomerMacFactoryQualificationInput(raw: string): Customer
   const input = value as CustomerMacFactoryMaterial & { kind: string };
   if (input.manifest.workerSourceCommit !== input.factorySourceCommit ||
       input.manifest.workerSchemaSha256 !== input.workerProtocolSchemaSha256 ||
-      input.lifetimeHelper?.schemaSha256 !== customerTartLifetimeSchemaSha256 ||
-      input.lifetimeHelper.sourceCommit !== 'c490f59fd567142521139ca924c79d10cf6fdaf6')
+      input.lifetimeHelper?.schemaSha256 !== customerTartLifetimeSchemaSha256)
     throw new Error('Qualification factory source differs from its native manifest');
   const { kind: _kind, ...material } = input;
   return Object.freeze({ ...material, archive: Object.freeze({ ...material.archive }),
