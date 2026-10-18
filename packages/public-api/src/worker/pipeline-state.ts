@@ -316,7 +316,9 @@ export class PipelineState {
     }
     if(!['canary','promote'].includes(job.action))return null;
     const required=this.workflows(job);
-    if(required.length!==job.deviceIds.length*2)return 'Automatic workflows have not been prepared';
+    const hostOnly=job.workflowScope==='native-host-installer';
+    if(hostOnly&&(job.deploymentTarget!=='host-controller'||job.hostProducerAdmission?.buildFlavor!=='managed-existing-vm'||job.hostProducerAdmission.sourceCommit!==job.sha||!job.deviceIds.every(id=>job.hostProducerAdmission!.deviceIds.includes(id))))return 'Original native host installer scope differs';
+    if(required.length!==job.deviceIds.length*(hostOnly?1:2)||hostOnly&&required.some(step=>step.action!=='sanity'))return 'Automatic workflows have not been prepared';
     for(const step of required){
       if(job.workflowBypasses?.some(b=>b.workflowId===step.id))continue;
       if(step.state==='failed'||step.deviceIds.some(id=>step.maintenanceCompletion?.[id]?.state==='failed'&&!pipelineCleanupCompleted(step,id)))return 'Workflow failed: '+step.action+' · '+step.deviceIds.join(', ');
@@ -340,8 +342,12 @@ export class PipelineState {
     // Leave this parent queued without preventing other claimable work from freeing capacity.
     if(this.active().length+job.deviceIds.length*2>20)return;
     const channel=job.action==='canary'?'canary':'production';
-    Object.assign(job,{workflowPolicyRevision:this.policies.read('desktop',channel).revision});this.save(job);
-    for(const deviceId of job.deviceIds)for(const action of ['maintenance','sanity'] as const){
+    const hostOnly=job.deploymentTarget==='host-controller'&&job.hostProducerAdmission?.buildFlavor==='managed-existing-vm'&&job.hostProducerAdmission.sourceCommit===job.sha&&job.deviceIds.every(id=>job.hostProducerAdmission!.deviceIds.includes(id));
+    // A shared host installer preserves the guest disk. Keep existing cleanup
+    // workflows untouched; only newly prepared native host updates use this scope.
+    Object.assign(job,{workflowPolicyRevision:this.policies.read('desktop',channel).revision,workflowScope:hostOnly?'native-host-installer':'guest-runtime'});this.save(job);
+    const actions=hostOnly?['sanity'] as const:['maintenance','sanity'] as const;
+    for(const deviceId of job.deviceIds)for(const action of actions){
       const command:PipelineCommand={action,requestId:'workflow-'+job.id+'-'+deviceId+'-'+action,channel,deviceId};
       const child:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor:job.actor,deviceIds:[deviceId],createdAt:Date.now(),updatedAt:Date.now(),state:'queued',workflowForDeploy:job.id,workflowAttempt:1};this.save(child);
     }
