@@ -232,7 +232,10 @@ Runner and child-command diagnostics use `pipeline-bounded-log.cjs`: one 8 MiB a
 segment plus two predecessors per service under `artifacts/logs`, including stdout and
 stderr. Do not forward the same bulk stream into unbounded LaunchAgent logs. Durable
 chat/provider transcripts, SQLite databases/WAL, credentials and browser profiles are
-not disposable runner logs. Never truncate those records to meet a quota; fix repeated
+not disposable runner logs. Optional MCP file diagnostics must remain explicit opt-in
+through the provider adapters, with one shared byte cap enforced while writing; startup-only
+rotation leaves long-running writers and an unbounded predecessor pool. Keep canonical stderr
+forwarding complete. Never truncate durable records to meet a quota; fix repeated
 full-context emission in the owning writer or use verified lossless storage compaction.
 Bound optional captures at their producer and retire them through their canonical owner.
 

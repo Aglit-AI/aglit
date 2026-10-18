@@ -858,7 +858,7 @@ ${mcpServers}`.trimStart();
       GROK_SESSION_ID: context.sessionId,
       HOME: hostHomeDir,
       ORIG_HOME: hostHomeDir,
-      AGLIT_ENABLE_MCP_FILE_LOG: '1',
+      AGLIT_ENABLE_MCP_FILE_LOG: process.env.AGLIT_ENABLE_MCP_FILE_LOG ?? '0',
       AGLIT_SUPPRESS_STDIO_LOGS: '1',
       AGLIT_SDK_BYPASS_XPC: '1',
       AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
