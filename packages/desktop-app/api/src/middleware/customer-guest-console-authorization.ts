@@ -56,6 +56,20 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const canReadTask=(task:Task):boolean=>{
     if(getTaskDefinitionAgentId(task)!==receipt.agentId)return false;
     if(!managed||task.source===`workspace:${managed.workspaceId}`)return true;
+    // The normal set_chat_title action creates a chat-session task. Its source
+    // tag alone grants nothing: the persisted original chat must own this task.
+    if(task.source==='chat-session'){
+      const target=task.chatTarget;
+      const sessionId=(task as unknown as Record<string,unknown>).chatSessionId;
+      if(typeof sessionId!=='string'||target&&(target.deviceId!==deviceId||
+         target.agentId!==receipt.agentId||target.sessionId!==sessionId))return false;
+      try{
+        assertCanonicalChatScope({userDataPath:storage.userDataPath,
+          sessionId,authorizedAgentId:receipt.agentId,
+          requirePersistedScope:true,authorizedDeviceId:deviceId,requiredTaskId:task.id});
+        return true;
+      }catch{return false;}
+    }
     // Pipeline creates this one device-owned system task outside the workspace
     // task source. Its persisted chat must still pass the normal enrolled scope.
     const chatTarget=task.chatTarget;

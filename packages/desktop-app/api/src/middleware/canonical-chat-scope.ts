@@ -23,6 +23,7 @@ export function assertCanonicalChatScope(input: {
   authorizedAgentId: string;
   requirePersistedScope?: boolean;
   authorizedDeviceId?: string;
+  requiredTaskId?: string;
   requiredPurpose?: 'setup-terminal';
 }): void {
   const { userDataPath, sessionId, authorizedAgentId } = input;
@@ -42,6 +43,12 @@ export function assertCanonicalChatScope(input: {
     const devices = [text(canonical?.deviceId), text(owned?.deviceId)].filter(Boolean);
     if (!devices.length || devices.some(deviceId => deviceId !== input.authorizedDeviceId)) {
       throw new Error('Canonical session runtime access denied');
+    }
+  }
+  if (input.requiredTaskId) {
+    const tasks = [text(canonical?.taskId), text(owned?.taskId)].filter(Boolean);
+    if (!safeId(input.requiredTaskId) || !tasks.length || tasks.some(taskId => taskId !== input.requiredTaskId)) {
+      throw new Error('Canonical session task access denied');
     }
   }
   if (input.requiredPurpose && (!owned || owned.purpose !== input.requiredPurpose || (canonical && canonical.purpose !== input.requiredPurpose))) throw new Error('Canonical chat purpose access denied');

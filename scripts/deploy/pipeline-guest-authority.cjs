@@ -97,8 +97,18 @@ async function openGuestAuthority(input){
  // Configuration supplies routing only. The existing runtime task and its original
  // chat must prove that exact binding before any terminal/search invocation.
  if(taskResult?.success!==true||taskResult.taskId!==undefined&&taskResult.taskId!==scope.taskId||task?.id!==scope.taskId||task.chatTarget?.deviceId!==check.deviceId||task.chatTarget?.agentId!==scope.agentId||task.chatTarget?.sessionId!==scope.sessionId)return {ready:false,generation,observation:await finalizeObservation()};
- const chatResponse=await call('p1_chat',{action:'get',task_id:scope.taskId,include_messages:false,include_tool_executions:false,message_limit:1,tool_execution_limit:1},crypto.randomUUID());
- const chat=unpack(chatResponse);if(chat?.success!==true||chat.conversation?.id!==scope.sessionId)return {ready:false,generation,observation:await finalizeObservation()};
+ // Employees already own this canonical chat API but need not have the manager's
+ // p1_chat tool. Keep the configured authenticated SDK connection and its normal
+ // enrolled agent/device/session authorization; do not add a tool grant/fallback.
+ const query=new URLSearchParams({agentId:scope.agentId,deviceId:check.deviceId,
+  includeMessages:'false',includeToolExecutions:'false',includeFullToolData:'false',
+  messageLimit:'1',toolExecutionLimit:'1'});
+ const chat=await ipc({method:'GET',path:'/chats/'+encodeURIComponent(scope.sessionId)+'?'+query.toString()});
+ const conversation=chat?.conversation;
+ const chatTasks=[conversation?.taskId,conversation?.sessionContext?.taskId].filter(value=>value!==undefined&&value!==null);
+ if(chat?.success!==true||conversation?.id!==scope.sessionId||conversation.agentId!==scope.agentId||
+    conversation.sessionContext?.deviceId!==check.deviceId||!chatTasks.length||
+    chatTasks.some(taskId=>taskId!==scope.taskId))return {ready:false,generation,observation:await finalizeObservation()};
  observation.agentId=scope.agentId;observation.taskId=scope.taskId;observation.sessionId=scope.sessionId;
  if(['paused','cancelled','canceled'].includes(task.status)||task.pauseUntil||task.pausedUntil){observation.scopeState='paused';return {ready:false,generation,observation:await finalizeObservation()};}
  observation.scopeState='ready';
