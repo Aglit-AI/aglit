@@ -1368,9 +1368,12 @@ export class PipelineState {
         const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&(candidate.reconciliationTargetAction==='resource-release'||candidate.reconciliationTargetAction==='build'&&candidate.deploymentTarget==='host-controller');
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
         const matchesPlatform=(candidate:PipelineJob)=>candidate.listenerUpdateOnly||candidate.listenerInspectionOnly?nativePlatform===(candidate.listenerPlatform??'mac'):candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
-        const buildFenced=(candidate:PipelineJob)=>this.listenerFence(this.independentMacArtifact(candidate,nativeBuild)?'mac':undefined);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         this.expireRunnerLeases();
+        const globalBuildFence=body.action==='claim-build'&&!listenerClaim&&this.listenerFence();let nativeMacFence:boolean|undefined;
+        // No await or ownership write occurs between selection and lease claim.
+        // Read each complete fence once, not once per queued candidate.
+        const buildFenced=(candidate:PipelineJob)=>globalBuildFence&&(!this.independentMacArtifact(candidate,nativeBuild)||(nativeMacFence??=this.listenerFence('mac')));
         let job: PipelineJob | undefined;
         if (body.action === 'claim-build') {
           if(body.jobId!==undefined){

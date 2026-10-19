@@ -56,8 +56,9 @@ export class PipelineRunnerSockets {
     return proofs.some(a => a.channel === 'builds' && proofs.some(b => b.channel === 'commands' &&
       matchingNativeDesktopPair(a.proof,b.proof) && (platform!=='mac'||Boolean(this.qualifiedMacBuild=a.proof))));
   }
-  matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>): boolean {
-    const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof]));
+  matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>&Partial<Pick<Qualification,'configurationDigest'>>): boolean {
+    const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof])&&
+      (proof.configurationDigest===undefined||proof.configurationDigest===actual.configurationDigest));
   }
   async hasBuildRunner(): Promise<boolean> {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;
