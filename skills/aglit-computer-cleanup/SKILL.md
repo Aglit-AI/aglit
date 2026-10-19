@@ -185,6 +185,11 @@ cohort in `pipeline-failed-candidate-retention.py` through its existing manual
 dependency plan/recover entry point, with the durable merged recovery ref and
 original native owner/alternate, idle lane/store and pnpm entry checks. Retain all
 source, caches and publication records; no general clone adoption is implied.
+That historical public-api install was still the configured model proxy compiler.
+Preserve its pin until the original provisioner's fixed small compiler slot passes
+byte readback and the unchanged semantic compiler, then switch only that existing
+builder configuration field under original leases. Provisioning and service release
+are distinct; no model proxy restart or traffic change is needed for this migration.
 A merged patch, a successful empty cleanup pass, an empty candidate
 page or a low-space admission guard alone is not completed disk recovery.
 Verify every installed listener/helper revision, a real retention invocation and
