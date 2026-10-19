@@ -172,6 +172,7 @@ type ActiveWebRtcHostConnection = {
   peer: RTCPeerConnection;
   mediaStream: MediaStream;
   mediaCleanup: (() => void) | null;
+  retainedAudioCaptureCleanup: (() => void) | null;
   viewerAudioElement: HTMLAudioElement | null;
   pollTimer: number | null;
   perfStatsTimer: number | null;
@@ -1644,6 +1645,12 @@ export function RemoteDesktopWebRtcHostProvider({
       // ignore cleanup races
     }
     try {
+      connection.retainedAudioCaptureCleanup?.();
+    } catch {
+      // Release the exact native capture retained by an unchanged audio sender.
+    }
+    connection.retainedAudioCaptureCleanup = null;
+    try {
       connection.peer.close();
       // Removal above makes the normal state handler ignore this peer. Report
       // confirmed closure explicitly, without releasing a replacement's pin.
@@ -1904,6 +1911,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
       starting = true;
       let displayStream: MediaStream | null = null;
+      let releaseCapture: (() => void) | null = null;
       const startedAt = Date.now();
       const sourceLookupPayload = {
         streamId: warmRequest.streamId,
@@ -1993,21 +2001,23 @@ export function RemoteDesktopWebRtcHostProvider({
 
         if (disposed) { stopMediaStreamTracks(displayStream); return; }
         const lease = await registerSharedCapture(captureKey, displayStream, null);
-        if (disposed) { lease.release(); return; }
+        releaseCapture = () => {
+          if (warmDesktopCaptureReleaseRef.current === releaseCapture) {
+            warmDesktopCaptureReleaseRef.current = null;
+          }
+          lease.release();
+        };
+        if (disposed) { releaseCapture(); return; }
         displayStream = lease.mediaStream;
         videoTrack = displayStream.getVideoTracks()[0];
-        const release = lease.release;
-        warmDesktopCaptureReleaseRef.current = () => {
-          warmDesktopCaptureReleaseRef.current = null;
-          release();
-        };
+        warmDesktopCaptureReleaseRef.current = releaseCapture;
         videoTrack.addEventListener(
           'ended',
           () => {
             console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture track ended', {
               captureKey,
             });
-            warmDesktopCaptureReleaseRef.current?.();
+            releaseCapture?.();
             scheduleRetry();
           },
           { once: true }
@@ -2025,7 +2035,8 @@ export function RemoteDesktopWebRtcHostProvider({
             typeof videoTrack.getSettings === 'function' ? videoTrack.getSettings() : null,
         });
       } catch (error) {
-        stopMediaStreamTracks(displayStream);
+        if (releaseCapture) releaseCapture();
+        else stopMediaStreamTracks(displayStream);
         const nativeErrorMessage = error instanceof Error ? error.message : String(error);
         console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
           captureKey,
@@ -2615,7 +2626,7 @@ export function RemoteDesktopWebRtcHostProvider({
 
         const captureKey = buildWebRtcCaptureTargetKey(normalizedRequest);
         const captureLease = await captureRegistryRef.current.acquire(captureKey, async () => {
-
+        try {
         if (
           !displayStream &&
           normalizedRequest.registeredDeviceId &&
@@ -3005,6 +3016,17 @@ export function RemoteDesktopWebRtcHostProvider({
         displayStream = null;
         mediaCleanup = null;
         return ownedCapture;
+        } catch (error) {
+          // Only this creator owns a not-yet-transferred stream. Other waiters
+          // must never clean it up through their unrelated outer state.
+          const failedStream = displayStream;
+          const failedCleanup = mediaCleanup;
+          displayStream = null;
+          mediaCleanup = null;
+          try { failedCleanup?.(); } catch { /* Still close every owned track. */ }
+          stopMediaStreamTracks(failedStream);
+          throw error;
+        }
         }, releaseSharedCapture);
         displayStream = captureLease.mediaStream;
         mediaCleanup = captureLease.release;
@@ -3048,6 +3070,7 @@ export function RemoteDesktopWebRtcHostProvider({
           peer,
           mediaStream: displayStream,
           mediaCleanup,
+          retainedAudioCaptureCleanup: null,
           viewerAudioElement: null,
           pollTimer: null,
           perfStatsTimer: null,
@@ -3154,7 +3177,8 @@ export function RemoteDesktopWebRtcHostProvider({
             'ended',
             () => {
               const currentHost = activeHostsRef.current.get(request.webrtcSessionId);
-              if (currentHost?.token !== hostToken || currentHost.peer !== peer) {
+              if (currentHost?.token !== hostToken || currentHost.peer !== peer ||
+                  !currentHost.mediaStream.getVideoTracks().includes(track)) {
                 return;
               }
               console.warn('[RemoteDesktopWebRtcHost] Capture track ended', {
@@ -3198,35 +3222,59 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!isCurrentHost()) {
             return { ok: false, error: 'Host connection is no longer current' };
           }
+          let closeFallback: (() => void) | null = null;
           try {
+            const previousStream = connection.mediaStream;
+            const previousCleanup = connection.mediaCleanup;
             const fallbackCapture = await createIpcFrameWebRtcMediaStream(normalizedRequest, {
               width: resolutionHint?.width,
               height: resolutionHint?.height,
               fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
             });
+            let fallbackClosed = false;
+            closeFallback = () => {
+              if (fallbackClosed) return;
+              fallbackClosed = true;
+              try { fallbackCapture.cleanup(); } catch { /* Still close owned tracks. */ }
+              stopMediaStreamTracks(fallbackCapture.mediaStream);
+            };
+            if (!isCurrentHost() || connection.mediaStream !== previousStream) {
+              return { ok: false, error: 'Host capture changed before fallback replacement' };
+            }
             const [fallbackVideoTrack] = fallbackCapture.mediaStream.getVideoTracks();
             if (!fallbackVideoTrack) {
-              fallbackCapture.cleanup();
               return { ok: false, error: 'IPC frame fallback returned no video track' };
             }
             fallbackVideoTrack.contentHint = 'detail';
             const videoSenders = peer.getSenders().filter(sender => sender.track?.kind === 'video');
             if (videoSenders.length === 0) {
-              fallbackCapture.cleanup();
               return { ok: false, error: 'No video sender was available for fallback replacement' };
             }
-            await Promise.all(videoSenders.map(sender => sender.replaceTrack(fallbackVideoTrack)));
-            const previousStream = displayStream;
-            const previousCleanup = mediaCleanup;
+            // Wait for every replacement, including a partial failure, before
+            // disposing the candidate that an in-flight sender could still use.
+            const replacements = await Promise.allSettled(
+              videoSenders.map(sender => sender.replaceTrack(fallbackVideoTrack))
+            );
+            const failed = replacements.find(result => result.status === 'rejected');
+            if (failed?.status === 'rejected') throw failed.reason;
+            if (!isCurrentHost() || connection.mediaStream !== previousStream) {
+              return { ok: false, error: 'Host capture changed during fallback replacement' };
+            }
+            const audioUsesPreviousCapture = peer.getSenders().some(sender =>
+              sender.track?.kind === 'audio' && previousStream.getAudioTracks().includes(sender.track)
+            );
             displayStream = fallbackCapture.mediaStream;
-            mediaCleanup = () => {
-              fallbackCapture.cleanup();
+            mediaCleanup = closeFallback;
+            connection.mediaStream = displayStream;
+            connection.mediaCleanup = mediaCleanup;
+            closeFallback = null; // Ownership has moved to this exact connection.
+            if (audioUsesPreviousCapture) {
+              // Its unchanged audio sender still needs the original lease. Keep
+              // it separately so later video replacements close only their own
+              // fallback rather than chaining obsolete video captures forever.
+              connection.retainedAudioCaptureCleanup = previousCleanup;
+            } else {
               previousCleanup?.();
-            };
-            for (const oldTrack of previousStream?.getVideoTracks() ?? []) {
-              if (oldTrack !== fallbackVideoTrack) {
-                oldTrack.stop();
-              }
             }
             logWebRtcHostInfo('Recovered stalled native capture with IPC frame fallback', {
               sessionId: currentSessionId,
@@ -3250,6 +3298,8 @@ export function RemoteDesktopWebRtcHostProvider({
               }
             );
             return { ok: false, error: message };
+          } finally {
+            closeFallback?.();
           }
         };
         const markDisconnectedGraceStarted = () => {
@@ -3307,6 +3357,7 @@ export function RemoteDesktopWebRtcHostProvider({
             window.setTimeout(() => {
               if (
                 !isCurrentHost() ||
+                !connection.mediaStream.getVideoTracks().includes(track) ||
                 track.readyState !== 'live' ||
                 track.muted !== true ||
                 connection.recoveringStalledCapture
