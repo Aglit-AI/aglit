@@ -339,6 +339,7 @@ def inspect_mac(installer, zipped, package):
     run(['/usr/bin/codesign', '--verify', '--strict', '-R', requirement, str(installer)])
     if package == 'host-app':
         run(['/usr/bin/xcrun', 'stapler', 'validate', str(installer)])
+        run(['/usr/sbin/spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', str(installer)])
     with tempfile.TemporaryDirectory(prefix='aglit-release-mount-') as temporary:
         mount = pathlib.Path(temporary, 'volume')
         mount.mkdir()

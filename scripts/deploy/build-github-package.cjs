@@ -17,7 +17,11 @@ function buildInside(packageName,platform,policy='signed'){
  need(!git(['status','--porcelain','--untracked-files=no']));
  for(const directory of [root,path.join(root,'packages',packageName)])need(!fs.readdirSync(directory).some(name=>name==='.env'||name.startsWith('.env.')));
  const source=git(['rev-parse','HEAD']),pkg=JSON.parse(fs.readFileSync(path.join(root,'packages',packageName,'package.json')));
- const workspace=path.join(root,'release','github-build-'+crypto.randomUUID());fs.mkdirSync(workspace,{recursive:true,mode:0o700});
+ const operation=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
+ need(operation===undefined||/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(operation));
+ const suffix=operation??crypto.randomUUID();
+ const workspace=path.join(root,'release','github-build-'+suffix);
+ fs.mkdirSync(path.dirname(workspace),{recursive:true,mode:0o700});fs.mkdirSync(workspace,{mode:0o700});
  const timingFile=path.join(workspace,'timings.jsonl');
  const timing=require('./release-timings.cjs');
  const log=fs.openSync(path.join(workspace,'build.log'),'wx',0o600);
@@ -38,11 +42,11 @@ function buildInside(packageName,platform,policy='signed'){
   need(!process.env.AGLIT_CUSTOMER_WINDOWS_ALLOW_UNSIGNED_MANAGED);
   const keys=platform==='mac'?['AGLIT_CUSTOMER_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS','AGLIT_CUSTOMER_MAC_FACTORY_BUNDLE_MANIFEST','AGLIT_CUSTOMER_RESTORE_HELPER_MANIFEST','APPLE_NOTARY_PROFILE']:['AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST','AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS',...(unsigned?[]:['AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT','AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'])];
   for(const key of keys)need(typeof env[key]==='string'&&env[key].length>0);
-  const controller=path.join(root,'packages/host-app/.build/customer-controller-'+crypto.randomUUID());
+  const controller=path.join(root,'packages/host-app/.build/customer-controller-'+suffix);
   const schema=require('./customer-controller-entry.schema.json');
   const entry=Object.fromEntries(Object.entries(schema.properties).map(([key,rule])=>[key,key==='sourceCommit'?source:key==='version'?pkg.version:rule.const]));
   const entryPath=path.join(workspace,'customer-controller-entry.json');fs.writeFileSync(entryPath,JSON.stringify(entry),{flag:'wx',mode:0o600});
-  Object.assign(env,{AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:path.join(root,'release','customer-'+crypto.randomUUID())});
+  Object.assign(env,{AGLIT_CUSTOMER_ENTRY_MANIFEST:entryPath,AGLIT_CUSTOMER_CONTROLLER_BUILD:path.join(controller,'customer-controller-build.json'),AGLIT_CUSTOMER_OUTPUT_DIR:path.join(root,'release','customer-'+suffix)});
   if(platform==='win')Object.assign(env,{AGLIT_CUSTOMER_WINDOWS_SIGNED:unsigned?'0':'1',CSC_IDENTITY_AUTO_DISCOVERY:'false'});
   else env.CSC_NAME='Aglit AI, Inc. (8DVJD3J343)';
   run(['packages/host-app/scripts/build.cjs',controller],env);
