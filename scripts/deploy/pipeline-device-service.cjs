@@ -25,8 +25,9 @@ async function main(){
  const githubToken=require('node:child_process').execFileSync(config.githubExecutable||'gh',['auth','token'],{encoding:'utf8',timeout:10000,maxBuffer:32768,stdio:['ignore','pipe','pipe']}).trim();
  if(!githubToken)throw Error('Original GitHub authorization unavailable');
  const env={PIPELINE_BUILD_TOKEN:headers.build,PIPELINE_RUNNER_TOKEN:headers.command,PIPELINE_INGRESS_TOKEN:headers.ingress,PIPELINE_GITHUB_TOKEN:githubToken};
- const installed=JSON.parse(regular(path.join(directory,'installation.json')));
- if(Object.keys(installed).sort().join(',')!=='bundle,sha256,source,version'||installed.version!==1||installed.source!==source||installed.bundle!==path.join(directory,'engines',source+'.cjs')||crypto.createHash('sha256').update(regular(installed.bundle,4*1024*1024)).digest('hex')!==installed.sha256)throw Error('Original installed service engine unavailable');
+ const recoverySupport=require('./pipeline-device-recovery.cjs');
+ const installed=recoverySupport.verifyTransportBaseline({config,configPath,root,source,installationBytes:regular(path.join(directory,'installation.json'))});
+ const maintenance=installed.source===source?undefined:recoverySupport.transportPlan(config,source);
  const protocol=require(installed.bundle);
  const keyPath=path.join(os.homedir(),'Library/Application Support/Aglit AI/app-rsa-key.pem'),privateKey=crypto.createPrivateKey(regular(keyPath,32768));
  const publicBytes=crypto.createPublicKey(privateKey).export({type:'spki',format:'der'}),registered=crypto.createPublicKey(protocol.pipelineController.publicKey).export({type:'spki',format:'der'});
@@ -42,16 +43,47 @@ async function main(){
    if(authority.location!=='device'||typeof authority.epoch!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(authority.epoch))throw Error('Verified original authority required');
    if(runtime?.active){if(pointer?.epoch!==authority.epoch||pointer.manifestHash!==authority.manifestHash||pointer.chain!==authority.chain)throw Error('Original authority changed');return pointer;}
    const staged=privateDirectory(path.join(directory,'transfers',authority.epoch));
-   const opened=openPipelineDeviceStorage({directory:staged});let progress,engineRecord;
-   try{progress=await opened.storage.get('__device_progress');engineRecord=await opened.storage.get('__device_engine');}finally{opened.close();}
+   const opened=openPipelineDeviceStorage({directory:staged});let progress,engineRecord,recoveryRecord;
+   try{progress=await opened.storage.get('__device_progress');engineRecord=await opened.storage.get('__device_engine');if(maintenance)recoveryRecord=await opened.storage.get('__device_engine_recovery:'+maintenance.operationId);}finally{opened.close();}
    if(!progress||!['staged','committed'].includes(progress.phase)||progress.transferId!==authority.epoch||progress.manifestHash!==authority.manifestHash||progress.chain!==authority.chain)throw Error('Original local state seal unavailable');
    let engineSource=engineRecord?.source??source,engineRoot=engineRecord?.root??root;
+   let admission;
+   if(maintenance){
+    const p=maintenance.plan;
+    if(progress.phase!=='committed')throw Error('Original committed import required');
+    if(pointer?.epoch!==p.epoch||pointer.manifestHash!==p.manifestHash||pointer.chain!==p.chain)throw Error('Original retained authority differs');
+    if(recoveryRecord){
+     if(!recoverySupport.recoveryReceipt(recoveryRecord,maintenance))throw Error('Original maintenance receipt differs');
+     recoverySupport.native('/usr/bin/git',['-C',root,'merge-base','--is-ancestor',p.source,engineSource]);
+    }else{
+     admission=recoverySupport.restoreAdmission({config,configPath,root,source,authority,progress,engine:engineRecord});
+     engineSource=source;engineRoot=root;
+    }
+   }
    if(engineSource===source&&engineRoot!==root||engineSource!==source&&require('./pipeline-listener-update.cjs').verifyDeviceServiceProfile({root:engineRoot,config,configPath})!==engineSource)throw Error('Persisted engine source changed');
    const bundle=await buildDeviceEngine({root:engineRoot,config,source:engineSource,directory,existingOnly:true});
-   if(engineRecord&&bundle.sha256!==engineRecord.sha256)throw Error('Persisted engine source changed');
+   if(admission?bundle.sha256!==maintenance.plan.nextEngineSha256:engineRecord&&bundle.sha256!==engineRecord.sha256)throw Error('Persisted engine source changed');
    const pin=engineRoot===root?()=>{}:require('./pipeline-tooling-retention.cjs').registerTooling(config,engineRoot);
    const loaded=require(bundle.file),next=createPipelineDeviceRuntime({directory:staged,PipelineState:loaded.PipelineState,env});
-   try{next.initialize();await next.storage.put('__device_progress',{...progress,phase:'committed'});await next.storage.put('__device_engine',{source:engineSource,root:engineRoot,sha256:bundle.sha256});pointer={epoch:authority.epoch,manifestHash:authority.manifestHash,chain:authority.chain};await control.storage.put('__device_active',pointer);const witness=path.join(directory,'authority.json');if(fs.existsSync(witness)){if(JSON.stringify(JSON.parse(regular(witness)))!==JSON.stringify(pointer))throw Error('Original committed authority changed');}else atomic(witness,pointer);if(closing)throw Error('Original device service is stopping');selector.select(engineRoot);next.activate();runtime=next;engine={source:engineSource,root:engineRoot,sha256:bundle.sha256};enginePin=pin;publishEndpoint();return pointer;}
+   try{
+    if(admission)next.initializeRecovery({...admission,record:{source:engineSource,root:engineRoot,sha256:bundle.sha256}});
+    else next.initialize();
+    if(!maintenance){
+     await next.storage.put('__device_progress',{...progress,phase:'committed'});
+     await next.storage.put('__device_engine',{source:engineSource,root:engineRoot,sha256:bundle.sha256});
+     pointer={epoch:authority.epoch,manifestHash:authority.manifestHash,chain:authority.chain};
+     await control.storage.put('__device_active',pointer);
+     const witness=path.join(directory,'authority.json');
+     if(fs.existsSync(witness)){if(JSON.stringify(JSON.parse(regular(witness)))!==JSON.stringify(pointer))throw Error('Original committed authority changed');}
+     else atomic(witness,pointer);
+    }
+    if(closing)throw Error('Original device service is stopping');
+    // A committed recovery receipt skips the recovery constructor on retry.
+    // Normal startup initializes the selected engine and finalizes these pins.
+    selector.select(engineRoot);next.activate();runtime=next;
+    engine={source:engineSource,root:engineRoot,sha256:bundle.sha256};enginePin=pin;
+    publishEndpoint();return pointer;
+   }
    catch(error){await next.close();pin();throw error;}
   })();try{return await restoring;}finally{restoring=undefined;}
  }
