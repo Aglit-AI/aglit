@@ -36,10 +36,10 @@ function command(p,nonce,stream){
  // existing pinned key under its original DNS identity, never the discovered IP.
  return['-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o','ForwardAgent=no','-o','ClearAllForwardings=yes','-o','PermitLocalCommand=no','-o','ConnectTimeout=5','-o','ConnectionAttempts=1','-o','ServerAliveInterval=3','-o','ServerAliveCountMax=2','-o','ControlMaster=no','-o','ControlPath=none','-o','GlobalKnownHostsFile=/dev/null','-o','UserKnownHostsFile='+p.pin,'-o','HostKeyAlias='+HOST,'-o','CheckHostIP=no','-o','UpdateHostKeys=no','-o','VerifyHostKeyDNS=no','-o','HostKeyAlgorithms=ssh-ed25519','allen@'+gateway,'exec /usr/bin/nice -n 15 /usr/bin/python3 -u -c '+quote(python)];
 }
-function decode(line,nonce){
+function decode(line,nonce,requireFresh=true){
  const v=JSON.parse(line),keys=['kind','nonce','deviceId','physicalHost','vmName','observedAt','freeBytes','diskIdentity'];
  if(!v||Object.keys(v).sort().join(',')!==keys.sort().join(',')||v.kind!=='aglit-original-host-capacity-v1'||v.nonce!==nonce||v.deviceId!==DEVICE||v.physicalHost!==HOST||v.vmName!=='dev-base'||!Number.isSafeInteger(v.freeBytes)||v.freeBytes<0||!Number.isSafeInteger(v.observedAt)||!Array.isArray(v.diskIdentity)||v.diskIdentity.length!==3||v.diskIdentity.some(n=>!Number.isSafeInteger(n)||n<=0))throw capacityError('malformed-frame');
- if(Date.now()-v.observedAt>5000)throw capacityError('stale-frame');
+ if(requireFresh&&Date.now()-v.observedAt>5000)throw capacityError('stale-frame');
  if(v.observedAt-Date.now()>2000)throw capacityError('future-frame');
  return v;
 }
@@ -53,22 +53,28 @@ function inspect(config){
 function watch(config,onPressure,minimum){
  if(typeof onPressure!=='function'||!Number.isSafeInteger(minimum)||minimum<25000000000)throw Error('Bounded original-host reserve and pressure handler required');
  const p=profile(config);if(!p)return Object.assign(()=>Promise.resolve(),{ready:Promise.resolve()});
- let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline;
+ let last=inspect(config),buffer='',closed=false,failed=false,streamReady=false,receivedStreamFrame=false,resolveReady,rejectReady,resolveClosed,rejectClosed,killTimer,closeDeadline,pendingCheck;
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});ready.catch(()=>{});
  const settled=new Promise((resolve,reject)=>{resolveClosed=resolve;rejectClosed=reject;});settled.catch(()=>{});
  const nonce=crypto.randomUUID(),child=spawn('/usr/bin/ssh',command(p,nonce,true),{stdio:['ignore','pipe','pipe']});
- const close=()=>{if(closed)return settled;closed=true;clearInterval(timer);if(!streamReady)rejectReady(capacityError('ssh-exit'));child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);closeDeadline=setTimeout(()=>rejectClosed(Error('Original host capacity SSH close unconfirmed')),8000);return settled;};
+ const close=()=>{if(closed)return settled;closed=true;clearInterval(timer);if(pendingCheck)clearImmediate(pendingCheck);if(!streamReady)rejectReady(capacityError('ssh-exit'));child.kill('SIGTERM');killTimer=setTimeout(()=>child.kill('SIGKILL'),5000);closeDeadline=setTimeout(()=>rejectClosed(Error('Original host capacity SSH close unconfirmed')),8000);return settled;};
  const fail=reason=>{if(closed||failed)return;failed=true;const error=capacityError(reason);rejectReady(error);close();onPressure(error);};
- const check=()=>{try{
+ const check=()=>{if(closed||failed)return;try{
   if(!last||Date.now()-last.observedAt>5000)return fail('stale-frame');
   if(last.observedAt-Date.now()>2000)return fail('future-frame');
   if(last.freeBytes<minimum)return fail('low-space');
-  if(profile(config)?.key!==p.key)fail('trust-pin');
+  if(profile(config)?.key!==p.key)return fail('trust-pin');
+  if(receivedStreamFrame&&!streamReady){streamReady=true;resolveReady();}
  }catch{fail('trust-pin');}};
- const timer=setInterval(check,1000);timer.unref?.();
+ // Native synchronous work can delay this reader while SSH buffers several
+ // authentic samples. Drain queued pipe events before checking the newest
+ // frame, retaining the same five-second clock and immediate low-space stop.
+ const queueCheck=()=>{if(closed||failed||pendingCheck)return;pendingCheck=setImmediate(()=>{pendingCheck=undefined;check();});};
+ const timer=setInterval(queueCheck,1000);timer.unref?.();
  child.stdout.on('data',bytes=>{try{
   buffer+=bytes.toString('utf8');if(buffer.length>8192)throw capacityError('malformed-frame');
-  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');last=next;cache.set(p.key,next);check();if(!closed&&!streamReady){streamReady=true;resolveReady();}}
+  let end;while((end=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,end);buffer=buffer.slice(end+1);const next=decode(line,nonce,false);if(JSON.stringify(next.diskIdentity)!==JSON.stringify(last.diskIdentity))throw capacityError('disk-identity');if(next.observedAt<last.observedAt)throw capacityError('malformed-frame');if(next.freeBytes<minimum){fail('low-space');return;}last=next;receivedStreamFrame=true;cache.set(p.key,next);}
+  queueCheck();
  }catch(error){fail(error?.capacityReason);}});
  child.stderr.on('data',()=>fail('ssh-stderr'));child.on('error',()=>fail('ssh-error'));child.on('exit',()=>{if(!closed)fail('ssh-exit');});
  child.once('close',()=>{clearTimeout(killTimer);clearTimeout(closeDeadline);resolveClosed();});

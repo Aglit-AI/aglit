@@ -424,3 +424,20 @@ all canonical host lanes idle. An independent warm public-API resource lane is
 outside this operation's mutation scope and does not block it. Original per-output
 process/open-file and release-pin checks still run before every removal. Global
 store/cache retirement retains its all-lane idle policy.
+
+## Buffered physical-host capacity samples
+
+The original-host reader drains already queued authenticated pipe frames before
+checking the latest sample's five-second deadline. A synchronous native probe
+can otherwise leave an old frame ahead of a fresh one, causing a false
+`stale-frame` stop and uncertain build output. Schema, nonce, original disk
+identity, ordering, future-time and host-key checks remain required on every
+frame. Any low-space frame still stops writes immediately; stale or missing
+latest evidence still stops them with the original 25 GB floor. One-shot
+admission continues to require a fresh frame.
+
+Agle native qualification reproduced the old failure with a bounded 6.5-second
+reader stall. With queued-frame draining, the same original-host stream stayed
+healthy; pausing only its exact owned SSH transport still tripped stale evidence,
+and a process-local high-floor probe still tripped low space. Every owned stream
+closed. No host reassignment, credentials, trust policy or freshness budget changed.
