@@ -4913,7 +4913,7 @@ components:
       additionalProperties: false
       required: [kind, targetJobId, targetUpdatedAt, source, listenerKind, planDigest, ticketSha256, oldPid, oldBirthDigest, selectorSha256, configurationSha256, newScriptSha256, originalSelectorUnchanged, originalListenerLive, noSuccessor, ownedWorkIdle, checkedAt]
       properties:
-        kind: { type: string, enum: [aglit-listener-handoff-unmutated-v1, aglit-windows-listener-handoff-stopped-v1] }
+        kind: { type: string, enum: [aglit-listener-handoff-unmutated-v1, aglit-windows-listener-handoff-stopped-v1, aglit-mac-listener-handoff-rebooted-v1] }
         targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
         targetUpdatedAt: { type: integer, minimum: 1 }
         source: { type: string, pattern: '^[a-f0-9]{40}$' }
@@ -4931,6 +4931,9 @@ components:
         originalTaskStopped: { type: boolean, const: true }
         originalEngineClosed: { type: boolean, const: true }
         oldEnginePid: { type: integer, minimum: 2 }
+        rebootedOriginalPid: { type: integer, minimum: 2 }
+        rebootedOriginalBirthDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
+        kernelBootAt: { type: integer, minimum: 1 }
         noSuccessor: { type: boolean, const: true }
         ownedWorkIdle: { type: boolean, const: true }
         checkedAt: { type: integer, minimum: 1 }
@@ -4944,10 +4947,27 @@ components:
               - required: [originalTaskStopped]
               - required: [originalEngineClosed]
               - required: [oldEnginePid]
+              - required: [rebootedOriginalPid]
+              - required: [rebootedOriginalBirthDigest]
+              - required: [kernelBootAt]
         - required: [originalListenerClosed, originalTaskStopped, originalEngineClosed, oldEnginePid]
           properties:
             kind: { const: aglit-windows-listener-handoff-stopped-v1 }
             originalListenerLive: { const: false }
+          not:
+            anyOf:
+              - required: [rebootedOriginalPid]
+              - required: [rebootedOriginalBirthDigest]
+              - required: [kernelBootAt]
+        - required: [originalListenerClosed, rebootedOriginalPid, rebootedOriginalBirthDigest, kernelBootAt]
+          properties:
+            kind: { const: aglit-mac-listener-handoff-rebooted-v1 }
+            originalListenerLive: { const: false }
+          not:
+            anyOf:
+              - required: [originalTaskStopped]
+              - required: [originalEngineClosed]
+              - required: [oldEnginePid]
     PipelineJob:
       type: object
       additionalProperties: false

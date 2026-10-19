@@ -147,15 +147,18 @@ async function inspectUnmutatedListenerHandoff({config,configPath,job,authorize}
  for(const name of ['-commands.json','-commands-original.plist','-commands-next.plist'])if(fs.existsSync(path.join(directory,job.targetJobId+name)))throw Error('Command handoff evidence must remain untouched');
  const originalFile=path.join(directory,job.targetJobId+'-build-original.plist'),nextFile=path.join(directory,job.targetJobId+'-build-next.plist');
  const preparedOnly=handoff.phase==='prepared';
+ const kernelBootAt=Number(native('/usr/sbin/sysctl',['-n','kern.boottime']).match(/sec = (\d+)/)?.[1])*1000;
+ const rebooted=preparedOnly&&Number.isSafeInteger(kernelBootAt)&&p.preparedAt<kernelBootAt&&!processExists(p.oldPid);
  const noPreparedSelectors=()=>{if(fs.existsSync(originalFile)||fs.existsSync(nextFile))throw Error('Prepared-only handoff has unexpected selector copies');};
  if(preparedOnly)noPreparedSelectors();
  const original=regular(preparedOnly?p.selector:originalFile,{privateFile:!preparedOnly}),next=preparedOnly?null:regular(nextFile),configuration=regular(configPath),credentials=credentialFiles(config);
  const oldSource=path.resolve(path.dirname(p.oldScript),'../..');
  const oldCommit=native('git',['-C',oldSource,'rev-parse','HEAD']);
- if(hash(original.bytes)!==p.selectorSha256||hash(configuration.bytes)!==p.configurationSha256||credentials.length!==p.credentials.length||credentials.some((c,i)=>c.file!==p.credentials[i].file||JSON.stringify(c.stat)!==JSON.stringify(p.credentials[i].stat))||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||p.newScript!==path.join(p.sourceRoot,'scripts/deploy/pipeline-runner.cjs')||p.oldScript!==path.join(oldSource,'scripts/deploy/pipeline-runner.cjs'))throw Error('Original listener inspection custody changed');
+ if(hash(original.bytes)!==p.selectorSha256||hash(configuration.bytes)!==p.configurationSha256||credentials.length!==p.credentials.length||credentials.some((c,i)=>c.file!==p.credentials[i].file||Object.keys(p.credentials[i].stat).some(k=>!(rebooted&&k==='dev')&&c.stat[k]!==p.credentials[i].stat[k]))||sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||hash(regular(p.newScript,{privateFile:false}).bytes)!==p.newScriptSha256||p.newScript!==path.join(p.sourceRoot,'scripts/deploy/pipeline-runner.cjs')||p.oldScript!==path.join(oldSource,'scripts/deploy/pipeline-runner.cjs'))throw Error('Original listener inspection custody changed');
  sourceIdentity(config,oldSource,oldCommit);assertOriginalDevice(p.sourceRoot,config);
  if(native('git',['-C',config.repo,'merge-base','--is-ancestor',p.source,job.sha])!=='')throw Error('Reviewed inspector source ancestry unavailable');
  const before=selectorState(p.selector,'build'),priorPath=before.plist.EnvironmentVariables?.PATH;
+ if(rebooted&&(!Number.isFinite(Date.parse(native('/bin/ps',['-p',String(before.pid),'-o','lstart='])))||Date.parse(native('/bin/ps',['-p',String(before.pid),'-o','lstart=']))<kernelBootAt))throw Error('Original selected restart predates kernel boot');
  if(typeof priorPath!=='string'||!priorPath||priorPath.length>8192||/[\r\n]/.test(priorPath))throw Error('Original listener PATH required');
  const nativePath=[...new Set([...priorPath.split(':'),'/usr/sbin','/sbin'])].join(':');
  const expected={...before.plist,ProgramArguments:[p.nodeExecutable,p.newScript,'listen-builds'],EnvironmentVariables:{...before.plist.EnvironmentVariables,PATH:nativePath,AGLIT_PIPELINE_LISTENER_HANDOFF:file}};
@@ -165,7 +168,8 @@ async function inspectUnmutatedListenerHandoff({config,configPath,job,authorize}
   if(preparedOnly)noPreparedSelectors();
   if(fs.existsSync(path.join(directory,'.owner'))||!regular(file).bytes.equals(Buffer.from(JSON.stringify(handoff)+'\n'))||!preparedOnly&&(!regular(originalFile).bytes.equals(original.bytes)||!regular(nextFile).bytes.equals(next.bytes))||!regular(configPath).bytes.equals(configuration.bytes)||credentials.some(c=>!regular(c.file).bytes.equals(c.bytes)))throw Error('Original listener inspection owner or evidence changed');
   const current=selectorState(p.selector,'build');
-  if(current.pid!==p.oldPid||current.birthDigest!==p.oldBirthDigest||current.plist.ProgramArguments[0]!==p.nodeExecutable||current.plist.ProgramArguments[1]!==p.oldScript||!current.original.bytes.equals(original.bytes)||hash(current.original.bytes)!==p.selectorSha256)throw Error('Original listener selection changed; mutation cannot be excluded');
+  if(rebooted&&(processExists(p.oldPid)||Number(native('/usr/sbin/sysctl',['-n','kern.boottime']).match(/sec = (\d+)/)?.[1])*1000!==kernelBootAt))throw Error('Original reboot occurrence changed');
+  if(current.pid!==(rebooted?before.pid:p.oldPid)||current.birthDigest!==(rebooted?before.birthDigest:p.oldBirthDigest)||current.plist.ProgramArguments[0]!==p.nodeExecutable||current.plist.ProgramArguments[1]!==p.oldScript||!current.original.bytes.equals(original.bytes)||hash(current.original.bytes)!==p.selectorSha256)throw Error('Original listener selection changed; mutation cannot be excluded');
   const commandSelector=path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.commands.plist'),command=selectorState(commandSelector,'commands');
   for(const role of ['-commands.json','-commands-original.plist','-commands-next.plist'])if(fs.existsSync(path.join(directory,job.targetJobId+role)))throw Error('Command handoff started during inspection');
   const rows=native('/bin/ps',['-axo','pid=,ppid=,command=']).split('\n');
@@ -175,7 +179,7 @@ async function inspectUnmutatedListenerHandoff({config,configPath,job,authorize}
  await stableListenerIdle(assertUnmutated);await authorize();assertUnmutated();
  if(sourceIdentity(config,p.sourceRoot,p.source)!==p.sourceTree||sourceIdentity(config,oldSource,oldCommit)!==native('git',['-C',oldSource,'rev-parse',oldCommit+'^{tree}']))throw Error('Original listener source changed');
  if(performance.now()-startedAt>=75000)throw Error('Original listener inspection exceeded its authenticated clock budget');
- return {kind:'aglit-listener-handoff-unmutated-v1',targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:hash(handoff.ticket),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.selectorSha256,configurationSha256:p.configurationSha256,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:true,noSuccessor:true,ownedWorkIdle:true,checkedAt:job.updatedAt};
+ return {kind:rebooted?'aglit-mac-listener-handoff-rebooted-v1':'aglit-listener-handoff-unmutated-v1',...(rebooted?{originalListenerClosed:true,rebootedOriginalPid:before.pid,rebootedOriginalBirthDigest:before.birthDigest,kernelBootAt}:{}),targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:hash(handoff.ticket),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.selectorSha256,configurationSha256:p.configurationSha256,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:!rebooted,noSuccessor:true,ownedWorkIdle:true,checkedAt:job.updatedAt};
 }
 function credentialFiles(config){
  const files=['commandCredentialPath','buildCredentialPath','ingressCredentialPath'].map(k=>config[k]);
