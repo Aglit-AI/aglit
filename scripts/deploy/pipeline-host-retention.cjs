@@ -34,20 +34,46 @@ function planOutputs(config,job,source){
  for(const target of paths){for(let parent=path.dirname(target);parent!==source;parent=path.dirname(parent)){if(fs.existsSync(parent)&&(fs.lstatSync(parent).isSymbolicLink()||fs.realpathSync(parent)!==parent))throw Error('Canonical host output parents required');}try{fs.lstatSync(target);throw Error('Original host output already exists; preserve without adoption');}catch(error){if(error.code!=='ENOENT')throw error;}}
  return {version:1,jobId:job.id,source:job.sha,sourceRoot:source,createdAt:Date.now(),paths};
 }
-function capturePlannedOutputs(config,manifest){
+function plannedOutputs(config,manifest){
  const p=manifest.hostOutputPlan;
  if(!p||Object.keys(p).sort().join(',')!=='createdAt,jobId,paths,source,sourceRoot,version'||p.version!==1||p.jobId!==manifest.jobId||p.source!==manifest.source||!Number.isSafeInteger(manifest.createdAt)||manifest.createdAt<1||!Number.isSafeInteger(p.createdAt)||p.createdAt<manifest.createdAt||p.createdAt>Date.now())throw Error('Original early host output plan required');
  const expected=[path.join(p.sourceRoot,'packages/host-app/.build/customer-controller-'+manifest.jobId),path.join(p.sourceRoot,'release/customer-'+manifest.jobId)];
  if(JSON.stringify(p.paths)!==JSON.stringify(expected))throw Error('Original host output plan paths changed');
- const owned=recordOutputs(config,{id:manifest.jobId,sha:manifest.source},p.sourceRoot);
- return {...owned,version:2,paths:owned.paths.map(item=>({...item,treeSha256:generatedTreeDigest(item.path)}))};
+ return recordOutputs(config,{id:manifest.jobId,sha:manifest.source},p.sourceRoot);
 }
-function generatedTreeDigest(root){
+function outputVolumeUuid(root){
+ const value=JSON.parse(require('node:child_process').execFileSync('/usr/bin/python3',[path.join(__dirname,'pipeline-output-volume.py'),root],{encoding:'utf8',timeout:10000,maxBuffer:4096}));
+ if(value.version!==1||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value.volumeUuid))throw Error('Native output volume identity unavailable');
+ return value.volumeUuid;
+}
+function capturePlannedOutputs(config,manifest){
+ const owned=plannedOutputs(config,manifest),durable=process.platform==='darwin';
+ return {...owned,version:durable?3:2,...(durable?{volumeUuid:outputVolumeUuid(owned.sourceRoot)}:{}),paths:owned.paths.map(item=>({...item,treeSha256:generatedTreeDigest(item.path,durable?0:item.dev)}))};
+}
+function verifyCapturedOutputs(config,manifest){
+ const owned=manifest.hostOwnedOutputs,observed=plannedOutputs(config,manifest),durable=owned.version===3;
+ if(Object.keys(owned).sort().join(',')!==(durable?'paths,sourceRoot,version,volumeUuid':'paths,sourceRoot,version')||owned.sourceRoot!==observed.sourceRoot||!Array.isArray(owned.paths)||owned.paths.length!==observed.paths.length)throw Error('Failed generated outputs changed');
+ if(durable&&(process.platform!=='darwin'||outputVolumeUuid(owned.sourceRoot)!==owned.volumeUuid))throw Error('Failed output volume changed');
+ const sourceDevice=fs.lstatSync(owned.sourceRoot).dev;
+ for(let i=0;i<owned.paths.length;i++){
+  const original=owned.paths[i],current=observed.paths[i];
+  if(!original||Object.keys(original).sort().join(',')!=='dev,ino,path,treeSha256'||!Number.isSafeInteger(original.dev)||original.dev<0||!Number.isSafeInteger(original.ino)||original.ino<1||!/^[a-f0-9]{64}$/.test(original.treeSha256)||original.path!==current.path||original.ino!==current.ino||current.dev!==sourceDevice)throw Error('Failed generated outputs changed');
+  // Legacy Darwin dev_t changes after reboot. Normalize only its serialization
+  // label, retaining every original inode, mode, link, owner and content hash.
+  // Traversal still rejects mounts and checks each current native device number.
+  if(!durable&&current.dev!==original.dev&&process.platform!=='darwin')throw Error('Failed output volume changed');
+  if(generatedTreeDigest(current.path,durable?0:original.dev)!==original.treeSha256)throw Error('Failed generated outputs changed');
+ }
+ return observed;
+}
+function generatedTreeDigest(root,deviceNumber){
  const base=fs.lstatSync(root),hash=crypto.createHash('sha256');let count=0,total=0;
  if(!base.isDirectory()||base.isSymbolicLink()||fs.realpathSync(root)!==root)throw Error('Canonical generated host tree required');
+ if(deviceNumber===undefined)deviceNumber=base.dev;
+ if(!Number.isSafeInteger(deviceNumber)||deviceNumber<0)throw Error('Invalid generated tree device label');
  const visit=file=>{const s=fs.lstatSync(file),relative=path.relative(root,file);
   if(++count>40000||s.dev!==base.dev||process.getuid&&s.uid!==process.getuid()||path.basename(file)==='.git')throw Error('Bounded original generated tree required');
-  const identity=[relative,s.dev,s.ino,s.uid,s.mode,s.nlink];
+  const identity=[relative,deviceNumber,s.ino,s.uid,s.mode,s.nlink];
   if(s.isSymbolicLink()){const link=fs.readlinkSync(file),resolved=path.relative(root,path.resolve(path.dirname(file),link));if(path.isAbsolute(link)||resolved.startsWith('..')||path.isAbsolute(resolved))throw Error('Generated host link escapes its output');hash.update(JSON.stringify([...identity,'link',link]));}
   else if(s.isDirectory()){hash.update(JSON.stringify([...identity,'directory']));for(const name of fs.readdirSync(file).sort())visit(path.join(file,name));}
   else if(s.isFile()){total+=s.size;if(total>16*1024**3)throw Error('Generated host bytes exceed bound');hash.update(JSON.stringify([...identity,'file',s.size,fileDigest(file)]));}
@@ -88,13 +114,14 @@ function retireIntermediates(config,manifest){
 async function retireFailedIntermediates(config,manifest,authorize,assertIdle,options={}){
  if(Object.keys(options).some(key=>key!=='dryRun')||options.dryRun!==undefined&&typeof options.dryRun!=='boolean')throw Error('Invalid failed host retention options');
  // Historical failures without an early absent-path plan are never adopted.
- if(!manifest.hostOutputPlan||!manifest.hostOwnedOutputs||manifest.hostOwnedOutputs.version!==2)return [];
+ if(!manifest.hostOutputPlan||!manifest.hostOwnedOutputs||![2,3].includes(manifest.hostOwnedOutputs.version))return [];
  const live=pid=>{if(!Number.isSafeInteger(pid)||pid<1)return true;try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
  if(manifest.buildMode!=='host-controller'||manifest.state!=='failed'||manifest.finished!==true||manifest.receiptDigest!==undefined||manifest.admittedAt!==undefined||live(manifest.ownerPid)||!Array.isArray(manifest.children)||manifest.children.length!==0)throw Error('Closed failed native host owner required');
  if(!ID.test(manifest.jobId)||!/^[a-f0-9]{40}$/.test(manifest.source)||!Number.isSafeInteger(manifest.hostOutputsClosedAt)||manifest.hostOutputsClosedAt<manifest.hostOutputPlan.createdAt||manifest.hostOutputsClosedAt>Date.now())throw Error('Original host native closure required');
  const {artifactRoot,buildWorkspace}=require('./pipeline-build-workspace.cjs'),root=artifactRoot(config),workspace=buildWorkspace(config,manifest.jobId);
  const original=metadata(workspace.manifest),owned=manifest.hostOwnedOutputs;
- if(sha(original)!==sha(JSON.stringify(manifest)+'\n')||manifest.outputs!==workspace.outputs||Object.keys(owned).sort().join(',')!=='paths,sourceRoot,version'||!Array.isArray(owned.paths)||owned.paths.length>2)throw Error('Exact original failed host manifest required');
+ if(sha(original)!==sha(JSON.stringify(manifest)+'\n')||manifest.outputs!==workspace.outputs||!Array.isArray(owned.paths)||owned.paths.length>2)throw Error('Exact original failed host manifest required');
+ let nativeOutputs;const nativeVolume=process.platform==='darwin'?outputVolumeUuid(owned.sourceRoot):undefined;
  const assertUnused=()=>{
   const cp=require('node:child_process'),args=cp.execFileSync('/bin/ps',['-axo','args='],{encoding:'utf8',timeout:5000,maxBuffer:4*1024*1024});
   if(owned.paths.some(item=>args.includes(item.path)))throw Error('Failed output still referenced by a native process');
@@ -108,7 +135,8 @@ async function retireFailedIntermediates(config,manifest,authorize,assertIdle,op
   const lane=require('./pipeline-lane-layout.cjs').sourceLaneRoot(owned.sourceRoot,manifest.source);
   const reusable=lane&&owned.sourceRoot===path.join(lane,'reusable-v1','source');
   if(!reusable){const head=require('node:child_process').execFileSync('git',['-C',owned.sourceRoot,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,maxBuffer:4096}).trim();if(head!==manifest.source)throw Error('Failed source revision changed');}
-  const captured=checkTrees?capturePlannedOutputs(config,manifest):owned;if(JSON.stringify(captured)!==JSON.stringify(owned))throw Error('Failed generated outputs changed');
+  if(process.platform==='darwin'&&(outputVolumeUuid(owned.sourceRoot)!==nativeVolume||owned.version===3&&nativeVolume!==owned.volumeUuid))throw Error('Failed output volume changed');
+  if(checkTrees){const captured=verifyCapturedOutputs(config,manifest);if(nativeOutputs&&JSON.stringify(captured)!==JSON.stringify(nativeOutputs))throw Error('Failed generated outputs changed');nativeOutputs=captured;}
   for(const dir of ['candidates','admitted-releases','uses']){
    const base=path.join(root,dir);if(!fs.existsSync(base))continue;const st=fs.lstatSync(base);if(!st.isDirectory()||st.isSymbolicLink()||fs.readdirSync(base).length>512)throw Error('Unknown artifact pin inventory');
    for(const name of fs.readdirSync(base)){
@@ -130,16 +158,17 @@ async function retireFailedIntermediates(config,manifest,authorize,assertIdle,op
  const owner=await authorize();verify();
  const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
  const check=value=>{if(value.scope!=='host-intermediates'||value.jobId!==manifest.jobId||value.sha!==manifest.source||value.status!=='failed'||value.action!=='build'||value.authority!=='authenticated-pipeline-runner'||value.evidence!==endpoint+'#'+manifest.jobId||!Number.isFinite(value.observedAt)||Math.abs(Date.now()/1000-value.observedAt)>60)throw Error('Fresh failed host authority required');};check(owner);
- const evidence={version:1,jobId:manifest.jobId,source:manifest.source,manifestSha256:sha(original),owner,paths:owned.paths,state:'intent',removed:[],createdAt:Date.now()};
+ const capacity=()=>{const stat=fs.statfsSync(owned.sourceRoot,{bigint:true});return Number(stat.bavail*stat.bsize);};
+ const evidence={version:1,jobId:manifest.jobId,source:manifest.source,manifestSha256:sha(original),owner,paths:owned.paths,nativePaths:nativeOutputs.paths,...(nativeVolume?{volumeUuid:nativeVolume}:{}),state:'intent',removed:[],createdAt:Date.now(),freeBytesBefore:capacity()};
  fs.writeFileSync(receipt,JSON.stringify(evidence)+'\n',{flag:'wx',mode:0o600});
  const persist=()=>{const tmp=receipt+'.'+process.pid+'.tmp';fs.writeFileSync(tmp,JSON.stringify(evidence)+'\n',{flag:'wx',mode:0o600});fs.renameSync(tmp,receipt);};
  try{
   for(const item of owned.paths){
    check(await authorize());verify(false);
-   const st=fs.lstatSync(item.path);if(!st.isDirectory()||st.isSymbolicLink()||st.dev!==item.dev||st.ino!==item.ino||generatedTreeDigest(item.path)!==item.treeSha256)throw Error('Failed output custody changed');
-   fs.rmSync(item.path,{recursive:true});evidence.removed.push(item.path);persist();
+   const current=nativeOutputs.paths.find(row=>row.path===item.path),st=fs.lstatSync(item.path);if(!st.isDirectory()||st.isSymbolicLink()||st.dev!==current.dev||st.dev!==fs.lstatSync(owned.sourceRoot).dev||st.ino!==item.ino||generatedTreeDigest(item.path,owned.version===3?0:item.dev)!==item.treeSha256)throw Error('Failed output custody changed');
+   fs.rmSync(item.path,{recursive:true});if(fs.existsSync(item.path))throw Error('Failed output removal incomplete');evidence.removed.push(item.path);persist();
   }
-  evidence.state='verified';evidence.completedAt=Date.now();persist();
+  evidence.state='verified';evidence.completedAt=Date.now();evidence.freeBytesAfter=capacity();evidence.netFreeBytes=evidence.freeBytesAfter-evidence.freeBytesBefore;persist();
  }catch(error){evidence.state='interrupted';evidence.error=error.message;persist();throw error;}
  return evidence.removed.map(file=>({jobId:manifest.jobId,path:file,action:'removed-closed-failed-host-intermediate'}));
 }

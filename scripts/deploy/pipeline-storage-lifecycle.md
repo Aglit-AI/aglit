@@ -365,8 +365,21 @@ and open-file inventories, unchanged output inode/content digests and release pi
 The mutable reusable checkout's current HEAD does not identify those historical
 outputs. Commit-keyed and other source layouts retain their exact HEAD guard.
 Failed verification still preserves the outputs and emits only a fixed public
-cause category. Legacy device-number changes across reboot remain protected and
-require separate qualified volume-identity recovery; this change does not adopt them.
+cause category. New macOS failure captures use version 3 with the native volume
+UUID and a device-neutral digest serialization; every traversal still requires
+the current native device number on every entry. The volume UUID, root inode,
+all file inodes, modes, owners, links and content hashes must match.
+
+Legacy version 2 captures remain immutable. On Darwin only, the collector may
+serialize the recorded device number while verifying the complete original
+digest. This changes no inode, content, owner, mode or link check. The exact
+original lane owner, early absent-path plan, current source/output same-volume
+binding, stable native volume UUID during the operation, native closure,
+canonical failed-job authority and release pins remain required. Other-platform
+device changes, replaced roots, altered bytes and incomplete removal intents
+stay protected. The retirement receipt records both original and current native
+identities, current UUID and actual free-byte interval; original manifests are
+never rewritten to manufacture custody.
 
 The failed-output helper's explicit `{dryRun:true}` option performs the native
 custody checks without creating an audit directory/intent or deleting outputs.
@@ -391,3 +404,11 @@ files) and passed deep strict signature verification. Actual private-byte and
 free-space measurements remain separate from logical size. A source merge does
 not establish adoption by an installed listener or an independently retained
 assembly operator; verify the exact helper used by the next real assembly.
+
+For a bounded original-device recovery, use the existing heavy-lease wrapper
+with `pipeline-automatic-retention.cjs --plan-failed-host --job-id <id>`
+(one to four exact jobs). The same invocation with `--recover-failed-host`
+performs retirement after a successful preview. Both resolve the original
+authenticated host-intermediates candidate list and hold the existing store
+lease with idle lane checks; apply repeats fresh canonical authorization before
+each output. A preview creates no retirement intent or deletion authority.

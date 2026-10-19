@@ -192,7 +192,7 @@ async function retireClosedFailedHostArtifacts(config, candidates, authorize, as
       if(!fs.existsSync(workspace.manifest))continue;
       const stat=fs.lstatSync(workspace.manifest);if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>65536)throw Error('Protected failed host manifest required');
       const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
-      if(!manifest.hostOutputPlan||manifest.hostOwnedOutputs?.version!==2)continue;
+      if(!manifest.hostOutputPlan||![2,3].includes(manifest.hostOwnedOutputs?.version))continue;
       const prior=path.join(config.stateDirectory,'automatic-retention',candidate.jobId+'-host-intermediates.json');
       if(fs.existsSync(prior)){const st=fs.lstatSync(prior);if(!st.isFile()||st.isSymbolicLink()||st.nlink!==1||st.size>65536||(st.mode&0o077)||(process.getuid&&st.uid!==process.getuid()))throw Error('Protected prior host retention intent required');continue;}
       if(++inspected>4)break;
@@ -201,6 +201,8 @@ async function retireClosedFailedHostArtifacts(config, candidates, authorize, as
       catch(error){assertIdle();const causes={
         'Failed source revision changed':'source-revision-changed',
         'Failed generated outputs changed':'output-identity-changed',
+        'Failed output volume changed':'output-volume-changed',
+        'Native output volume identity unavailable':'output-volume-unconfirmed',
         'Closed failed native host owner required':'native-owner-unconfirmed',
         'Exact host build lane source required':'source-lane-unconfirmed',
         'Original host source owner changed':'source-owner-unconfirmed',
