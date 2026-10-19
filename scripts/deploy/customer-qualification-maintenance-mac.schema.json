@@ -45,6 +45,7 @@
         "appAdmission",
         "vm",
         "originalTart",
+        "originalVirtualization",
         "closedHost"
       ],
       "properties": {
@@ -274,6 +275,47 @@
         },
         "closedHost": {
           "$ref": "../../packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json#/$defs/occurrence"
+        },
+        "originalVirtualization": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "process",
+            "responsiblePid",
+            "diskHandle"
+          ],
+          "properties": {
+            "process": {
+              "$ref": "../../packages/host-setup-shared/src/contracts/customer-qualification-maintenance.schema.json#/$defs/occurrence"
+            },
+            "responsiblePid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "diskHandle": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "fd",
+                "dev",
+                "ino"
+              ],
+              "properties": {
+                "fd": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "dev": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "ino": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          }
         }
       }
     },

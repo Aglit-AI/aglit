@@ -25,6 +25,9 @@ ENROLLMENT = pathlib.Path('/Library/Application Support/Aglit AI/managed/host-vm
 REQ_KIND = 'aglit-customer-qualification-maintenance-request-v1'
 RECEIPT_KIND = 'aglit-customer-qualification-maintenance-receipt-v1'
 PUBLISHER = '=anchor apple generic and identifier "ai.aglit.desktop" and certificate leaf[subject.OU] = "8DVJD3J343"'
+VZ_BUNDLE = pathlib.Path('/System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc')
+VZ_EXECUTABLE = VZ_BUNDLE / 'Contents/MacOS/com.apple.Virtualization.VirtualMachine'
+VZ_PUBLISHER = '=anchor apple and identifier "com.apple.Virtualization.VirtualMachine"'
 TART_PUBLISHER = '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"'
 HEX = re.compile(r'^[a-f0-9]{64}$')
 COMMIT = re.compile(r'^[a-f0-9]{40}$')
@@ -183,7 +186,7 @@ def process_rows(uid):
     return rows
 
 
-def assert_consumers_closed(paths, uid, original_tart=None):
+def assert_consumers_closed(paths, uid, original_tart=None, original_virtualization=None):
     # This does not read process environments or emit command lines. All Tart
     # occurrences other than the still-identical enrolled VM block restoration.
     for row in process_rows(uid):
@@ -192,9 +195,14 @@ def assert_consumers_closed(paths, uid, original_tart=None):
         if pathlib.Path(executable).name.lower() == 'tart':
             need(original_tart is not None and occurrence(row['pid'], uid)[0] == original_tart)
         if 'virtualization' in pathlib.Path(executable).name.lower():
-            # A native VZ service can outlive its Tart client. Point-read that
-            # exact service's open-file metadata; never traverse profile data.
+            # Only the independently admitted original native service can stay
+            # alive. A name or original disk path alone never identifies its client.
+            need(original_virtualization is not None and original_tart is not None
+                 and row['pid'] == original_virtualization['process']['pid']
+                 and executable == str(VZ_EXECUTABLE))
             before, _ = occurrence(row['pid'], uid)
+            need(before == original_virtualization['process']
+                 and responsible_pid(row['pid']) == original_tart['pid'])
             opened = run(['/usr/sbin/lsof', '-a', '-p', str(row['pid']), '-Fn'], maximum=1048576).decode().splitlines()
             need(('p' + str(row['pid'])) in opened)
             for line in opened:
@@ -292,20 +300,88 @@ def vm_admission(value, p, enrollment_path=ENROLLMENT):
             'vmDisk': identity(directory / 'disk.img', value['owner']['uid'], private=False)}
 
 
-def original_tart(value, vm):
-    matches = [row for row in process_rows(value['owner']['uid']) if pathlib.Path(row['executable']).name.lower() == 'tart']
+def responsible_pid(pid):
+    # Existing macOS process metadata SPI, also used by Chromium's native process
+    # implementation. No setter, XPC message, task port or privilege bypass runs.
+    # Its actual read was verified on the original Tart/VZ pair before this guard.
+    library = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+    query = library.responsibility_get_pid_responsible_for_pid
+    query.argtypes = [ctypes.c_int]
+    query.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = query(pid)
+    need(result > 1 and ctypes.get_errno() == 0)
+    return result
+
+
+def virtualization_disk_handle(pid, uid, vm):
+    disk = pathlib.Path(vm['vmDirectory']) / 'disk.img'
+    need(identity(disk, uid, private=False) == vm['vmDisk'])
+    fd = os.open(disk, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        def held_identity():
+            record = os.fstat(fd)
+            need(stat.S_ISREG(record.st_mode) and record.st_nlink == 1)
+            return {'dev': record.st_dev, 'ino': record.st_ino, 'uid': record.st_uid,
+                    'mode': stat.S_IMODE(record.st_mode)}
+        need(held_identity() == vm['vmDisk'])
+        # Point-read only this exact native PID and original enrolled disk. Keep
+        # a separate read-only native handle while matching the service's FD.
+        opened = run(['/usr/sbin/lsof', '-nP', '-a', '-p', str(pid), '-FpfDint', '--', str(disk)], maximum=8192).decode().splitlines()
+        fields = {}
+        for line in opened:
+            need(line and line[0] not in fields)
+            fields[line[0]] = line[1:]
+        closed(fields, ['p', 'f', 't', 'D', 'i', 'n'])
+        need(fields['p'] == str(pid) and re.fullmatch(r'[0-9]+', fields['f'])
+             and fields['t'] == 'REG' and re.fullmatch(r'0x[0-9a-fA-F]+', fields['D'])
+             and re.fullmatch(r'[1-9][0-9]*', fields['i']) and fields['n'] == str(disk))
+        result = {'fd': int(fields['f']), 'dev': int(fields['D'], 16), 'ino': int(fields['i'])}
+        need(result['dev'] == vm['vmDisk']['dev'] and result['ino'] == vm['vmDisk']['ino']
+             and held_identity() == vm['vmDisk'] and identity(disk, uid, private=False) == vm['vmDisk'])
+        return result
+    finally:
+        os.close(fd)
+
+
+def original_vm_processes(value, vm, expected=None):
+    uid = value['owner']['uid']
+    rows = process_rows(uid)
+    if expected is None:
+        matches = [row for row in rows if pathlib.Path(row['executable']).name.lower() == 'tart']
+    else:
+        closed(expected, ['tart', 'virtualization'])
+        matches = [row for row in rows if row['pid'] == expected['tart']['pid']]
     need(len(matches) == 1)
     row = matches[0]
+    tart, actual_executable = occurrence(row['pid'], uid)
     executable = pathlib.Path(row['executable'])
-    need(str(executable).endswith('/tart.app/Contents/MacOS/tart'))
+    need(actual_executable == str(executable) and str(executable).endswith('/tart.app/Contents/MacOS/tart'))
     run(['/usr/bin/codesign', '--verify', '--strict', '--deep', '-R', TART_PUBLISHER, str(executable.parents[2])])
     command = run(['/bin/ps', '-p', str(row['pid']), '-o', 'command='], maximum=8192).decode().strip()
-    need(command.startswith(str(executable)) and re.fullmatch(
-        r'\s+run\s+' + re.escape(value['original']['vmId']) + r'(?:\s+--no-graphics)?\s*', command[len(str(executable)):]))
-    disk = pathlib.Path(vm['vmDirectory']) / 'disk.img'
-    opened = run(['/usr/sbin/lsof', '-a', '-p', str(row['pid']), '-Fn', '--', str(disk)], maximum=8192).decode().splitlines()
-    need(('p' + str(row['pid'])) in opened and ('n' + str(disk)) in opened)
-    return occurrence(row['pid'], value['owner']['uid'])[0]
+    need(command.startswith(str(executable)))
+    arguments = command[len(str(executable)):].split()
+    vm_id = value['original']['vmId']
+    need(arguments in [['run', vm_id], ['run', '--no-graphics', vm_id],
+                       ['run', vm_id, '--no-graphics']])
+    if expected is None:
+        services = [item for item in rows if item['executable'] == str(VZ_EXECUTABLE)]
+    else:
+        services = [item for item in rows if item['pid'] == expected['virtualization']['process']['pid']]
+    need(len(services) == 1)
+    service = services[0]
+    virtualization, service_executable = occurrence(service['pid'], uid)
+    need(service_executable == str(VZ_EXECUTABLE) and service['executable'] == service_executable)
+    run(['/usr/bin/codesign', '--verify', '--strict', '-R', VZ_PUBLISHER, str(VZ_BUNDLE)])
+    need(responsible_pid(tart['pid']) == tart['pid'] and responsible_pid(service['pid']) == tart['pid'])
+    disk_handle = virtualization_disk_handle(service['pid'], uid, vm)
+    need(occurrence(tart['pid'], uid)[0] == tart and occurrence(service['pid'], uid)[0] == virtualization)
+    need(responsible_pid(tart['pid']) == tart['pid'] and responsible_pid(service['pid']) == tart['pid'])
+    need(virtualization_disk_handle(service['pid'], uid, vm) == disk_handle)
+    need(occurrence(tart['pid'], uid)[0] == tart and occurrence(service['pid'], uid)[0] == virtualization)
+    result = {'tart': tart, 'virtualization': {'process': virtualization, 'responsiblePid': tart['pid'], 'diskHandle': disk_handle}}
+    need(expected is None or result == expected)
+    return result
 
 
 def quiesce(value, p, app):
@@ -432,24 +508,25 @@ def main(raw):
             app = app_admission(p['app'], value['original']['installedSourceCommit'])
             profile = identity(p['profile'], value['owner']['uid'], directory=True)
             vm = vm_admission(value, p)
-            tart = original_tart(value, vm)
+            pair = original_vm_processes(value, vm)
+            tart, virtualization = pair['tart'], pair['virtualization']
             # Only the actual existing native owner may stop its viewer. It never
             # stops the employee VM, provider work, native service or guest task.
             host = quiesce(value, p, app)
-            assert_consumers_closed([p['profile'], p['app']], value['owner']['uid'], tart)
+            assert_consumers_closed([p['profile'], p['app']], value['owner']['uid'], tart, virtualization)
             need(vm_admission(value, p) == vm)
             need(identity(p['profile'], value['owner']['uid'], directory=True) == profile)
             need(app_admission(p['app'], value['original']['installedSourceCommit']) == app)
             need(occurrence(value['coordinator']['pid'], value['owner']['uid'])[0] == value['coordinator'])
-            need(occurrence(tart['pid'], value['owner']['uid'])[0] == tart)
-            assert_consumers_closed([p['profile'], p['app']], value['owner']['uid'], tart)
+            assert_consumers_closed([p['profile'], p['app']], value['owner']['uid'], tart, virtualization)
+            original_vm_processes(value, vm, pair)
             os.mkdir(directory, 0o700)
             sync_directory(directory.parent)
             checkpoint = {'version': 1, 'kind': 'aglit-customer-qualification-maintenance-checkpoint-v1',
                           'request': value, 'helperSourceSha256': source_hash, 'createdAt': int(time.time() * 1000),
                           'paths': {k: str(v) for k, v in p.items()}, 'profile': profile,
                           'app': identity(p['app'], value['owner']['uid'], directory=True, private=False),
-                          'appAdmission': app, 'vm': vm, 'originalTart': tart, 'closedHost': host}
+                          'appAdmission': app, 'vm': vm, 'originalTart': tart, 'originalVirtualization': virtualization, 'closedHost': host}
             checkpoint_sha = write(checkpoint_file, checkpoint, exclusive=True)
             journal = {'version': 1, 'checkpointSha256': checkpoint_sha, 'phase': 'prepared', 'freshProfile': None, 'freshApp': None, 'nativeEventJournalSha256': None}
             write(journal_file, journal, exclusive=True)
@@ -466,14 +543,17 @@ def main(raw):
             journal['phase'] = 'active'
             write(journal_file, journal)
             need(not any(os.path.lexists(p[k]) for k in ['app', 'profile']) and not os.path.lexists(ENROLLMENT))
+            need(vm_admission(value, p, p['enrollmentBackup']) == vm)
+            original_vm_processes(value, vm, pair)
             return publish(checkpoint, checkpoint_sha, 'active')
         identity(directory, 0, directory=True)
         checkpoint_raw = file_bytes(checkpoint_file, maximum=65536, private=True)
         checkpoint = load(checkpoint_raw)
-        closed(checkpoint, ['version', 'kind', 'request', 'helperSourceSha256', 'createdAt', 'paths', 'profile', 'app', 'appAdmission', 'vm', 'originalTart', 'closedHost'])
+        closed(checkpoint, ['version', 'kind', 'request', 'helperSourceSha256', 'createdAt', 'paths', 'profile', 'app', 'appAdmission', 'vm', 'originalTart', 'originalVirtualization', 'closedHost'])
         need(checkpoint['version'] == 1 and checkpoint['kind'] == 'aglit-customer-qualification-maintenance-checkpoint-v1'
              and same_request(value, checkpoint['request']) and checkpoint['helperSourceSha256'] == source_hash
              and checkpoint['paths'] == {k: str(v) for k, v in p.items()})
+        pair = {'tart': checkpoint['originalTart'], 'virtualization': checkpoint['originalVirtualization']}
         checkpoint_sha = sha(checkpoint_raw)
         journal = load(file_bytes(journal_file, maximum=65536, private=True))
         closed(journal, ['version', 'checkpointSha256', 'phase', 'freshProfile', 'freshApp', 'nativeEventJournalSha256'])
@@ -489,6 +569,8 @@ def main(raw):
             need(not os.path.lexists(ENROLLMENT) and sha(file_bytes(p['enrollmentBackup'])) == checkpoint['vm']['enrollmentSha256'])
             receipt = load(file_bytes(ROOT / 'active.json', maximum=65536))
             need(receipt['phase'] == 'active' and receipt['checkpointSha256'] == checkpoint_sha and receipt['candidate'] == value['candidate'])
+            need(vm_admission(value, p, p['enrollmentBackup']) == checkpoint['vm'])
+            original_vm_processes(value, checkpoint['vm'], pair)
             return receipt
         need(value['action'] == 'restore')
         existing_enrollment = p['enrollmentBackup'] if os.path.lexists(p['enrollmentBackup']) else ENROLLMENT
@@ -498,8 +580,8 @@ def main(raw):
         need(all(original_admission[k] == checkpoint['appAdmission'][k] for k in ['executableSha256', 'entrySha256', 'asarSha256']))
         # Expired/dead coordinators may be restored by a new explicit root OS
         # authorization. They never remain eligible to collect fresh evidence.
-        assert_consumers_closed([p[k] for k in ['profile', 'app', 'freshProfile', 'freshApp', 'profileBackup', 'appBackup']], value['owner']['uid'], checkpoint['originalTart'])
-        need(occurrence(checkpoint['originalTart']['pid'], value['owner']['uid'])[0] == checkpoint['originalTart'])
+        assert_consumers_closed([p[k] for k in ['profile', 'app', 'freshProfile', 'freshApp', 'profileBackup', 'appBackup']], value['owner']['uid'], checkpoint['originalTart'], checkpoint['originalVirtualization'])
+        original_vm_processes(value, checkpoint['vm'], pair)
         if os.path.lexists(ROOT / 'active.json'):
             active = load(file_bytes(ROOT / 'active.json', maximum=65536))
             need(active['scopeId'] == value['scopeId'] and active['checkpointSha256'] == checkpoint_sha)
@@ -560,7 +642,8 @@ def main(raw):
             restore_move(p[backup], p[key], checkpoint[key])
         need(vm_admission(value, p) == checkpoint['vm']
              and app_admission(p['app'], value['original']['installedSourceCommit']) == checkpoint['appAdmission'])
-        assert_consumers_closed([p[k] for k in ['profile', 'app', 'freshProfile', 'freshApp']], value['owner']['uid'], checkpoint['originalTart'])
+        assert_consumers_closed([p[k] for k in ['profile', 'app', 'freshProfile', 'freshApp']], value['owner']['uid'], checkpoint['originalTart'], checkpoint['originalVirtualization'])
+        original_vm_processes(value, checkpoint['vm'], pair)
         journal['phase'] = 'restored-pending'
         write(journal_file, journal)
         if os.path.lexists(terminal):

@@ -47,8 +47,24 @@ existing destinations reject. No user profile contents are traversed, merged,
 copied, reset or deleted. App signature/source/executable/ASAR/entry custody,
 profile top-level native inode/owner/mode, root enrollment inode/owner/mode/bytes,
 original enrolled VM alias/config canonical digest and disk inode are pinned.
-The original signed Tart occurrence must hold that exact enrolled VM's disk.
-Other Tart occurrences are unknown consumers and block maintenance/restoration.
+The exact signed Tart occurrence must name the original enrolled VM, with only
+the supported optional `--no-graphics` argument before or after that VM name.
+macOS gives the VM disk handle to its signed Virtualization XPC service rather
+than the Tart client. The helper independently queries native process
+responsibility: the admitted Tart is responsible for itself and the exact
+Virtualization occurrence must name that Tart as its responsible process. Both
+PID/birth/executable occurrences and the service's actual open disk FD, device
+and inode are checked repeatedly against a separately held read-only disk
+handle. A matching process name, PPID 1, launchd creator or disk path alone grants
+nothing. The metadata-only libSystem responsibility SPI must exist and return
+success; unavailable/changed/unknown observations fail closed.
+
+The private checkpoint pins that original Tart/Virtualization pair and its exact
+native disk handle. It is re-admitted after viewer closure and checkpointing,
+during active status, and before and after restoration. Other Tart or
+Virtualization occurrences are unknown consumers and block checkpointing and
+restoration. Active status admits the pinned original pair while the collector
+may own its separate fresh customer VM; it does not declare that fresh VM closed.
 The helper never starts, stops, clones, resets, reassigns or modifies a VM, guest
 runtime, provider task, SSH identity, enrollment contents or administrative service.
 
@@ -57,7 +73,7 @@ Before checkpointing, the helper admits the actual existing native
 PID/birth/executable, then requests the existing `prepare-update` capability.
 It requires the exact private acknowledgement and actual host/helper closure.
 That product handoff detaches the managed viewer; it does not own employee VM
-lifetime. The original VM must retain its same admitted Tart occurrence.
+lifetime. The original VM must retain its same admitted Tart and Virtualization occurrences.
 
 Mac occurrence `birthDigest` is SHA256 of UTF8 bytes of trimmed
 `/bin/ps -p PID -o lstart=` with `LC_ALL=C`. Executable SHA256 comes from the actual
@@ -128,3 +144,10 @@ read access never grants write authority. It must retain the actual native
 update-pipe closure and original tasks/services/VM unchanged, and preserve fresh
 app/profile data without deletion. The Mac helper refuses Windows outright;
 shared schema availability is not a Windows implementation/qualification claim.
+
+The responsibility-query signature is also used by the native Chromium process
+implementation: https://chromium.googlesource.com/chromium/src/+/24aa2a50ac03698e7ec5a11251a615b965f5874d/base/process/process_info_mac.cc .
+A bounded read-only observation on the original physical host independently
+confirmed the current service-to-client association before this source guard was
+added. That observation is not execution or acceptance of this administrative
+transaction; the complete native checkpoint/restore qualification is still required.
