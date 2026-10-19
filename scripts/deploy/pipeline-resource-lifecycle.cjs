@@ -187,7 +187,13 @@ function inspectStoppedResourcePreparation(config,job,source,closedAndroidLease=
   // No acknowledgement is invented: only a closed pre-upload Android occurrence
   // qualified by the caller's frozen adapter proof may use this separate case.
   const leaseLost=closedAndroidLease===true&&job.resourceId==='google-play'&&v.completionAcknowledged===false&&v.success===null&&v.completionProof===null&&Number.isSafeInteger(v.executionFinishedAt)&&v.executionFinishedAt>=v.createdAt&&job.expectedUpdatedAt>=v.executionFinishedAt;
-  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!v.finished||!(acknowledged||leaseLost)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
+  // A terminated Android owner can acknowledge failure after all held children
+  // close, then exit before finally records executionFinishedAt. Only the exact
+  // pre-upload adapter proof admits this read-only case; the caller also proves
+  // empty outputs, no bundle, frozen source and no processes using the lane.
+  // Preserve the unfinished record and publication uncertainty.
+  const interruptedAndroidFinish=closedAndroidLease===true&&job.resourceId==='google-play'&&acknowledged&&!v.finished&&v.executionFinishedAt===null&&v.completionProof.state==='uncertain'&&v.observedChildren.length>0&&v.observedChildren.every(x=>x.closed);
+  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!(v.finished||interruptedAndroidFinish)||!(acknowledged||leaseLost)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
   if(!processAbsent(v.owner)||!jobProcessesAbsent(workspace,v))return false;
   return read(file).equals(before);
  }catch{return false;}
