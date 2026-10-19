@@ -253,3 +253,31 @@ Verify it directly on that physical host and bind it to the original device/Tart
 assignment before installation. Preserve existing SSH credentials and access grants.
 Do not accept an unknown key, use unverified ssh-keyscan output, change the host, or
 bypass strict checking to make this guard pass.
+
+
+## Superseded global Nx cache
+
+The original artifact-root `cache/durable-nx-v1/<platform>-<arch>` namespace
+predates the persistent target/ABI v2 lanes. V2 retention cannot see that pool.
+The existing idle listener now invokes `pipeline-legacy-nx-cache-retention.cjs`
+under its original machine-heavy lease and a fresh idle-lane check. It inspects
+at most 64 entries per pass, without changing current v2 or compiler caches.
+
+For explicit recovery, use the same reviewed source's
+`with-heavy-deploy-lease.js --label pipeline-legacy-nx-cache-retention --wait-ms 0 --`
+followed by the native Node executable, `pipeline-automatic-retention.cjs` and
+`--plan-legacy-nx-cache`, then `--recover-legacy-nx-cache`. Preserve the installed
+private `AGLIT_PIPELINE_RUNNER_CONFIG`; never print/copy credentials or replace
+serving listener sources to run maintenance. Busy/unknown lanes defer recovery.
+
+Only private regular archive/receipt pairs with the closed original v1 receipt,
+matching full SHA-256 and unchanged native file custody are eligible. Native
+open-file/cwd inventory must finish without references or errors. Apply takes
+the old protocol's exclusive `.owner.json` marker, explicitly typed as maintenance
+rather than a Pipeline job. Another marker is always protected. Remove only the
+two validated files and empty entry directory, preserving unknown contents.
+Private per-entry intent and completion receipts plus each pass's actual free-byte
+interval remain in `<stateDirectory>/legacy-nx-cache-retention`. An interrupted
+intent is protection, not permission to recursively remove the remaining entry.
+This migration does not establish the operator's capacity target or repeated
+build/deployment acceptance; measure those separately on the original device.
