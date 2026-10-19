@@ -237,6 +237,11 @@ async function main(argv, worker = false) {
       if (name === 'customer-tart-lifetime') c.need(item.size === material.lifetimeHelper.bytes);
       return { ...item, name, sha256: digests[index] };
     });
+    packageGate('qualification-native-archive-clone-capability', () => {
+      const channel = admitted.find(row => row.name === 'customer-tart-channel');
+      c.need(channel && c.native(channel.file, ['--archive-clone-version']) === 'native-local-archive-clone-v1');
+    });
+    custody.stable();
     const archive = custody.file(path.join(candidate, 'factory.tvm'), material.archive.bytes, true);
     c.need(archive.size === material.archive.bytes && custody.hash(archive) === material.archive.sha256);
     const tartBundle = path.join(candidate, 'tart.app'); custody.directory(tartBundle);

@@ -47,6 +47,7 @@
         "parent-worker-settlement",
         "parent-guardian-settlement",
         "qualification-inputs",
+        "qualification-native-archive-clone-capability",
         "qualification-dependencies",
         "qualification-bundle",
         "qualification-package",

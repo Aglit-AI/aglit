@@ -4,8 +4,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import type fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
 import { CustomerMacFactoryConsumer, type CustomerMacFactoryConsumerDependencies } from '../../../../packages/desktop-app/electron/customer-mac-factory-consumer';
 import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../packages/desktop-app/electron/customer-mac-factory-contract';
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
@@ -80,11 +78,30 @@ class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
     // Leave its 25GiB watchdog floor plus headroom after the archive copy and
     // worst-case full import; APFS shared-block estimates are not admission.
     if (space.bavail * space.bsize < material.archive.bytes + material.image.diskBytes + 32 * 1024 ** 3) throw rejected();
-    const hash = createHash('sha256'); let count = 0;
-    await pipeline(held.fd.createReadStream({ autoClose: false, start: 0, end: held.stamp.size - 1 }), new Transform({ transform(chunk, _encoding, callback) {
-      count += chunk.length; hash.update(chunk); if (count > material.archive.bytes) callback(rejected()); else callback(null, chunk);
-    } }), physicalFs.createWriteStream(target, { flags: 'wx', mode: 0o600 }), { signal: this.deps.signal });
-    if (count !== material.archive.bytes || hash.digest('hex') !== material.archive.sha256) throw rejected();
+    const directory = path.dirname(target); await this.custody.directory(directory, true);
+    const parent = await physicalFs.promises.open(directory, physicalFs.constants.O_RDONLY | physicalFs.constants.O_DIRECTORY | physicalFs.constants.O_NOFOLLOW);
+    try {
+      await this.custody.stable();
+      const helper = path.join(process.resourcesPath, 'customer-tart-channel');
+      if (await publicNative(helper, ['--clone-local-archive'], this.deps.signal, rejected,
+          { archiveFiles: [held.fd.fd, parent.fd] }) !== 'native-local-archive-clone-v1') throw rejected();
+      // Re-read the complete clone; a successful syscall never replaces the
+      // material digest, length or original source-custody checks.
+      const copied = await physicalFs.promises.open(target, physicalFs.constants.O_RDONLY | physicalFs.constants.O_NOFOLLOW);
+      try {
+        const before = await copied.stat();
+        if (!before.isFile() || before.uid !== uid || before.nlink !== 1 || (before.mode & 0o777) !== 0o600 ||
+            before.size !== material.archive.bytes || !sameFile(before, await physicalFs.promises.lstat(target))) throw rejected();
+        const hash = createHash('sha256'); let count = 0;
+        for await (const chunk of copied.createReadStream({ autoClose: false, start: 0, end: before.size - 1,
+            highWaterMark: 1048576, signal: this.deps.signal })) {
+          count += chunk.length; if (count > material.archive.bytes) throw rejected(); hash.update(chunk);
+        }
+        if (count !== material.archive.bytes || hash.digest('hex') !== material.archive.sha256 ||
+            !sameFile(before, await copied.stat()) || !sameFile(before, await physicalFs.promises.lstat(target))) throw rejected();
+      } finally { await copied.close(); }
+      await parent.sync();
+    } finally { await parent.close(); }
     await this.custody.stable(); await live(); this.deps.progress({ vmId, phase: 'Verified local qualification factory' });
   }
 }
