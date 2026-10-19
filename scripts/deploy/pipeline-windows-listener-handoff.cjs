@@ -124,6 +124,56 @@ async function prepareWindowsListenerHandoff(input){
 }
 async function attemptWindowsListenerHandoff(bytes){const h=parseHandoff(bytes);if(h.phase!=='prepared')throw Error('Prepared Windows handoff required');await bindProfile(h,{requireIdle:true});const result=await operation({action:'listener-attempt',jobId:h.plan.jobId,listenerKind:h.plan.listenerKind,planDigest:h.planDigest,ticket:h.ticket},h.plan);validateUpdate(result,h.plan,[h.plan.listenerKind==='build'?'handoff-build':'handoff']);return{...h,phase:'attempted'};}
 async function windowsListenerHandoffStatus(bytes){const h=parseHandoff(bytes);return operation({action:'listener-status',jobId:h.plan.jobId,listenerKind:h.plan.listenerKind,planDigest:h.planDigest,ticket:h.ticket},h.plan);}
+async function verifyWindowsInspectorProfile({root,config,configPath}){
+ nativeOnly();windowsPath(root);windowsPath(configPath);
+ if(root!==path.resolve(__dirname,'../..')||process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath)throw Error('Original selected Windows inspector source required');
+ return heldPrivate([configPath],async rows=>{
+  const actual=JSON.parse(rows[0].bytes);if(actual.repo!==config.repo||actual.stateDirectory!==config.stateDirectory)throw Error('Original Windows inspector configuration differs');
+  const profile=await captureWindowsListenerProfile({configurationPath:configPath});
+  if(profile.configurationDigest!==rows[0].digest)throw Error('Original Windows inspector profile changed');
+  const publisher=await inspectWindowsRuntimePublisher({configurationPath:configPath,configurationDigest:rows[0].digest});
+  return heldPrivate([actual.buildCredentialPath,actual.commandCredentialPath,actual.ingressCredentialPath],async()=>{
+   const program=`'use strict';let s='';process.stdin.on('data',b=>{s+=b;if(s.length>8192)process.exit(1)});process.stdin.on('end',()=>{try{const r=JSON.parse(s);process.stdout.write(require('node:child_process').execFileSync('C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe',['-c','core.hooksPath=NUL','--no-optional-locks','-C',r.root,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,stdio:['ignore','pipe','ignore']}).trim());}catch{process.exitCode=1;}});`;
+   const source=await boundedChild(process.execPath,['-e',program],{input:JSON.stringify({root}),env:cleanEnv(),timeout:15000,maximum:64});
+   if(!/^[a-f0-9]{40}$/.test(source))throw Error('Reviewed Windows inspector commit required');
+   await sourceIdentity(actual,{sourceRoot:root,source});await publisher.assertUnchanged();rows[0].assert();return source;
+  });
+ },configPath);
+}
+// Reconcile only a provably unmutated attempted BUILD stage. No selector,
+// process, ticket, source, credential or configuration is changed here.
+async function inspectUnmutatedWindowsListenerHandoff({config,configPath,job,authorize}){
+ nativeOnly();const started=process.hrtime.bigint(),inspectorRoot=path.resolve(__dirname,'../..');
+ if(job.listenerInspectionOnly!==true||job.listenerUpdateOnly===true||job.listenerPlatform!=='win'||job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||job.flowId!=='public-api'||job.resourceId!=='public-worker'||job.channel!=='production'||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)||job.id===job.targetJobId||!Number.isSafeInteger(job.expectedUpdatedAt)||job.expectedUpdatedAt<1)throw Error('Exact native Windows listener inspection required');
+ await authorize();
+ const directory=path.win32.join(config.stateDirectory,'windows-listener-handoffs'),operation=path.win32.join(config.stateDirectory,'windows-listener-operations',job.targetJobId),file=path.win32.join(directory,job.targetJobId+'-build.json');
+ const files=[file,configPath,path.win32.join(operation,'original-build-task.json'),path.win32.join(operation,'bootstrap-original-task.json'),path.win32.join(operation,'build-next-task.json')];
+ return heldPrivate(files,async rows=>{
+  const handoff=parseHandoff(rows[0].bytes),p=handoff.plan,originalTask=JSON.parse(rows[2].bytes),bootstrap=JSON.parse(rows[3].bytes),next=JSON.parse(rows[4].bytes),protectedConfig=JSON.parse(rows[1].bytes);
+  if(handoff.phase!=='attempted'||p.listenerKind!=='build'||p.initialCommandListener||p.jobId!==job.targetJobId||p.configurationPath!==configPath||p.configurationDigest!==rows[1].digest||expectedFile(protectedConfig,p)!==file||p.oldPid===process.pid||p.source===job.sha||sha(Buffer.from(bootstrap.bootstrapXml))!==p.taskXmlSha256||bootstrap.originalXml!==originalTask.xml||sha(Buffer.from(originalTask.xml))!==originalTask.xmlSha256||sha(Buffer.from(originalTask.dacl))!==originalTask.daclSha256||bootstrap.actualPredecessor?.pid!==p.oldPid||bootstrap.actualPredecessor.birthDigest!==p.oldBirthDigest||bootstrap.actualPredecessor.taskXmlSha256!==p.taskXmlSha256||next.sha256!==p.nextTaskXmlSha256||sha(Buffer.from(next.xml))!==p.nextTaskXmlSha256||next.sha256===p.taskXmlSha256)throw Error('Exact preserved original Windows attempt required');
+  closed(next,['xml','sha256']);
+  const inspectorTree=await sourceIdentity(protectedConfig,{...p,sourceRoot:inspectorRoot,source:job.sha});
+  const ancestryProgram=`'use strict';let s='';process.stdin.on('data',b=>{s+=b;if(s.length>16384)process.exit(1)});process.stdin.on('end',()=>{try{const r=JSON.parse(s);require('node:child_process').execFileSync('C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe',['-c','core.hooksPath=NUL','--no-optional-locks','-C',r.root,'merge-base','--is-ancestor',r.target,r.inspector],{timeout:5000,stdio:['ignore','ignore','ignore']});process.stdout.write('ancestor');}catch{process.exitCode=1;}});`;
+  if(await boundedChild(process.execPath,['-e',ancestryProgram],{input:JSON.stringify({root:inspectorRoot,target:p.source,inspector:job.sha}),env:cleanEnv(),timeout:15000,maximum:16})!=='ancestor')throw Error('Original Windows inspector ancestry unavailable');
+  const assertNoAdoption=()=>{
+   for(const leaf of ['build-adopted.json','build-verified.json','commands-next-task.json','commands-adopted.json','commands-verified.json','resource-receipt.json'])if(fs.existsSync(path.win32.join(operation,leaf)))throw Error('Original Windows adoption evidence remains unresolved');
+   if(fs.existsSync(path.win32.join(directory,job.targetJobId+'-commands.json'))||fs.existsSync(path.win32.join(config.stateDirectory,'command-runner.lock')))throw Error('Original Windows command stage remains unresolved');
+  };
+  const noSuccessorProgram=`$ErrorActionPreference='Stop';$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;Import-Module 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules\\CimCmdlets\\CimCmdlets.psd1' -ErrorAction Stop;$self=Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5;if($self.ParentProcessId-ne$r.requesterPid-or[Security.Principal.WindowsIdentity]::GetCurrent().User.Value-cne'${original.runtimeSid}'-or(Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID.ToLowerInvariant()-cne'${original.physicalHardwareId}'){throw 'Original native Windows inspector identity required'};$nodes=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -OperationTimeoutSec 5);if($nodes.Count-gt64){throw 'Bounded native Windows listener occurrences required'};$matching=@($nodes|Where-Object{([string]$_.CommandLine).Contains($r.script)});if($matching.Count-ne1-or[uint32]$matching[0].ProcessId-ne[uint32]$r.oldPid){throw 'Original Windows successor absence unconfirmed'};@{noSuccessor=$true}|ConvertTo-Json -Compress`;
+  const assertActual=async()=>{
+   assertNoAdoption();const bound=await bindProfile(handoff,{requireIdle:true});
+   const absent=await nativeSnapshot({...p,listenerKind:'commands',initialCommandListener:true,oldPid:null,oldBirthDigest:null,oldScript:null,oldScriptSha256:null,taskXmlSha256:null},{requireIdle:true});
+   if(absent.absent!==true||bound.snapshot.pid!==p.oldPid||bound.snapshot.birthDigest!==p.oldBirthDigest)throw Error('Original Windows listener or command absence changed');
+   const actual=JSON.parse(await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(noSuccessorProgram,'utf16le').toString('base64')],{input:JSON.stringify({requesterPid:process.pid,script:p.newScript,oldPid:p.oldPid}),env:cleanEnv(),timeout:15000,maximum:128}));
+   closed(actual,['noSuccessor']);if(actual.noSuccessor!==true)throw Error('Original Windows successor remains unresolved');
+   await nativeSnapshot(p,{requireIdle:true});for(const row of rows)row.assert();assertNoAdoption();
+  };
+  await assertActual();await authorize();await assertActual();
+  if(await sourceIdentity(protectedConfig,{...p,sourceRoot:inspectorRoot,source:job.sha})!==inspectorTree)throw Error('Reviewed Windows inspector source changed');
+  if(process.hrtime.bigint()-started>110000000000n)throw Error('Original Windows inspection exceeded its bounded proof window');
+  return{kind:'aglit-listener-handoff-unmutated-v1',targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:sha(Buffer.from(handoff.ticket)),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.taskXmlSha256,configurationSha256:p.configurationDigest,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:true,noSuccessor:true,ownedWorkIdle:true,checkedAt:Date.now()};
+ },configPath);
+}
 // The native owner must atomically persist each returned wrapper using existing
 // protected writer BEFORE changing its actual task. This API never changes tasks.
 async function acknowledgeWindowsListenerStartup(){
@@ -160,4 +210,4 @@ async function nativeWindowsDesktopQualification(channel,options){
   return{ticket:h.ticket,proof:{version:2,platform:'win',producer:'managed-shell-v1',jobId:p.jobId,source:p.source,configurationDigest:p.configurationDigest,planDigest:h.planDigest,pid:process.pid,birthDigest:snapshot.birthDigest,checkedAt:snapshot.checkedAt,...original,publisherKeyId:p.publisherKeyId}};
  });
 }
-module.exports={captureWindowsListenerProfile,prepareWindowsListenerHandoff,attemptWindowsListenerHandoff,windowsListenerHandoffStatus,acknowledgeWindowsListenerStartup,windowsHandoffPairReady,nativeWindowsDesktopQualification,parseHandoff};
+module.exports={verifyWindowsInspectorProfile,inspectUnmutatedWindowsListenerHandoff,captureWindowsListenerProfile,prepareWindowsListenerHandoff,attemptWindowsListenerHandoff,windowsListenerHandoffStatus,acknowledgeWindowsListenerStartup,windowsHandoffPairReady,nativeWindowsDesktopQualification,parseHandoff};
