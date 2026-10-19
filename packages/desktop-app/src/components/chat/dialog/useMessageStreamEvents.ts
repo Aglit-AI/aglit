@@ -1,8 +1,8 @@
 import { useCallback } from 'react';
 
 import type { SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
+import { isSameSessionMessage } from '../../../stores/dedupeSessionMessages';
 import {
-  buildMessageSignature,
   ensureDate,
   insertSessionEventByTimestamp,
 } from './chatDialogStateHistory';
@@ -209,18 +209,9 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
         };
 
         const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
-        const newSignature = buildMessageSignature(newMessage);
         const alreadyInEvents = existingEvents.some((eventEntry: any) => {
           if (eventEntry.kind !== 'message') return false;
-          const existing = eventEntry.message;
-          if (explicitId || clientMessageId) {
-            return Boolean(
-              (explicitId && existing.id === explicitId) ||
-              (clientMessageId && existing.clientMessageId === clientMessageId)
-            );
-          }
-          // Legacy providers can omit identity; keep their existing reconciliation behavior.
-          return buildMessageSignature(existing) === newSignature;
+          return isSameSessionMessage(eventEntry.message, newMessage);
         });
 
         if (!alreadyInEvents) {

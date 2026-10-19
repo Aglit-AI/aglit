@@ -1187,12 +1187,13 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
         >
           <button
             type="button"
+            title="Duration of this activity segment; starting the assistant and waiting for a response can take additional time."
             className="text-[11px] leading-4 text-neutral-500 underline decoration-neutral-400 underline-offset-2 transition-colors hover:text-neutral-700"
             onClick={() =>
               onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage)
             }
           >
-            Worked for {formatWorkedDuration(compactReasoningDurationMs)}
+            Activity: {formatWorkedDuration(compactReasoningDurationMs)}
           </button>
         </div>
       </div>
@@ -1234,6 +1235,7 @@ const ConversationMessageItem = memo(function ConversationMessageItem({
                     >
                       {labelText}
                     </span>
+                    {cardKind === 'progress' ? <span className="text-[11px] text-neutral-500">Progress</span> : null}
                     <span className="text-[11px] text-neutral-400">
                       {formatTimestamp(displayTimestamp)}
                     </span>

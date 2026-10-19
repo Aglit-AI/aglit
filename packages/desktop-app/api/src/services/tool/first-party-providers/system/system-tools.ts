@@ -2492,6 +2492,7 @@ export class SystemToolsProvider {
       // full finalMessage only inside the hidden tool-use record.
       if (context?.sessionId) {
         let persistedResponseTimestamp: string | null = null;
+        let persistedResponseId: string | undefined;
         {
           const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
 
@@ -2591,8 +2592,9 @@ export class SystemToolsProvider {
               },
             };
             try {
-              appendSessionTimelineEntry(sessionPath, responseLogEntry);
-              persistedResponseTimestamp = responseLogEntry.timestamp;
+              const savedResponse = appendSessionTimelineEntry(sessionPath, responseLogEntry);
+              persistedResponseTimestamp = savedResponse.timestamp;
+              persistedResponseId = `${context.sessionId}:${targetAgentId}:message:${savedResponse.sequence}`;
               console.log(`ðŸ“ [SystemTools] Persisted response message to session timeline`);
             } catch (error) {
               console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
@@ -2607,6 +2609,7 @@ export class SystemToolsProvider {
           emitEventToSession(context.sessionId, {
             type: 'message_added',
             message: {
+              id: persistedResponseId,
               role: 'assistant',
               content: resolvedFinalMessage.trim(),
               timestamp: persistedResponseTimestamp,

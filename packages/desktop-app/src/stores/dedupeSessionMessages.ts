@@ -11,9 +11,31 @@ export const getMessageIdentityKeys = (message: SessionMessage): string[] => {
   const clientMessageId = message.clientMessageId?.trim() ?? '';
   const toolUseId = message.toolUseId?.trim() ?? '';
   if (explicitId) keys.push(`id:${explicitId}`);
+  const persistedId = message.metadata?.messageId;
+  if (typeof persistedId === 'string' && persistedId.trim()) keys.push(`id:${persistedId.trim()}`);
   if (clientMessageId) keys.push(`client:${clientMessageId}`);
   if (toolUseId) keys.push(`tool:${toolUseId}`);
   return keys;
+};
+
+/** Stream replay and history describe the same row even when presentation changes.
+ * Legacy events without identity may match only the exact persisted occurrence;
+ * identical answers in later turns must remain separate rows.
+ */
+export const isSameSessionMessage = (left: SessionMessage, right: SessionMessage): boolean => {
+  if (left.role !== right.role) return false;
+  const leftKeys = getMessageIdentityKeys(left);
+  const rightKeys = getMessageIdentityKeys(right);
+  if (leftKeys.some(key => rightKeys.includes(key))) return true;
+  if (leftKeys.length && rightKeys.length) return false;
+  if (left.content !== right.content) return false;
+  if (left.messageType && right.messageType && left.messageType !== right.messageType) return false;
+  const leftAuthor = left.metadata?.author?.id;
+  const rightAuthor = right.metadata?.author?.id;
+  if (leftAuthor && rightAuthor && leftAuthor !== rightAuthor) return false;
+  const leftTime = new Date(left.timestamp).getTime();
+  const rightTime = new Date(right.timestamp).getTime();
+  return Number.isFinite(leftTime) && leftTime === rightTime;
 };
 
 export const dedupeSessionMessages = (

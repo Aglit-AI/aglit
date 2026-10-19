@@ -246,6 +246,7 @@ export const resolveLatestAssistantFinalMessageMs = (messages: SessionMessage[])
       return;
     }
     const metadata = asRecord(message.metadata);
+    if (metadata?.chatDelivery === 'progress') return;
     const isFinalMessage =
       message.messageType === 'message' || metadata?.fromRespondToUserTool === true;
     if (!isFinalMessage) {

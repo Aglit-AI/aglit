@@ -10,6 +10,7 @@ export type ChatCardKind =
   | 'agent-input'
   | 'system'
   | 'thought'
+  | 'progress'
   | 'speech'
   | 'clarification'
   | 'reply'
@@ -20,6 +21,7 @@ export function getChatCardKind(message: Message): ChatCardKind {
   if (message.role === 'user') return getMessageAuthor(message) ? 'agent-input' : 'user';
   if (message.role !== 'assistant') return 'system';
   const meta = (message.metadata ?? {}) as Record<string, unknown>;
+  if (meta.chatDelivery === 'progress') return 'progress';
   if (meta.fromRequestClarificationTool === true || meta.source === 'request_clarification')
     return 'clarification';
   if (meta.fromRespondToUserTool === true || meta.source === 'respond_to_user') return 'reply';
