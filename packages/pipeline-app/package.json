@@ -14,7 +14,7 @@
   ],
   "scripts": {
     "build:managed-workspaces": "node scripts/workspaces.cjs build",
-    "build": "pnpm run build:managed-workspaces && pnpm run build:ui",
+    "build": "pnpm --dir ../public-api run build",
     "workspaces:aglit:build": "node scripts/workspaces.cjs build aglit",
     "workspaces:aglit:export": "node scripts/workspaces.cjs export aglit",
     "workspaces:aglit:watch": "node scripts/workspaces.cjs watch aglit",
@@ -40,9 +40,6 @@
     "registry:sync:windows": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 7ff0961a4b103a28",
     "registry:sync:linux": "node ../../scripts/deploy/with-cloudflare-token.mjs -- corepack pnpm --filter @aglit-ai/public-api run sync:managed-device-registry -- --device-id 17c125cde5b5f413",
     "registry:sync:demo": "pnpm run registry:sync:mac && pnpm run registry:sync:windows && pnpm run registry:sync:linux",
-    "deploy:canary": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags canary --watch-canary-health --force-unlock --skip-managed-email-group-check",
-    "deploy:linux": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --os linux --watch-canary-health --force-unlock --skip-managed-email-group-check",
-    "deploy:demo": "corepack pnpm --filter @aglit-ai/desktop-app run deploy:managed:fast -- --tags demo --force-unlock --skip-managed-email-group-check",
     "doctor:secrets": "tmpdir=$(mktemp -d) && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-mac --registry data/managed-device-registry.json --device-id 6ff440cb793a8849 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-windows --registry data/managed-device-registry.json --device-id 7ff0961a4b103a28 >/dev/null && AGLIT_MANAGED_DEVICES_SECRETS_ROOT=$tmpdir node --experimental-strip-types ../../scripts/deploy/managed-device-registry.mts resolve-linux --registry data/managed-device-registry.json --device-id 17c125cde5b5f413 >/dev/null && rm -rf $tmpdir",
     "export:defaults": "node scripts/workspaces.cjs export",
     "workspaces:defaults:build-dev": "node scripts/workspaces.cjs build-dev defaults",
@@ -53,10 +50,15 @@
     "workspaces:enterprise:validate:configs": "node --experimental-strip-types workspaces/enterprise/scripts/validate-configs.ts",
     "workspaces:enterprise:reimport:local-dev": "node --experimental-strip-types workspaces/enterprise/scripts/reimport-local-dev.ts",
     "deploy": "node scripts/deploy.cjs",
-    "deploy:plan": "node scripts/deploy.cjs --plan",
     "build:ui": "tsc -p tsconfig.app.json && node ../../scripts/build/fix-esm-imports.js",
     "dev:ui": "tsc -p tsconfig.app.json",
-    "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput"
+    "watch:ui": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
+    "build:assets": "pnpm run build:managed-workspaces && pnpm run build:ui",
+    "cd:once": "node scripts/package-cd.cjs",
+    "cd:watch": "node scripts/package-cd.cjs --watch",
+    "cd:plan": "node scripts/package-cd.cjs --plan",
+    "cd:status": "node scripts/package-cd.cjs --status",
+    "cd:install": "node scripts/install-package-cd.cjs"
   },
   "exports": {
     "./presets/demo": {
