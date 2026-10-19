@@ -1,5 +1,6 @@
 import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
+import { customerHostChatDeviceMatches } from '../api/customer-host-transport';
 import type { ChatRouteScope } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
 import {
@@ -107,8 +108,7 @@ export async function readChatRouteSession(
       if (
         conversation.id !== sessionId ||
         !conversation.agentId ||
-        (conversation.sessionContext?.deviceId &&
-          conversation.sessionContext.deviceId !== scope.deviceId)
+        !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.agentId)
       )
         throw new Error('Chat identity mismatch');
       if (cached && cached.agentId !== conversation.agentId) {
@@ -123,8 +123,7 @@ export async function readChatRouteSession(
           result.success === false ||
           conversation?.id !== sessionId ||
           conversation.agentId !== actualOwner ||
-          (conversation.sessionContext?.deviceId &&
-            conversation.sessionContext.deviceId !== scope.deviceId)
+          !customerHostChatDeviceMatches(scope.deviceId, conversation.sessionContext?.deviceId, conversation.agentId)
         )
           throw new Error('Chat identity mismatch');
       }

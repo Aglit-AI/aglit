@@ -1,10 +1,3 @@
-const LOCAL_OPTIMISTIC_USER_SOURCES = new Set([
-  'local_optimistic_text_send',
-  'local_optimistic_user_send',
-  'remote_new_chat_handoff',
-  'remote_scoped_launch',
-]);
-
 type PersistedSpeaker = {
   kind: 'agent' | 'user';
   id: string;
@@ -96,10 +89,7 @@ export const resolveMessageSenderLabel = ({
   if (source === 'p1_chat' && message.metadata?.sourceDetail === 'background_task_execution') {
     return 'Task automation';
   }
-  if (LOCAL_OPTIMISTIC_USER_SOURCES.has(source)) {
-    return 'You';
-  }
-  // A task requester is the audience, not evidence of who sent this message.
-  // Legacy coordination and client IDs without provenance must not impersonate them.
-  return 'Unknown sender';
+  // Keep the local-user label when historical messages lack a display name.
+  // This only changes presentation; persisted authors and automation keep their labels above.
+  return 'You';
 };
