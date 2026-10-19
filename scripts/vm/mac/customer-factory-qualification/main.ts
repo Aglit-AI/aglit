@@ -75,7 +75,10 @@ class NativeQualificationConsumer extends CustomerMacFactoryConsumer {
     const held = await this.custody.file(file, material.archive.bytes, true);
     if (held.stamp.size !== material.archive.bytes || await this.custody.hash(file, material.archive.bytes, true) !== material.archive.sha256) throw rejected();
     const space = await physicalFs.promises.statfs(path.dirname(target));
-    if (space.bavail * space.bsize < material.archive.bytes + material.image.diskBytes + 16 * 1024 ** 3) throw rejected();
+    // Qualification shares the physical Mac with the original employee VM.
+    // Leave its 25GiB watchdog floor plus headroom after the archive copy and
+    // worst-case full import; APFS shared-block estimates are not admission.
+    if (space.bavail * space.bsize < material.archive.bytes + material.image.diskBytes + 32 * 1024 ** 3) throw rejected();
     const hash = createHash('sha256'); let count = 0;
     await pipeline(held.fd.createReadStream({ autoClose: false, start: 0, end: held.stamp.size - 1 }), new Transform({ transform(chunk, _encoding, callback) {
       count += chunk.length; hash.update(chunk); if (count > material.archive.bytes) callback(rejected()); else callback(null, chunk);
