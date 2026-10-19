@@ -180,7 +180,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       return {latest,latestNonCancelled,installed,receipt,check,changed,gates,verified};
     };
     const selected=cleanPaths?pageRoutes.find(page=>page.path===location.pathname)?.name||'':location.hash.slice(1),flows=data.flows||[];
-    const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
+    const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.pageName??pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
     const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
     const automaticFlow=(flow:typeof packages[number])=>(flow.id==='desktop'?['canary','production']:[...new Set(flow.resources.filter(resource=>['resource-runner','shared-release'].includes(resource.integration)).map(resource=>resource.stage))]).every(channel=>{
       const policy=data.policies?.find(policy=>policy.flowId===flow.id&&policy.channel===channel);
