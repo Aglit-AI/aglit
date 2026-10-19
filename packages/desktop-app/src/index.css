@@ -2046,7 +2046,8 @@ h6 {
   display: flex;
   min-height: 0;
   flex-direction: column;
-  overflow: hidden;
+  /* Hidden drawers must not scroll this frame when a composer receives focus. */
+  overflow: clip;
   background: #000 !important;
   border-color: transparent !important;
   box-shadow: none !important;
