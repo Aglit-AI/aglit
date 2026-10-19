@@ -32,26 +32,34 @@ public sealed class AglitOriginalListenerControl:IDisposable {
  [DllImport("kernel32.dll",SetLastError=true)]static extern IntPtr OpenProcess(uint a,bool b,int p);
  [DllImport("kernel32.dll",SetLastError=true)]static extern bool GetProcessTimes(IntPtr h,out long c,out long e,out long k,out long u);
  [DllImport("kernel32.dll",SetLastError=true)]static extern uint WaitForSingleObject(IntPtr h,uint t);
+ [DllImport("kernel32.dll",SetLastError=true)]static extern bool TerminateProcess(IntPtr h,uint code);
  [DllImport("kernel32.dll")]static extern bool CloseHandle(IntPtr h);
- IntPtr h;public readonly string Birth;
- public AglitOriginalListenerControl(int pid){h=OpenProcess(0x101000,false,pid);if(h==IntPtr.Zero)throw new Win32Exception();try{long c,e,k,u;if(!GetProcessTimes(h,out c,out e,out k,out u)||e!=0)throw new Win32Exception();Birth=c.ToString(System.Globalization.CultureInfo.InvariantCulture);}catch{Dispose();throw;}}
+ IntPtr h;bool terminate;public readonly string Birth;public readonly long OriginalExit;
+ public AglitOriginalListenerControl(int pid,bool node,bool exited){terminate=node;h=OpenProcess(node?0x101001u:0x101000u,false,pid);if(h==IntPtr.Zero)throw new Win32Exception();try{long c,e,k,u;if(!GetProcessTimes(h,out c,out e,out k,out u)||(exited?e==0:e!=0))throw new Win32Exception();OriginalExit=e;Birth=c.ToString(System.Globalization.CultureInfo.InvariantCulture);}catch{Dispose();throw;}}
  public void Alive(){long c,e,k,u;if(h==IntPtr.Zero||!GetProcessTimes(h,out c,out e,out k,out u)||e!=0||c.ToString(System.Globalization.CultureInfo.InvariantCulture)!=Birth)throw new InvalidOperationException();}
+ public bool IsAlive(){long c,e,k,u;if(h==IntPtr.Zero||!GetProcessTimes(h,out c,out e,out k,out u)||c.ToString(System.Globalization.CultureInfo.InvariantCulture)!=Birth)throw new InvalidOperationException();return e==0;}
+ public void CloseHeldIdleNode(){if(!terminate)throw new InvalidOperationException();Alive();if(!TerminateProcess(h,0))throw new Win32Exception();}
  public void WaitClosed(){if(h==IntPtr.Zero||WaitForSingleObject(h,20000)!=0)throw new InvalidOperationException();long c,e,k,u;if(!GetProcessTimes(h,out c,out e,out k,out u)||e==0||c.ToString(System.Globalization.CultureInfo.InvariantCulture)!=Birth)throw new InvalidOperationException();}
  public void Dispose(){if(h!=IntPtr.Zero){CloseHandle(h);h=IntPtr.Zero;}}
 }
 '@ -ErrorAction Stop
- $old=New-Object AglitOriginalListenerControl -ArgumentList ([int]$entry.oldPid);$handles+=$old
+ $detached=$null-ne$a.PSObject.Properties['detachedOriginal']
+ $old=New-Object AglitOriginalListenerControl -ArgumentList @([int]$entry.oldPid,$true,$false);$handles+=$old
  Need ((Hash ([Text.Encoding]::UTF8.GetBytes($old.Birth)))-ceq$entry.oldBirthDigest)
- $engine=New-Object AglitOriginalListenerControl -ArgumentList ([int]$entry.enginePid);$handles+=$engine
+ $engine=New-Object AglitOriginalListenerControl -ArgumentList @([int]$entry.enginePid,$false,$detached);$handles+=$engine
+ Need ([long]$engine.Birth-le[long]$old.Birth)
  $s=New-Object -ComObject 'Schedule.Service';$s.Connect();$folder=$s.GetFolder('\');$task=$folder.GetTask($entry.name)
  Need ((Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256)
  Need ([string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
- Need ($task.Definition.Principal.LogonType-eq3-and$task.Definition.Principal.RunLevel-eq0-and$task.GetInstances(0).Count-eq1-and[int]$task.GetInstances(0).Item(1).EnginePID-eq$entry.enginePid-and[int]$task.State-eq4)
+ Need ($task.Definition.Principal.LogonType-eq3-and$task.Definition.Principal.RunLevel-eq0)
+ if($detached){Need ($r.kind-ceq'build'-and[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$a.nativeCheckedAt-le10000-and[int]$task.State-eq3-and$task.GetInstances(0).Count-eq0-and(Hash ([Text.Encoding]::UTF8.GetBytes($engine.Birth)))-ceq$a.detachedOriginal.engineBirthDigest-and$engine.OriginalExit.ToString([Globalization.CultureInfo]::InvariantCulture)-ceq$a.detachedOriginal.engineExitFileTime)}else{Need ($task.GetInstances(0).Count-eq1-and[int]$task.GetInstances(0).Item(1).EnginePID-eq$entry.enginePid-and[int]$task.State-eq4)}
  Need (@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$entry.oldPid) -OperationTimeoutSec 5).Count-eq0)
- Need ((Get-FileHash -LiteralPath $a.newScript -Algorithm SHA256).Hash.ToLowerInvariant()-ceq$a.newScriptSha256)
- Need ((Get-FileHash -LiteralPath $a.nodeExecutable -Algorithm SHA256).Hash.ToLowerInvariant()-ceq$a.nodeSha256)
+ foreach($item in @(@{file=$a.oldScript;digest=$a.oldScriptSha256},@{file=$a.newScript;digest=$a.newScriptSha256},@{file=$a.nodeExecutable;digest=$a.nodeSha256})){
+  $stream=[IO.File]::Open($item.file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$handles+=$stream
+  $h=[Security.Cryptography.SHA256]::Create();try{Need (([BitConverter]::ToString($h.ComputeHash($stream))).Replace('-','').ToLowerInvariant()-ceq$item.digest)}finally{$h.Dispose()}
+ }
  Need ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$a.nativeCheckedAt-le15000)
- $old.Alive();$engine.Alive()
+ $old.Alive();if($detached){$engine.WaitClosed()}else{$engine.Alive()}
  # The singleton still has its original WRITE-access owner. Observe its bounded
  # identity/PID bytes while these exact process occurrences remain held/live.
  # The archive phase applies the unchanged strict no-writer custody after exit.
@@ -60,14 +68,39 @@ public sealed class AglitOriginalListenerControl:IDisposable {
  $lockExit=$LASTEXITCODE;$ErrorActionPreference='Stop';Need ($lockExit-eq0)
  $lockObservation=($lockRaw-join[Environment]::NewLine)|ConvertFrom-Json
  Need ($lockObservation.observationOnly-eq$true-and$lockObservation.jobId-ceq$r.jobId-and$lockObservation.source-ceq$r.source-and$lockObservation.kind-ceq$r.kind-and$lockObservation.oldPid-eq$entry.oldPid)
- $old.Alive();$engine.Alive()
+ $old.Alive();if($detached){$engine.WaitClosed()}else{$engine.Alive()}
  $task=$folder.GetTask($entry.name)
- Need ([int]$task.State-eq4-and$task.GetInstances(0).Count-eq1-and[int]$task.GetInstances(0).Item(1).EnginePID-eq$entry.enginePid-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
+ if($detached){Need ([int]$task.State-eq3-and$task.GetInstances(0).Count-eq0)}else{Need ([int]$task.State-eq4-and$task.GetInstances(0).Count-eq1-and[int]$task.GetInstances(0).Item(1).EnginePID-eq$entry.enginePid)}
+ Need ((Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
  Need (@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$entry.oldPid) -OperationTimeoutSec 5).Count-eq0)
  Need ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$a.nativeCheckedAt-le15000)
- # This is the only stopping operation, admitted by an actual one-shot attempt.
- $task.Stop(0)
- $old.WaitClosed();$engine.WaitClosed()
+ # A detached original has already undergone Task.Stop in its retained parent.
+ # A normal fresh attempt stops its task exactly once, then verifies engine exit.
+ if(-not$detached){$task.Stop(0)}
+ $engine.WaitClosed()
+ $task=$folder.GetTask($entry.name)
+ Need ([int]$task.State-eq3-and$task.GetInstances(0).Count-eq0-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
+ if($old.IsAlive()){
+  # Task Scheduler can leave the exact original Node child alive. Refresh actual
+  # canonical authority after the stop/wait before closing only that held node.
+  $ErrorActionPreference='Continue'
+  $closureRaw=& 'C:\Program Files\nodejs\node.exe' $authorizer '--authorize-stopped' $r.jobId $r.source $r.planSha256 $r.kind
+  $closureExit=$LASTEXITCODE;$ErrorActionPreference='Stop';Need ($closureExit-eq0)
+  $closure=($closureRaw-join[Environment]::NewLine)|ConvertFrom-Json
+  Need ($closure.closureAuthorizationOnly-eq$true-and$closure.jobId-ceq$r.jobId-and$closure.source-ceq$r.source-and$closure.kind-ceq$r.kind-and$closure.planSha256-ceq$r.planSha256)
+  $ErrorActionPreference='Continue'
+  $lockAgainRaw=& 'C:\Program Files\nodejs\node.exe' $authorizer '--observe-live-lock' $r.jobId $r.source $r.planSha256 $r.kind
+  $lockAgainExit=$LASTEXITCODE;$ErrorActionPreference='Stop';Need ($lockAgainExit-eq0)
+  $lockAgain=($lockAgainRaw-join[Environment]::NewLine)|ConvertFrom-Json
+  Need ($lockAgain.lock.file-ceq$lockObservation.lock.file-and$lockAgain.lock.stamp-ceq$lockObservation.lock.stamp-and$lockAgain.lock.sha256-ceq$lockObservation.lock.sha256-and$lockAgain.oldPid-eq$entry.oldPid)
+  $task=$folder.GetTask($entry.name)
+  Need ([int]$task.State-eq3-and$task.GetInstances(0).Count-eq0-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
+  $engine.WaitClosed();$old.Alive()
+  Need (@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$entry.oldPid) -OperationTimeoutSec 5).Count-eq0)
+  Need ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$closure.checkedAt-le15000)
+  $old.CloseHeldIdleNode()
+ }
+ $old.WaitClosed()
  $task=$folder.GetTask($entry.name)
  Need ([int]$task.State-eq3-and$task.GetInstances(0).Count-eq0-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
  $archiveExpectation=@{jobId=$r.jobId;source=$r.source;kind=$r.kind;oldPid=$entry.oldPid;lock=$lockObservation.lock}|ConvertTo-Json -Depth 12 -Compress

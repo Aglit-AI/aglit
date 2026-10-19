@@ -4,7 +4,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const [mode,jobId,source,planSha,kind]=process.argv.slice(2),state='C:\\Users\\shiki\\.aglit-ai\\pipeline';
-if(process.platform!=='win32'||process.arch!=='x64'||process.argv.length!==7||!['--authorize','--observe-live-lock','--archive-lock'].includes(mode)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||'')||!/^[a-f0-9]{40}$/.test(source||'')||!/^[a-f0-9]{64}$/.test(planSha||'')||!['build','commands'].includes(kind))throw Error('Exact original native control required');
+if(process.platform!=='win32'||process.arch!=='x64'||process.argv.length!==7||!['--authorize','--observe-live-lock','--archive-lock','--authorize-stopped'].includes(mode)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||'')||!/^[a-f0-9]{40}$/.test(source||'')||!/^[a-f0-9]{64}$/.test(planSha||'')||!['build','commands'].includes(kind))throw Error('Exact original native control required');
 const op=path.join(state,'windows-listener-operations',jobId),file=path.join(op,'original-custody-plan.json');
 const bytes=fs.readFileSync(file);if(hash(bytes)!==planSha)throw Error('Exact original plan digest required');const plan=JSON.parse(bytes),root=plan.sourceRoot;
 if(root!==path.resolve(__dirname,'../..')||plan.jobId!==jobId||plan.source!==source||plan.configPath!==path.join(state,'config.json')||!root.startsWith(path.join(state,'windows-listener-sources')+'\\'))throw Error('Original Windows plan binding changed');
@@ -38,15 +38,22 @@ function lockSnapshot(closed){const lock=path.join(state,kind==='build'?'build-r
  const actualProfile=await handoffModule.captureWindowsListenerProfile({configurationPath:plan.configPath});for(const [key,value]of Object.entries(plan.profile))if(actualProfile[key]!==value)throw Error('Actual original publisher/profile changed before control');
  if(await handoffModule.verifyWindowsInspectorProfile({root,config,configPath:plan.configPath})!==source)throw Error('Original reviewed native source unavailable');
  await status();
+ if(mode==='--authorize-stopped'){
+  // Only refresh the canonical lease/profile/source authority. The parent still
+  // holds the exact process handles, closed engine and unchanged Ready task.
+  console.log(JSON.stringify({closureAuthorizationOnly:true,jobId,source,kind,planSha256:planSha,checkedAt:Date.now()}));return;
+ }
+ let snapshot;if(kind==='build'&&p.detachedOriginal){snapshot=await handoffModule.observeDetachedWindowsPredecessor(p);}else{
  const probeFile=path.join(root,'scripts/deploy/pipeline-windows-listener-native.ps1'),probe=native.readHeld(probeFile,1048576);
- let snapshot;try{
+ try{
   await native.admitWindowsFiles([probe],{privateFiles:false});
   const literal=probeFile.replaceAll("'","''"),program=`$ErrorActionPreference='Stop';$file='${literal}';$held=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{$s=[Security.Cryptography.SHA256]::Create();try{$d=([BitConverter]::ToString($s.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$s.Dispose()};if($d-cne'${probe.digest}'){throw 'Frozen original native probe required'};& $file}finally{$held.Dispose()};if($LASTEXITCODE-eq75){exit 75}`;
   const request={requesterPid:process.pid,targetPid:entry.oldPid,listenerKind:kind,taskXmlSha256:entry.taskXmlSha256,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,script:plan.oldScript,scriptSha256:plan.oldScriptSha256,requireIdle:true};
   snapshot=JSON.parse(await waitNativeIdle('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(program,'utf16le').toString('base64')],{input:JSON.stringify(request),env:{SystemRoot:'C:\\Windows',WINDIR:'C:\\Windows',PATH:'C:\\Windows\\System32',PSModulePath:'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules',TEMP:process.env.TEMP,TMP:process.env.TMP},timeout:90000,maximum:4096}));probe.assert();
  }finally{probe.bytes.fill(0);fs.closeSync(probe.fd);}
+ }
  if(snapshot.pid!==entry.oldPid||snapshot.birthDigest!==entry.oldBirthDigest||snapshot.taskXmlSha256!==entry.taskXmlSha256||snapshot.physicalHardwareId!==plan.profile.physicalHardwareId||snapshot.runtimeSid!==plan.profile.runtimeSid||snapshot.nodeSha256!==plan.nodeSha256||Math.abs(Date.now()-snapshot.checkedAt)>10000)throw Error('Actual original idle occurrence differs');
  await status();
  if(Math.abs(Date.now()-snapshot.checkedAt)>10000)throw Error('Actual original native proof expired before control');
- console.log(JSON.stringify({jobId,source,kind,planSha256:planSha,entry,profile:plan.profile,configurationDigest:plan.configurationDigest,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,newScript:plan.newScript,newScriptSha256:plan.newScriptSha256,nativeCheckedAt:snapshot.checkedAt}));
+ console.log(JSON.stringify({jobId,source,kind,planSha256:planSha,entry,...(kind==='build'&&p.detachedOriginal?{detachedOriginal:p.detachedOriginal}:{}),profile:plan.profile,configurationDigest:plan.configurationDigest,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,newScript:plan.newScript,newScriptSha256:plan.newScriptSha256,oldScript:plan.oldScript,oldScriptSha256:plan.oldScriptSha256,nativeCheckedAt:snapshot.checkedAt}));
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
