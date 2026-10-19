@@ -3040,6 +3040,7 @@ import {
   RuntimeSupervisorAlreadyRunningError,
   startRuntimeGenerationSupervisor,
 } from '../api/src/services/deploy/runtime-generation-supervisor';
+import { startDevLogJanitor } from '../api/src/services/dev/dev-log-janitor';
 import { startActionToolsBundleAutoUpdateJob } from '../api/src/services/tool/action-tools-bundle-auto-update-service';
 import { LocalToolsProviderService } from '../api/src/services/tool/local-tools-provider-service';
 
@@ -10659,6 +10660,9 @@ async function initializeServices() {
           durationMs: Date.now() - listenStart,
         });
       }
+
+      // Electron owns its HTTP startup; the standalone API entry point is not invoked here.
+      startDevLogJanitor();
 
       logTiming('ExpressServer', expressStart);
       console.log('✅ MCP Service and Express Server started successfully');
