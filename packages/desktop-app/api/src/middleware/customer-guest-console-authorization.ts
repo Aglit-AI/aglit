@@ -1,4 +1,5 @@
 import { bindCustomerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
+import { readCustomerGuestAideEvidence, type CustomerGuestAideEvidence } from './customer-guest-aide-evidence';
 export { customerGuestConsoleReceipt } from '../services/sdk/customer-guest-console-principal';
 import { PausedToolService } from '../services/agent/paused-tool-service';
 import { TaskService } from '../services/task/task-service';
@@ -61,9 +62,14 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
   const desktopSessionId=nativeDesktopSessionId(deviceId,receipt.agentId);
   const nativeConnect=operationId==='connectRemoteDesktopWebRtcHost';
   const snapshot=JSON.stringify(local?configuration:managed);
+  let aideEvidenceRead=false;
+  const aideEvidence=new Map<string,CustomerGuestAideEvidence>();
   const canReadTask=(task:Task):boolean=>{
     if(getTaskDefinitionAgentId(task)!==receipt.agentId)return false;
     if(!managed||task.source===`workspace:${managed.workspaceId}`)return true;
+    const evidence=aideEvidenceRead&&task.source==='aide-experiment'?aideEvidence.get(task.id):undefined;
+    if(evidence && task.parentTaskId===evidence.parentTaskId &&
+       (task as unknown as Record<string,unknown>).chatSessionId===evidence.sessionId)return true;
     // Chat creation and its Aide controller retain this same persisted task.
     // Neither source tag grants access: the original chat must own the task.
     if(task.source==='chat-session'||task.source==='aide-chat-request'){
@@ -149,6 +155,7 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
         (managed ? !Object.prototype.hasOwnProperty.call(TOOL_SCHEMAS,payload.params.name) : !['p1_task','p1_chat','p1_approvals'].includes(payload.params.name))||
         !payload.params.arguments||typeof payload.params.arguments!=='object'||Array.isArray(payload.params.arguments))throw Error('Closed native product tool input required');
     const toolAction=payload.params.arguments.action;
+    aideEvidenceRead=!!managed&&payload.params.name==='p1_task'&&['get','get_run'].includes(toolAction);
     if(managed&&['p1_task','p1_chat','p1_approvals'].includes(payload.params.name)){
       if(['workspaceId','workspace_id','defaultWorkspaceId','default_workspace_id','_defaultWorkspaceId','strict_workspace_scope'].some(key=>Object.prototype.hasOwnProperty.call(payload.params.arguments,key))||
          !validateGeneratedToolInput(payload.params.name,payload.params.arguments).ok)throw Error('Canonical managed tool action required');
@@ -232,6 +239,13 @@ export async function admitCustomerGuestConsole(req:Request,res:Response,operati
     }
     for(const taskId of tasks){
       const task=await container.resolve(TaskService).getTask(taskId);
+      if(task&&aideEvidenceRead&&task.source==='aide-experiment'){
+        const evidence=await readCustomerGuestAideEvidence({storage,task,
+          agentId:receipt.agentId,deviceId,
+          ...(req.body.params.arguments.action==='get_run'?{requestedRunId:req.body.params.arguments.runId}:{}),
+          readRoot:id=>container.resolve(TaskService).getTaskForLifecycle(id),canReadRoot:canReadTask});
+        if(evidence)aideEvidence.set(taskId,evidence);else aideEvidence.delete(taskId);
+      }
       if(!task||!canReadTask(task))throw Error('Stored task owner denied');
     }
     for(const id of approvals){
