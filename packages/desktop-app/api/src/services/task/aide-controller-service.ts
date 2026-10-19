@@ -215,7 +215,7 @@ export class AideControllerService {
         if (!producerTask || !producerRun || !durable) { journal.hold = 'Original worker receipt unavailable'; return save(); }
         pending.hypothesis = producerTask.name;
         if (['paused', 'cancelled'].includes(durable.state)) {
-          journal.hold = 'Worker is waiting for input, approval or explicit resume'; return save();
+          journal.hold = durable.state === 'paused' ? 'Work is paused.' : 'Work was cancelled.'; return save();
         }
         if (durable.state === 'failed') {
           if (journal.failedChild?.runId !== pending.runId) journal.failedChild = {
@@ -237,7 +237,8 @@ export class AideControllerService {
         const reviewOccurrence = await host.occurrence(journal.reviewer.runId);
         if (!reviewerTask || !reviewerRun || !reviewOccurrence) { journal.hold = 'Original reviewer receipt unavailable'; return save(); }
         if (['paused', 'cancelled'].includes(reviewOccurrence.state)) {
-          journal.hold = 'Independent review waits for normal input/approval'; return save();
+          journal.hold = reviewOccurrence.state === 'paused'
+            ? 'The result check is paused.' : 'The result check was cancelled.'; return save();
         }
         if (reviewOccurrence.state === 'failed') {
           if (journal.failedChild?.runId !== reviewerRun.id) journal.failedChild = {
