@@ -167,3 +167,17 @@ origin and its code-owned flow fragment. The sign-in page has no native guest
 IPC authority; the bridge still requires the original Console main frame.
 
 The native Console first reads the single employee from the authorized guest SDK, loads that employee’s metadata, and only then mounts the product. The new-chat identity and VM stream use that native employee instead of a persisted cloud selection or `root-agent` fallback; this is a presentation hint and does not grant access. A failed identity read leaves recovery visible and retries through the native bridge. The native Console keeps its connected mini-computer view visible. There is no header switch that can hide the VM display.
+
+If a previously connected administrative Mac viewer loses its transport or authorization, ordinary native Console state polling retries that viewer at most once every thirty seconds. Each attempt rechecks the local host owner, detaches the dead transport and repeats original enrollment, official Tart, pinned SSH, signed guest identity and SDK checks. It neither starts nor stops the employee VM. An explicit disconnect, quit or host update suppresses recovery. Diagnostic state reads stay read-only. Failed attempts preserve custody and keep the product unavailable; fresh customer setup and Windows consent are unchanged.
+
+```mermaid
+flowchart LR
+  Ready[Managed viewer ready] --> Lost[Transport or authorization lost]
+  Lost --> Poll[Console poll verifies native owner]
+  Poll --> Detach[Detach viewer transport]
+  Detach --> Proof[Reprove original host and guest]
+  Proof -->|Success| Ready
+  Proof -->|Failure| Retry[Unavailable; retry after 30 seconds]
+  Retry --> Poll
+  Poll -->|Disconnect, quit or update| Hold[Recovery suppressed]
+```
