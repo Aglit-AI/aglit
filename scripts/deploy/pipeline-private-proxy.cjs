@@ -33,27 +33,12 @@ const server=http.createServer(async(req,res)=>{
    try{const result=await require('./pipeline-private-login.cjs').login(url.pathname,JSON.parse(body.toString()));if(result.cookies.length)res.setHeader('Set-Cookie',result.cookies);res.setHeader('Content-Type','application/json');res.writeHead(result.status);res.end(JSON.stringify(result.body));}
    catch{res.setHeader('Content-Type','application/json');res.writeHead(400);res.end('{"error":"Canonical email login unavailable or invalid input"}');}return;
   }
-  if(['/pipeline/recovery','/api/pipeline/native-recovery','/api/pipeline/native-recovery/authorize'].includes(url.pathname)){
-   if(!['GET','POST'].includes(req.method)||url.pathname==='/pipeline/recovery'&&req.method!=='GET'||url.pathname==='/api/pipeline/native-recovery/authorize'&&req.method!=='POST'||req.method==='POST'&&url.pathname!=='/api/pipeline/native-recovery/authorize'&&req.headers.origin!==origin.origin){res.writeHead(403);res.end();return;}
+  // The operator API and recovery page have no TCP/Tailscale route. Only the
+  // existing secret-bound child callback remains on the loopback bridge.
+  if(url.pathname==='/api/pipeline/native-recovery/authorize'){
+   if(!recovery||req.method!=='POST'||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){res.writeHead(403);res.end();return;}
    let body=Buffer.alloc(0);for await(const chunk of req){body=Buffer.concat([body,chunk]);if(body.length>8192){res.writeHead(413);res.end();return;}}
-   if(url.pathname==='/api/pipeline/native-recovery/authorize'){
-    if(!recovery||req.method!=='POST'||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){res.writeHead(403);res.end();return;}
-    try{const value=await recovery.authorizeChild(JSON.parse(body.toString()),req.headers['x-aglit-native-recovery']);res.setHeader('Content-Type','application/json');res.writeHead(200);res.end(JSON.stringify(value));}catch{res.writeHead(403);res.end('{"error":"Original native repair authorization denied"}');}return;
-   }
-   try{
-    if(!recovery){
-     const headers={'x-aglit-pipeline-ingress':token};for(const k of ['cookie','authorization'])if(req.headers[k])headers[k]=req.headers[k];
-     const authority=await fetch(upstream+'/api/pipeline',{headers,redirect:'error',signal:AbortSignal.timeout(15000)});
-     if(!authority.ok){res.writeHead(authority.status===401?401:403);res.end();return;}
-     res.setHeader('Content-Type','application/json');res.writeHead(503);res.end('{"version":1,"installed":false,"error":"Reviewed native Pipeline recovery consumer is not installed; no operation started"}');return;
-    }
-    const value=await recovery.handle(req,body.length?JSON.parse(body.toString()):undefined);
-    if(url.pathname==='/pipeline/recovery'){
-     if(req.method!=='GET')throw Error('Read-only Pipeline recovery page required');const nonce=require('node:crypto').randomUUID();
-     res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
-     res.setHeader('Content-Type','text/html');res.writeHead(200);res.end(require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-native-recovery-shell.cjs')).shell(nonce));
-    }else{res.setHeader('Content-Type','application/json');res.writeHead(200);res.end(JSON.stringify(value));}
-   }catch(error){const status=[401,403,503].includes(error?.nativeRecoveryStatus)?error.nativeRecoveryStatus:409;const reason=['login-required','operator-denied','authority-unavailable','authority-invalid'].includes(error?.nativeRecoveryReason)?error.nativeRecoveryReason:'admission-or-outcome-unconfirmed';res.setHeader('Content-Type','application/json');res.writeHead(status);res.end(JSON.stringify({error:'Native repair admission or outcome requires inspection; original ownership preserved',reason,...(status===401?{loginUrl:'/pipeline/login'}:{})}));}return;
+   try{const value=await recovery.authorizeChild(JSON.parse(body.toString()),req.headers['x-aglit-native-recovery']);res.setHeader('Content-Type','application/json');res.writeHead(200);res.end(JSON.stringify(value));}catch{res.writeHead(403);res.end('{"error":"Original native repair authorization denied"}');}return;
   }
   if(!allowed.has(url.pathname)||!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
   const mutating=req.method==='POST';
@@ -68,9 +53,27 @@ const server=http.createServer(async(req,res)=>{
   for(const name of ['content-type','content-security-policy','x-content-type-options','referrer-policy'])if(response.headers.has(name))res.setHeader(name,response.headers.get(name));
   const location=response.headers.get('location');if(location){const target=new URL(location,upstream);if(target.origin!==upstream||!allowed.has(target.pathname))throw Error('Unexpected redirect');res.setHeader('Location',target.pathname+target.search);}
   const cookies=response.headers.getSetCookie();if(cookies.length)res.setHeader('Set-Cookie',cookies.map(cookie=>cookie.replace(/;\s*Domain=[^;]+/gi,'')));
-  if(url.pathname==='/pipeline'&&req.method==='GET'&&response.ok){res.writeHead(response.status);res.end((await response.text()).replace('</body>','<p><a href="/pipeline/recovery">Repair Pipeline on original Agle</a></p></body>'));}
-  else{res.writeHead(response.status);res.end(Buffer.from(await response.arrayBuffer()));}
+  res.writeHead(response.status);res.end(Buffer.from(await response.arrayBuffer()));
  }catch{if(!res.headersSent)res.writeHead(502);res.end();}
 });
 server.requestTimeout=30000;server.headersTimeout=10000;server.listen(18766,'127.0.0.1');
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>server.close());
+// Local operator access uses the original private state directory, never a URL
+// served by Tailscale. Its existing human/session/policy checks remain mandatory.
+let operatorServer;
+if(recovery){
+ const socketPath=require('node:path').join(config.stateDirectory,'native-recovery.sock');
+ if(fs.existsSync(socketPath))throw Error('Original local operator socket already exists; inspect its owner');
+ operatorServer=http.createServer(async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json');
+  if(req.url!=='/api/pipeline/native-recovery'||req.headers.host!==origin.host||!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
+  if(req.method==='POST'&&req.headers.origin!==origin.origin){res.writeHead(403);res.end();return;}
+  try{
+   let body=Buffer.alloc(0);for await(const chunk of req){body=Buffer.concat([body,chunk]);if(body.length>8192){res.writeHead(413);res.end();return;}}
+   const value=await recovery.handle(req,body.length?JSON.parse(body.toString()):undefined);
+   res.writeHead(200);res.end(JSON.stringify(value));
+  }catch(error){const status=[401,403,503].includes(error?.nativeRecoveryStatus)?error.nativeRecoveryStatus:409;res.writeHead(status);res.end(JSON.stringify({error:'Native repair admission or outcome requires inspection; original ownership preserved'}));}
+ });
+ operatorServer.requestTimeout=30000;operatorServer.headersTimeout=10000;
+ operatorServer.listen(socketPath,()=>fs.chmodSync(socketPath,0o600));
+}
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{server.close();operatorServer?.close();});
