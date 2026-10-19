@@ -281,3 +281,25 @@ interval remain in `<stateDirectory>/legacy-nx-cache-retention`. An interrupted
 intent is protection, not permission to recursively remove the remaining entry.
 This migration does not establish the operator's capacity target or repeated
 build/deployment acceptance; measure those separately on the original device.
+
+## Immutable host admission catalog
+
+The original flat `host-producer-admissions` catalog admitted only 256 source
+records. Agle reached that count with two recipes across successive master
+revisions; the next source observation failed before its CD change report.
+Keep the original records and references. New immutable admissions live at
+`records-v2/<first-two-digest-characters>/<admissionSha256>.json`; exact lookup
+supports both layouts without enumerating the growing historical shard.
+
+A protected `recipe-policy-v2.json` index retains one highest policy per recipe,
+including its digest and the original flat catalog's filename fingerprint.
+Bootstrap validates every legacy record and same-version conflict. Subsequent
+observations preserve the highest policy revision, reject a changed recipe at the
+same revision, and persist a policy increase before publishing a new admission.
+The native admission lock, private ACL/file custody, original device/source/tree
+bindings, configured revocations and immutable publication remain required.
+Unknown catalog entries, changed legacy filenames, duplicate admission locations
+or an incomplete unindexed migration defer; no admission history is deleted.
+Use `inspectPolicyCatalog(config)` for bounded read-only original-device diagnosis.
+A source observation and a merged migration do not prove listener update or release
+adoption; verify the fresh change report and installed listener separately.

@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Protected host recipe policy high-water index with preserved admission history",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "legacyCount", "legacyNamesSha256", "policies"],
+  "properties": {
+    "kind": {"const": "aglit-pipeline-host-recipe-policy-index-v1"},
+    "legacyCount": {"type": "integer", "minimum": 0, "maximum": 256},
+    "legacyNamesSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "policies": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["recipe", "recipeSha256"],
+        "properties": {
+          "recipe": {"$ref": "./pipeline-host-producer-recipe.schema.json"},
+          "recipeSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+        }
+      }
+    }
+  }
+}
