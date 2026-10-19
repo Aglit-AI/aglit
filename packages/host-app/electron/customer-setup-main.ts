@@ -20,6 +20,9 @@ import { inspectCustomerHostPlatform } from './customer-host-platform';
 import { mountCustomerWindowsFirstPartySetup } from './customer-windows-setup-main';
 import { openCustomerDeviceConsole } from './customer-device-console';
 import { requestCustomerGuestNativeValidation } from './customer-guest-native-validation';
+import {readCustomerMacDownloadObservation} from './customer-download-guest-observation';
+import {installedCustomerGuestBaseline} from './customer-guest-baseline';
+const acceptanceContract=require('../../host-setup-shared/src/contracts/customer-download-native-acceptance.cjs');
 import type { CustomerLocalNativeValidation } from '../../host-setup-shared/src/contracts/customer-local-setup-contract';
 
 // Internal first-party IPC contract. The read-only task inspection preload does
@@ -54,6 +57,8 @@ export function mountCustomerSetup(deps: {
   const nativeGuidance = new Map<string, readonly string[]>();
   const nativeValidation = new Map<string, {
     request(action: 'start' | 'status'): Promise<CustomerLocalNativeValidation>;
+    observation(since:number,viewer?:object):Promise<any>;
+    enrollment:NativeCustomerGuestEnrollment;
     status?: CustomerLocalNativeValidation;
   }>();
   const assertRuntime = () => {
@@ -114,7 +119,9 @@ export function mountCustomerSetup(deps: {
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId: selected.id,
         browserAccountId: browserAccount?.id, employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
-      const validation = { request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
+      const validation = { enrollment,observation:async(since:number,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
+        {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint},since,...(viewer?{viewer}:{})}),
+        request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
         sshArgs, destination, installationId: owner.installationId, signal, assertLive,
       }, action) };
       // A vendor installation never stands in for accepted native browser proof.
@@ -287,5 +294,16 @@ export function mountCustomerSetup(deps: {
     ipcMain.removeHandler('customer-first-party-setup');
   };
   app.once('will-quit', dispose);
-  return { principal, custody, authority, dispose };
+  return { principal, custody, authority, dispose,
+    async readDownloadObservation(since:number,viewer?:object){
+      assertRuntime();const draft=await configuration.read(),current=await custody.current();
+      const held=current.vmId?nativeValidation.get(current.vmId):undefined;
+      if(!draft?.primaryProvider||!draft.model||!held||deps.status().state!=='ready'||current.configuration?.agentId===undefined)throw Error('Original configured customer runtime required');
+      await custody.assertLive(held.enrollment);const result=await held.observation(since,viewer);
+      if(result.runtime.agentId!==current.configuration.agentId||nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
+      const baseline=installedCustomerGuestBaseline(),provenance=held.enrollment.factoryProvenance;
+      return {configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},
+        guest:{vmId:held.enrollment.options.vmId,enrollmentSha256:acceptanceContract.hash(acceptanceContract.canonical({owner:{...held.enrollment.owner,nativeSessionId:null},hostEnrollmentId:held.enrollment.hostEnrollmentId,restoreId:held.enrollment.restoreId,revision:held.enrollment.revision,options:held.enrollment.options,artifact:held.enrollment.artifact,publisherTeamId:held.enrollment.publisherTeamId})),guestOwnerSha256:result.ownerSha256,guestIdentitySha256:result.guestIdentitySha256,providerIdentitySha256:result.providerIdentitySha256,guestSourceCommit:baseline.sourceCommit,guestFingerprint:baseline.baselineFingerprint,modelSelectionSha256:result.selectionSha256,providerAccountSha256:result.accountSha256,configurationSha256:result.configurationSha256,factoryArchiveSha256:provenance?.archiveSha256??null,factoryCheckpointSha256:provenance?.checkpointSha256??null},runtime:{...result.runtime,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt},...(result.input?{input:{...result.input,hostReadStartedAt:result.hostReadStartedAt,hostReadCompletedAt:result.hostReadCompletedAt,guestReadStartedAt:result.guestReadStartedAt,guestReadCompletedAt:result.guestReadCompletedAt}}:{})};
+    },
+  };
 }

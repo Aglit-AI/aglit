@@ -1,0 +1,908 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Native customer product observations; source-owned events, never execution authority",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "launch"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "scopeId",
+            "sourceCommit",
+            "entrySha256",
+            "appAsarSha256",
+            "executableSha256",
+            "appPath",
+            "profileIdentitySha256",
+            "nativeOwnerSha256",
+            "phase",
+            "pid",
+            "birthDigest",
+            "startedAt"
+          ],
+          "properties": {
+            "scopeId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 36,
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            },
+            "sourceCommit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "entrySha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "appAsarSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "executableSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "appPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "profileIdentitySha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "nativeOwnerSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "phase": {
+              "enum": [
+                "first",
+                "reopen"
+              ]
+            },
+            "pid": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "birthDigest": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "startedAt": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "configuration"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "draftSha256",
+            "nameSha256",
+            "instructionsSha256",
+            "provider",
+            "model"
+          ],
+          "properties": {
+            "draftSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "nameSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "instructionsSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "provider": {
+              "enum": [
+                "codex",
+                "claude",
+                "grok",
+                "gemini"
+              ]
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "guest"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vmId",
+            "enrollmentSha256",
+            "guestOwnerSha256",
+            "guestSourceCommit",
+            "guestFingerprint",
+            "modelSelectionSha256",
+            "providerAccountSha256",
+            "configurationSha256",
+            "factoryArchiveSha256",
+            "factoryCheckpointSha256",
+            "guestIdentitySha256",
+            "providerIdentitySha256"
+          ],
+          "properties": {
+            "vmId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "enrollmentSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "guestOwnerSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "guestSourceCommit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 40,
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "guestFingerprint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "modelSelectionSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "providerAccountSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "configurationSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "factoryArchiveSha256": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "factoryCheckpointSha256": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "guestIdentitySha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "maxLength": 64
+            },
+            "providerIdentitySha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "maxLength": 64
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "runtime"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sessionId",
+            "agentId",
+            "conversationSha256",
+            "toolLedgerSha256",
+            "modelReplySha256",
+            "taskId",
+            "sessionState",
+            "nativeProofSha256",
+            "nativeImageSha256",
+            "validatedAt",
+            "provider",
+            "model",
+            "hostReadStartedAt",
+            "hostReadCompletedAt",
+            "guestReadStartedAt",
+            "guestReadCompletedAt"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "agentId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "conversationSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "toolLedgerSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "modelReplySha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "taskId": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128,
+                  "pattern": "^[A-Za-z0-9._-]{1,128}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sessionState": {
+              "enum": [
+                "completed"
+              ]
+            },
+            "nativeProofSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "nativeImageSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "validatedAt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "provider": {
+              "enum": [
+                "codex",
+                "claude",
+                "grok",
+                "gemini"
+              ]
+            },
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "hostReadStartedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hostReadCompletedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "guestReadStartedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "guestReadCompletedAt": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "viewer"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "webRtcSessionId",
+            "chatSessionId",
+            "streamId",
+            "createdAt",
+            "targetSha256",
+            "firstFrameSha256",
+            "secondFrameSha256",
+            "framesDecodedBefore",
+            "framesDecodedAfter",
+            "width",
+            "height",
+            "connectedObservedAt",
+            "firstDecodedFrameSha256",
+            "secondDecodedFrameSha256"
+          ],
+          "properties": {
+            "webRtcSessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "chatSessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "streamId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "createdAt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "targetSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "firstFrameSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "secondFrameSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "framesDecodedBefore": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "framesDecodedAfter": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 8192
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 8192
+            },
+            "connectedObservedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "firstDecodedFrameSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "secondDecodedFrameSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "input"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sessionId",
+            "webRtcSessionId",
+            "streamId",
+            "inputDebugId",
+            "action",
+            "nativeActionSha256",
+            "dispatchedAt",
+            "hostReadStartedAt",
+            "hostReadCompletedAt",
+            "guestReadStartedAt",
+            "guestReadCompletedAt"
+          ],
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "webRtcSessionId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "streamId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "inputDebugId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9._-]{1,128}$"
+            },
+            "action": {
+              "enum": [
+                "key",
+                "type",
+                "click"
+              ]
+            },
+            "nativeActionSha256": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "dispatchedAt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "hostReadStartedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hostReadCompletedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "guestReadStartedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "guestReadCompletedAt": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "event",
+        "sequence",
+        "previousSha256",
+        "observedAt",
+        "payload",
+        "eventSha256"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-native-product-event-v1"
+        },
+        "event": {
+          "const": "cleanup"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "previousSha256": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "observedAt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "guest",
+            "transport"
+          ],
+          "properties": {
+            "reason": {
+              "enum": [
+                "ordinary-host-quit"
+              ]
+            },
+            "guest": {
+              "enum": [
+                "joined"
+              ]
+            },
+            "transport": {
+              "enum": [
+                "closed"
+              ]
+            }
+          }
+        },
+        "eventSha256": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  ]
+}

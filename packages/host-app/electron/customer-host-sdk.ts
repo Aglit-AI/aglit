@@ -29,7 +29,7 @@ function parse(input:unknown):CustomerHostRequest {
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
-export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
+export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>;observeResponse?:(method:string,route:string,status:number,bytes:Buffer)=>void}) {
   let closed=false;
   const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
     const window=deps.window();
@@ -148,6 +148,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
             else chunks.push(Buffer.from(chunk));
           });
           response.once('end',()=>{pending.delete(request);if(streaming){void delivery.then(()=>{if(streams.has(id)){send({type:'end'});stop(id);}});}else if(!settled){void assertSender(event).then(async()=>{if(settled)return;const bytes=Buffer.concat(chunks);try{if(auditTicket){if(typeof response.statusCode!=='number')throw Error('Actual native response status required');if(!socketEpoch?.connected||previous&&(!previous.closed||previous.id===socketEpoch.id))throw Error('Actual host control transport outcome required');const observed:CustomerHostControlTransport={kind:'authenticated-product-http',connectionId:socketEpoch.id,previousConnectionId:previous?.id??null,reconnected:Boolean(previous),previousClosed:previous?.closed??false};await deps.audit!.complete(auditTicket,response.statusCode,bytes,observed);await assertSender(event);if(await deps.connection()!==prepared.connection)throw Error('Original native connection changed');await assertSender(event);}if(settled)return;
+        try{if(deps.currentConnection()===prepared.connection)deps.observeResponse?.(prepared.operation.method,prepared.target.pathname,response.statusCode??502,bytes);}catch{/* Passive evidence cannot authorize or interrupt the product request. */}
         let protectedResult:Awaited<ReturnType<typeof chatOwner.complete>>=null;
         if(chatTicket){const original=action.request as CustomerHostRequest;const single=(key:string)=>{const value=original.query[key];if(value!==undefined&&typeof value!=='string')throw Error('Single protected chat scope required');return value;};
           protectedResult=await chatOwner.complete(chatTicket,{sessionId:original.pathParams.sessionId,agentId:single('agentId'),deviceId:single('deviceId')},response.statusCode??502,bytes);await assertSender(event);
