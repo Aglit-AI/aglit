@@ -70,7 +70,11 @@ async function google(repo,env){
  return {...empty('google-play'),state:playStates[release.releaseLifecycleState]||'unknown',version:typeof release.releaseName==='string'&&release.releaseName?release.releaseName.slice(0,64):null,build:String(code),rawState:typeof release.releaseLifecycleState==='string'?release.releaseLifecycleState.slice(0,96):null};
 }
 async function observe(config){
- const repo=path.resolve(config.repo),env=credentials(repo);
+ // Release tooling runs from a credential-free frozen source checkout.
+ // Store credentials stay in the existing configured operator directory.
+ const repo=config.operatorConfigRoot??config.repo;
+ if(typeof repo!=='string'||!path.isAbsolute(repo))throw Error('Absolute configured store operator root required');
+ const env=credentials(repo);
  const results=await Promise.allSettled([apple(repo,env),google(repo,env)]);
  return results.map((result,index)=>result.status==='fulfilled'?result.value:empty(index?'google-play':'app-store'));
 }
