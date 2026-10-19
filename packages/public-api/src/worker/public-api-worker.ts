@@ -4,7 +4,7 @@ import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
 import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
-import { canonicalPipelinePagePath } from './pipeline-catalog';
+import { canonicalPipelinePagePath, pipelinePageRedirect } from './pipeline-catalog';
 import type { PipelineEnv } from './pipeline-state';
 import {
   RemoteAuthenticationUnavailableError,
@@ -577,6 +577,8 @@ app.use('*', createRemoteRequestMiddleware());
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
+  const pipelineRedirect=pipelinePageRedirect(url,c.req.method);
+  if(pipelineRedirect){c.header('Cache-Control','private, no-store');return c.redirect(pipelineRedirect,308);}
   // The existing schema-owned email bootstrap is shared by standalone sites.
   // No other auth, user or management routes become public on these hosts.
   if(isStandaloneEmailLoginRequest(url,c.req.method)){
