@@ -295,3 +295,33 @@ Original guest health inspection uses the same loopback HTTP fallback as invento
 when legacy SDK metadata has no `httpBaseUrl`. This compatibility does not repair
 or replace SDK socket credentials: a refused socket or denied handshake remains
 explicitly blocked even when the authenticated supervisor reports a healthy runtime.
+
+Legacy website publication may finish successfully with an acknowledged native
+receipt while its lifecycle still says `pending` because Worker settlement does
+not apply to Pages. Keep that historical record immutable. A new, distinct-source
+website production lease can reuse its canonical site lane only after checking
+its completion ACK and retained receipt digest, exact source/tree/owner, closed
+native owner and children, no output/source users, and exclusive current lane
+ownership. Both fixed HTTPS endpoints (`aglit.ai/release.json` and
+`aglit-home.pages.dev/release.json`) must still identify that original website
+revision. A fresh authorization and unchanged custody are required after those
+reads. No Worker, app Pages, App Store or Play uncertainty is relaxed.
+
+The website retry that stopped before obtaining a source lane can use the normal
+read-only reconciliation: only its finished acknowledged failure, empty outputs,
+absent native owner and descendants, and null source/lane/publication settlement
+qualify. This closes failed preparation without claiming publication or deleting
+its original evidence. Adopt the listener containing these guards before retrying.
+
+```mermaid
+sequenceDiagram
+  participant P as Pipeline
+  participant N as Native website lane
+  participant H as Both fixed website origins
+  P->>N: New authenticated production lease
+  N->>N: Verify old ACK, receipt, closure and exclusive source custody
+  N->>H: Read original release revision
+  H-->>N: Both match the old source
+  N->>P: Reauthorize current lease
+  N->>N: Recheck custody, then prepare the new source
+```

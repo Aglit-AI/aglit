@@ -129,7 +129,7 @@ function inspectPublicWorker(config,job){
   try{fs.lstatSync(root);}catch(error){if(error.code==='ENOENT')continue;throw error;}
   // A closed preflight can leave only its authenticated lifecycle and empty outputs.
   // This proves no preparation; publication remains unknown and all files stay retained.
-  if(root===workspace.root&&job.resourceId==='public-worker'&&require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreflight(config,job))continue;
+  if(root===workspace.root&&['public-worker','website'].includes(job.resourceId)&&require('./pipeline-resource-lifecycle.cjs').inspectStoppedResourcePreflight(config,job))continue;
   const emptyOutputs=root===workspace.root&&fs.lstatSync(root).isDirectory()&&!fs.lstatSync(root).isSymbolicLink()&&fs.realpathSync(root)===root&&fs.readdirSync(root).join(',')==='outputs'&&fs.lstatSync(workspace.outputs).isDirectory()&&!fs.lstatSync(workspace.outputs).isSymbolicLink()&&!fs.readdirSync(workspace.outputs).length;
   if(emptyOutputs||root===workspace.root&&persistentJobOnly()||((root===legacy||root===workspace.source||root===workspace.legacySource)&&isSourceOnly(root))){
    if(preparationState==='absent')preparationState='source-only';
