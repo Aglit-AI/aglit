@@ -3923,7 +3923,7 @@ components:
             deploymentId: { type: string }
             workflowId: { type: string }
             reason: { type: string, minLength: 1, maxLength: 500 }
-    PipelineListenerContinuation: {"type":"object","additionalProperties":false,"required":["parentJobId","parentUpdatedAt","parentSource","parentBuildPid","parentBuildBirthDigest","parentBuildPlanDigest","continuedAt"],"properties":{"parentJobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"parentUpdatedAt":{"type":"integer","minimum":1},"parentSource":{"type":"string","pattern":"^[a-f0-9]{40}$"},"parentBuildPid":{"type":"integer","minimum":1},"parentBuildBirthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"parentBuildPlanDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"continuedAt":{"type":"integer","minimum":1}}}
+    PipelineListenerContinuation: {"type":"object","additionalProperties":false,"required":["parentJobId","parentUpdatedAt","parentSource","parentBuildPid","parentBuildBirthDigest","parentBuildPlanDigest","continuedAt"],"properties":{"parentJobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"parentUpdatedAt":{"type":"integer","minimum":1},"parentSource":{"type":"string","pattern":"^[a-f0-9]{40}$"},"parentBuildPid":{"type":"integer","minimum":1},"parentBuildBirthDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"parentBuildPlanDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"continuedAt":{"type":"integer","minimum":1},"kind":{"const":"windows-detached-original-v1"},"parentInspection":{"$ref":"#/components/schemas/PipelineListenerHandoffInspection"}},"dependentRequired":{"kind":["parentInspection"],"parentInspection":["kind"]}}
     PipelineListenerUpdate:
       oneOf:
         - {"type":"object","additionalProperties":false,"required":["state","source","deviceId","physicalHost","revision","requestedAt","updatedAt","oldPid","newPid","reason"],"properties":{"state":{"enum":["waiting-idle","staging-build","handoff-build","build-ready","staging","handoff","verified"]},"source":{"type":"string","pattern":"^[a-f0-9]{40}$"},"deviceId":{"const":"6274c588cc041450"},"physicalHost":{"const":"allens-macbook-pro.tailnet.ts.net"},"revision":{"type":"integer","minimum":0},"requestedAt":{"type":"integer"},"updatedAt":{"type":"integer"},"oldPid":{"type":["integer","null"],"minimum":1},"newPid":{"type":["integer","null"],"minimum":1},"reason":{"enum":["none","original-command-busy","original-feature-busy","native-outcome-unconfirmed"]},"version":{"const":2},"buildOldPid":{"type":["integer","null"],"minimum":1},"buildNewPid":{"type":["integer","null"],"minimum":1},"buildBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"},"newBirthDigest":{"type":["string","null"],"pattern":"^[a-f0-9]{64}$"}}}
@@ -3947,7 +3947,7 @@ components:
             - if: { required: [automaticPublication], properties: { automaticPublication: { const: true } } }
               then: { required: [submitForReview], properties: { submitForReview: { const: true }, flowId: { const: mobile }, resourceId: { const: testflight }, channel: { const: canary }, compileOnly: { const: false }, pairedMobileRelease: { const: false } } }
             - if: { required: [listenerPlatform] }
-              then: { required: [listenerUpdateOnly, flowId, resourceId, channel], properties: { listenerUpdateOnly: { const: true }, flowId: { const: public-api }, resourceId: { const: public-worker }, channel: { const: production } }, not: { anyOf: [{ required: [continueListenerJobId] }, { required: [expectedListenerUpdatedAt] }] } }
+              then: { required: [listenerUpdateOnly, flowId, resourceId, channel], properties: { listenerUpdateOnly: { const: true }, flowId: { const: public-api }, resourceId: { const: public-worker }, channel: { const: production } } }
             - if: { required: [continueListenerJobId] }
               then: { required: [expectedListenerUpdatedAt, listenerUpdateOnly], properties: { listenerUpdateOnly: { const: true }, resourceId: { const: public-worker }, flowId: { const: public-api }, channel: { const: production } } }
             - if: { required: [expectedListenerUpdatedAt] }
@@ -5626,7 +5626,7 @@ components:
       additionalProperties: false
       required: [kind, targetJobId, targetUpdatedAt, source, listenerKind, planDigest, ticketSha256, oldPid, oldBirthDigest, selectorSha256, configurationSha256, newScriptSha256, originalSelectorUnchanged, originalListenerLive, noSuccessor, ownedWorkIdle, checkedAt]
       properties:
-        kind: { type: string, enum: [aglit-listener-handoff-unmutated-v1, aglit-windows-listener-handoff-stopped-v1, aglit-mac-listener-handoff-rebooted-v1] }
+        kind: { type: string, enum: [aglit-listener-handoff-unmutated-v1, aglit-windows-listener-handoff-stopped-v1, aglit-windows-listener-handoff-detached-v1, aglit-mac-listener-handoff-rebooted-v1] }
         targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
         targetUpdatedAt: { type: integer, minimum: 1 }
         source: { type: string, pattern: '^[a-f0-9]{40}$' }
@@ -5644,6 +5644,15 @@ components:
         originalTaskStopped: { type: boolean, const: true }
         originalEngineClosed: { type: boolean, const: true }
         oldEnginePid: { type: integer, minimum: 2 }
+        originalSingletonsLive: { type: boolean, const: true }
+        privatePlanSha256: {"type":"string","pattern":"^[a-f0-9]{64}$"}
+        oldEngineBirthDigest: {"type":"string","pattern":"^[a-f0-9]{64}$"}
+        oldEngineExitFileTime: {"type":"string","pattern":"^[1-9][0-9]{16,18}$"}
+        selectorDaclSha256: {"type":"string","pattern":"^[a-f0-9]{64}$"}
+        commandsPid: {"type":"integer","minimum":2}
+        commandsBirthDigest: {"type":"string","pattern":"^[a-f0-9]{64}$"}
+        commandsSelectorSha256: {"type":"string","pattern":"^[a-f0-9]{64}$"}
+        commandsDaclSha256: {"type":"string","pattern":"^[a-f0-9]{64}$"}
         rebootedOriginalPid: { type: integer, minimum: 2 }
         rebootedOriginalBirthDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
         kernelBootAt: { type: integer, minimum: 1 }
@@ -5656,6 +5665,15 @@ components:
             originalListenerLive: { const: true }
           not:
             anyOf:
+              - required: [originalSingletonsLive]
+              - required: [privatePlanSha256]
+              - required: [oldEngineBirthDigest]
+              - required: [oldEngineExitFileTime]
+              - required: [selectorDaclSha256]
+              - required: [commandsPid]
+              - required: [commandsBirthDigest]
+              - required: [commandsSelectorSha256]
+              - required: [commandsDaclSha256]
               - required: [originalListenerClosed]
               - required: [originalTaskStopped]
               - required: [originalEngineClosed]
@@ -5669,6 +5687,15 @@ components:
             originalListenerLive: { const: false }
           not:
             anyOf:
+              - required: [originalSingletonsLive]
+              - required: [privatePlanSha256]
+              - required: [oldEngineBirthDigest]
+              - required: [oldEngineExitFileTime]
+              - required: [selectorDaclSha256]
+              - required: [commandsPid]
+              - required: [commandsBirthDigest]
+              - required: [commandsSelectorSha256]
+              - required: [commandsDaclSha256]
               - required: [rebootedOriginalPid]
               - required: [rebootedOriginalBirthDigest]
               - required: [kernelBootAt]
@@ -5678,9 +5705,28 @@ components:
             originalListenerLive: { const: false }
           not:
             anyOf:
+              - required: [originalSingletonsLive]
+              - required: [privatePlanSha256]
+              - required: [oldEngineBirthDigest]
+              - required: [oldEngineExitFileTime]
+              - required: [selectorDaclSha256]
+              - required: [commandsPid]
+              - required: [commandsBirthDigest]
+              - required: [commandsSelectorSha256]
+              - required: [commandsDaclSha256]
               - required: [originalTaskStopped]
               - required: [originalEngineClosed]
               - required: [oldEnginePid]
+        - required: [originalSingletonsLive, originalTaskStopped, originalEngineClosed, oldEnginePid, privatePlanSha256, oldEngineBirthDigest, oldEngineExitFileTime, selectorDaclSha256, commandsPid, commandsBirthDigest, commandsSelectorSha256, commandsDaclSha256]
+          properties:
+            kind: { const: aglit-windows-listener-handoff-detached-v1 }
+            originalListenerLive: { const: true }
+          not:
+            anyOf:
+              - required: [originalListenerClosed]
+              - required: [rebootedOriginalPid]
+              - required: [rebootedOriginalBirthDigest]
+              - required: [kernelBootAt]
     PipelineJob:
       type: object
       additionalProperties: false

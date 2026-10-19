@@ -72,6 +72,7 @@ async function waitForActualSuccessor(wrapper,file,entry){
  phase='claiming';const response=await api({action:'claim-build',jobId,platform:'win',listenerCapability:'guarded-windows-listeners-v1',listenerSource:source});
  const job=response.job;if(!job){console.log(JSON.stringify({claimed:false,jobId,source,reason:'normal admission waiting'}));return;}
  if(job.id!==jobId||job.sha!==source||job.action!=='resource-release'||job.listenerUpdateOnly!==true||job.listenerPlatform!=='win'||job.listenerUpdate?.version!==3||typeof job.lease!=='string'||!uuid.test(job.lease))throw Error('Exact original Windows claim differs');
+ if(plan.detachedOriginal){const parentBytes=await admit(path.join(state,'windows-listener-operations',plan.detachedOriginal.parentJobId,'original-custody-plan.json'));try{mod.assertDetachedContinuation(job.listenerContinuation,{...plan.profile,oldPid:plan.listeners[0].oldPid,oldBirthDigest:plan.listeners[0].oldBirthDigest,detachedOriginal:plan.detachedOriginal},JSON.parse(parentBytes));}finally{parentBytes.fill(0);}}else if(job.listenerContinuation)throw Error('Explicit continuation plan required');
  lease=job.lease;lastConfirmed=Date.now();// Native private-file admission must not block lease renewals. Serialize status
  // writes separately and keep only one periodic write queued.
  heartbeat=setInterval(async()=>{if(heartbeatPending)return;heartbeatPending=true;try{await authorize();if(!statusPending){statusPending=true;void marker().catch(()=>{lost=true;}).finally(()=>{statusPending=false;});}}catch{lost=true;}finally{heartbeatPending=false;}},15000);deadline=setInterval(()=>{if(Date.now()-lastConfirmed>60000)lost=true;},5000);
@@ -81,7 +82,7 @@ async function waitForActualSuccessor(wrapper,file,entry){
   kind=entry.kind;phase='preparing-'+kind;await marker();guard();
   // Planned command XML becomes stage evidence only after the real build ACK.
   await persist(path.join(operation,entry.kind+'-next-task.json'),{xml:entry.nextXml,sha256:entry.nextTaskXmlSha256},{exclusive:true,allowIdentical:true});
-  const prepared=await mod.prepareWindowsListenerHandoff({configurationPath,listenerKind:kind,jobId,source,sourceRoot,nextTaskXmlSha256:entry.nextTaskXmlSha256,oldPid:entry.oldPid,oldBirthDigest:entry.oldBirthDigest,oldScript:plan.oldScript,taskXmlSha256:entry.taskXmlSha256,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,initialCommandListener:false});
+  const prepared=await mod.prepareWindowsListenerHandoff({configurationPath,listenerKind:kind,jobId,source,sourceRoot,nextTaskXmlSha256:entry.nextTaskXmlSha256,oldPid:entry.oldPid,oldBirthDigest:entry.oldBirthDigest,oldScript:plan.oldScript,taskXmlSha256:entry.taskXmlSha256,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,initialCommandListener:false,...(kind==='build'&&plan.detachedOriginal?{detachedOriginal:plan.detachedOriginal}:{})});
   await persist(prepared.file,prepared.handoff,{exclusive:true});phase='prepared-'+kind;await marker();guard();
   const before=await admit(prepared.file),attempted=await mod.attemptWindowsListenerHandoff(before);guard();await persist(prepared.file,attempted,{expected:before});before.fill(0);
   phase='awaiting-'+kind+'-task-replacement';await marker();
