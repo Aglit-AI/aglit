@@ -93,11 +93,14 @@ for(const message of candidateReplies){
   const raw=bytes(relative,2097152);let artifact,artifactSha256;try{artifact=JSON.parse(raw.toString('utf8'));artifactSha256=digest(raw)}finally{raw.fill(0)};
   const a=artifact,response=a.response,meta=response?._meta,ledger=tool.fullToolData;
   if(meta?.finalMessage!==message.content.trim())continue;
-  const time=Date.parse(a.timestamp),completed=Date.parse(a.metadata?.completedAt);
+  const time=Date.parse(a.timestamp),completed=Date.parse(a.metadata?.completedAt),began=Date.parse(tool.timestamp);
   const success=r=>r&&r.isError===false&&!r.error&&r.status!=='pending_approval'&&r.status!=='pending_execution'&&r.approvalRequired!==true&&Array.isArray(r.content)&&r.content.length===1&&r.content[0]?.type==='text'&&r.content[0]?.text==='Response delivered to the user.'&&r._meta?.toolName==='p1_system'&&r._meta?.action==='respond_to_user';
   need(a.request?.toolName==='p1_system'&&a.request.arguments?.action==='respond_to_user'&&canonical(a.request.arguments)===canonical(tool.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.toolUseFileName===name&&a.metadata?.status==='completed'&&a.metadata?.isExecuting===false&&a.metadata?.approvalStatus!=='pending'&&a.metadata?.approvalStatus!=='rejected'&&(a.approvalRequired!==true||a.metadata?.approvalStatus==='approved')&&success(response)&&ledger&&success(ledger.response));
-  need(Number.isFinite(time)&&time===completed&&time===Date.parse(tool.timestamp)&&time>=Date.parse(message.timestamp)&&time>=latestUserAt&&time>=proof.validatedAt&&time<=Date.now());
-  need(['reply','complete_task'].includes(meta.responseIntent)&&meta.responseIntent===m.responseIntent&&meta.finalMessage===message.content.trim()&&canonical(ledger.response._meta)===canonical(meta)&&canonical(ledger.request)===canonical(a.request)&&ledger.metadata?.completedAt===a.metadata.completedAt);
+  // SDK history deliberately retains the original start timestamp when merging
+  // the completion row. The private artifact's completedAt is the terminal
+  // observation; the delivered message must lie inside that real execution.
+  need(Number.isFinite(time)&&Number.isFinite(began)&&time===completed&&began>=latestUserAt&&began>=proof.validatedAt&&began<=Date.parse(message.timestamp)&&time>=Date.parse(message.timestamp)&&time<=Date.now());
+  need(['reply','complete_task'].includes(meta.responseIntent)&&meta.responseIntent===m.responseIntent&&meta.finalMessage===message.content.trim()&&canonical(ledger.response._meta)===canonical(meta)&&canonical(ledger.request)===canonical(a.request)&&ledger.timestamp===a.timestamp&&ledger.metadata?.completedAt===a.metadata.completedAt);
   replyArtifacts.set(relative,artifactSha256);matches.push({toolId:tool.id,artifactSha256,responseSha256:digest(canonical(response)),dispatchSha256});
  }
  need(matches.length===1);replies.push({message,producer:'canonical-respond-to-user',receipt:matches[0]});
