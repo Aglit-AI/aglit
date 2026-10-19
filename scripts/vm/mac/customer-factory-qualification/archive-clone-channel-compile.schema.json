@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Original Agle archive-clone channel native compilation binding",
+  "$defs": {
+    "currentCompileBinding": {
+      "const": {
+        "kind": "aglit-customer-archive-clone-channel-native-compilation-v1",
+        "compileSourceCommit": "d2c8b6554b4ced63fd6196596527adec47666b4c",
+        "compilerReceiptSha256": "0a1c743180017fa14b0678b585076f2172a6ddca12b92c470cc8a28bfbf9edbf",
+        "compilerReceiptBytes": 2531,
+        "sourcePath": "packages/desktop-app/electron/customer-tart-channel.swift",
+        "sourceGitBlob": "e0fa57d16324d331f89af7503bec26c1469af743",
+        "sourceBytes": 17490,
+        "sourceSha256": "76b1f7db2d7bdd863806244a8a63a6459ad30006cd26c4553c57749d9950890e",
+        "unsignedBytes": 111480,
+        "unsignedSha256": "f7a5b73ab3ce03eb77d4b9f7c861452c0a69b7cc416e82683b4d1849d2794aae",
+        "codePrefixBytes": 110480,
+        "codePrefixSha256": "48b1189beae4dd3eee6f4a1d7b4d65a851daf684ea901029dc34e89a122bb5db",
+        "entitlementsAbsent": true,
+        "nativeCloneCapability": "native-local-archive-clone-v1"
+      }
+    }
+  }
+}
