@@ -126,9 +126,11 @@ function inspectManagedExtensionNative(options) {
       typeof receipt.extensionTreeOid !== 'string' || !/^[0-9a-f]{40}$/.test(receipt.extensionTreeOid) || !Number.isSafeInteger(receipt.revisionCount) ||
       receipt.revisionCount < 1 || receipt.revisionCount > 65535 || typeof receipt.version !== 'string' || !/^\d+(\.\d+){3}$/.test(receipt.version) ||
       !Array.isArray(receipt.files) || receipt.files.length !== 17 || new Set(receipt.files.map(r=>r.path)).size !== 17) deny();
+  const versionParts=receipt.version.split('.');
+  if (versionParts.some(p=>!/^(0|[1-9][0-9]*)$/.test(p)||Number(p)>65535) || versionParts[3]!==String(receipt.revisionCount)) deny();
   const blobs = new Map();
-  for (const row of receipt.files) {
-    if (!closed(row,['path','bytes','sha256']) || !names.includes(row.path) || !Number.isSafeInteger(row.bytes) ||
+  for (const [index,row] of receipt.files.entries()) {
+    if (!closed(row,['path','bytes','sha256']) || names[index]!==row.path || !Number.isSafeInteger(row.bytes) ||
         row.bytes < 1 || row.bytes > 16777216 || typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(row.sha256)) deny();
     const b = read(path.join(resource,row.path),16777216);
     if (b.length !== row.bytes || sha(b) !== row.sha256) deny();
