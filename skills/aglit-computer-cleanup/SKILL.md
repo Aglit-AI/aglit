@@ -179,7 +179,13 @@ an unbounded replacement pool while leaving the previous pool outside retention.
 Unknown publication custody blocks a bounded source slot; it is not permission
 to allocate another permanent source/cache per commit. Retain a migration ledger
 for legacy roots and stores, including explicit protection and actual free-byte
-readback. A merged patch, a successful empty cleanup pass, an empty candidate
+readback. Agle's reusable source transition left an independent historical public-api
+lane install outside registered-worktree cleanup. Use the exact closed migration
+cohort in `pipeline-failed-candidate-retention.py` through its existing manual
+dependency plan/recover entry point, with the durable merged recovery ref and
+original native owner/alternate, idle lane/store and pnpm entry checks. Retain all
+source, caches and publication records; no general clone adoption is implied.
+A merged patch, a successful empty cleanup pass, an empty candidate
 page or a low-space admission guard alone is not completed disk recovery.
 Verify every installed listener/helper revision, a real retention invocation and
 the requested free-space target. Failed or occupied retention attempts must not
