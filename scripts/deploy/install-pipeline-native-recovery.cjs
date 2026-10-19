@@ -70,7 +70,63 @@ function observeInstall(){
   noOtherHolder();fs.linkSync(fence,archive);const linked=fs.lstatSync(archive),currentFence=fs.lstatSync(fence);if(linked.dev!==stamp.dev||linked.ino!==stamp.ino||currentFence.dev!==stamp.dev||currentFence.ino!==stamp.ino||currentFence.nlink!==2||currentFence.uid!==stamp.uid||currentFence.mode!==stamp.mode||currentFence.size!==0)throw Error('Retained fence archive changed');fs.unlinkSync(fence);console.log(JSON.stringify({...receipt,retainedFenceArchived:true}));
  }finally{fs.closeSync(fd);}
 }
+function observeRetainedInstall(){
+ // This mode does not reconstruct a missing pre-install checkpoint. Its baseline
+ // is the actual prior successful publication pinned by the retained intent.
+ const [mode,target,intentDigest,expectedPid,expectedBirth,expectedSelector]=args;
+ const hex=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+ const keys=(value,names)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===names.split(',').sort().join(',');
+ if(args.length!==6||mode!=='--observe-retained-install'||checkpoint||!/^[a-f0-9]{40}$/.test(target)||!hex(intentDigest)||!/^\d+$/.test(expectedPid)||!hex(expectedBirth)||!hex(expectedSelector)||hash(before)!==expectedSelector)throw Error('Exact retained installation observation required');
+ const targetRoot=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(config),'release-tooling','runner-'+target,'source');
+ if(previousRoot!==targetRoot||require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:targetRoot,config,configPath})!==target)throw Error('Exact installed target source required');
+ native('git',['-C',root,'merge-base','--is-ancestor',target,source]);
+ const intentFile=path.join(config.stateDirectory,'native-recovery-install-'+target+'.json'),intentBytes=read(intentFile),intent=JSON.parse(intentBytes),store=existingStore;
+ const allowed='version,kind,source,previousSource,deviceId,physicalHost,label,oldPid,oldBirthDigest,selectorSha256,publication,listenerUpdate,credentialsChanged,preservedPublishedListenerClaims,preservedFailedPublishers,requestedAt,state';
+ if(hash(intentBytes)!==intentDigest||!keys(intent,allowed)||intent.version!==1||intent.kind!=='original-pipeline-native-consumer-install'||intent.source!==target||!/^[a-f0-9]{40}$/.test(intent.previousSource)||intent.previousSource===target||intent.deviceId!=='6274c588cc041450'||intent.physicalHost!=='allens-macbook-pro.tailnet.ts.net'||intent.label!==label||intent.state!=='attempted'||!Number.isSafeInteger(intent.oldPid)||intent.oldPid<2||!hex(intent.oldBirthDigest)||!hex(intent.selectorSha256)||!Number.isSafeInteger(intent.requestedAt)||intent.requestedAt<0||intent.requestedAt>Date.now()||intent.publication!==false||intent.listenerUpdate!==false||intent.credentialsChanged!==false||!store)throw Error('Exact attempted source-only installation required');
+ const priorRoot=path.join(require('./pipeline-build-lane.cjs').pipelineRoot(config),'release-tooling','runner-'+intent.previousSource,'source'),current=before.toString('utf8');
+ if(plist.ProgramArguments[1]!==path.join(targetRoot,'scripts/deploy/pipeline-private-proxy.cjs')||current.split(targetRoot).length!==3||hash(Buffer.from(current.split(targetRoot).join(priorRoot)))!==intent.selectorSha256)throw Error('Original selector transition changed');
+ function preservedHistory(){
+  for(const records of [intent.preservedPublishedListenerClaims,intent.preservedFailedPublishers]){
+   if(!Array.isArray(records))throw Error('Original native history required');
+   for(const item of records)if(!keys(item,'id,recordSha256')||!hex(item.recordSha256)||hash(read(store.jobFile(item.id)))!==item.recordSha256)throw Error('Preserved native history changed');
+  }
+ }
+ preservedHistory();
+ const baselines=intent.preservedPublishedListenerClaims.map(item=>({item,job:store.get(item.id)})).filter(({job})=>job.source===intent.previousSource);
+ if(baselines.length!==1)throw Error('One actual prior published source baseline required');
+ const {item:baselinePin,job:baseline}=baselines[0],execution=baseline.workerExecution;
+ if(!['worker-published','listeners-claiming'].includes(baseline.state)||baseline.sourceRoot!==priorRoot||!execution||execution.exitCode!==0||execution.signal!==null||!Number.isSafeInteger(execution.closedAt)||execution.closedAt>baseline.updatedAt||baseline.updatedAt>=intent.requestedAt||baseline.configDigest!==configDigest||JSON.stringify(baseline.credentialDigests)!==JSON.stringify(credentials)||!require('./pipeline-native-recovery-continuation.cjs').closedPublishedListenerClaim(store,baseline,config,source))throw Error('Actual prior publication/configuration baseline changed');
+ function oldClosed(){try{const birth=native('/bin/ps',['-p',String(intent.oldPid),'-o','lstart=']);if(!birth||hash(birth)===intent.oldBirthDigest)throw Error('Original proxy closure unconfirmed');}catch(error){if(error.status!==1||String(error.stdout||'').trim())throw error;}}
+ // Native birth and unchanged file timestamps prove these current original
+ // listeners predate the attempted installation; no before-snapshot is invented.
+ function originalListeners(){return ['build','commands'].map(kind=>{
+  const serviceLabel='ai.aglit.pipeline.'+kind,file=path.join(os.homedir(),'Library/LaunchAgents',serviceLabel+'.plist'),bytes=read(file,65536,false),selected=JSON.parse(native('/usr/bin/plutil',['-convert','json','-o','-','-'],bytes));
+  const text=native('/bin/launchctl',['print','gui/'+process.getuid()+'/'+serviceLabel]),pid=Number(text.match(/^\s*pid = (\d+)\s*$/m)?.[1]),birth=native('/bin/ps',['-p',String(pid),'-o','lstart=']),startedAt=Date.parse(birth),stamp=fs.lstatSync(file);
+  const lock=path.join(config.stateDirectory,kind==='build'?'build-runner.lock':'command-runner.lock'),lockStamp=fs.lstatSync(lock);
+  if(!Number.isSafeInteger(pid)||pid<2||!Number.isFinite(startedAt)||startedAt>=intent.requestedAt||stamp.birthtimeMs>intent.requestedAt||stamp.mtimeMs>intent.requestedAt||stamp.ctimeMs>intent.requestedAt||lockStamp.birthtimeMs>intent.requestedAt||lockStamp.mtimeMs>intent.requestedAt||selected.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath||read(lock,32,false).toString().trim()!==String(pid))throw Error('Original listener predating installation required');
+  return{label:serviceLabel,pid,birthDigest:hash(birth),selectorSha256:hash(bytes),programArguments:selected.ProgramArguments};
+ });}
+ const listeners=originalListeners(),history=()=>JSON.stringify(store.list().map(job=>[job.id,hash(read(store.jobFile(job.id)))])),historyBefore=history(),installed=owner();
+ if(installed.pid!==Number(expectedPid)||installed.birthDigest!==expectedBirth||installed.pid===intent.oldPid||native('/bin/ps',['-p',String(installed.pid),'-o','command='])!==plist.ProgramArguments.join(' ')||!native('/usr/sbin/lsof',['-nP','-a','-p',String(installed.pid),'-iTCP:18766','-sTCP:LISTEN','-Fn']).split('\n').includes('n127.0.0.1:18766'))throw Error('Exact installed native occurrence required');
+ const socket=path.join(config.stateDirectory,'native-recovery.sock'),socketStamp=fs.lstatSync(socket);
+ if(fs.realpathSync(socket)!==socket||!socketStamp.isSocket()||socketStamp.uid!==process.getuid()||(socketStamp.mode&0o777)!==0o600||socketStamp.nlink!==1||!native('/usr/sbin/lsof',['-nP','-a','-p',String(installed.pid),'-U','-Fn']).split('\n').includes('n'+socket))throw Error('Exact installed operator socket required');
+ oldClosed();nativeIdle(store,target);custody();
+ const fence=path.join(store.root,'claim.lock'),fd=fs.openSync(fence,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW),stamp=fs.fstatSync(fd),archive=fence+'.observed-install-'+target;
+ const same=s=>['dev','ino','uid','mode','nlink','size','mtimeMs','ctimeMs'].every(k=>s[k]===stamp[k]);
+ try{
+  if(!stamp.isFile()||stamp.nlink!==1||stamp.uid!==process.getuid()||(stamp.mode&0o777)!==0o600||stamp.size!==0||stamp.birthtimeMs>intent.requestedAt)throw Error('Exact retained empty installation fence required');
+  const noOtherHolder=()=>{if(!same(fs.fstatSync(fd))||!same(fs.lstatSync(fence))||native('/usr/sbin/lsof',['-t','--',fence]).split(/\s+/).some(pid=>Number(pid)!==process.pid))throw Error('Retained installation fence still owned or changed');};
+  noOtherHolder();oldClosed();nativeIdle(store,target);custody();preservedHistory();
+  require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:targetRoot,config,configPath});
+  if(history()!==historyBefore||hash(read(intentFile))!==intentDigest||JSON.stringify(owner())!==JSON.stringify(installed)||JSON.stringify(originalListeners())!==JSON.stringify(listeners)||['dev','ino','uid','mode','nlink','mtimeMs','ctimeMs'].some(k=>fs.lstatSync(socket)[k]!==socketStamp[k]))throw Error('Observed installation custody changed');
+  noOtherHolder();
+  const receipt={...intent,applied:true,observationOnly:true,observerSource:source,observedAt:Date.now(),state:'installed-source-only',newPid:installed.pid,newBirthDigest:installed.birthDigest,intentSha256:intentDigest,configDigest,credentialDigests:credentials,priorPublishedBaseline:{id:baseline.id,recordSha256:baselinePin.recordSha256},observedOriginalListeners:listeners,nativeHistorySha256:hash(historyBefore),retainedFence:{dev:stamp.dev,inode:stamp.ino,archive},authority:'observed existing source selector and native owner only; no publication, listener, VM or access authority'};
+  fs.writeFileSync(intentFile+'.receipt.json',JSON.stringify(receipt)+'\n',{flag:'wx',mode:0o600});
+  noOtherHolder();fs.linkSync(fence,archive);const linked=fs.lstatSync(archive),currentFence=fs.lstatSync(fence);if(linked.dev!==stamp.dev||linked.ino!==stamp.ino||currentFence.dev!==stamp.dev||currentFence.ino!==stamp.ino||currentFence.nlink!==2||currentFence.uid!==stamp.uid||currentFence.mode!==stamp.mode||currentFence.size!==0)throw Error('Retained fence archive changed');fs.unlinkSync(fence);console.log(JSON.stringify({...receipt,retainedFenceArchived:true}));
+ }finally{fs.closeSync(fd);}
+}
 if(args[0]==='--observe-install'){observeInstall();return;}
+if(args[0]==='--observe-retained-install'){observeRetainedInstall();return;}
 const old=owner(),plan={version:1,kind:'original-pipeline-native-consumer-install',source,previousSource,deviceId:'6274c588cc041450',physicalHost:'allens-macbook-pro.tailnet.ts.net',label,oldPid:old.pid,oldBirthDigest:old.birthDigest,selectorSha256:hash(before),publication:false,listenerUpdate:false,credentialsChanged:false,preservedPublishedListenerClaims:existingStore?existingStore.list().filter(job=>require('./pipeline-native-recovery-continuation.cjs').closedPublishedListenerClaim(existingStore,job,config,source)).map(job=>({id:job.id,recordSha256:hash(read(existingStore.jobFile(job.id)))})):[],preservedFailedPublishers:existingStore?existingStore.list().filter(job=>require('./pipeline-native-recovery-continuation.cjs').closedFailedPublisher(existingStore,job,config,source)).map(job=>({id:job.id,recordSha256:hash(read(existingStore.jobFile(job.id)))})):[],...(checkpoint?{continuationCheckpointDigest:hash(JSON.stringify(checkpoint))}:{})};
 let heldFence,installationAttempted=false,installationConfirmed=false;
 (async()=>{
