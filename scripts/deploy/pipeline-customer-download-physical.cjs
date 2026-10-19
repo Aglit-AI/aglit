@@ -104,7 +104,7 @@ function processClosed(native){const r=spawnSync('/bin/ps',['-p',String(native.p
 function admitRuntime(pins,nativeFiles){
  runtimePins(pins);need(process.platform==='darwin'&&process.arch==='arm64'&&process.getuid()===501&&process.version==='v25.6.0'&&fs.realpathSync(process.execPath)===NODE);
  const identity=nativeText('/usr/sbin/ioreg',['-rd1','-c','IOPlatformExpertDevice']),ids=[...identity.matchAll(/"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"/g)];need(ids.length===1&&ids[0][1].toLowerCase()===UUID);
- need(nativeText('/usr/bin/csrutil',['authenticated-root','status'],4096).trim()==='Authenticated Root status: enabled.');
+ need(['Authenticated Root status: enabled','Authenticated Root status: enabled.'].includes(nativeText('/usr/bin/csrutil',['authenticated-root','status'],4096).trim()));
  const expected=[pins.node,...pins.libraries];need(Array.isArray(nativeFiles)&&nativeFiles.length===expected.length&&new Set(nativeFiles.map(x=>x.fd)).size===nativeFiles.length&&new Set(nativeFiles.map(x=>x.path)).size===nativeFiles.length);
  const held=[],identityOf=s=>({device:s.dev.toString(),inode:s.ino.toString(),size:s.size.toString(),uid:s.uid.toString(),mode:s.mode.toString(),mtimeNs:s.mtimeNs.toString(),ctimeNs:s.ctimeNs.toString()});
  for(const item of expected){
@@ -271,7 +271,7 @@ def namespace(pins):
  for item in [pins['node']]+pins['libraries']:
   closed(item,['path','size','sha256','uid','mode']+(['version'] if item is pins['node'] else []));need(type(item['path'])==str and item['path'].startswith('/opt/homebrew/Cellar/') and os.path.normpath(item['path'])==item['path'] and item['path'] not in expected and item['uid']==501 and item['mode']==(0o555 if item is pins['node'] else 0o444) and type(item['size'])==int and 0<item['size']<=268435456 and re.fullmatch('[a-f0-9]{64}',item['sha256']));expected[item['path']]=item;total+=item['size']
  need(total<=1073741824 and pins['node']=={'path':NODE,'version':'v25.6.0','size':68384,'sha256':NODE_SHA,'uid':501,'mode':0o555})
- r=subprocess.run(['/usr/bin/csrutil','authenticated-root','status'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=True);need(not r.stderr and r.stdout.strip()==b'Authenticated Root status: enabled.')
+ r=subprocess.run(['/usr/bin/csrutil','authenticated-root','status'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=True);need(not r.stderr and r.stdout.strip() in [b'Authenticated Root status: enabled',b'Authenticated Root status: enabled.'])
  pending=[(NODE,())];seen={};edges=[];identities=[];aliases=[]
  while pending:
   selected,inherited=pending.pop(0)
