@@ -1,3 +1,4 @@
+import { readHostSnapshotJobs } from './pipeline-host-snapshot';
 import { pipelineSqlCost } from './pipeline-sql-cost';
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
 import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
@@ -945,16 +946,10 @@ export class PipelineState {
               if(baseline?.action==='build'&&baseline.deploymentTarget!=='host-controller')visible.set(baseline.id,baseline);
             }
           }
-          // Keep these device/receipt lookups within host jobs, even when a
-          // general state/order index would otherwise scan the entire history.
-          const target="json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS(SELECT 1 FROM json_each(json_extract(jobs.data,'$.deviceIds')) WHERE value=?)";
-          for(const filter of ["json_extract(data,'$.action')='build'", "json_extract(data,'$.action')='build' AND state='succeeded'", "json_extract(data,'$.action') IN ('canary','promote')", "json_extract(data,'$.action') IN ('canary','promote') AND state!='cancelled'", "json_extract(data,'$.action') IN ('canary','promote') AND state='succeeded' AND json_type(data,?)='object'"]){
-            const receiptPath='$.hostControllerReceipts."'+device.deviceId+'"',hasReceipt=filter.includes('json_type');
-            const args=hasReceipt?[device.deviceId,receiptPath,receiptPath+'.checkedAt']:[device.deviceId];
-            const order=hasReceipt?'json_extract(data,?) DESC, created_at DESC':'created_at DESC';
-            const rows=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs INDEXED BY jobs_host_action_created WHERE '+target+' AND '+filter+' ORDER BY '+order+' LIMIT 1',...args)];
-            for(const row of rows){const job=JSON.parse(row.data) as PipelineJob;hostVisible.set(job.id,job);if(job.releaseId){const release=this.read(job.releaseId);if(release?.deploymentTarget==='host-controller')hostVisible.set(release.id,release);}}
-          }
+        }
+        for(const row of readHostSnapshotJobs(this.ctx.storage,pipelineTargets().flatMap(team=>team.devices.map(device=>device.deviceId)))){
+          const job=JSON.parse(row.data) as PipelineJob;hostVisible.set(job.id,job);
+          if(job.releaseId&&!hostVisible.has(job.releaseId)){const release=this.read(job.releaseId);if(release?.deploymentTarget==='host-controller')hostVisible.set(release.id,release);}
         }
         const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
         const projectJob=(value:PipelineJob)=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.hostAcceptance)job.hostAcceptance=Object.fromEntries(Object.entries(job.hostAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};const successor=[...this.ctx.storage.sql.exec<{data:string}>("SELECT successor.data FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=? AND json_extract(successor.data,'$.listenerUpdate.state')='verified'",job.id)][0];const continued=successor?JSON.parse(successor.data) as PipelineJob:undefined;return {...job,...(continued?{listenerContinuedBy:{jobId:continued.id,source:continued.sha!,verifiedAt:continued.listenerUpdate!.updatedAt}}:{}),...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};};

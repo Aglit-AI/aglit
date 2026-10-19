@@ -129,3 +129,13 @@ ownership or release guards. A SQL fingerprint is the eight-digit unsigned
 FNV-1a hash of the exact statement text (UTF-16 code units); map it against source
 or a bounded native replay. Cloudflare account totals remain the authority for
 overall usage, and log sampling is not a substitute for those totals.
+
+The Pipeline dashboard batches host-history selection across configured devices.
+One indexed build cursor preserves early exit once every device has its latest
+build and latest successful build. Three SQL window queries select each device's
+latest deployment, latest non-cancelled deployment and latest successful receipt.
+The receipt query retains SQLite's original checkedAt/createdAt ordering, including
+null and legacy scalar values. The returned display projection contains at most
+five candidates per device; final job-ID deduplication and lease redaction remain
+unchanged. This is a read-path change: no indexes, projection tables, triggers,
+heartbeat writes, ownership gates or retention policies are added.
