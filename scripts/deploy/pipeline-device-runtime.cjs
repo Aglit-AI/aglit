@@ -40,6 +40,25 @@ function createPipelineDeviceRuntime({directory,PipelineState,env}){
   // lease claim or build scheduling starts merely because the process exists.
   storage:opened.storage,
   initialize(){if(state||closing)throw Error('Pipeline device engine already initialized or closing');opened.storage.transactionSync(()=>{state=new PipelineState(ctx,env);});},
+  initializeRecovery({held,verify,record}){
+   if(state||active||closing||background.size)throw Error('Unactivated original runtime required');
+   const p=held.plan,key='__device_engine_recovery:'+held.operationId;
+   const {custody}=require('./pipeline-device-custody.cjs');
+   let next,receipt;
+   opened.storage.transactionSync(()=>{
+    verify();
+    const old=JSON.parse(opened.storage.sql.exec("SELECT value FROM _pipeline_values WHERE key='__device_engine'").one().value);
+    if(old.source!==p.engineSource||old.sha256!==p.engineSha256||old.root!==p.previousTransportRoot||record.source!==p.source||record.sha256!==p.nextEngineSha256||record.root!==p.sourceRoot||opened.storage.sql.exec('SELECT 1 FROM _pipeline_values WHERE key=?',key).toArray().length)throw Error('Original maintenance engine compare-and-swap changed');
+    if(JSON.stringify(custody(opened.storage.sql,held.operationId))!==JSON.stringify(p.activeCustody))throw Error('Original preactivation custody changed');
+    if(opened.storage.sql.exec("SELECT 1 FROM jobs WHERE state IN ('running','dispatching') LIMIT 1").toArray().length||opened.storage.sql.exec('SELECT 1 FROM feature_leases WHERE expires_at>=? LIMIT 1',Date.now()).toArray().length||opened.storage.sql.exec('SELECT 1 FROM feature_holds LIMIT 1').toArray().length)throw Error('Original work is still active');
+    next=new PipelineState(ctx,env);
+    if(background.size||JSON.stringify(custody(opened.storage.sql,held.operationId,p.activeCustody.tables.map(t=>t.name)))!==JSON.stringify(p.activeCustody))throw Error('Engine constructor changed retained custody');
+    receipt={version:1,kind:'published-pipeline-engine-recovery',operationId:held.operationId,previousSource:p.engineSource,previousEngineSha256:p.engineSha256,source:record.source,engineSha256:record.sha256,publicationJobId:p.publicationJobId,publicationDigest:p.publicationDigest,epoch:p.epoch,manifestHash:p.manifestHash,chain:p.chain,custodySha256:p.activeCustody.sha256,committedAt:Date.now()};
+    opened.storage.sql.exec("UPDATE _pipeline_values SET value=? WHERE key='__device_engine'",JSON.stringify(record));
+    opened.storage.sql.exec('INSERT INTO _pipeline_values(key,value) VALUES(?,?)',key,JSON.stringify(receipt));
+   });
+   state=next;return receipt;
+  },
   activate(){if(!state||active||closing)throw Error('Verified original Pipeline engine required');active=true;opened.startAlarms(()=>serial(()=>state.alarm()));},
   get active(){return active&&!closing;},
   async dispatch(payload){if(!active||closing)return unavailable();const deadline=performance.now()+15000;return serial(()=>performance.now()>deadline?Response.json({error:'Pipeline queue wait expired; no operation admitted'},{status:503}):state.fetch(new Request('https://pipeline.internal/',{method:'POST',body:JSON.stringify(payload)})));},
