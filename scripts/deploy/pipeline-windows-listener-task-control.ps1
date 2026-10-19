@@ -52,12 +52,25 @@ public sealed class AglitOriginalListenerControl:IDisposable {
  Need ((Get-FileHash -LiteralPath $a.nodeExecutable -Algorithm SHA256).Hash.ToLowerInvariant()-ceq$a.nodeSha256)
  Need ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$a.nativeCheckedAt-le15000)
  $old.Alive();$engine.Alive()
+ # The singleton still has its original WRITE-access owner. Observe its bounded
+ # identity/PID bytes while these exact process occurrences remain held/live.
+ # The archive phase applies the unchanged strict no-writer custody after exit.
+ $ErrorActionPreference='Continue'
+ $lockRaw=& 'C:\Program Files\nodejs\node.exe' $authorizer '--observe-live-lock' $r.jobId $r.source $r.planSha256 $r.kind
+ $lockExit=$LASTEXITCODE;$ErrorActionPreference='Stop';Need ($lockExit-eq0)
+ $lockObservation=($lockRaw-join[Environment]::NewLine)|ConvertFrom-Json
+ Need ($lockObservation.observationOnly-eq$true-and$lockObservation.jobId-ceq$r.jobId-and$lockObservation.source-ceq$r.source-and$lockObservation.kind-ceq$r.kind-and$lockObservation.oldPid-eq$entry.oldPid)
+ $old.Alive();$engine.Alive()
+ $task=$folder.GetTask($entry.name)
+ Need ([int]$task.State-eq4-and$task.GetInstances(0).Count-eq1-and[int]$task.GetInstances(0).Item(1).EnginePID-eq$entry.enginePid-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
+ Need (@(Get-CimInstance Win32_Process -Filter ('ParentProcessId='+$entry.oldPid) -OperationTimeoutSec 5).Count-eq0)
+ Need ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()-$a.nativeCheckedAt-le15000)
  # This is the only stopping operation, admitted by an actual one-shot attempt.
  $task.Stop(0)
  $old.WaitClosed();$engine.WaitClosed()
  $task=$folder.GetTask($entry.name)
  Need ([int]$task.State-eq3-and$task.GetInstances(0).Count-eq0-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$entry.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$entry.securityDescriptor)
- $archiveExpectation=@{jobId=$r.jobId;source=$r.source;kind=$r.kind;oldPid=$entry.oldPid;lock=$a.lock}|ConvertTo-Json -Depth 12 -Compress
+ $archiveExpectation=@{jobId=$r.jobId;source=$r.source;kind=$r.kind;oldPid=$entry.oldPid;lock=$lockObservation.lock}|ConvertTo-Json -Depth 12 -Compress
  $ErrorActionPreference='Continue'
  $archiveRaw=$archiveExpectation|& 'C:\Program Files\nodejs\node.exe' $authorizer '--archive-lock' $r.jobId $r.source $r.planSha256 $r.kind
  $archiveExit=$LASTEXITCODE;$ErrorActionPreference='Stop';Need ($archiveExit-eq0)

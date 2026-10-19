@@ -314,3 +314,35 @@ original records and inspect; do not reconstruct a phase or rerun an attempt.
 The strict native idle contract still needs a genuinely child-free original
 listener. Background verification probes are allowed to finish within the
 bounded wait; their presence is never treated as an idle proof or ignored.
+
+### Live singleton lifetime
+
+A running original listener keeps a WRITE-access singleton descriptor open. Its
+PID file is observed through a dedicated bounded live-read phase after the
+controller holds and rechecks the exact original process occurrences, task XML,
+source, profile and admitted attempt. This observation supplies only the original
+file identity/stamps and matching PID bytes; it does not prove immutable custody
+or authorize task control. After the real task/process closure, archival still
+requires the unchanged native immutable-file owner/DACL/no-writer check and the
+same file identity/stamps/hash. Code, credentials, configuration and private
+handoff custody keep their existing strict readers throughout. No generic
+file-sharing guard is relaxed, and an unknown post-closure writer still blocks
+archival and successor startup.
+
+
+### Interrupted update of an existing original pair
+
+The read-only inspector admits a retained original-pair owner plan only while
+both original listeners are still live, idle, and bound to their saved task XML,
+DACL, engine, PID/birth, source/profile and verified command-predecessor receipt.
+The original build wrapper must remain attempted, the original owner must be
+closed with a stale lease checkpoint, and no proposed successor, command-stage
+handoff, adoption, verified receipt or stopped-lock evidence may exist. Legacy
+prewritten command XML is admitted only as exact private planning metadata from
+that same frozen plan; all original evidence is retained. The existing legacy
+inspection path and backend reconciliation receipt contract remain unchanged.
+
+New owners persist each next-task XML only when entering that actual stage. In
+particular, command next-task metadata is written after the real build successor
+acknowledgement, before preparing its own command handoff. No task operation or
+startup acknowledgement is performed by inspection.
