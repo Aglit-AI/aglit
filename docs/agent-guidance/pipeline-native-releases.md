@@ -94,6 +94,32 @@ pin still requires its exact SHA in fresh verified master history and the adapte
 capability observed for that SHA; omitted optional capability fields retain only
 the same commit's prior observation, while explicit false revokes it.
 
+Mobile Production has an independent **App Store publication** choice. With
+automatic mobile delivery enabled, `manual` submits the supported iOS build for
+Apple review with manual publication; Android retains its paired internal and
+production delivery. `after-approval` also authorizes publication after Apple
+approval and requires the source's verified automatic-publication capability.
+Existing policies without this field retain their after-approval behavior. Only
+the existing authenticated operator configuration control may change the choice,
+and only for mobile Production. Omitted fields preserve an existing choice.
+Changing to manual blocks automatic-publication jobs at admission and subsequent
+authorization; it does not rewrite a store version or claim a prior publication.
+Apple review, source capability, native custody, policy and quarantine gates still
+apply. Upload, review submission, tester availability and publication remain
+separate evidence.
+
+```mermaid
+flowchart LR
+  Source[Verified mobile source] --> Gates[Existing native and release gates]
+  Gates --> Build[Signed build and TestFlight]
+  Build --> Review[Apple review submission]
+  Review --> Approval[Apple approval]
+  Approval --> Choice{Production publication choice}
+  Choice -->|manual| Operator[Operator publishes in App Store Connect]
+  Choice -->|after-approval| Store[App Store publishes]
+  Gates --> Android[Same Android bundle to internal and production]
+```
+
 After operator reconciliation proves an automatic attempt stopped idle with
 absent/source-only preparation and no Apple build (or no Android publication
 claim), CD may create a distinct retry job. Original failures and inspections

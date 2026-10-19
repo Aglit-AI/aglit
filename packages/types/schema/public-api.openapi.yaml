@@ -3857,6 +3857,10 @@ components:
         rollbackEnabled: { type: boolean, default: false }
         autoRollbackEnabled: { type: boolean, default: false }
         autoDeployEnabled: { type: boolean, default: false }
+        appStorePublication:
+          type: string
+          enum: [manual, after-approval]
+          description: Mobile Production only. Automatic review submission can wait for manual App Store publication or publish after Apple approval. Omission preserves the existing after-approval behavior.
         steps:
           type: array
           maxItems: 10
@@ -3896,6 +3900,10 @@ components:
             rollbackEnabled: { type: boolean }
             autoRollbackEnabled: { type: boolean, default: false }
             autoDeployEnabled: { type: boolean, default: false }
+            appStorePublication:
+              type: string
+              enum: [manual, after-approval]
+              description: Valid only for mobile Production. Omission preserves the current publication choice.
             steps:
               type: array
               maxItems: 10

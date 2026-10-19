@@ -7,6 +7,7 @@ import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { strictObject, idPattern, type PipelineJob } from './pipeline-contract';
 import { pipelineFlows } from './pipeline-catalog';
 import { pipelineTargets } from './pipeline-targets';
+import { parseAppStorePublication } from './pipeline-mobile-review-intent';
 export type Policy = components['schemas']['PipelinePolicy'];
 export type Control = components['schemas']['PipelineControlRequest'];
 export class PipelinePolicyConflict extends Error {}
@@ -16,14 +17,15 @@ export function parseControl(value:unknown):Control {
   if(value&&typeof value==='object'&&['verify-host-features','renew-host-features','attempt-host-feature','review-host-features','authorize-host-prompt'].includes(String((value as {action?:string}).action)))return parseHostControl(value);
   if(value&&typeof value==='object'&&(value as {action?:string}).action==='review-guest-ui')return parseGuestUiReview(value);
   if(value&&typeof value==='object'&&(value as {action?:string}).action==='verify-features')return parseVerifyFeatures(value);
-  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','steps','releaseId','stepId','deploymentId','workflowId','reason']);
+  strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','appStorePublication','steps','releaseId','stepId','deploymentId','workflowId','reason']);
   if(!['configure','complete-step','bypass-workflow','retry-workflow','bypass-capacity'].includes(String(value.action))||!pipelineFlows.some(f=>f.id===value.flowId)||!['canary','production'].includes(String(value.channel))||
     typeof value.requestId!=='string'||!idPattern.test(value.requestId)||!Number.isSafeInteger(value.expectedRevision)||Number(value.expectedRevision)<0)throw Error('Invalid policy request');
   if(value.action==='configure'){
-    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','steps']);
+    strictObject(value,['action','requestId','flowId','channel','expectedRevision','deployEnabled','rollbackEnabled','autoRollbackEnabled','autoDeployEnabled','appStorePublication','steps']);
     if(typeof value.deployEnabled!=='boolean'||typeof value.rollbackEnabled!=='boolean'||!Array.isArray(value.steps)||value.steps.length>10)throw Error('Invalid transition policy');
     if(value.autoRollbackEnabled!==undefined&&typeof value.autoRollbackEnabled!=='boolean'||value.autoRollbackEnabled===true&&(value.flowId!=='desktop'||value.rollbackEnabled!==true))throw Error('Automatic rollback requires Desktop rollbacks to be enabled');
     if(value.autoDeployEnabled!==undefined&&(typeof value.autoDeployEnabled!=='boolean'||value.autoDeployEnabled&&(!value.deployEnabled||value.flowId!=='desktop'&&value.steps.length!==0)))throw Error('Automatic release requires an enabled transition; resource releases require no manual gates');
+    parseAppStorePublication(value.appStorePublication,value.flowId,value.channel);
     const ids=new Set<string>();
     for(const step of value.steps){
       strictObject(step,['id','type','label','notBefore']);
@@ -57,8 +59,9 @@ export class PipelinePolicies {
       if(policy.revision!==control.expectedRevision)throw new PipelinePolicyConflict('Policy changed; refresh before editing');
       if(control.action==='configure'){
         policy.revision++;policy.deployEnabled=control.deployEnabled;policy.rollbackEnabled=control.rollbackEnabled;policy.autoRollbackEnabled=control.autoRollbackEnabled??false;policy.autoDeployEnabled=control.autoDeployEnabled??false;policy.steps=control.steps;policy.approvals=[];
+        if(control.appStorePublication!==undefined)policy.appStorePublication=control.appStorePublication;
       }else if(control.action==='complete-step'){
-        if(!release||!(release.action==='build'&&release.state==='succeeded'&&release.build?.receiptDigest||release.action==='resource-release'&&release.flowId===control.flowId&&(release.channel===control.channel||release.flowId==='mobile'&&release.pairedMobileRelease)&&release.state==='queued'))throw new PipelinePolicyConflict('Select an immutable successful release');
+        if(!release||!(release.action==='build'&&release.state==='succeeded'&&release.build?.receiptDigest||release.action==='resource-release'&&release.flowId===control.flowId&&(release.channel===control.channel||release.flowId==='mobile'&&(release.pairedMobileRelease||release.submitForReview))&&release.state==='queued'))throw new PipelinePolicyConflict('Select an immutable successful release');
         if(release.action==='build'&&control.flowId!=='desktop')throw new PipelinePolicyConflict('This release belongs to Desktop; other release adapters are not connected');
         const index=policy.steps.findIndex(s=>s.id===control.stepId&&s.type==='manual-qa');
         if(index<0)throw new PipelinePolicyConflict('Manual workflow step not found');
@@ -71,7 +74,7 @@ export class PipelinePolicies {
       return policy;
     });
   }
-  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'|'flowId'|'channel'|'pairedMobileRelease'|'automaticPublication'>):string|null {
+  blocking(job:Pick<PipelineJob,'action'|'deviceIds'|'releaseId'|'verifyLegacyController'|'flowId'|'channel'|'pairedMobileRelease'|'automaticPublication'|'submitForReview'>):string|null {
     if(['build','inventory','sanity','maintenance'].includes(job.action)||job.action==='reconcile'&&!job.verifyLegacyController)return null;
     const channel=job.action==='resource-release'?job.channel:job.action==='canary'?'canary':job.action==='promote'?'production':pipelineTargets().find(t=>t.devices.some(d=>job.deviceIds.includes(d.deviceId)))?.channel;
     if(channel!=='canary'&&channel!=='production')return 'Unknown transition target';
@@ -79,8 +82,8 @@ export class PipelinePolicies {
     if(job.action==='rollback')return policy.rollbackEnabled?null:'Rollbacks disabled for this transition';
     if(!policy.deployEnabled)return 'Deploys disabled for this transition';
     if(job.action==='permission-reset')return null; // Follow-up belongs to an already verified deployment; still honors its deploy kill switch.
-    if(job.automaticPublication){const production=this.read('mobile','production');if(!production.deployEnabled||!production.autoDeployEnabled||production.steps.length)return 'Automatic App Store production publication is disabled or gated';}
-    const policies=job.action==='resource-release'&&(job.pairedMobileRelease||job.automaticPublication)?[policy,this.read('mobile',channel==='canary'?'production':'canary')]:[policy];
+    if(job.automaticPublication){const production=this.read('mobile','production');if(!production.deployEnabled||!production.autoDeployEnabled||production.steps.length||production.appStorePublication==='manual')return 'Automatic App Store production publication is disabled or gated';}
+    const policies=job.action==='resource-release'&&(job.pairedMobileRelease||job.submitForReview||job.automaticPublication)?[policy,this.read('mobile',channel==='canary'?'production':'canary')]:[policy];
     for(const targetPolicy of policies){
     if(!targetPolicy.deployEnabled)return 'Deploys disabled for a mobile release target';
     for(const step of targetPolicy.steps){
