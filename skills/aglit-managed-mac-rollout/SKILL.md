@@ -222,6 +222,36 @@ original task/run identities and their actual owners, then inspect a real captur
 before claiming display recovery. Do not automatically replay deployment or
 approval actions after a restart.
 
+An authorized guest WindowServer restart can log out Aqua, stop its managed
+supervisor and leave an orphan runtime alive with the SDK unavailable. A new
+WindowServer PID is insufficient: verify the actual console UID, `gui/<uid>`
+domain, Dock/Finder, supervisor and serving runtime separately. The configured
+autologin did not reapply after this logout. The managed login-keychain helper
+requires the account already logged in; it cannot restore the GUI session.
+Do not enable Screen Sharing, decode `/etc/kcpassword`, guess loginwindow
+operations or adopt factory-only private VNC custody to recover this managed VM.
+
+If the original running headless VM has no existing graphical login transport,
+report that boundary. In the verified recovery, a normal reboot of the same
+original guest restored its already-configured autologin under explicit recovery
+authorization. This is not general reboot permission: preserve active work and
+native owners, stay within applicable recovery authorization, and reverify the original guest,
+boot and enrollment after any authorized reboot.
+
+After console ownership, Aqua and Dock/Finder return, inspect the existing
+managed LaunchAgent's actual label/domain, enabled state, runs and PID. An enabled,
+loaded agent with `runs = 0` and `pended nondemand spawn = speculative` required
+one normal `launchctl kickstart <gui-domain>/<actual-label>` **without `-k`** in
+that recovery. Recheck absence of a running occurrence before requesting startup;
+do not bootstrap duplicates or repeatedly restart a slow cold launch. Verify the
+new supervisor, its actual serving child and fresh API/SDK health; old log tails
+and SDK metadata do not prove current startup. Keep diagnostic collectors bounded
+and close only their exact owned occurrences when they exceed the useful budget.
+
+Prove restored video with fresh changing guest content, such as actual guest
+clock advancement, and verify input separately. Successful recovery does not establish binary
+corruption, explain the original green frame, or prove the fault cannot recur.
+
 A live Tart/VZ process does not prove the guest OS stayed up. After an unexpected
 disconnect, compare the guest boot time and machine UUID, pinned SSH host key and
 enrolled public-key fingerprint before restoration. In the October 18 incident,
