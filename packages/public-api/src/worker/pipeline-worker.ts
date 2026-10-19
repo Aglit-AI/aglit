@@ -1,3 +1,4 @@
+import {parseStoreReviewNote} from './pipeline-mobile-stores';
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
 import { isPipelineOperator } from './pipeline-access';
@@ -61,6 +62,11 @@ pipelineApp.post('/api/pipeline/commands',async c=>{
   if(Number(c.req.header('Content-Length')||0)>4096)return c.json({error:'Command too large'},400);
   try { const text=await c.req.text();if(text.length>4096)throw Error('Command too large');return state(c,'command',parsePipelineCommand(JSON.parse(text))); }
   catch(error){return c.json({error:error instanceof Error?error.message:'Invalid command'},400);}
+});
+pipelineApp.post('/api/pipeline/store-review-note',async c=>{
+  if(c.req.header('Origin')!==new URL(c.req.url).origin)return c.json({error:'Same-origin reviewer message required'},403);
+  try {const text=await c.req.text();if(text.length>8192)throw Error('Reviewer message too large');return state(c,'store-review-note',parseStoreReviewNote(JSON.parse(text)));}
+  catch(error){return c.json({error:error instanceof Error?error.message:'Invalid reviewer message'},400);}
 });
 pipelineApp.post('/api/pipeline/controls',async c=>{
   if(c.req.header('Origin')!==new URL(c.req.url).origin)return c.json({error:'Same-origin policy update required'},403);

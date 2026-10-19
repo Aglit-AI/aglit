@@ -1,3 +1,4 @@
+import {parseMobileStores,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
 import { readHostSnapshotJobs } from './pipeline-host-snapshot';
 import { pipelineSqlCost } from './pipeline-sql-cost';
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
@@ -905,7 +906,7 @@ export class PipelineState {
   private async handleRequest(payload: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     try {
       const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };
-      if (['command','control'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
+      if (['command','control','store-review-note'].includes(operation) && !isPipelineOperator(actor)) throw new Error('Verified pipeline operator required');
       if(operation==='recovery-capabilities')return Response.json({version:1,listenerCapability:'guarded-listeners-v2'});
       if (operation === 'snapshot') {
         // Alarm delivery may be delayed. Preserve expired command ownership as
@@ -961,11 +962,22 @@ export class PipelineState {
         const currentGuestDeployments=Object.fromEntries(pipelineTargets().flatMap(team=>team.devices).flatMap(device=>{const job=this.currentGuestDeployment(device.deviceId);return job?[[device.deviceId,projectJob(job)]]:[];}));
         return Response.json({ flows, currentGuestDeployments, policies:this.policies.all(), cd:this.cdStatus(resourceSource), hostCd:this.hostCd.status(), desktopCd:this.desktopCd.status(), teams: pipelineTargets(), jobs, hostRolloutJobs, desktopRolloutJobs:this.desktopCd.rolloutJobs().map(projectJob), observations:[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM observations LIMIT 20')].map(r=>{const value=JSON.parse(r.data) as PipelineObservation;if(value.health&&!value.health.sdk)value.health={...value.health,sdk:sdkReadinessUnknown(value.health.checkedAt)};return value;}), inventory: pipelineTargets().flatMap(t => t.devices.map(d => this.inventory(d.deviceId) ?? { deviceId: d.deviceId, observedAt: null, liveRuntimeCount: null })), localCanaryUrl: 'https://console.aglit.app' });
       }
+      if(operation==='store-review-note'){
+        const note=parseStoreReviewNote(body);
+        await this.ctx.storage.transaction(async tx=>{
+          const source=await tx.get<components['schemas']['PipelineSource']>('github-source');
+          const store=source?.mobileStores?.find(s=>s.store===note.store);
+          if(!store||store.checkedAt!==note.expectedCheckedAt||Date.now()-store.checkedAt>180000||store.checkedAt>Date.now()||store.state!=='rejected'||store.version!==note.version||store.build!==note.build)throw new Conflict('Refresh the exact rejected store version before recording its reviewer message');
+          await tx.put('mobile-store-review-note-'+note.store,{...note,recordedAt:Date.now(),actor:actor!} satisfies StoreReviewNote);
+        });
+        return Response.json({recorded:true});
+      }
       if(operation==='source') {
-        const source=await this.ctx.storage.get<{checkedAt:number}>('github-source');
+        const source=await this.ctx.storage.get<components['schemas']['PipelineSource']>('github-source');
         if(!source||Date.now()-source.checkedAt>180000)return Response.json({error:'GitHub source observation is unavailable or stale'}, {status:503});
         const hostProducers=(await Promise.all(['mac','win'].map(platform=>this.ctx.storage.get<components['schemas']['PipelineHostProducerSummary']>('host-producers-'+platform)))).filter(Boolean);
-        return Response.json({...source,hostProducers});
+        const notes=(await Promise.all(['app-store','google-play'].map(store=>this.ctx.storage.get<StoreReviewNote>('mobile-store-review-note-'+store)))).filter((note):note is StoreReviewNote=>Boolean(note));
+        return Response.json({...source,hostProducers,mobileStores:withStoreReviewNotes(source.mobileStores,notes)});
       }
       if(operation==='control'&&(body as {action?:string})?.action==='adopt-host-cd-deployment'){
         const rollout=this.hostCd.recover(body,actor!);await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();return Response.json({rollout});
@@ -1238,11 +1250,12 @@ export class PipelineState {
       }
       if(operation==='build-runner' && (body as {action?:string}).action==='source') {
         strictObject(body,['action','source']);const value=(body as {source:unknown}).source;
-        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers','modelProxy']);const source=value as components['schemas']['PipelineSource'];
+        strictObject(value,['branch','headSha','checkedAt','commits','resourceAdapters','runtimeBranches','hostProducers','modelProxy','mobileStores']);const source=value as components['schemas']['PipelineSource'];
         if(source.branch!=='master'||!Array.isArray(source.commits)||!source.commits.length||source.commits.length>20||!Number.isFinite(source.checkedAt)||Math.abs(Date.now()-source.checkedAt)>60000)throw Error('Invalid source observation');
         for(const c of source.commits){strictObject(c,['sha','message','committedAt','url','pairedMobileRelease','iosReviewSubmission','iosAutomaticPublication','iosCompileOnly']);if(!/^[a-f0-9]{40}$/.test(c.sha)||c.pairedMobileRelease!==undefined&&typeof c.pairedMobileRelease!=='boolean'||c.iosReviewSubmission!==undefined&&typeof c.iosReviewSubmission!=='boolean'||c.iosAutomaticPublication!==undefined&&typeof c.iosAutomaticPublication!=='boolean'||c.iosCompileOnly!==undefined&&typeof c.iosCompileOnly!=='boolean'||typeof c.message!=='string'||c.message.length>500||!Number.isFinite(Date.parse(c.committedAt))||c.url!=='https://github.com/Aglit-AI/monorepo/commit/'+c.sha)throw Error('Invalid GitHub commit');}
         if(source.resourceAdapters!==undefined&&(!Array.isArray(source.resourceAdapters)||source.resourceAdapters.length>6||new Set(source.resourceAdapters).size!==source.resourceAdapters.length||source.resourceAdapters.some(id=>!['public-worker','testflight','google-play','website','web-app','model-proxy'].includes(id))))throw Error('Invalid resource adapter observation');
         if(source.modelProxy!==undefined)parseModelProxyStatus(source.modelProxy);
+        if(source.mobileStores!==undefined)parseMobileStores(source.mobileStores);
         if(source.hostProducers!==undefined){
           if(!Array.isArray(source.hostProducers)||source.hostProducers.length>2||new Set(source.hostProducers.map(s=>s?.platform)).size!==source.hostProducers.length)throw Error('Invalid platform host producer observation');
           const targets=pipelineTargets().flatMap(team=>team.devices);
@@ -1264,10 +1277,10 @@ export class PipelineState {
         // A native Windows producer summary is independent of Mac release
         // adapters. It must not replace or refresh their source observation.
         const platformHostOnly=source.hostProducers?.length===1&&source.hostProducers[0].platform==='win';
-        if(platformHostOnly&&(source.resourceAdapters?.length||source.runtimeBranches?.length||source.modelProxy!==undefined||source.commits.some(c=>c.pairedMobileRelease!==undefined||c.iosReviewSubmission!==undefined||c.iosCompileOnly!==undefined)))throw Error('Windows host summaries cannot advertise Mac release capabilities');
+        if(platformHostOnly&&(source.resourceAdapters?.length||source.runtimeBranches?.length||source.modelProxy!==undefined||source.mobileStores!==undefined||source.commits.some(c=>c.pairedMobileRelease!==undefined||c.iosReviewSubmission!==undefined||c.iosCompileOnly!==undefined)))throw Error('Windows host summaries cannot advertise Mac release capabilities');
         await this.ctx.storage.transaction(async tx=>{
           const prior=await tx.get<components['schemas']['PipelineSource']>('github-source'),updates:Record<string,unknown>={};
-          if(!platformHostOnly&&(!prior||prior.checkedAt<=source.checkedAt))updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),commits:retainMobileCapabilities(retainPinnedMobileSources(source.commits,prior?.commits??[],this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha),prior?.headSha),prior?.commits??[])};
+          if(!platformHostOnly&&(!prior||prior.checkedAt<=source.checkedAt))updates['github-source']={...source,...(!source.modelProxy&&prior?.modelProxy?{modelProxy:prior.modelProxy}:{}),...(!source.mobileStores&&prior?.mobileStores?{mobileStores:prior.mobileStores}:{}),commits:retainMobileCapabilities(retainPinnedMobileSources(source.commits,prior?.commits??[],this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha),prior?.headSha),prior?.commits??[])};
           for(const summary of source.hostProducers??[]){const key='host-producers-'+summary.platform,previous=await tx.get<{observedAt:number}>(key);if(!previous||previous.observedAt<=summary.observedAt)updates[key]=summary;}
           if(Object.keys(updates).length)await tx.put(updates);
         });
@@ -1276,7 +1289,7 @@ export class PipelineState {
           for(const summary of source.hostProducers??[])this.ctx.storage.sql.exec('INSERT INTO host_producer_observations(platform,observed_at,head_sha,data) VALUES(?,?,?,?) ON CONFLICT(platform) DO UPDATE SET observed_at=excluded.observed_at,head_sha=excluded.head_sha,data=excluded.data WHERE host_producer_observations.observed_at<=excluded.observed_at',summary.platform,summary.observedAt,source.headSha,JSON.stringify(summary));
         });
         await this.scheduleCd();await this.notifyQueuedRunners();await this.scheduleRunnerWake();
-        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosAutomaticPublicationSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true,modelProxyServiceSupported:true});
+        return Response.json({observed:true,pairedMobileReleaseSupported:true,iosReviewSubmissionSupported:true,iosAutomaticPublicationSupported:true,iosCompileOnlySupported:true,hostProducerSummarySupported:true,hostProducerAdmissionSupported:true,modelProxyServiceSupported:true,mobileStoreReviewsSupported:true});
       }
       if(operation==='runner'&&(body as {action?:string}).action==='observe'){
         strictObject(body,['action','results','observations']);const values=(body as {results:unknown[]}).results;

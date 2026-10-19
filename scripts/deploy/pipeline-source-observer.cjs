@@ -118,6 +118,10 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     }
     publish=true;
    }
+   if(buildPlatform==='mac'&&observed.mobileStoreReviewsSupported===true){
+    enriched.mobileStores=await require('./pipeline-mobile-stores.cjs').observe(config);
+    enriched.checkedAt=Date.now();publish=true;
+   }
    if(observed.hostProducerSummarySupported===true){
     // Report the actually loaded configuration only. Do not publish private
     // paths, signer identities, profiles or credentials, or imply qualification.

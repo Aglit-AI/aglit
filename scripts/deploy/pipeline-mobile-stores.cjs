@@ -1,0 +1,82 @@
+'use strict';
+// Store review observations are read-only and never authorize a release.
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
+const {execFileSync}=require('node:child_process');
+const urls={
+ 'app-store':'https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions',
+ 'google-play':'https://play.google.com/console',
+};
+const appleStates={PREPARE_FOR_SUBMISSION:'draft',READY_FOR_REVIEW:'draft',WAITING_FOR_REVIEW:'waiting-for-review',IN_REVIEW:'in-review',REJECTED:'rejected',METADATA_REJECTED:'rejected',INVALID_BINARY:'rejected',PENDING_DEVELOPER_RELEASE:'approved',PENDING_APPLE_RELEASE:'approved',PROCESSING_FOR_DISTRIBUTION:'approved',READY_FOR_SALE:'published',READY_FOR_DISTRIBUTION:'published'};
+const playStates={RELEASE_LIFECYCLE_STATE_DRAFT:'draft',RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW:'draft',RELEASE_LIFECYCLE_STATE_IN_REVIEW:'in-review',RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED:'approved',RELEASE_LIFECYCLE_STATE_NOT_APPROVED:'rejected',RELEASE_LIFECYCLE_STATE_PUBLISHED:'published'};
+function credentials(repo){
+ const env={};
+ const allowed=/^(ASC_(?:APP_ID|ISSUER_ID|KEY_ID|KEY_PATH)|GOOGLE_PLAY_(?:SERVICE_ACCOUNT_KEY_PATH|SERVICE_ACCOUNT_KEY_JSON|ACCESS_TOKEN)|CLOUDSDK_CORE_ACCOUNT)$/;
+ for(const rel of ['.env.shared','.env.production','.env.local','packages/mobile-app/.env.local']){
+  const file=path.join(repo,rel);if(!fs.existsSync(file))continue;
+  for(const line of fs.readFileSync(file,'utf8').split('\n')){
+   const match=/^([^=:#]+)=(.*)$/.exec(line);
+   if(match&&allowed.test(match[1].trim()))env[match[1].trim()]=match[2].trim();
+  }
+ }
+ for(const [key,value] of Object.entries(process.env))if(allowed.test(key)&&value)env[key]=value;
+ return env;
+}
+function jwt(header,payload,key,algorithm){
+ const encode=value=>Buffer.from(JSON.stringify(value)).toString('base64url');
+ const value=encode(header)+'.'+encode(payload);
+ return value+'.'+crypto.sign(algorithm,Buffer.from(value),{key,dsaEncoding:'ieee-p1363'}).toString('base64url');
+}
+async function json(url,token,options={}){
+ const response=await fetch(url,{...options,headers:{...(token?{Authorization:'Bearer '+token}:{}),...options.headers},signal:AbortSignal.timeout(12000)});
+ if(!response.ok)throw Error('Store observation unavailable');
+ const text=await response.text();if(text.length>1024*1024)throw Error('Store response exceeds bound');
+ return JSON.parse(text);
+}
+const empty=store=>({store,checkedAt:Date.now(),state:'unknown',version:null,build:null,rawState:null,reason:null,reasonSource:'unavailable',consoleUrl:urls[store]});
+async function apple(repo,env){
+ if(env.ASC_APP_ID&&env.ASC_APP_ID!=='6754395814')throw Error('Unexpected App Store identity');
+ if(!env.ASC_ISSUER_ID||!env.ASC_KEY_ID||!env.ASC_KEY_PATH)throw Error('Existing App Store credential unavailable');
+ const key=fs.readFileSync(path.isAbsolute(env.ASC_KEY_PATH)?env.ASC_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.ASC_KEY_PATH));
+ const now=Math.floor(Date.now()/1000),token=jwt({alg:'ES256',kid:env.ASC_KEY_ID,typ:'JWT'},{iss:env.ASC_ISSUER_ID,iat:now,exp:now+300,aud:'appstoreconnect-v1'},key,'sha256');
+ const base='https://api.appstoreconnect.apple.com/v1';
+ const response=await json(base+'/apps/6754395814/appStoreVersions?filter[platform]=IOS&limit=20',token);
+ if(!Array.isArray(response.data)||!response.data.length||response.data.length>20)throw Error('Missing App Store version');
+ const versions=response.data.filter(v=>v.attributes?.platform==='IOS').sort((a,b)=>Date.parse(b.attributes.createdDate)-Date.parse(a.attributes.createdDate));
+ const version=versions[0];if(!version||!/^[-a-zA-Z0-9]+$/.test(version.id))throw Error('Invalid App Store version identity');
+ const build=(await json(base+'/appStoreVersions/'+version.id+'/build',token)).data;
+ const attrs=version.attributes,rawState=attrs.appStoreState;
+ return {...empty('app-store'),state:appleStates[rawState]||'unknown',version:typeof attrs.versionString==='string'?attrs.versionString.slice(0,64):null,build:typeof build?.attributes?.version==='string'?build.attributes.version.slice(0,32):null,rawState:typeof rawState==='string'?rawState.slice(0,96):null};
+}
+async function playToken(repo,env){
+ if(env.GOOGLE_PLAY_ACCESS_TOKEN)return env.GOOGLE_PLAY_ACCESS_TOKEN;
+ let account;
+ if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON)account=JSON.parse(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON);
+ else if(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)account=JSON.parse(fs.readFileSync(path.isAbsolute(env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH)?env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH:path.resolve(repo,'packages/mobile-app',env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH),'utf8'));
+ if(account){
+  const now=Math.floor(Date.now()/1000),assertion=jwt({alg:'RS256',typ:'JWT'},{iss:account.client_email,scope:'https://www.googleapis.com/auth/androidpublisher',aud:'https://oauth2.googleapis.com/token',iat:now,exp:now+300},account.private_key,'RSA-SHA256');
+  const result=await json('https://oauth2.googleapis.com/token',null,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+  if(typeof result.access_token!=='string'||!result.access_token)throw Error('Google credential unavailable');
+  return result.access_token;
+ }
+ return execFileSync('gcloud',['auth','print-access-token','--scopes=https://www.googleapis.com/auth/androidpublisher'],{cwd:repo,env:{...process.env,...(env.CLOUDSDK_CORE_ACCOUNT?{CLOUDSDK_CORE_ACCOUNT:env.CLOUDSDK_CORE_ACCOUNT}:{})},encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,maxBuffer:16384}).trim();
+}
+async function google(repo,env){
+ const token=await playToken(repo,env);if(!token)throw Error('Existing Play credential unavailable');
+ const result=await json('https://androidpublisher.googleapis.com/androidpublisher/v3/applications/ai.aglit.mobile/tracks/production/releases',token);
+ if(!Array.isArray(result.releases)||!result.releases.length||result.releases.length>20)throw Error('Missing Play release');
+ const build=r=>Math.max(0,...(Array.isArray(r.activeArtifacts)?r.activeArtifacts:[]).map(a=>Number.isSafeInteger(a.versionCode)&&a.versionCode>0?a.versionCode:0));
+ const release=[...result.releases].sort((a,b)=>build(b)-build(a))[0],code=build(release);
+ if(!code)throw Error('Missing Play version code');
+ return {...empty('google-play'),state:playStates[release.releaseLifecycleState]||'unknown',version:typeof release.releaseName==='string'&&release.releaseName?release.releaseName.slice(0,64):null,build:String(code),rawState:typeof release.releaseLifecycleState==='string'?release.releaseLifecycleState.slice(0,96):null};
+}
+async function observe(config){
+ const repo=path.resolve(config.repo),env=credentials(repo);
+ const results=await Promise.allSettled([apple(repo,env),google(repo,env)]);
+ return results.map((result,index)=>result.status==='fulfilled'?result.value:empty(index?'google-play':'app-store'));
+}
+module.exports={observe};
+if(require.main===module){
+ const repo=process.argv[2];
+ if(!repo||!path.isAbsolute(repo)){console.error('Absolute configured repository required');process.exitCode=1;}
+ else observe({repo}).then(value=>console.log(JSON.stringify(value))).catch(()=>{console.error('Store observation unavailable');process.exitCode=1});
+}

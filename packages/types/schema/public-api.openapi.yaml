@@ -394,6 +394,25 @@ paths:
         '400': { description: Unknown or invalid inputs }
         '403': { description: Verified Allen actor and same-origin request required }
         '409': { description: Stale policy revision or release }
+  /api/pipeline/store-review-note:
+    post:
+      operationId: pipeline_store_review_note
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelineStoreReviewNoteRequest' }
+      responses:
+        '200':
+          description: Operator-supplied reviewer message recorded for the exact rejected version and build; never changes store state or release eligibility.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: false, required: [recorded], properties: { recorded: { type: boolean, const: true } } }
+        '400': { description: Unknown or invalid inputs }
+        '401': { description: Authentication required }
+        '403': { description: Verified operator and same-origin request required }
+        '409': { description: Store observation changed, is stale, or is not rejected }
   /api/pipeline/runner/connection:
     get:
       operationId: pipeline_runner_connection
@@ -4181,6 +4200,31 @@ components:
         originPort: { type: [integer, 'null'], minimum: 1024, maximum: 65535 }
         trustedWorkerFingerprint: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$' }
         reason: { type: string, enum: [none, public-unhealthy, service-unhealthy, mike-unavailable, routing-unverified, identity-mismatch] }
+    PipelineMobileStoreStatus:
+      description: Read-only native store observation. Submission/upload receipts never establish review acceptance. Reasons may be unavailable in public store APIs.
+      type: object
+      additionalProperties: false
+      required: [store, checkedAt, state, version, build, rawState, reason, reasonSource, consoleUrl]
+      properties:
+        store: { type: string, enum: [app-store, google-play] }
+        checkedAt: { type: integer, minimum: 0 }
+        state: { type: string, enum: [unknown, draft, waiting-for-review, in-review, rejected, approved, published] }
+        version: { type: [string, 'null'], minLength: 1, maxLength: 64 }
+        build: { type: [string, 'null'], minLength: 1, maxLength: 32 }
+        rawState: { type: [string, 'null'], minLength: 1, maxLength: 96 }
+        reason: { type: [string, 'null'], minLength: 1, maxLength: 4000 }
+        reasonSource: { type: string, enum: [store-api, operator, unavailable] }
+        consoleUrl: { type: string, enum: ['https://appstoreconnect.apple.com/apps/6754395814/distribution/reviewsubmissions', 'https://play.google.com/console'] }
+    PipelineStoreReviewNoteRequest:
+      type: object
+      additionalProperties: false
+      required: [store, version, build, reason, expectedCheckedAt]
+      properties:
+        store: { type: string, enum: [app-store, google-play] }
+        version: { type: [string, 'null'], minLength: 1, maxLength: 64 }
+        build: { type: [string, 'null'], minLength: 1, maxLength: 32 }
+        reason: { type: string, minLength: 1, maxLength: 4000 }
+        expectedCheckedAt: { type: integer, minimum: 0 }
     PipelineSource:
       type: object
       additionalProperties: false
@@ -4200,6 +4244,10 @@ components:
             properties:
               name: { type: string, pattern: '^codex/runtime-[A-Za-z0-9_-]{1,100}$' }
               sha: { type: string, pattern: '^[a-f0-9]{40}$' }
+        mobileStores:
+          type: array
+          maxItems: 2
+          items: { $ref: '#/components/schemas/PipelineMobileStoreStatus' }
         modelProxy: { $ref: '#/components/schemas/PipelineModelProxyStatus' }
         resourceAdapters:
           type: array
