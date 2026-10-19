@@ -951,7 +951,7 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["POST"],
     target: 'api',
     responseKind: 'json',
-    requestBodyKeys: ["action","requestId","platform","channel","expectedRevision","enabled","recipeId","rolloutId","originalJobId","replacementJobId","deploymentId","deviceId","hostDeploymentId","expectedHostRevision","feature","executionIds","decision","reason","originatingExecutionId","kind","operationDescription","authorization","guestDeploymentId","step","codeSha256","flowId","deployEnabled","rollbackEnabled","autoRollbackEnabled","autoDeployEnabled","steps","releaseId","stepId","workflowId"],
+    requestBodyKeys: ["action","requestId","platform","channel","expectedRevision","enabled","recipeId","rolloutId","originalJobId","replacementJobId","deploymentId","deviceId","hostDeploymentId","expectedHostRevision","feature","executionIds","decision","reason","originatingExecutionId","kind","operationDescription","authorization","guestDeploymentId","step","codeSha256","flowId","deployEnabled","rollbackEnabled","autoRollbackEnabled","autoDeployEnabled","appStorePublication","steps","releaseId","stepId","workflowId"],
   },
   '/pipeline/native-recovery-capabilities': {
     pathTemplate: '/pipeline/native-recovery-capabilities',
