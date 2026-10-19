@@ -45,13 +45,13 @@ html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remo
   content: '';
   position: fixed;
   inset: 0 0 auto;
-  height: 56px;
+  height: 64px;
   background: #ffffff;
   -webkit-app-region: drag;
   z-index: 100;
 }
 
 html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remote-workspace-header)) > #root {
-  padding-top: 56px;
+  padding-top: 64px;
 }
 `;
