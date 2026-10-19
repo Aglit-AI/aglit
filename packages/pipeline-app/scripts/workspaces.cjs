@@ -34,6 +34,7 @@ function plan(action = 'build', selection) {
       node(path.join(repoRoot, 'scripts/build/fix-esm-imports.js'));
       if (action === 'build-dev') node(path.join(repoRoot, 'scripts/build/fix-esm-imports.js'), 'dist-dev');
       script('export-defaults.ts');
+      if (name === 'defaults') node('--experimental-strip-types', path.join(cwd, 'scripts/deploy.ts'), '--prepare');
     }
     return steps.map(step => ({ ...step, name, env: action.endsWith('-dev') ? { AGLIT_ENV: 'development' } : {} }));
   });

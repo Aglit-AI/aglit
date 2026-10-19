@@ -22,6 +22,25 @@ const WRANGLER_COMMAND = 'pnpm';
 const WRANGLER_BASE_ARGS = ['exec', 'wrangler'];
 const SPAWN_SHELL_OPTIONS = process.platform === 'win32' ? { shell: true } : {};
 
+const workerBundles = {
+  'wrangler.toml': 'dist/bundle/public-api/public-api-worker.js',
+  'wrangler-notification.toml': 'dist/bundle/notification/notification-capability-worker.js',
+  'wrangler-subdomain-proxy.toml': 'dist/bundle/subdomain/subdomain-proxy-worker.js',
+};
+
+function verifyBuiltWorkers() {
+  const configs = process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY === '1'
+    ? ['wrangler.toml']
+    : Object.keys(workerBundles);
+  for (const config of configs) {
+    const file = path.resolve(__dirname, '../..', workerBundles[config]);
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.size === 0) {
+      throw new Error(`Missing built Worker at ${file}. Run pnpm run build first.`);
+    }
+  }
+}
+
 function loadEnvFile(envFileName) {
   const envPath = path.resolve(__dirname, '..', '..', envFileName);
   if (!fs.existsSync(envPath)) {
@@ -127,7 +146,12 @@ async function runWrangler(args, options = {}) {
   const config=args[args.indexOf('--config')+1];
   if(recoveryFile)await require('../../../../scripts/deploy/pipeline-release-authorize.cjs').authorizeNativeRecovery();
   const publicationBinding=(publicationFile||recoveryFile)&&args[0]==='deploy'?workerBinding(path.resolve(__dirname,'../../../..'),config):undefined;
-  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], {...options,publicationBinding});
+  // Ordinary package deploy uploads the exact dry-run bundle produced by build.
+  // Historical native recovery keeps its original source/config execution path.
+  const deployArgs = args[0] === 'deploy' && !recoveryFile
+    ? ['deploy', workerBundles[config], '--no-bundle', ...args.slice(1)]
+    : args;
+  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...deployArgs], {...options,publicationBinding});
 }
 
 /**
@@ -202,6 +226,7 @@ async function uploadAPNsSecrets() {
 async function main() {
   if(recoveryFile&&(!path.isAbsolute(recoveryFile)||publicationFile||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY!=='1'))throw Error('Separate native main-Worker repair proof required');
   if(publicationFile&&(!path.isAbsolute(publicationFile)||process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY==='1'))throw Error('Complete original Pipeline publication proof required');
+  if (!recoveryFile) verifyBuiltWorkers();
   const uiSnapshot = snapshotRemoteUi(path.resolve(__dirname, '../../remote-access-dist'));
   const heavyDeployReleaseSignal = String(
     process.env.AGLIT_HEAVY_DEPLOY_RELEASE_SIGNAL_PATH || ''

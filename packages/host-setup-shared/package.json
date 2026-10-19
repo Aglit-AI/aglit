@@ -6,5 +6,9 @@
   "description": "Shared native setup protocols and setup UI; no AI runtime or product shell",
   "peerDependencies": {
     "react": "^19.2.8"
+  },
+  "scripts": {
+    "build": "pnpm --filter @aglit-ai/host-app run build",
+    "deploy": "pnpm --filter @aglit-ai/host-app run deploy"
   }
 }

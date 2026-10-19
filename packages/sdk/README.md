@@ -229,3 +229,10 @@ access. Upload/file permissions remain separate native grants. Downloads return 
 path directly; old download progress stream IDs are unsupported. App window requests are
 verified against the private capture receipt before input; ambiguous/mismatched targets
 fail. Encoded recording and some legacy desktop-only APIs have no native equivalent.
+
+## Build and deployment
+
+Run `pnpm run build` before `pnpm run deploy`. Deploy requires the compiled
+entrypoints and bundled OpenAPI schemas, then publishes the already built SDK
+using the version committed in `package.json` and existing registry credentials.
+Deploy does not rebuild, bump versions or launch an interactive registry login.

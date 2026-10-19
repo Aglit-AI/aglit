@@ -1,0 +1,158 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn, execFileSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const { nativePackageManager } = require('../../../scripts/deploy/native-package-manager.cjs');
+
+function object(value, keys, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error(`Invalid ${label}`);
+}
+function configAt(file) {
+  const config = JSON.parse(fs.readFileSync(file, 'utf8'));
+  object(config, ['branch', 'stateDirectory', 'intervalSeconds', 'targets'], 'CD config');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(config.branch || '') || !path.isAbsolute(config.stateDirectory || '') || !Array.isArray(config.targets) || !config.targets.length) throw Error('Set branch, absolute stateDirectory and targets');
+  if (!Number.isInteger(config.intervalSeconds) || config.intervalSeconds < 15 || config.intervalSeconds > 3600) throw Error('intervalSeconds must be 15–3600');
+  const ids = new Set(), directories = new Set();
+  for (const target of config.targets) {
+    object(target, ['id', 'directory', 'package', 'stages', 'platform', 'inputs'], 'CD target');
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(target.id || '') || ids.has(target.id)) throw Error('Target IDs must be unique lowercase names');
+    if (!path.isAbsolute(target.directory || '') || directories.has(path.resolve(target.directory))) throw Error('Each target needs its own absolute source directory');
+    if (!/^packages\/[a-z0-9-]+(?:\/[a-z0-9-]+)?$/.test(target.package || '')) throw Error('Invalid package directory');
+    if (target.platform && !['darwin', 'win32', 'linux'].includes(target.platform)) throw Error('Invalid target platform');
+    if (target.inputs !== undefined && (!Array.isArray(target.inputs) || target.inputs.some(input => typeof input !== 'string' || !/^[A-Za-z0-9._/-]+$/.test(input) || input.startsWith('/') || input.split('/').includes('..')))) throw Error('inputs must be repository-relative paths');
+    if (!Array.isArray(target.stages) || !target.stages.length || new Set(target.stages).size !== target.stages.length || target.stages.some(stage => !/^[a-z0-9][a-z0-9-]*$/.test(stage))) throw Error('Set unique deploy stages; use default for deploy');
+    ids.add(target.id); directories.add(path.resolve(target.directory));
+  }
+  return config;
+}
+const git = (directory, args) => execFileSync('git', args, { cwd: directory, encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 }).trim();
+function write(file, value) {
+  const temporary = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  fs.renameSync(temporary, file);
+}
+function run(directory, args) {
+  const command = nativePackageManager('pnpm');
+  return new Promise((resolve, reject) => {
+    const child = spawn(command.executable, [...command.args, ...args], { cwd: directory, stdio: 'inherit', shell: false });
+    const finish = error => error ? reject(error) : resolve();
+    child.once('error', finish);
+    child.once('exit', (code, signal) => finish(code === 0 ? null : Error(`pnpm ${args.join(' ')} exited ${signal || code}`)));
+  });
+}
+function manifest(directory, packagePath) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(directory, packagePath, 'package.json'), 'utf8'));
+  if (!pkg.scripts?.build || !pkg.scripts?.deploy) throw Error(`${packagePath} must own build and deploy commands`);
+  return pkg;
+}
+function affected(directory, packagePath, previous, current, extraInputs = []) {
+  if (!previous) return true;
+  const changed = git(directory, ['diff', '--name-only', previous, current]).split('\n').filter(Boolean);
+  const paths = git(directory, ['ls-files', ':(glob)packages/*/package.json']).split('\n').filter(Boolean);
+  const packages = new Map(paths.map(file => {
+    const pkg = JSON.parse(git(directory, ['show', `HEAD:${file}`]));
+    return [pkg.name, { path: path.posix.dirname(file), pkg }];
+  }));
+  const included = new Set();
+  function include(entry) {
+    if (!entry || included.has(entry.path)) return;
+    included.add(entry.path);
+    for (const name of Object.keys({ ...entry.pkg.dependencies, ...entry.pkg.devDependencies, ...entry.pkg.optionalDependencies })) include(packages.get(name));
+  }
+  include([...packages.values()].find(entry => entry.path === packagePath));
+  return changed.some(file => included.size === 0 || [...included, ...extraInputs].some(prefix => file === prefix || file.startsWith(`${prefix.replace(/\/$/, '')}/`)) || file.startsWith('scripts/') || /^(package.json|pnpm-lock.yaml|pnpm-workspace.yaml|nx.json|tsconfig[^/]*|\.npmrc)$/.test(file));
+}
+async function release(config, target, retry, stopped) {
+  const statusFile = path.join(config.stateDirectory, `${target.id}.json`);
+  let state = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : {};
+  const signature = JSON.stringify([target.package, path.resolve(target.directory), config.branch, target.stages, target.inputs || []]);
+  if (state.package && state.package !== target.package) throw Error(`${target.id}: existing state belongs to another package`);
+  if (['deploying', 'attention'].includes(state.phase) && !retry) {
+    throw Error(`Deploy outcome needs inspection; use --retry ${target.id} after checking the package's deployment`);
+  }
+  const resuming = state.phase === 'ready' || retry && ['deploying', 'attention'].includes(state.phase);
+  if (resuming && state.signature !== signature) throw Error('Restore the original stage list before retrying a deployment');
+  const directory = target.directory;
+  if (git(directory, ['rev-parse', '--show-toplevel']) !== fs.realpathSync(directory)) throw Error('Target directory must be a dedicated Git checkout root');
+  if (git(directory, ['status', '--porcelain', '--untracked-files=normal'])) throw Error(`${target.id}: source directory has uncommitted files`);
+  if (!resuming) git(directory, ['pull', '--ff-only', 'origin', config.branch]);
+  const sha = git(directory, ['rev-parse', 'HEAD']);
+  if (!resuming && sha !== git(directory, ['rev-parse', 'FETCH_HEAD'])) throw Error('Dedicated checkout contains local commits beyond the fetched release branch');
+  if (resuming && state.sha !== sha) throw Error('Pending deployment source changed; inspect it before retrying');
+  if (!retry && state.observedSha === sha && state.signature === signature && state.phase === 'idle') return;
+  const pkg = manifest(directory, target.package);
+  for (const stage of target.stages) if (!pkg.scripts[stage === 'default' ? 'deploy' : `deploy:${stage}`]) throw Error(`${target.package} has no deploy command for ${stage}`);
+  const changed = state.signature !== signature || affected(directory, target.package, state.deployedSha, sha, target.inputs);
+  if (!resuming && !retry && !changed) {
+    state = { ...state, observedSha: sha, signature, phase: 'idle', checkedAt: new Date().toISOString() };
+    write(statusFile, state); return;
+  }
+  if (!resuming) state = { id: target.id, package: target.package, sha, signature, deployedSha: state.deployedSha, completedStages: [], phase: 'building', startedAt: new Date().toISOString() };
+  write(statusFile, state);
+  try {
+    if (!resuming) {
+      // pnpm's persistent store handles dependency caching without a second cache protocol.
+      await run(directory, ['install', '--frozen-lockfile']);
+      if (stopped()) return;
+      console.log(`${target.id}: build ${sha}`);
+      await run(directory, ['--dir', target.package, 'run', 'build']);
+      state.phase = 'ready'; write(statusFile, state);
+    }
+    if (git(directory, ['rev-parse', 'HEAD']) !== sha) throw Error('Source commit changed during build');
+    for (const stage of target.stages) {
+      if (state.completedStages.includes(stage)) continue;
+      if (stopped()) return;
+      state.phase = 'deploying'; state.stage = stage; write(statusFile, state);
+      console.log(`${target.id}: deploy ${stage} ${sha}`);
+      await run(directory, ['--dir', target.package, 'run', stage === 'default' ? 'deploy' : `deploy:${stage}`]);
+      state.completedStages.push(stage); state.phase = 'ready'; write(statusFile, state);
+    }
+    state = { ...state, phase: 'idle', deployedSha: sha, observedSha: sha, completedAt: new Date().toISOString() };
+    delete state.error; delete state.stage; write(statusFile, state);
+  } catch (error) {
+    state.phase = state.phase === 'deploying' ? 'attention' : 'build-failed';
+    state.error = error.message; state.failedAt = new Date().toISOString(); write(statusFile, state);
+    throw error;
+  }
+}
+async function main() {
+  const args = process.argv.slice(2).filter(arg => arg !== '--'), options = {};
+  for (let i = 0; i < args.length; i++) {
+    const key = args[i];
+    if (['--watch', '--status', '--plan'].includes(key)) options[key] = true;
+    else if (['--config', '--target', '--retry'].includes(key) && args[i + 1] && !args[i + 1].startsWith('--')) options[key] = args[++i];
+    else throw Error('Usage: package-cd.cjs --config <file> [--watch | --status | --plan] [--target <id>] [--retry <id>]');
+  }
+  if (!options['--config']) throw Error('Provide --config <file>');
+  if (options['--watch'] && options['--retry']) throw Error('Retry is a one-time operator action');
+  const config = configAt(path.resolve(options['--config']));
+  const targets = config.targets.filter(target => (!target.platform || target.platform === process.platform) && (!options['--target'] || target.id === options['--target']) && (!options['--retry'] || target.id === options['--retry']));
+  if (!targets.length) throw Error('No matching targets on this platform');
+  if (options['--plan']) { console.log(JSON.stringify(targets.map(target => ({ ...target, commands: ['pnpm run build', ...target.stages.map(stage => stage === 'default' ? 'pnpm run deploy' : `pnpm run deploy:${stage}`)] })), null, 2)); return; }
+  if (options['--status']) {
+    for (const target of targets) { const file = path.join(config.stateDirectory, `${target.id}.json`); console.log(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : JSON.stringify({ id: target.id, phase: 'not-run' })); }
+    return;
+  }
+  fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
+  // The OS releases SQLite's lock on exit, including crashes; no stale PID cleanup.
+  const lock = new DatabaseSync(path.join(config.stateDirectory, 'runner-lock.sqlite'));
+  try { lock.exec('BEGIN EXCLUSIVE'); } catch { lock.close(); throw Error('Another package CD runner is active'); }
+  let stopping = false;
+  process.on('SIGTERM', () => { stopping = true; }); process.on('SIGINT', () => { stopping = true; });
+  try {
+    do {
+      let failed = false;
+      for (const target of targets) {
+        if (stopping) break;
+        try { await release(config, target, options['--retry'] === target.id, () => stopping); }
+        catch (error) { failed = true; console.error(`${target.id}: ${error.message}`); }
+      }
+      if (!options['--watch']) { if (failed) process.exitCode = 1; break; }
+      for (let seconds = 0; seconds < config.intervalSeconds && !stopping; seconds++) await new Promise(resolve => setTimeout(resolve, 1000));
+    } while (!stopping);
+  } finally { lock.close(); }
+}
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = { configAt, affected };
