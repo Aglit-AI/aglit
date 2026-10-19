@@ -62,7 +62,7 @@ function verifyRuntimeArtifacts(app,records){
      fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);assertArchive();archiveDigest=hashArchive();
      asar=require(require.resolve('@electron/asar',{paths:[path.resolve(__dirname,'../../packages/desktop-app')]}));
     }
-    assertArchive();const relative='dist-electron/desktop-app/'+record.path,metadata=asar.statFile(archive,relative);
+    assertArchive();const relative='dist-electron/desktop-app/'+record.path,metadata=asar.statFile(archive,relative,false);
     if(metadata.link||metadata.unpacked||metadata.size!==record.bytes)throw Error('Controller packed artifact metadata mismatch');
     bytes=asar.extractFile(archive,relative);assertArchive();
    }
