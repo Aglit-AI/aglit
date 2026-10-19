@@ -71,8 +71,11 @@ async function publish(options) {
     const candidate=request.candidateDirectory,base=path.join(os.homedir(),'.aglit-ai/purgeable-artifacts');
     need(path.dirname(candidate)===base);custody.directory(base);custody.directory(candidate,true);
     // Require the genuine observation before hashes, credentials, output or cloud writes.
-    const observation=c.parse(custody.small(custody.file(path.join(candidate,'qualification-observation.json'),65536,true)).toString('utf8'));
+    const observationRaw=custody.small(custody.file(path.join(candidate,'qualification-observation.json'),65536,true));
+    const observation=c.parse(observationRaw.toString('utf8'));
     c.validate(observation,inputSchema.$defs.observation,0,inputSchema);
+    const completion=c.parse(custody.small(custody.file(path.join(candidate,'qualification-completion.json'),65536,true)).toString('utf8'));
+    c.validate(completion,inputSchema.$defs.completion,0,inputSchema);need(completion.observationSha256===c.sha(observationRaw));
     const app=path.join(candidate,'Aglit AI.app'),resources=path.join(app,'Contents/Resources'),profile=path.join(candidate,'native-profile');
     for(const folder of [app,path.join(app,'Contents'),resources,path.join(app,'Contents/MacOS'),profile])custody.directory(folder);
     const buildInput=c.buildInput(custody.small(custody.file(path.join(candidate,'qualification-build-input.json'),65536,true)).toString('utf8'));
@@ -108,6 +111,14 @@ async function publish(options) {
     };
     const nativeAdmission=()=>{
       frozen();stopped();need(custody.hash(asar)===asarSha256);
+      // An orphaned Virtualization provider has no VM identifier in argv.
+      // Native holders of these exact files must be absent too.
+      for(const vm of ['factory-'+material.manifest.factoryId,observation.vmId])for(const leaf of ['disk.img','config.json','nvram.bin']){
+        const file=path.join(namespace,'tart/vms',vm,leaf);custody.directory(path.dirname(file));
+        const stat=fs.lstatSync(file);need(stat.isFile()&&!stat.isSymbolicLink()&&stat.uid===process.getuid()&&stat.nlink===1&&fs.realpathSync(file)===file);
+        const holders=spawnSync('/usr/sbin/lsof',['-nP','-t','--',file],{encoding:'utf8',timeout:30000,maxBuffer:65536});
+        need(!holders.error&&holders.status===1&&!holders.stdout.trim()&&!holders.stderr.trim());
+      }
       c.native('/usr/bin/codesign',['--verify','--deep','--strict','--all-architectures','-R',c.publisher,app]);
       c.signedPublisherHelper(path.join(app,'Contents/MacOS/Aglit AI'));
       need(c.native('/usr/libexec/PlistBuddy',['-c','Print :CFBundleIdentifier',path.join(app,'Contents/Info.plist')])==='ai.aglit.desktop');

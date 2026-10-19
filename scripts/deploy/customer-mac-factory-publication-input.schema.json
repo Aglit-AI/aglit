@@ -69,6 +69,39 @@
           "const": false
         }
       }
+    },
+    "completion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status",
+        "observationSha256",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-factory-qualification-completion-v1"
+        },
+        "status": {
+          "const": "native-qualification-closed"
+        },
+        "observationSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
     }
   }
 }

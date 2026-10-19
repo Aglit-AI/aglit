@@ -36,7 +36,13 @@ build input. The canonical builder also writes `qualification-build-receipt.json
 beside the candidate: transfer that exact native receipt with the signed app.
 Publication binds its source/material/ASAR/archive/helper pins to the actual files;
 it never substitutes a receipt from a reconstructed source claim.
-Failed or missing native observations reject before credentials or
+It also requires `qualification-completion.json`, bound to the exact observation
+bytes and written by the native app only after VM, consumer and custody cleanup
+all succeed. Publication independently rejects native holders of both imported
+and clone disk/config/NVRAM files, including orphaned Virtualization providers
+whose arguments contain no VM identifier. A first-desktop observation left by a
+failed cleanup remains evidence and cannot become publication readiness.
+Failed or missing native observations/completion reject before credentials or
 output creation. Plan performs native admission and hashing without cloud writes.
 
 `--stage` uploads fixed parts privately through existing machine Cloudflare
