@@ -2686,8 +2686,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           ? req.body.queuedMessageId.trim()
           : undefined;
       const requiresChatAideAdmission = Boolean(trimmedIncomingQuery) && !internalDispatch &&
-        await container.resolve(ChatAideAdmissionService).willControl(trimmedIncomingQuery,
-          Boolean(requestBodyImageAttachment) || (Array.isArray(requestAttachments) && requestAttachments.length > 0),
+        await container.resolve(ChatAideAdmissionService).willControl(
           agentId, typeof sessionId === 'string' ? sessionId : undefined);
       const isExplicitUserFollowUp =
         Boolean(sessionId && trimmedIncomingQuery) &&
@@ -3401,8 +3400,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         });
       }
 
-      // Direct substantial requests are persisted by controller admission before native delivery.
-      // Other invocations retain the existing provider-owner reconnect path.
+      // Existing controller chats retain their durable continuation owner.
+      // Fresh conversation lets the configured agent choose its response/work path.
       if (sessionId && !requiresChatAideAdmission) {
         const existing = getActiveProviderInvocations().find(
           i => i.sessionId === sessionId && i.status === 'active' && i.provider !== 'task'
@@ -5790,8 +5789,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         );
       }
 
-      if (requiresChatAideAdmission) {
-        const admissionService = container.resolve(ChatAideAdmissionService);
+      const admissionService = container.resolve(ChatAideAdmissionService);
+      // An owner can appear while context/history is prepared. Recheck before
+      // launching a provider so a fresh-chat decision cannot race a controller.
+      if (requiresChatAideAdmission || Boolean(trimmedIncomingQuery) && !internalDispatch &&
+          await admissionService.willControl(agentId, actualSessionId)) {
         const admission = await admissionService.accept({ agentId, sessionId: actualSessionId,
           messageId: userTurnId, message: String(query), sender: authenticatedChatSender,
           attachments: [...persistedRequestAttachments, ...(requestImageAttachment ? [requestImageAttachment] : [])],

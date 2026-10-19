@@ -1458,7 +1458,11 @@ export class TaskTool extends BaseTool {
         : baseSequence;
 
     const scopedWorkspaceId = getScopedWorkspaceId(args);
-    const explicitSource = parseOptionalNonEmptyString(args.source);
+    const nativeWorkspaceId = args._nativeConsoleAuthority?.workspaceId;
+    // The code-owned native receipt supplies the default scope for new work.
+    // Without it a newly created task cannot pass this same boundary on run.
+    const resolvedSource = parseOptionalNonEmptyString(args.source) ??
+      (nativeWorkspaceId ? `workspace:${nativeWorkspaceId}` : undefined);
     const normalizedCategories = Array.isArray(categories) ? categories.map(String) : [];
     const creationObjective = [name, description, ...normalizedCategories]
       .filter(Boolean)
@@ -1565,7 +1569,7 @@ export class TaskTool extends BaseTool {
         (args as Record<string, unknown>).allowedNotificationRecipientEmails
       )?.map(value => value.toLowerCase()),
       categories: normalizedCategories.length > 0 ? normalizedCategories : undefined,
-      source: explicitSource,
+      source: resolvedSource,
       ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
       systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       parentTaskId: requestedParentId,

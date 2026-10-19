@@ -12,10 +12,6 @@ import { appendSessionTimelineEntry, readRecentSessionTimelineEntries } from '..
 import { emitEventToSession, getActiveProviderInvocations, registerProviderInvocation, unregisterProviderInvocation, hasProviderInvocationOwnerForSession, isCurrentManagedGenerationProcess } from '../chat/chat-orchestrator-service';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-/** A narrow conversational fast path. Ambiguous requests require controlled execution. */
-export function isOrdinaryChatTurn(message: string, hasAttachments: boolean): boolean {
-  return !hasAttachments && /^(?:hello|hi|hey|good (?:morning|afternoon|evening)|how are you\??|thanks|thank you|you(?:'|’)re welcome|bye|goodbye|yes|no|approve|reject)[.!?\s]*$/iu.test(message.trim());
-}
 export const isChatControlTurn = (message: string, hasAttachments = false): boolean =>
   !hasAttachments && /^(?:stop|pause|cancel|resume|continue)[.!?\s]*$/iu.test(message.trim());
 export interface AcceptedChatRequest {
@@ -71,39 +67,54 @@ export class ChatAideAdmissionService {
     Object.assign(admission, saved);
   }
 
-  /** Read-only disposition runs before the direct provider's lifecycle guards. */
-  async willControl(message: string, attachments: boolean, agentId: string, sessionId?: string): Promise<boolean> {
-    if (isOrdinaryChatTurn(message, attachments)) return false;
-    if (sessionId) {
-      const task = await container.resolve(TaskService).resolveTaskBySessionId(sessionId);
-      const controller = new AideControllerService(this.storage);
-      if (task && await controller.isLeaf(task)) return false;
-      if (task && isChatControlTurn(message, attachments)) {
-        const original = await controller.active(task.id);
-        if (original && !original.terminal) return true;
-      }
-      if (isOrdinaryChatTurn(message, attachments) || isChatControlTurn(message, attachments)) {
-        const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key: this.key(agentId, sessionId) });
-        return Boolean(admission?.requests.some(request => request.state !== 'accepted'));
-      }
-    }
-    return !isOrdinaryChatTurn(message, attachments) && !isChatControlTurn(message, attachments);
+  /** Existing ownership, never message wording, selects controlled continuation.
+   * Fresh conversation reaches the configured agent, which decides whether a
+   * direct answer suffices or substantial work needs normal task admission.
+   */
+  async willControl(agentId: string, sessionId?: string): Promise<boolean> {
+    if (!sessionId) return false;
+    const admission = await this.storage.taskRuntime<Admission | null>('chat-aide.get', {
+      key: this.key(agentId, sessionId),
+    });
+    if (admission && (admission.agentId !== agentId || admission.sessionId !== sessionId))
+      throw new Error('Original chat admission binding changed');
+    if (admission?.requests.some(request => request.state !== 'accepted')) return true;
+    const runtime = container.resolve(DurableTaskRuntimeStore);
+    const occurrence = await runtime.getActiveBySessionId(sessionId) ??
+      await runtime.getResumableBySessionId(sessionId);
+    if (!occurrence) return false;
+    const journal = await new AideControllerService(this.storage).read(occurrence.id, occurrence.taskId);
+    if (!journal) return false;
+    if (journal.root.agentId !== agentId || journal.root.sessionId !== sessionId ||
+        journal.root.taskId !== occurrence.taskId || journal.root.runId !== occurrence.id)
+      throw new Error('Original chat controller binding changed');
+    return journal.terminal !== 'accepted' || occurrence.state !== 'succeeded';
   }
   async accept(input: AcceptedChatRequest): Promise<ChatAideReceipt | null> {
-    if (isOrdinaryChatTurn(input.message, input.attachments.length > 0)) return null;
     const sender = input.sender;
     if (!sender?.id || !(sender.kind === 'user' && input.requestedByEmail === sender.id ||
         sender.kind === 'agent' && sender.id === 'local-sdk-operator' && sender.role === 'operator'))
       throw new Error('Controlled chat admission requires its authenticated user or local SDK operator principal');
     if (!input.agentId || !input.sessionId || !input.messageId || !input.message.trim())
       throw new Error('AIDE chat admission requires the original accepted user turn');
-    const task = await container.resolve(TaskService).resolveTaskBySessionId(input.sessionId);
     const controller = new AideControllerService(this.storage);
-    if (task && await controller.isLeaf(task)) return null;
     const key = this.key(input.agentId, input.sessionId);
     return this.locked(key, async () => {
       const existing = await this.storage.taskRuntime<Admission | null>('chat-aide.get', { key });
+      if (existing && (existing.agentId !== input.agentId || existing.sessionId !== input.sessionId))
+        throw new Error('Original chat admission binding changed');
+      const runtime = container.resolve(DurableTaskRuntimeStore);
+      const occurrence = existing?.taskId ? null : await runtime.getActiveBySessionId(input.sessionId) ??
+        await runtime.getResumableBySessionId(input.sessionId);
+      const taskId = existing?.taskId ?? occurrence?.taskId;
+      const task = taskId ? await container.resolve(TaskService).getTaskForLifecycle(taskId) : null;
+      if (task && await controller.isLeaf(task)) return null;
       const priorController = task ? await controller.active(task.id) : null;
+      // Ownership may settle between disposition and admission. Do not invent a
+      // new experiment controller for a fresh or already completed conversation.
+      if (!existing?.requests.some(request => request.state !== 'accepted') &&
+          (!priorController || priorController.terminal === 'accepted' &&
+            (await runtime.get(priorController.root.runId))?.state === 'succeeded')) return null;
       if (isChatControlTurn(input.message, input.attachments.length > 0) && (existing?.taskId || priorController && !priorController.terminal)) {
         const original = await container.resolve(TaskService).getTaskForLifecycle(existing?.taskId ?? task!.id);
         const request = existing?.requests.find(entry => entry.state !== 'accepted') ?? existing?.requests.at(-1) ??
@@ -136,8 +147,7 @@ export class ChatAideAdmissionService {
         await this.save(key, existing);
         return this.receipt(existing, request);
       }
-      if (isOrdinaryChatTurn(input.message, input.attachments.length > 0) ||
-          isChatControlTurn(input.message, input.attachments.length > 0)) return null;
+      if (isChatControlTurn(input.message, input.attachments.length > 0)) return null;
       const originalController = task ? await controller.active(task.id) : null;
       const originalOccurrence = originalController ? await container.resolve(DurableTaskRuntimeStore).get(originalController.root.runId) : null;
       const continueOriginal = originalController && (!originalController.terminal || originalOccurrence?.state !== 'succeeded');
