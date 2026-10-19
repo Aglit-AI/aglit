@@ -103,12 +103,15 @@ export class PhysicalCustody {
   async close() { for (const h of [...this.files.values(), ...this.directories.values()]) await h.fd.close(); this.files.clear(); this.directories.clear(); }
 }
 
-/** Public native checks only; bounded output is discarded on every failure. No private stdin. */
+/** Bounded native checks and the exact held-descriptor archive clone. No private stdin. */
 export async function publicNative(executable: string, args: string[], signal: AbortSignal,
   rejected: (kind?: 'cancelled' | 'native-failure' | 'native-timeout') => Error, options: { timeoutMs?: number; stdoutOnly?: boolean;
-    onOwnedChild?(child: ChildProcess): void; onExit?(code: number | null): void } = {}): Promise<string> {
+    archiveFiles?: readonly [number, number]; onOwnedChild?(child: ChildProcess): void; onExit?(code: number | null): void } = {}): Promise<string> {
   if (signal.aborted) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
-  const child = spawn(executable, args, { cwd: '/', stdio: ['ignore', 'pipe', 'pipe'],
+  const files = options.archiveFiles;
+  if (files && (!Array.isArray(files) || files.length !== 2 || files.some(fd => !Number.isSafeInteger(fd) || fd < 3 || fd > 0x7fffffff) ||
+      !executable.endsWith('/customer-tart-channel') || args.length !== 1 || args[0] !== '--clone-local-archive')) throw rejected('native-failure');
+  const child = spawn(executable, args, { cwd: '/', stdio: ['ignore', 'pipe', 'pipe', ...(files ?? [])],
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: os.homedir(), USER: os.userInfo().username,
       LOGNAME: os.userInfo().username, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } });
   const output: Buffer[] = []; let bytes = 0; let failed = false; let closed = false; let timedOut = false;
@@ -116,7 +119,7 @@ export async function publicNative(executable: string, args: string[], signal: A
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const abort = () => { failed = true; if (!closed) child.kill('SIGTERM'); escalation ??= setTimeout(() => { if (!closed) child.kill('SIGKILL'); }, 1000); };
   const completed = new Promise<number | null>(resolve => { child.once('close', code => { closed = true; resolve(code); }); });
-  child.once('error', abort); for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => {
+  child.once('error', abort); for (const stream of [child.stdout, child.stderr]) stream!.on('data', (chunk: Buffer) => {
     if (options.stdoutOnly && stream === child.stderr) { chunk.fill(0); return; }
     bytes += chunk.length; if (bytes > 65536 || failed) { chunk.fill(0); abort(); } else output.push(chunk);
   });
@@ -132,7 +135,7 @@ export async function publicNative(executable: string, args: string[], signal: A
   } finally {
     clearTimeout(timer); clearTimeout(bound); signal.removeEventListener('abort', abort);
     if (!closed) { abort(); await Promise.race([completed, new Promise(resolve => setTimeout(resolve, 1500))]); }
-    clearTimeout(escalation); child.stdout.destroy(); child.stderr.destroy(); for (const chunk of output) chunk.fill(0);
+    clearTimeout(escalation); child.stdout!.destroy(); child.stderr!.destroy(); for (const chunk of output) chunk.fill(0);
     if (!closed) throw failure();
   }
 }

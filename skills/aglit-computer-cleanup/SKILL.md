@@ -721,3 +721,17 @@ and bundled collector cloned the original signed 1.87 GB app with zero private
 payload bytes, complete native accounting and valid deep strict signing.
 Preserve no-replace publication and all source, signature, marker and health
 checks. This proof does not establish adoption by installed fleet collectors.
+
+
+The local factory-qualification consumer is another archive writer. Miki retained an
+interrupted profile with a 19.386 GB private copy although its top-level factory
+archive was already shared. Its exact original record, complete native accounting,
+full source/target hashes and absent native holders admitted data-preserving APFS
+sharing; actual host free space rose by 19.384 GB after settlement. Preserve the
+record, VM disks, configuration and original source archive. This exact recovery
+does not authorize deleting qualification profiles or other inactive-looking VMs.
+The qualification download hook must use the signed channel's fixed held-FD native
+archive clone, with no fallback; retain full digest/length and original archive +
+image + 32GiB free-space admission. Require its capability in build plan mode before
+large outputs. A source merge or primitive clone proof is separate from a freshly
+signed consumer actually using that writer.
