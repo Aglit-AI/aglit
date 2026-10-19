@@ -4,7 +4,7 @@ export type PipelineWakeChannel = 'builds' | 'commands';
 
 /** Wake only consumers of queued work, never idle inventory subscribers. */
 export function pipelineWakeChannels(
-  jobs: PipelineJob[],
+  jobs: Iterable<PipelineJob>,
   githubBuilds: boolean,
   observedDeviceIds?: Set<string>
 ): Set<PipelineWakeChannel> {
