@@ -372,3 +372,22 @@ The failed-output helper's explicit `{dryRun:true}` option performs the native
 custody checks without creating an audit directory/intent or deleting outputs.
 A passed native preview still requires fresh canonical failed-job retention
 authority and full repeated guards during an actual operation.
+
+## Controller assembly allocation
+
+Controller assembly clones the admitted baseline with the adjacent
+`clone-controller-app.py` through native Darwin `copyfile(CLONE_FORCE | ACL)`.
+Agle's Node 26 `fs.cpSync(... COPYFILE_FICLONE)` returned success but made
+full private copies. Native FORCE fails if sharing is unavailable; there is no
+silent data-copy fallback. The helper bounds entries, bytes, depth and runtime,
+refuses existing/overlapping output and cross-volume sources, preserves symlinks,
+ACLs, attributes, modes, ownership and timestamps, and checks source custody.
+APFS inherits a destination parent's group, so the helper explicitly retains
+the source group before checking metadata. The original assembly owner handles
+an unsealed partial output through its native failure-cleanup ledger.
+
+Native qualification on Agle cloned a complete 1.87 GB signed baseline (3,217
+files) and passed deep strict signature verification. Actual private-byte and
+free-space measurements remain separate from logical size. A source merge does
+not establish adoption by an installed listener or an independently retained
+assembly operator; verify the exact helper used by the next real assembly.

@@ -651,3 +651,12 @@ Keep the shared idempotent janitor on both startup paths, after desktop HTTP rea
 and preserve its production/dev boundary and open-file checks. Inspecting the helper
 inside an ASAR proves packaging, not that the serving entry point calls it. Native
 manual recovery and source integration remain separate from next-release adoption.
+
+Controller copy reuse must be qualified through native private allocation. On Agle,
+Node 26 reported successful FICLONE while allocating full private app copies.
+Use the controller assembly's native `clone-controller-app.py`; CLONE_FORCE
+refuses data-copy fallback. Qualification cloned a 1.87 GB signed app with zero
+private payload bytes and valid deep strict signing. Preserve destination group
+metadata explicitly: a root-group maintenance parent otherwise changes staff
+ownership even when native cloning succeeds. Keep assembly activation and
+retained historical-copy recovery separate from source integration.
