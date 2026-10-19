@@ -50,7 +50,7 @@ function manifest(directory, packagePath) {
 function affected(directory, packagePath, previous, current, extraInputs = []) {
   if (!previous) return true;
   const changed = git(directory, ['diff', '--name-only', previous, current]).split('\n').filter(Boolean);
-  const paths = git(directory, ['ls-files', 'packages/*/package.json', 'packages/sdk/typescript/package.json']).split('\n').filter(Boolean);
+  const paths = git(directory, ['ls-files', ':(glob)packages/*/package.json']).split('\n').filter(Boolean);
   const packages = new Map(paths.map(file => {
     const pkg = JSON.parse(git(directory, ['show', `HEAD:${file}`]));
     return [pkg.name, { path: path.posix.dirname(file), pkg }];
