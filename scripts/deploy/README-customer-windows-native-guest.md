@@ -1,0 +1,111 @@
+# Windows guest archive-only baseline
+
+The public Windows host is a thin controller. It downloads the separately
+versioned `aglit-customer-windows-native-archive-v2` guest ZIP after establishing
+the customer's original guest ownership. The archive contains software, never a
+managed-device profile, account, enrollment, employee registry or private key.
+This does not require rebuilding the clean Windows OS/export.
+
+Use one clean reviewed native Windows x64 task checkout with its own frozen
+dependencies and full desktop/workspace inputs. The original physical Windows
+builder observation and the genuine heavy-build and priority-19 finite queue
+owners are required. Do not substitute another employee machine, reuse an
+uncertain build, or copy an installed employee App into the release directory.
+
+Before **all** required workspace/API/UI/Electron compilation, select the public
+desktop build (`NODE_ENV=production`, `AGLIT_GITHUB_RELEASE=1`,
+`AGLIT_GITHUB_RELEASE_PACKAGE=desktop-app`) so the public-safe catalog projections
+are compiled. Use the normal native runtime/helper preparation and the explicit
+production compilation steps; do not run tests, broad prebuild/typecheck gates,
+or a managed fast-pack/controller-service revision. Bundle Node, the Windows
+InputHelper, Codex and the compiled Gemini worker, and write final build-info
+after native preparation. The writer binds the actual package version as well
+as the compiled runtime/UI fingerprint. Its source commit must match the clean
+checkout. A minified employee build is not a public-safe build.
+
+For this explicitly user-selected unsigned release, retain
+`AGLIT_GITHUB_WINDOWS_SIGNING_POLICY=unsigned-user-accepted`,
+`AGLIT_FORCE_WIN_SIGN=0`, `CSC_IDENTITY_AUTO_DISCOVERY=false`,
+`SKIP_CODE_SIGNING=1`, and no signing credentials or publisher pins. The unsigned
+policy does not claim an Aglit signature, strip vendor signatures, or relax OS
+verification. Native installer signature/policy admission remains separate.
+
+Supply `AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS` and its actual SHA-256 in
+`AGLIT_CUSTOMER_FLEET_PUBLIC_KEYS_SHA256`. The guest config reads only the
+manifest-backed Pipeline registry to verify the existing public-key-only
+projection; only that projection is copied into the App. Do not package the raw
+registry or reintroduce removed worker registry paths.
+
+Set `AGLIT_DEPLOY_SOURCE_COMMIT` to the reviewed checkout HEAD and
+`AGLIT_RELEASE_DIR` to a **new absolute** path under
+`release/customer-native-guest-<v4-uuid>`. Within the existing admitted native
+queues, assemble the already compiled complete App with:
+
+```text
+pnpm --dir packages/desktop-app exec electron-builder --config electron-builder.windows-guest.config.cjs --win --x64 --dir
+```
+
+The config requires that fresh namespace, native x64 context, the explicit public
+unsigned flags, and unchanged source/projection before and after native hooks.
+It produces `win-unpacked`; it does not publish or qualify it.
+The guest-only config omits the exact `resources/workspaces/.keep` mapping after
+verifying that the frozen source blob is empty. That Git placeholder has no
+runtime content, and the existing v2 file contract requires nonempty files. No
+blanket filtering, source modification or consumer relaxation occurs.
+
+Create one protected input matching
+`customer-windows-native-guest-archive-input.schema.json`. `appPath` is that exact
+source-contained `release/customer-native-guest-<uuid>/win-unpacked` directory;
+`sourceCommit` and `toolingSourceCommit` are identical reviewed HEADs. Supply a
+fresh output UUID, `signingPolicy: "unsigned-user-accepted"`, and the release
+owner's real immutable GitHub release-asset HTTPS URL. No token/query parameter
+or caller-written native/signature/qualification receipt is an input.
+
+Invoke the archive-only producer inside the canonical wrappers, retaining the
+same public/unsigned environment:
+
+```text
+node scripts/deploy/with-heavy-deploy-lease.js --label customer-windows-native-guest-archive --wait-ms 60000 -- node scripts/dev/low-resource-run.js -- node scripts/deploy/package-customer-windows-native-guest-archive.cjs <absolute-protected-input.json>
+```
+
+The producer never compiles or launches the App. It verifies the original native
+builder, actual queue ancestors, clean source, source-contained App, complete
+case-distinct file inventory, native SID/DACL/open-handle hashes, real x64 PEs,
+build-info runtime/UI bytes, packaged version, Chrome source receipt and public
+fleet projection. Gemini is the compiled customer worker; the generic package
+intentionally excludes the standalone Gemini CLI. Any optional portable Git
+payload must match its actual manifest; v2 still has `fastGitUpdates: false` and
+does not manufacture a Git feed. The exact tracked host consumer contract admits
+the descriptor and the existing ZIP validator checks its file closure.
+
+ZIP creation streams the admitted files with root `Aglit AI.exe`, without a
+parent directory. The native source streams cannot be written while copied.
+No symlink/reparse/hardlink, secret/profile path, case collision, zero-length
+file, unknown file or partial closure is admitted. Per-file/ZIP production is
+conservatively limited to 2 GiB minus one byte, below the public scanner and
+classic ZIP limits. The existing consumer's larger limit is not lowered.
+
+The existing recursive native privacy scanner runs against the actual ZIP using
+isolated native Python. The source/App tree, fingerprint, queues, native builder
+and ZIP identity/hash are re-admitted afterward. Successful output is a new
+protected folder below `~/.aglit-ai/purgeable-artifacts/` containing the ZIP,
+`privacy-receipt.json`, `customer-windows-guest-baseline.json` and
+`artifact-receipt.json`. Native custody hashes large files as streams; compiler
+and small-byte input limits remain unchanged. A failed scan retains the private
+partial and a bounded rejection category, with no baseline descriptor.
+
+These receipts explicitly say `published: false`, `installationVerified: false`
+and `configurationVerified: false`. They do not prove guest startup, first run,
+reopen, sign-in, model execution, browser/video/input, hardware integration or
+public download. The release owner must upload and prove the exact anonymous
+HTTPS ZIP before public host publication, run fresh guest/installer acceptance,
+and then build the separate host using the actual produced descriptor:
+
+```text
+node scripts/deploy/build-github-package.cjs host-app win --windows-signing-policy unsigned-user-accepted
+```
+
+That host build requires `AGLIT_CUSTOMER_WINDOWS_GUEST_BASELINE_MANIFEST` pointing
+to the produced descriptor and the actual public fleet input. Preserve failed
+partials and existing native jobs; source review or an archive receipt cannot
+settle an uncertain job or authorize its replay.

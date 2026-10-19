@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Independent signed guest archive descriptor",
+  "title": "Independent hash-pinned Windows guest archive; explicit unsigned policy",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -191,7 +191,10 @@ async function produce(input){const value=parse(input);source(value);const archi
  const validator=require('../../packages/desktop-app/api/src/services/deploy/portable-runtime-git.cjs');validator.verifyPortableGit(gitRoot,receipt.runtimeGitManifestSha256,'win32','x64');
  return Object.freeze({sourceCommit:value.sourceCommit,sourceUrl:SOURCE_URL,sourceSha256:SOURCE_SHA,...receipt});
 }
-module.exports={parse,vendor,produce};
+// Reuse the original physical-builder observation for other native-only release
+// tooling. This performs no Git qualification, guest launch or account change.
+function admitOriginalWindowsBuilder(){need(arguments.length===0&&process.platform==='win32'&&process.arch==='x64');custody.admitCanonicalWindowsQueues(repo);probe('identity');}
+module.exports={parse,vendor,produce,admitOriginalWindowsBuilder};
 if(require.main===module){
  let action,input;
  if(process.argv.length===4&&process.argv[2]==='--qualification-worker'){input=parseWorker(JSON.parse(read(canonical(process.argv[3]),16384)));action=()=>qualificationWorker(input);}
