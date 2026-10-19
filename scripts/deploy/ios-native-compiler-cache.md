@@ -32,3 +32,31 @@ Legacy release directories and their unknown `reserved` markers are not adopted
 or purged here. Live adoption and actual same-source reuse remain separate
 acceptance gates. Read-only native path qualification is not proof of a compiler
 hit, signed release or recovered disk bytes.
+
+## Ordinary package releases without a Simulator runtime
+
+The normal `pnpm --filter @aglit-ai/mobile-app deploy:ios` command automatically
+uses the existing compiled-resource manifest when it is present. The same helper
+checks the frozen asset input closure, producer provenance and every cached
+resource hash. A missing cache keeps ordinary compilation behavior; an invalid
+or mismatching cache fails before compilation instead of silently using old
+resources.
+
+The compiler lock covers preparation, the device-project archive and restoration.
+Only the three resource-generated native project/plist files are temporarily
+changed. After the archive, its actual image and launch resources must match the
+admitted hashes, and `compiled-resources.json` records that receipt beside the
+archive. The original native inputs are restored only when their prepared bytes
+are unchanged; unexpected edits remain preserved. An interrupted or partial
+preparation stays available for inspection. Native application code, archive
+signing, artifact scanning, unused build checks, TestFlight and App Review still
+use the ordinary release commands. This path installs or boots no runtime.
+
+```mermaid
+flowchart LR
+  Command[Normal mobile release command] --> Lock[Existing compiler lock]
+  Lock --> Cache[Validate existing compiled image and launch resources]
+  Cache --> Build[Build and sign device archive]
+  Build --> Check[Verify archived resource hashes and restore generated inputs]
+  Check --> Store[Existing scan, upload and review commands]
+```

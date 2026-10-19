@@ -1,12 +1,29 @@
 /** Native chrome for this signed host window, including setup and offline fallback. */
 export const CUSTOMER_HOST_WINDOW_CSS = `
-html.aglit-native-host-window .aglit-new-chat-main-shell,
+html.aglit-native-host-window .aglit-new-chat-main-shell:has(> .aglit-remote-workspace-header),
 html.aglit-native-host-window .aglit-tasks-surface > div:has(> .aglit-remote-workspace-header) {
-  padding-top: 0;
+  padding-top: 8px;
+  -webkit-app-region: drag;
+}
+
+/* The shell's empty margins and main's top gap remain draggable. Content,
+ * overlays and desktop input retain their own pointer/keyboard interaction. */
+html.aglit-native-host-window :is(.aglit-new-chat-main-shell, .aglit-tasks-surface > div):has(> .aglit-remote-workspace-header) > :not(header, main),
+html.aglit-native-host-window :is(.aglit-new-chat-main-shell, .aglit-tasks-surface > div):has(> .aglit-remote-workspace-header) > main > * {
+  -webkit-app-region: no-drag;
+}
+
+html.aglit-native-host-window :is(.aglit-new-chat-main-shell, .aglit-tasks-surface > div):has(> .aglit-remote-workspace-header) > main {
+  -webkit-app-region: drag;
+}
+
+html.aglit-native-host-window .aglit-new-chat-surface:has(.aglit-remote-workspace-header) {
+  background: #ffffff !important;
 }
 
 html.aglit-native-host-window .aglit-remote-workspace-header {
   min-height: 56px;
+  background: #ffffff;
   -webkit-app-region: drag;
 }
 
@@ -19,7 +36,7 @@ html.aglit-native-host-win32 .aglit-remote-workspace-header {
   padding-right: max(144px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
 
-html.aglit-native-host-window .aglit-remote-workspace-header :is(a, button, input, select, [role='button'], .aglit-remote-workspace-selector, .aglit-remote-workspace-actions) {
+html.aglit-native-host-window .aglit-remote-workspace-header :is(a, button, input, textarea, select, summary, [role='button'], [role='dialog'], [role='menu'], [role='listbox'], [contenteditable='true']) {
   -webkit-app-region: no-drag;
 }
 
@@ -28,12 +45,13 @@ html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remo
   content: '';
   position: fixed;
   inset: 0 0 auto;
-  height: 56px;
+  height: 64px;
+  background: #ffffff;
   -webkit-app-region: drag;
   z-index: 100;
 }
 
 html.aglit-native-host-window body:not(:has(.aglit-new-chat-surface, .aglit-remote-workspace-header)) > #root {
-  padding-top: 56px;
+  padding-top: 64px;
 }
 `;
