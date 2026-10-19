@@ -21,7 +21,7 @@ export function unmutatedListenerTarget(job: PipelineJob | undefined, expectedUp
   return Boolean(job&&job.action==='resource-release'&&job.resourceId==='public-worker'&&job.flowId==='public-api'&&job.channel==='production'&&
     job.listenerUpdateOnly===true&&(mac||originalWindowsTarget(job))&&!job.listenerContinuation&&!job.listenerHandoffInspection&&
     job.state==='uncertain'&&job.updatedAt===expectedUpdatedAt&&(job.leaseExpiresAt??0)<Date.now()&&u?.source===job.sha&&
-    u.state==='handoff-build'&&u.revision===2&&Number.isSafeInteger(u.buildOldPid)&&Number(u.buildOldPid)>1&&
+    (u.state==='handoff-build'&&u.revision===2||mac&&u.state==='staging-build'&&u.revision===1)&&Number.isSafeInteger(u.buildOldPid)&&Number(u.buildOldPid)>1&&
     u.buildNewPid===null&&u.buildBirthDigest===null&&u.oldPid===null&&u.newPid===null&&u.newBirthDigest===null);
 }
 export function parseListenerInspection(value: unknown): ListenerInspection {

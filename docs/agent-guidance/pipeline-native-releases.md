@@ -325,3 +325,20 @@ sequenceDiagram
   N->>P: Reauthorize current lease
   N->>N: Recheck custody, then prepare the new source
 ```
+
+A Mac build-listener handoff can stop after its authenticated preparation ticket
+is saved but before any selector copy or native attempt exists. Its original
+`staging-build` revision 1 may use the same explicit read-only unmutated inspection
+as an attempted handoff. The native inspector requires the original live PID,
+birth, selected executable, selector digest, credentials, configuration, frozen
+source and ticket-bound plan, no original/next selector copies, no command-stage
+files, no successor occurrence and idle original owners. The canonical backend
+still verifies the exact expired target and its single original stage ticket.
+Historical files and records remain untouched; the inspection records a separate
+proof and never replays the prepared ticket. Windows preparation is unchanged.
+
+The updater waits for two native idle samples before attempting its prepared
+handoff. After the attempt is recorded it verifies custody without requiring an
+instant idle sample, saves both selector copies, then obtains the existing stable
+idle proof before replacing the selector. Short-lived native work can settle
+inside the bounded idle wait; unknown ownership and custody changes still fail.
