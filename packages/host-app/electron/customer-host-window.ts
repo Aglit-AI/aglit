@@ -1,6 +1,7 @@
 /** Native chrome for this signed host window, including setup and offline fallback. */
 export const CUSTOMER_HOST_WINDOW_CSS = `
-html.aglit-native-host-window .aglit-new-chat-main-shell {
+html.aglit-native-host-window .aglit-new-chat-main-shell,
+html.aglit-native-host-window .aglit-tasks-surface > div:has(> .aglit-remote-workspace-header) {
   padding-top: 0;
 }
 
