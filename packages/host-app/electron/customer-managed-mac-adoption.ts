@@ -56,6 +56,40 @@ function hardwareUuid(): string {
   return matches[0][1].toUpperCase();
 }
 
+/** Make the first local-network operation in the long-lived native app, rather
+ * than the short-lived SSH challenge helper (macOS TN3179, FB16131937). This is
+ * only connectivity to the already verified original VM, never authentication. */
+async function connectOriginalGuestNetwork(address: string, signal: AbortSignal): Promise<void> {
+  const failure = (code: string | undefined) => Object.assign(
+    new Error('Original managed guest network connection unavailable'), code ? { code } : {});
+  if (signal.aborted) throw failure('ABORT_ERR');
+  await new Promise<void>((resolve, reject) => {
+    const socket = new net.Socket();
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      socket.removeListener('connect', onConnect);
+      // Keep the error listener until close to absorb any queued socket error.
+      socket.destroy();
+      if (error) reject(error); else resolve();
+    };
+    const onConnect = () => finish();
+    const onError = (error: NodeJS.ErrnoException) => finish(failure(error.code));
+    const onAbort = () => finish(failure('ABORT_ERR'));
+    const timer = setTimeout(() => finish(failure('ETIMEDOUT')), 12000);
+    socket.once('connect', onConnect);
+    socket.on('error', onError);
+    socket.once('close', () => socket.removeListener('error', onError));
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) { onAbort(); return; }
+    try { socket.connect({ host: address, port: 22, family: 4 }); }
+    catch (error) { onError(error as NodeJS.ErrnoException); }
+  });
+}
+
 /** Native-only adapter for the original enrolled VM. Never installs, replaces,
  * starts, stops, clones or reassigns an employee VM or its desktop runtime. */
 export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
@@ -207,6 +241,8 @@ export class ManagedMacGuestAuthority implements CustomerGuestAuthority {
           throw new Error('Original managed SSH custody required');
         const address = await activation.ownedVm!.privateAddress(signal);
         if (destination !== `${options.sshUser}@${address}`) throw new Error('Original managed guest destination required');
+        await connectOriginalGuestNetwork(address, signal);
+        await assertLive();
         const challenge = Buffer.from('aglit-managed-host-adoption-v1\n' + this.enrollment.deviceId + '\n' + randomBytes(32).toString('hex'));
         const signature = await new Promise<Buffer>((resolve, reject) => {
           const child = spawn('/usr/bin/ssh', [...sshArgs, destination,
