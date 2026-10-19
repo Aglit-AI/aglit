@@ -9,7 +9,7 @@
     "kind": {"const": "aglit-pipeline-resource-lifecycle-v1"},
     "jobId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
     "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
-    "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app"]},
+    "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app", "customer-download-mac", "customer-download-win"]},
     "outputs": {"type": "string", "minLength": 1, "maxLength": 4096},
     "createdAt": {"type": "integer", "minimum": 0},
     "leaseSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
@@ -34,7 +34,7 @@
       "properties": {
         "jobId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
         "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
-        "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app"]},
+        "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app", "customer-download-mac", "customer-download-win"]},
         "state": {"enum": ["succeeded", "uncertain", "failed"]},
         "leaseSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "updatedAt": {"type": "integer", "minimum": 0},
@@ -59,7 +59,7 @@
         "kind": {"const": "aglit-authoritative-resource-settlement-v1"},
         "jobId": {"type": "string", "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"},
         "source": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
-        "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app"]},
+        "resourceId": {"enum": ["public-worker", "testflight", "google-play", "website", "web-app", "customer-download-mac", "customer-download-win"]},
         "outcome": {"enum": ["settled-success", "settled-failure-no-publication"]},
         "receiptDigest": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "verifiedAt": {"type": "integer", "minimum": 0}

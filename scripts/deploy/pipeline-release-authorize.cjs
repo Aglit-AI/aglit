@@ -4,8 +4,8 @@ async function authorizePipelineRelease(listenerPreparationOnly=false){
  const file=process.env.AGLIT_PIPELINE_RELEASE_AUTHORIZATION;
  if(!file)return;
  const stat=fs.lstatSync(file);
- if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o077)!==0)throw Error('Unsafe Pipeline release authorization');
- const value=JSON.parse(fs.readFileSync(file,'utf8'));
+ if(!stat.isFile()||stat.isSymbolicLink()||process.platform!=='win32'&&(stat.mode&0o077)!==0)throw Error('Unsafe Pipeline release authorization');
+ const value=JSON.parse(process.platform==='win32'?require('./pipeline-windows-private.cjs').heldPrivateBytes(file,32768):fs.readFileSync(file,'utf8'));
  if(!value||Object.keys(value).some(k=>!['jobId','lease','configPath'].includes(k))||!['jobId','lease'].every(k=>typeof value[k]==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(value[k])))throw Error('Invalid Pipeline release authorization');
  const expectedJob=process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID;
  if(expectedJob&&value.jobId!==expectedJob)throw Error('Pipeline release job mismatch');
@@ -20,7 +20,7 @@ async function authorizePipelineRelease(listenerPreparationOnly=false){
  }
  if(!response.ok)throw Error('Pipeline release authorization denied; no upload started');
  const result=await response.json();if(result.authorized!==true&&!(listenerPreparationOnly===true&&result.authorized===false&&result.listenerUpdateOnly===true&&result.listenerPreparationAuthorized===true))throw Error('Pipeline release authorization unconfirmed');
- return {...result,configurationPath:value.configPath,artifactDirectory:config.artifactDirectory,repo:config.repo,stateDirectory:config.stateDirectory,buildDirectory:config.buildDirectory,releasePipelineDirectory:config.releasePipelineDirectory,githubExecutable:config.githubExecutable};
+ return {...result,jobId:value.jobId,configurationPath:value.configPath,artifactDirectory:config.artifactDirectory,repo:config.repo,stateDirectory:config.stateDirectory,buildDirectory:config.buildDirectory,releasePipelineDirectory:config.releasePipelineDirectory,githubExecutable:config.githubExecutable};
 }
 // Native handoff mutations use the original authenticated resource lease once.
 // An uncertain response is inspected, never replayed here.

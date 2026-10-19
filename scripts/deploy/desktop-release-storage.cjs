@@ -272,4 +272,4 @@ async function stageR2CustomerWindowsRelease(options) {
   } finally { inspected.close(); }
 }
 
-module.exports = { resolveDesktopReleaseStorage, stageR2DesktopRelease, stageR2CustomerRelease, stageR2CustomerWindowsRelease };
+module.exports = { resolveDesktopReleaseStorage, stageR2DesktopRelease, stageR2CustomerRelease, stageR2CustomerWindowsRelease, customerR2Transport };

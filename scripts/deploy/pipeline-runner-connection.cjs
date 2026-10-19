@@ -15,6 +15,10 @@ class PipelineRunnerConnection {
   this.connect();
  }
  get ready(){return !this.stopped&&(this.httpFallback||this.socket?.readyState===this.WebSocket.OPEN);}
+ get qualifiedNativeBuild(){
+  const value=this.qualifiedNative;
+  return this.channel==='builds'&&!this.httpFallback&&this.ready&&value?.socket===this.socket&&performance.now()-value.receivedAt<90000?value.proof:undefined;
+ }
  wake(){this.wakePending=true;for(const resolve of this.waiters)resolve();this.waiters.clear();}
  async waitForWake(){this.qualificationEnabled=true;this.refreshNativeQualification();if(!this.wakePending&&!this.stopped)await new Promise(resolve=>this.waiters.add(resolve));if(this.failure)throw this.failure;this.wakePending=false;}
  async refreshNativeQualification(){
@@ -34,7 +38,7 @@ class PipelineRunnerConnection {
    // extrapolate server time with a VM's local wall or monotonic clock.
    const age=performance.now()-clock.receivedAt;
    if(qualification&&age>=0&&age<90000&&!this.stopped&&!this.httpFallback&&this.socket===socket&&socket.readyState===this.WebSocket.OPEN&&(windows?this.nativeWindowsQualificationVersion===2:this.nativeQualificationSupported)){
-    this.nativeQualificationAck={socket,checkedAt:clock.serverCheckedAt};
+    this.nativeQualificationAck={socket,checkedAt:clock.serverCheckedAt,proof:{...qualification.proof,checkedAt:clock.serverCheckedAt}};
     socket.send(JSON.stringify({type:'native-desktop-qualification',...qualification,serverClock:1,proof:{...qualification.proof,checkedAt:clock.serverCheckedAt}}));
    }
   }catch{/* Missing or changed native custody remains unqualified; normal host work continues. */}
@@ -42,7 +46,7 @@ class PipelineRunnerConnection {
  }
  connect(){
   if(this.stopped)return;
-  this.nativeServerClock=undefined;this.nativeQualificationAck=undefined;
+  this.nativeServerClock=undefined;this.nativeQualificationAck=undefined;this.qualifiedNative=undefined;
   const socket=this.socket=new this.WebSocket(this.endpoint,{headers:this.headers,handshakeTimeout:20000,maxPayload:1000000});
   socket.on('open',()=>{this.nativeQualificationSupported=false;this.nativeWindowsQualificationVersion=undefined;this.lastQualificationAttempt=0;clearInterval(this.qualificationWake);this.qualificationWake=setInterval(()=>{this.refreshNativeQualification();this.wake();},60000);this.httpFallback=false;clearInterval(this.httpWake);this.httpWake=undefined;this.retry=1000;this.wake();this.alive=true;this.ping=setInterval(()=>{if(!this.alive)return socket.terminate();this.alive=false;socket.ping();},60000);});
   socket.on('pong',()=>{this.alive=true;});
@@ -52,6 +56,7 @@ class PipelineRunnerConnection {
    if(frame.type==='native-desktop-qualified'){
     const expected=this.nativeQualificationAck;
     if(this.socket===socket&&expected?.socket===socket&&frame.qualificationCheckedAt===expected.checkedAt&&Object.keys(frame).sort().join(',')==='qualificationCheckedAt,serverCheckedAt,type'){
+     this.qualifiedNative={socket,proof:expected.proof,receivedAt:performance.now()};
      this.nativeQualificationAck=undefined;
      this.nativeServerClock=Number.isSafeInteger(frame.serverCheckedAt)&&frame.serverCheckedAt>0?{serverCheckedAt:frame.serverCheckedAt,receivedAt:performance.now()}:undefined;
     }
@@ -79,7 +84,7 @@ class PipelineRunnerConnection {
    });response.resume();
   });
   socket.on('close',(code,reason)=>{
-   if(this.socket===socket){this.nativeServerClock=undefined;this.nativeQualificationAck=undefined;}
+   if(this.socket===socket){this.nativeServerClock=undefined;this.nativeQualificationAck=undefined;this.qualifiedNative=undefined;}
    if(code===1008){
     // Record only fixed protocol diagnostics, never arbitrary peer text or headers.
     const detail=reason.toString();
