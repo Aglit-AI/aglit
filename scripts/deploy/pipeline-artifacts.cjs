@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 function digestPath(root) {
   const hash = crypto.createHash('sha256');
   const base = path.resolve(root);
@@ -29,8 +30,13 @@ function writeCandidate(directory, sha, payloads) {
   if(fs.existsSync(receiptPath))throw Error('Candidate already sealed; never overwrite it');
   const sealed={};
   for(const [platform,payload] of Object.entries(payloads)) {
-    const target=path.join(directory,platform,path.basename(payload.sourceApp));fs.mkdirSync(path.dirname(target),{recursive:true});
-    fs.cpSync(payload.sourceApp,target,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false});
+    const target=path.join(directory,platform,path.basename(payload.sourceApp));fs.mkdirSync(path.dirname(target),{recursive:true,mode:0o700});
+    if(process.platform==='darwin'&&platform==='mac'){
+      execFileSync('/usr/bin/python3',[path.join(__dirname,'clone-controller-app.py'),payload.sourceApp,target],
+        {timeout:150000,maxBuffer:32768,stdio:['ignore','pipe','pipe']});
+    }else{
+      fs.cpSync(payload.sourceApp,target,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false});
+    }
     sealed[platform]={...payload,sourceApp:target,digest:digestPath(target)};
   }
   fs.writeFileSync(receiptPath,JSON.stringify({version:1,sha,payloads:sealed},null,2),{flag:'wx',mode:0o600});

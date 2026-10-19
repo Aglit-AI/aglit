@@ -660,6 +660,12 @@ private payload bytes and valid deep strict signing. Preserve destination group
 metadata explicitly: a root-group maintenance parent otherwise changes staff
 ownership even when native cloning succeeds. Keep assembly activation and
 retained historical-copy recovery separate from source integration.
+The standard ZIP and legacy signed-app candidate writers had the same private-copy
+cost. Qualify their actual sealing/readback paths too: the native ZIP helper
+and existing app clone helper preserve candidate hashes and deep signing while
+sharing payload allocation. Include helpers in bootstrap packaging, preserve
+non-Mac behavior, and verify the selected build source before claiming adoption.
+
 
 Failed host-output receipts must not bind persistent custody to macOS's boot-local
 device number. Agle kept exact old inodes and complete tree digests across a
