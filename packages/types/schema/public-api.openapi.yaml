@@ -4913,7 +4913,7 @@ components:
       additionalProperties: false
       required: [kind, targetJobId, targetUpdatedAt, source, listenerKind, planDigest, ticketSha256, oldPid, oldBirthDigest, selectorSha256, configurationSha256, newScriptSha256, originalSelectorUnchanged, originalListenerLive, noSuccessor, ownedWorkIdle, checkedAt]
       properties:
-        kind: { type: string, const: aglit-listener-handoff-unmutated-v1 }
+        kind: { type: string, enum: [aglit-listener-handoff-unmutated-v1, aglit-windows-listener-handoff-stopped-v1] }
         targetJobId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
         targetUpdatedAt: { type: integer, minimum: 1 }
         source: { type: string, pattern: '^[a-f0-9]{40}$' }
@@ -4926,10 +4926,28 @@ components:
         configurationSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         newScriptSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         originalSelectorUnchanged: { type: boolean, const: true }
-        originalListenerLive: { type: boolean, const: true }
+        originalListenerLive: { type: boolean }
+        originalListenerClosed: { type: boolean, const: true }
+        originalTaskStopped: { type: boolean, const: true }
+        originalEngineClosed: { type: boolean, const: true }
+        oldEnginePid: { type: integer, minimum: 2 }
         noSuccessor: { type: boolean, const: true }
         ownedWorkIdle: { type: boolean, const: true }
         checkedAt: { type: integer, minimum: 1 }
+      oneOf:
+        - properties:
+            kind: { const: aglit-listener-handoff-unmutated-v1 }
+            originalListenerLive: { const: true }
+          not:
+            anyOf:
+              - required: [originalListenerClosed]
+              - required: [originalTaskStopped]
+              - required: [originalEngineClosed]
+              - required: [oldEnginePid]
+        - required: [originalListenerClosed, originalTaskStopped, originalEngineClosed, oldEnginePid]
+          properties:
+            kind: { const: aglit-windows-listener-handoff-stopped-v1 }
+            originalListenerLive: { const: false }
     PipelineJob:
       type: object
       additionalProperties: false
