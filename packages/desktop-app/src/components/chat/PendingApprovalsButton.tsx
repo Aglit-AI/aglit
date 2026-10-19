@@ -33,7 +33,7 @@ export function PendingApprovalsButton({
                   ? 'border-neutral-950 bg-neutral-950 text-white'
                   : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
               }`
-            : 'h-8 w-8 text-amber-600 hover:bg-amber-50'
+            : 'h-8 w-8 text-neutral-600 hover:bg-neutral-50'
         }`}
       >
         <AlertTriangle size={16} aria-hidden="true" />
