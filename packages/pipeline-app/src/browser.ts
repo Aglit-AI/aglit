@@ -125,7 +125,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     };
     if(refreshError&&message.textContent===refreshError)message.textContent='';refreshError=null;
     syncState.textContent='Updated '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});syncState.dataset.state='ready';
-    const freshness=[...data.inventory.map(i=>[fresh(i.observedAt),'computerMetrics' in i&&fresh(i.computerMetrics?.sampledAt),'health' in i&&fresh(i.health?.checkedAt),'health' in i&&fresh(i.health?.publicAliasCheckedAt)]),...(data.observations||[]).map(o=>[fresh(o.checkedAt),fresh(o.computerMetrics?.sampledAt),fresh(o.health?.checkedAt),fresh(o.health?.publicAliasCheckedAt)]),(data.policies||[]).flatMap(p=>p.steps.filter(s=>s.type==='not-before').map(s=>Date.now()>=s.notBefore))];
+    const freshness=[...(source?.mobileStores||[]).map(s=>s.checkedAt<=Date.now()&&Date.now()-s.checkedAt<=180000),...data.inventory.map(i=>[fresh(i.observedAt),'computerMetrics' in i&&fresh(i.computerMetrics?.sampledAt),'health' in i&&fresh(i.health?.checkedAt),'health' in i&&fresh(i.health?.publicAliasCheckedAt)]),...(data.observations||[]).map(o=>[fresh(o.checkedAt),fresh(o.computerMetrics?.sampledAt),fresh(o.health?.checkedAt),fresh(o.health?.publicAliasCheckedAt)]),(data.policies||[]).flatMap(p=>p.steps.filter(s=>s.type==='not-before').map(s=>Date.now()>=s.notBefore))];
     const renderKey=JSON.stringify([location.pathname,location.hash,data,source,freshness]);
     if(renderKey===lastRenderKey)return;
     const activeLabel=document.activeElement?.getAttribute('aria-label');
@@ -242,6 +242,28 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
             top.querySelector('.status')!.textContent=shared?.state==='succeeded'?(resource.id==='app-store'?'Submitted for review':'Track assigned'):shared?shared.state:'Shared artifact';
             append(card,element('p',shared?.resourceReceipt?.evidence||shared?.blockingReason||shared?.error||resource.note));
           }
+          if(resource.id==='app-store'||resource.id==='google-play'){
+            const store=source?.mobileStores?.find(s=>s.store===resource.id);
+            const current=store&&Date.now()>=store.checkedAt&&Date.now()-store.checkedAt<=180000;
+            const labels:Record<string,string>={unknown:'Review status unavailable',draft:'Not submitted', 'waiting-for-review':'Waiting for review','in-review':'In review',rejected:'Rejected',approved:'Approved · awaiting publication',published:'Published'};
+            const badge=top.querySelector('.status')!;
+            badge.textContent=current?labels[store.state]:'Review status unavailable or stale';
+            badge.className='status '+(current&&store.state==='rejected'?'failed':current&&store.state==='published'?'good':'');
+            if(store){
+              append(card,element('p',(store.version||'Version unknown')+(store.build?' · build '+store.build:''),'mono'),element('small','Store checked '+new Date(store.checkedAt).toLocaleString()));
+              const link=element('a','Open store review') as HTMLAnchorElement;link.href=store.consoleUrl;link.target='_blank';link.rel='noopener';append(card,link);
+              if(store.state==='rejected'){
+                const reason=element('p',store.reason||'The store API did not provide the reviewer message. Open the store review and record its reason here.','muted');
+                reason.style.whiteSpace='pre-wrap';append(card,reason);
+                if(store.reasonSource==='operator')append(card,element('small','Reviewer message recorded by an operator for this exact version and build.'));
+                const record=button(store.reason?'Update rejection reason':'Record rejection reason',async()=>{
+                  const reason=await askOperator('Paste the store reviewer message for this rejected version. Do not include credentials or personal information.',true,'Store reviewer message');
+                  if(reason===null)return;
+                  await api('storeReviewNote',{store:store.store,version:store.version,build:store.build,reason,expectedCheckedAt:store.checkedAt});await refresh(true);
+                });record.disabled=!current;append(card,record);
+              }
+            }
+          }
           if(resource.id==='model-proxy'){
             const service=source?.modelProxy;
             const fresh=service&&Date.now()-service.checkedAt<=180000;
@@ -250,7 +272,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
           }
           if(resource.integration==='resource-runner'){
             const latest=observedJobs.find(j=>j.action==='resource-release'&&!j.compileOnly&&!j.listenerUpdateOnly&&j.resourceId===resource.id);
-            const badge=top.querySelector('.status')!;badge.textContent=latest?latest.state:'Ready';badge.className='status '+(latest?.state==='succeeded'?'good':latest?.state==='failed'||latest?.state==='uncertain'?'failed':'');
+            const badge=top.querySelector('.status')!;if(resource.id!=='google-play'){badge.textContent=latest?latest.state:'Ready';badge.className='status '+(latest?.state==='succeeded'?'good':latest?.state==='failed'||latest?.state==='uncertain'?'failed':'');}else if(latest)append(card,element('small','Release job: '+latest.state));
             if(latest)append(card,element('p',(latest.sha||'').slice(0,12)+' · '+new Date(latest.updatedAt).toLocaleString(),'mono'),element('p',latest.resourceReceipt?.evidence||latest.blockingReason||latest.error||'Queued for the managed Mac runner','muted'));
             const mobile=resource.id==='testflight'||resource.id==='google-play';
             const release=button(mobile?(resource.id==='testflight'?'Build → TestFlight → App Store review':'Release to internal + production'):'Build and deploy',async()=>command({action:'resource-release',flowId:flow.id as 'public-api'|'mobile'|'web'|'model-proxy',resourceId:resource.id as 'public-worker'|'testflight'|'google-play'|'website'|'web-app'|'model-proxy',channel,sha:select.value,...(resource.id==='testflight'?{submitForReview:true}:resource.id==='google-play'?{pairedMobileRelease:true}:{})}));

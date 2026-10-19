@@ -197,6 +197,12 @@ export interface GeneratedPublicApiRoutes {
 };
     output: unknown;
   };
+  '/pipeline/store-review-note': {
+    input: components['schemas']['PipelineStoreReviewNoteRequest'];
+    output: {
+  "recorded": boolean;
+};
+  };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
     output: components['schemas']['PublicApiDeviceTunnelTokenResponse'];
@@ -948,6 +954,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     target: 'api',
     responseKind: 'void',
     requestBodyKeys: null,
+  },
+  '/pipeline/store-review-note': {
+    pathTemplate: '/pipeline/store-review-note',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["store","version","build","reason","expectedCheckedAt"],
   },
   '/subdomains/register-device': {
     pathTemplate: '/subdomains/register-device',
