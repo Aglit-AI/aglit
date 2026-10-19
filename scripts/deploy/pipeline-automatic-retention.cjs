@@ -5,6 +5,13 @@
 const fs=require('node:fs'),path=require('node:path');
 const {spawnSync,execFileSync}=require('node:child_process');
 const recoverCapacity=process.argv.length===3&&process.argv[2]==='--recover-capacity';
+const planFailedHost=process.argv[2]==='--plan-failed-host';
+const recoverFailedHost=process.argv[2]==='--recover-failed-host';
+const failedHostIds=[];
+if(planFailedHost||recoverFailedHost){
+ const args=process.argv.slice(3);if(args.length<2||args.length>8||args.length%2)throw Error('Select one to four exact failed host jobs');
+ for(let i=0;i<args.length;i+=2){if(args[i]!=='--job-id'||! /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(args[i+1])||failedHostIds.includes(args[i+1]))throw Error('Invalid failed host selection');failedHostIds.push(args[i+1]);}
+}
 const planLegacy=process.argv[2]==='--plan-legacy-dependencies';
 const recoverLegacy=process.argv[2]==='--recover-legacy-dependencies';
 const planGradle=process.argv.length===3&&process.argv[2]==='--plan-gradle-cache';
@@ -27,7 +34,7 @@ if(retireSelectedTooling){
  for(let i=0;i<args.length;i+=2){if(args[i]!=='--source-sha'||! /^[a-f0-9]{40}$/.test(args[i+1])||toolingShas.includes(args[i+1]))throw Error('Invalid tooling source selection');toolingShas.push(args[i+1]);}
 }
 if(planTooling||recoverTooling){if(process.argv.length!==5||process.argv[3]!=='--owner-observation'||!path.isAbsolute(toolingObservation))throw Error('Exact private tooling owner observation required');}
-if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle&&!planTooling&&!recoverTooling&&!retireSelectedTooling&&!planManual&&!recoverManual&&!planLegacyNx&&!recoverLegacyNx)throw Error('Unknown Pipeline retention arguments');
+if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle&&!planTooling&&!recoverTooling&&!retireSelectedTooling&&!planManual&&!recoverManual&&!planLegacyNx&&!recoverLegacyNx&&!planFailedHost&&!recoverFailedHost)throw Error('Unknown Pipeline retention arguments');
 const legacyJobIds=[];
 if(planLegacy||recoverLegacy){
  const args=process.argv.slice(3);
@@ -47,7 +54,7 @@ function assertRecoveryLease(){
  const owner=JSON.parse(fs.readFileSync(file,'utf8'));
  if(Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)!==process.ppid||owner.pid!==process.ppid||owner.family!=='build'||!execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js')))throw Error('Recovery must be the original heavy lease child');
 }
-if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle||planTooling||recoverTooling||retireSelectedTooling||planManual||recoverManual||planLegacyNx||recoverLegacyNx)assertRecoveryLease();
+if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle||planTooling||recoverTooling||retireSelectedTooling||planManual||recoverManual||planLegacyNx||recoverLegacyNx||planFailedHost||recoverFailedHost)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
@@ -71,6 +78,28 @@ async function api(body){
   return result;
  };
  if(planLegacyNx||recoverLegacyNx){if(retireLegacyNx(recoverLegacyNx).deferred)throw Error('Legacy Nx cache retirement deferred; no fallback');return;}
+
+ if(planFailedHost||recoverFailedHost){
+  const policy=require('./pipeline-package-store.cjs'),close=await policy.acquireStore({store,jobId:'idle-selected-failed-host-retention',wait:false});
+  try{
+   const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
+   const {jobs}=await api({action:'retention-candidates',scope:'host-intermediates'});
+   if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid failed host candidates');
+   const selected=jobs.filter(job=>failedHostIds.includes(job.jobId));
+   if(selected.length!==failedHostIds.length||new Set(selected.map(job=>job.jobId)).size!==selected.length)throw Error('Original failed host selection unavailable');
+   const rows=[];
+   for(const job of selected){
+    if(!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.updatedAt))throw Error('Invalid failed host owner');
+    assertIdle();const workspace=require('./pipeline-build-workspace.cjs').buildWorkspace(config,job.jobId),stat=fs.lstatSync(workspace.manifest);
+    if(!stat.isFile()||stat.isSymbolicLink()||stat.nlink!==1||stat.size>65536||stat.uid!==process.getuid()||(stat.mode&0o077))throw Error('Original private failed host manifest required');
+    const manifest=JSON.parse(fs.readFileSync(workspace.manifest,'utf8'));
+    if(manifest.version!==2||manifest.jobId!==job.jobId||manifest.source!==job.sha)throw Error('Failed host canonical/native owner mismatch');
+    rows.push(...await require('./pipeline-host-retention.cjs').retireFailedIntermediates(config,manifest,()=>api({action:'retention-authorize',scope:'host-intermediates',jobId:job.jobId,expectedUpdatedAt:job.updatedAt}),assertIdle,{dryRun:planFailedHost}));
+   }
+   console.log(JSON.stringify({selectedFailedHostRetention:{mode:planFailedHost?'plan':'apply',rows}}));
+  }finally{close();}
+  return;
+ }
 
  if(planManual||recoverManual){
   const policy=require('./pipeline-package-store.cjs');

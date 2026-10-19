@@ -660,3 +660,12 @@ private payload bytes and valid deep strict signing. Preserve destination group
 metadata explicitly: a root-group maintenance parent otherwise changes staff
 ownership even when native cloning succeeds. Keep assembly activation and
 retained historical-copy recovery separate from source integration.
+
+Failed host-output receipts must not bind persistent custody to macOS's boot-local
+device number. Agle kept exact old inodes and complete tree digests across a
+reboot but retention deferred forever. New failure captures retain the native
+volume UUID; the legacy compatibility path changes only the digest's serialized
+device label while checking every original inode/content record, original lane
+and private manifest, native closure and current volume binding. Use the bounded
+failed-host plan/recover entry points in the storage lifecycle guide. Never edit
+old manifests, clear interrupted intents or waive changed-file/native pin guards.
