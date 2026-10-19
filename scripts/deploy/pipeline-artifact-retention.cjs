@@ -198,7 +198,14 @@ async function retireClosedFailedHostArtifacts(config, candidates, authorize, as
       if(++inspected>4)break;
       if(manifest.version!==2||manifest.jobId!==candidate.jobId||manifest.source!==candidate.sha)throw Error('Failed host canonical/native owner mismatch');
       try{rows.push(...await require('./pipeline-host-retention.cjs').retireFailedIntermediates(config,manifest,()=>authorize(candidate),assertIdle));}
-      catch{assertIdle();rows.push({jobId:candidate.jobId,action:'preserved',reason:'failed-host-native-custody-unconfirmed'});}
+      catch(error){assertIdle();const causes={
+        'Failed source revision changed':'source-revision-changed',
+        'Failed generated outputs changed':'output-identity-changed',
+        'Closed failed native host owner required':'native-owner-unconfirmed',
+        'Exact host build lane source required':'source-lane-unconfirmed',
+        'Original host source owner changed':'source-owner-unconfirmed',
+        'Failed host source has sealed admission':'sealed-source-admission',
+      };rows.push({jobId:candidate.jobId,action:'preserved',reason:'failed-host-native-custody-unconfirmed',cause:Object.hasOwn(causes,error?.message)?causes[error.message]:'other-custody-check'});}
     }
     return rows;
   } finally {unlock();}

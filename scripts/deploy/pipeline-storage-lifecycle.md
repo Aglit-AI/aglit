@@ -356,3 +356,19 @@ Normal resource release policies and disabled switches still govern scheduling.
 Use this recovery once to restore the genuine change report, then update the
 listeners through Pipeline and verify their ordinary full observer. Never insert
 a fabricated source report or bypass a disabled deployment switch.
+
+Closed failed host intermediates in `reusable-v1/source` retain the immutable
+job-specific output plan and captured tree identities after the checkout advances.
+Retirement verifies the current repository/lane owner, original private manifest,
+early absent-path plan, canonical failed-job authority, idle leases, native process
+and open-file inventories, unchanged output inode/content digests and release pins.
+The mutable reusable checkout's current HEAD does not identify those historical
+outputs. Commit-keyed and other source layouts retain their exact HEAD guard.
+Failed verification still preserves the outputs and emits only a fixed public
+cause category. Legacy device-number changes across reboot remain protected and
+require separate qualified volume-identity recovery; this change does not adopt them.
+
+The failed-output helper's explicit `{dryRun:true}` option performs the native
+custody checks without creating an audit directory/intent or deleting outputs.
+A passed native preview still requires fresh canonical failed-job retention
+authority and full repeated guards during an actual operation.

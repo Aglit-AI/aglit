@@ -85,7 +85,8 @@ function retireIntermediates(config,manifest){
  }catch(error){rows.push({jobId:manifest.jobId,action:'preserved',reason:'host-output-ownership-unverified'});}
  return rows;
 }
-async function retireFailedIntermediates(config,manifest,authorize,assertIdle){
+async function retireFailedIntermediates(config,manifest,authorize,assertIdle,options={}){
+ if(Object.keys(options).some(key=>key!=='dryRun')||options.dryRun!==undefined&&typeof options.dryRun!=='boolean')throw Error('Invalid failed host retention options');
  // Historical failures without an early absent-path plan are never adopted.
  if(!manifest.hostOutputPlan||!manifest.hostOwnedOutputs||manifest.hostOwnedOutputs.version!==2)return [];
  const live=pid=>{if(!Number.isSafeInteger(pid)||pid<1)return true;try{process.kill(pid,0);return true;}catch(error){return error.code!=='ESRCH';}};
@@ -102,7 +103,11 @@ async function retireFailedIntermediates(config,manifest,authorize,assertIdle){
  const verify=(checkTrees=true)=>{
   assertIdle();assertUnused();if(sha(metadata(workspace.manifest))!==sha(original)||live(manifest.ownerPid))throw Error('Failed host custody changed');
   sourceOwner(config,owned.sourceRoot,manifest.source);
-  const head=require('node:child_process').execFileSync('git',['-C',owned.sourceRoot,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,maxBuffer:4096}).trim();if(head!==manifest.source)throw Error('Failed source revision changed');
+  // The reusable checkout advances after a closed build. Its unique job outputs
+  // retain their original absent-path plan, inode/content digest and native pins.
+  const lane=require('./pipeline-lane-layout.cjs').sourceLaneRoot(owned.sourceRoot,manifest.source);
+  const reusable=lane&&owned.sourceRoot===path.join(lane,'reusable-v1','source');
+  if(!reusable){const head=require('node:child_process').execFileSync('git',['-C',owned.sourceRoot,'rev-parse','HEAD'],{encoding:'utf8',timeout:5000,maxBuffer:4096}).trim();if(head!==manifest.source)throw Error('Failed source revision changed');}
   const captured=checkTrees?capturePlannedOutputs(config,manifest):owned;if(JSON.stringify(captured)!==JSON.stringify(owned))throw Error('Failed generated outputs changed');
   for(const dir of ['candidates','admitted-releases','uses']){
    const base=path.join(root,dir);if(!fs.existsSync(base))continue;const st=fs.lstatSync(base);if(!st.isDirectory()||st.isSymbolicLink()||fs.readdirSync(base).length>512)throw Error('Unknown artifact pin inventory');
@@ -117,9 +122,11 @@ async function retireFailedIntermediates(config,manifest,authorize,assertIdle){
   }
   const baseline=config.runtimeRelease?.baselineRoot;if(typeof baseline==='string'&&(baseline.includes(manifest.jobId)||owned.paths.some(item=>baseline===item.path||baseline.startsWith(item.path+path.sep))))throw Error('Failed host baseline is pinned');
  };
- const auditRoot=path.join(config.stateDirectory,'automatic-retention');fs.mkdirSync(auditRoot,{recursive:true,mode:0o700});if(fs.realpathSync(auditRoot)!==auditRoot)throw Error('Canonical retention audit required');
+ const auditRoot=path.join(config.stateDirectory,'automatic-retention');if(!options.dryRun)fs.mkdirSync(auditRoot,{recursive:true,mode:0o700});if(fs.existsSync(auditRoot)&&fs.realpathSync(auditRoot)!==auditRoot)throw Error('Canonical retention audit required');
  const receipt=path.join(auditRoot,manifest.jobId+'-host-intermediates.json');if(fs.existsSync(receipt))return [{jobId:manifest.jobId,action:'preserved',reason:'prior-host-retirement-intent'}];
  verify();
+ // A native preview never creates an intent or confers canonical deletion authority.
+ if(options.dryRun)return [{jobId:manifest.jobId,action:'native-preview-passed',requiresCanonicalRetirementAuthority:true}];
  const owner=await authorize();verify();
  const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
  const check=value=>{if(value.scope!=='host-intermediates'||value.jobId!==manifest.jobId||value.sha!==manifest.source||value.status!=='failed'||value.action!=='build'||value.authority!=='authenticated-pipeline-runner'||value.evidence!==endpoint+'#'+manifest.jobId||!Number.isFinite(value.observedAt)||Math.abs(Date.now()/1000-value.observedAt)>60)throw Error('Fresh failed host authority required');};check(owner);
