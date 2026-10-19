@@ -776,3 +776,22 @@ hardlink private: defer flagged shared inodes without stripping flags. The v2
 admission protocol invalidates earlier receipts and resolves pending custody
 before package-manager writes. Keep legacy/unrecorded stages protected and
 separate source review from post-hold native qualification and live adoption.
+
+
+Closed factory qualification can leave a preparing lifecycle record plus a private
+archive. A preparing record remains protected against deletion or synthetic
+settlement. An original terminal execution receipt, current native owner absence,
+complete no-holder proof and full held source/target hashes can instead qualify
+lossless native archive sharing while keeping that record and every profile path.
+Two exact original Agle-host copies held 38.758 GB private; guarded sharing left
+both payloads at zero private allocation and recovered 38.836 GB actual host free
+space without changing the original Tart/VZ occurrences or configuration.
+A byte-identical donor with different com.apple.provenance was refused; use an
+already retained donor with matching native attributes, preserving ACLs, flags,
+creation time, ownership and modification time. Never strip attributes to admit
+sharing. Bind and fully qualify the staged inode before atomic publication, keep
+intent/completion evidence, close the old original FD, and measure settled free
+bytes: APFS initially reported almost no recovery until reclamation settled.
+This is storage migration, not VM/profile retirement, qualification success or
+permission to replay a failed run. Keep normal package build/deploy ownership;
+no additional controller recovery machinery is required by this storage repair.
