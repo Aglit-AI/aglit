@@ -59,7 +59,9 @@
     "watch": "tsc --watch --preserveWatchOutput",
     "clean": "rm -rf dist",
     "pretype-check": "pnpm run generate:interfaces",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "predeploy": "node -e \"const fs = require('node:fs'); ['dist/index.js', 'dist/index.d.ts'].forEach(p => fs.accessSync(p)); fs.rmSync('dist/release', { recursive: true, force: true })\"",
+    "deploy": "pnpm pack --pack-destination dist/release"
   },
   "keywords": [
     "typescript",

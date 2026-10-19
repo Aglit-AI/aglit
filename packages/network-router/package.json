@@ -4,6 +4,8 @@
   "private": true,
   "description": "Router-side network stability scripts and deployment notes for Aglit managed labs.",
   "scripts": {
-    "lint:shell": "sh -n router/gl-sft1200/aglit-wwan-watchdog router/gl-sft1200/init.d/aglit-wwan-watchdog"
+    "lint:shell": "sh -n router/gl-sft1200/aglit-wwan-watchdog router/gl-sft1200/init.d/aglit-wwan-watchdog",
+    "build": "node scripts/build.cjs",
+    "deploy": "node scripts/deploy.cjs"
   }
 }

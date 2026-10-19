@@ -15,9 +15,11 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.app.json && node ../../scripts/build/fix-esm-imports.js",
+    "build": "pnpm --filter @aglit-ai/public-api run build",
     "dev": "tsc -p tsconfig.app.json",
-    "watch": "tsc -p tsconfig.app.json --watch --preserveWatchOutput"
+    "watch": "tsc -p tsconfig.app.json --watch --preserveWatchOutput",
+    "deploy": "pnpm --filter @aglit-ai/public-api run deploy",
+    "build:module": "tsc -p tsconfig.app.json && node ../../scripts/build/fix-esm-imports.js"
   },
   "dependencies": {
     "@aglit-ai/public-api-client": "workspace:*",

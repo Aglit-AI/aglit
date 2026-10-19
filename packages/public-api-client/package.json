@@ -71,7 +71,9 @@
     "dev": "tsc",
     "watch": "tsc --watch --preserveWatchOutput",
     "clean": "rm -rf dist",
-    "type-check": "pnpm run generate && tsc --noEmit"
+    "type-check": "pnpm run generate && tsc --noEmit",
+    "predeploy": "node -e \"const fs = require('node:fs'); ['dist/index.js', 'dist/index.d.ts'].forEach(p => fs.accessSync(p)); fs.rmSync('dist/release', { recursive: true, force: true })\"",
+    "deploy": "pnpm pack --pack-destination dist/release"
   },
   "files": [
     "dist",

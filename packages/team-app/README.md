@@ -10,8 +10,9 @@ public routes or static fallback.
 dialogs and status badges; each app retains its own layout and controller.
 Generated `public-api-client/generated-routes` supplies API URLs.
 
-Build with `pnpm --filter @aglit-ai/team-app build` after types, public-api-client
-and `shared-ui build:management`. Public API prerequisites perform this sequence;
+Build the renderer module with `pnpm run build:module` after types,
+public-api-client and `shared-ui build:management`. Public API prerequisites
+perform this sequence;
 the workspace development supervisor also watches the frontend packages.
 The Worker consumes the compiled `dist` entry, preserving its TypeScript source
 boundary and nonce/CSP behavior.
@@ -29,3 +30,7 @@ flowchart LR
   Teams --> API[Scoped team API]
   API --> Policy[Accepted-admin team policy]
 ```
+
+`pnpm run build` delegates to Public API build, which includes this renderer
+through `build:module` and creates the Worker artifacts that serve it.
+`pnpm run deploy` delegates to Public API deploy and delivers those artifacts.

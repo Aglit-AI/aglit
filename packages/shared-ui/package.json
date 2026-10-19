@@ -27,7 +27,10 @@
     "type-check": "tsc --noEmit --skipLibCheck",
     "lint": "eslint src --ext .ts,.tsx",
     "build:management": "tsc -p tsconfig.management.json",
-    "watch:management": "tsc -p tsconfig.management.json --watch --preserveWatchOutput"
+    "watch:management": "tsc -p tsconfig.management.json --watch --preserveWatchOutput",
+    "build": "pnpm run build:management",
+    "predeploy": "node -e \"const fs = require('node:fs'); ['dist/management/index.js', 'dist/management/index.d.ts'].forEach(p => fs.accessSync(p)); fs.rmSync('dist/release', { recursive: true, force: true })\"",
+    "deploy": "pnpm pack --pack-destination dist/release"
   },
   "peerDependencies": {
     "lucide-react": ">=0.400.0",

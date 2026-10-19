@@ -28,3 +28,10 @@ The service can be enabled with:
 /etc/init.d/aglit-wwan-watchdog start
 ```
 
+## Build and deploy
+
+`pnpm run build` checks both POSIX shell programs and stages the router install
+tree under `dist/`. `pnpm run deploy -- --host root@router-host` installs that
+built tree over existing SSH access, enables the watchdog and restarts it.
+The SSH account must already have permission to write the two install paths.
+There is no default router or credential provisioning. Deploy never rebuilds.
