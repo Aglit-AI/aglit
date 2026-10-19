@@ -687,28 +687,28 @@ export function ChatAttachmentControls({
       ) : null}
 
       {sketchCaptureOpen ? (
-        <SketchCaptureDialog key={storageKey} sessionId={sessionId} attachmentStorageKey={storageKey} onClose={() => setSketchCaptureOpen(false)} />
+        <SketchCaptureDialog key={`sketch:${storageKey}`} sessionId={sessionId} attachmentStorageKey={storageKey} onClose={() => setSketchCaptureOpen(false)} />
       ) : null}
       <AppPickerDialog
-        key={storageKey}
+        key={`app:${storageKey}`}
         isOpen={appPickerOpen}
         onClose={() => setAppPickerOpen(false)}
         onScreenshotCaptured={handleAttachmentCapturedInternal}
       />
       <CameraCaptureDialog
-        key={storageKey}
+        key={`camera:${storageKey}`}
         isOpen={cameraCaptureOpen}
         onClose={() => setCameraCaptureOpen(false)}
         onPhotoCaptured={handleCameraCapturedInternal}
       />
       <AudioCaptureDialog
-        key={storageKey}
+        key={`audio:${storageKey}`}
         isOpen={audioCaptureOpen}
         onClose={() => setAudioCaptureOpen(false)}
         onAudioCaptured={handleAudioCapturedInternal}
       />
       <VideoCaptureDialog
-        key={storageKey}
+        key={`video:${storageKey}`}
         isOpen={videoCaptureOpen}
         onClose={() => setVideoCaptureOpen(false)}
         onVideoCaptured={handleVideoCapturedInternal}

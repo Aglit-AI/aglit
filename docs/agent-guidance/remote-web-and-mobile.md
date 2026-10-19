@@ -469,3 +469,5 @@ The new-chat desktop frame clips hidden drawers without creating a scroll contai
 Task toolbar actions use one 8px gap and matching 36px phone / 40px larger-screen controls. The pending-approval action uses the same bordered neutral button surface and active state as search and filters.
 
 Compact approval actions also use the neutral icon/hover colors of adjacent controls, including Recent chats.
+
+Attachment picker siblings must have distinct stable React keys, including app, camera, audio, video and sketch dialogs. Reusing one storage key across different picker types leaks dialog portals during composer redraws and repeats native window-list requests. Preserve the storage-key reset by prefixing each picker identity.
