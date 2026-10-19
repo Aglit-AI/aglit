@@ -12,6 +12,7 @@ fs.mkdirSync(config.stateDirectory, { recursive: true, mode: 0o700 });
 const runner = path.join(__dirname, 'package-cd.cjs');
 const xml = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
 if (process.platform === 'darwin') {
+  execFileSync('pnpm', ['--version'], { stdio: 'ignore', timeout: 20000 });
   const label = 'ai.aglit.package-cd', domain = `gui/${process.getuid()}`;
   try { execFileSync('launchctl', ['print', `${domain}/${label}`], { stdio: 'ignore' }); throw Error('Package CD is already installed; keep its source path or stop it before replacing its definition'); }
   catch (error) { if (error.status === undefined) throw error; }
