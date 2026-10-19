@@ -418,3 +418,9 @@ filtering protected owners; an empty result can therefore be an interior page.
 Exact manual selections search at most 32 canonical pages, retaining candidate
 bindings and reauthorizing them at apply. Missing or changed selections defer;
 never treat an empty filtered page as completed cleanup or invent authority.
+
+The exact host-only recovery holds the global package-store lease and requires
+all canonical host lanes idle. An independent warm public-API resource lane is
+outside this operation's mutation scope and does not block it. Original per-output
+process/open-file and release-pin checks still run before every removal. Global
+store/cache retirement retains its all-lane idle policy.

@@ -82,7 +82,9 @@ async function api(body){
  if(planFailedHost||recoverFailedHost){
   const policy=require('./pipeline-package-store.cjs'),close=await policy.acquireStore({store,jobId:'idle-selected-failed-host-retention',wait:false});
   try{
-   const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
+   // Exact host-only output retirement cannot mutate an independent warm
+   // resource lane. Keep the global store lease, and require all host lanes idle.
+   const assertIdle=()=>{assertRecoveryLease();const host=path.join(pipelineRoot(config),'host-app'),stat=fs.lstatSync(host);if(!stat.isDirectory()||stat.isSymbolicLink()||fs.realpathSync(host)!==host)throw Error('Canonical host lane root required');policy.assertIdleLanes(host);};assertIdle();
    // The canonical host cursor returns four failed records per page and may
    // filter an entire protected page to zero. Empty is not end-of-inventory.
    const found=new Map();
