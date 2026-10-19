@@ -15,8 +15,8 @@ $stage='request'
 try {
 $r=[Console]::In.ReadToEnd()|ConvertFrom-Json
 if(($r.PSObject.Properties.Name|Sort-Object)-join ',' -cne 'file,maximum,operation,pid,private'){throw 'Closed native request required'}
-if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','private-child-files','files','create-directory','queues') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or $r.maximum -gt 134217728){throw 'Typed native request required'}
-if($r.operation -cin @('private-child-files','files')){
+if($r.pid -isnot [int] -or $r.pid -lt 2 -or $r.operation -cnotin @('file','private-child-file','private-child-files','files','artifact-files','create-directory','queues') -or $r.private -isnot [bool] -or $r.maximum -isnot [int] -or $r.maximum -lt 1 -or ($r.operation -ceq 'artifact-files' -and $r.maximum -ne 2147483647) -or ($r.operation -cne 'artifact-files' -and $r.maximum -gt 134217728)){throw 'Typed native request required'}
+if($r.operation -cin @('private-child-files','files','artifact-files')){
  if($r.file -isnot [array] -or $r.file.Count -lt 1 -or $r.file.Count -gt 256 -or ($r.operation -ceq 'private-child-files' -and ($r.private -cne $true -or $r.maximum -gt 65536)) -or ($r.operation -ceq 'files' -and $r.maximum -gt 33554432)){throw 'Bounded private files required'}
  $seen=New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
  foreach($file in $r.file){if($file -isnot [string] -or $file.Length -gt 4096 -or $file -notmatch '^[A-Za-z]:\\' -or $file -match '[\x00-\x1f\x7f]' -or [IO.Path]::GetFullPath($file) -ine $file -or !$seen.Add($file)){throw 'Distinct canonical private files required'}}
@@ -85,6 +85,13 @@ if($r.operation -ceq 'file'){
 }elseif($r.operation -ceq 'files'){
  $proofs=@(foreach($file in $r.file){[AglitControllerBuildCustody]::Read($file,$sid,$r.private,[long]$r.maximum)})
  [pscustomobject]@{kind='aglit-windows-build-files-proof-v1';files=$proofs}|ConvertTo-Json -Depth 4 -Compress
+}elseif($r.operation -ceq 'artifact-files'){
+ $proofs=@(foreach($file in $r.file){
+  if($r.private){$proof=[AglitControllerBuildCustody]::ReadPrivateChild($file,$sid,[long]$r.maximum)}else{$proof=[AglitControllerBuildCustody]::Read($file,$sid,$false,[long]$r.maximum)}
+  if($proof.bytes -lt 1 -or $null -eq $proof.sha256){throw 'Actual artifact file required'}
+  $proof.kind='aglit-windows-build-artifact-file-proof-v1';$proof
+ })
+ [pscustomobject]@{kind='aglit-windows-build-artifact-files-proof-v1';files=$proofs}|ConvertTo-Json -Depth 4 -Compress
 }elseif($r.operation -ceq 'create-directory'){
  if($r.file -isnot [string] -or $r.private -cne $true -or $r.maximum -ne 1){throw 'New private directory required'}
  [AglitControllerBuildCustody]::NewDirectory($r.file,$sid)|ConvertTo-Json -Compress
@@ -118,10 +125,10 @@ if($r.operation -ceq 'file'){
 function nativeEnvironment(){const system='C:\\Windows';const env={SystemRoot:system,WINDIR:system,PATH:path.win32.join(system,'System32'),PSModulePath:path.win32.join(system,'System32/WindowsPowerShell/v1.0/Modules')};for(const name of ['TEMP','TMP'])if(process.env[name])env[name]=absolute(process.env[name]);return env;}
 function native(operation,file,maximum,privacy){need(process.platform==='win32');const system='C:\\Windows';need(process.arch==='x64'&&(process.env.SystemRoot===undefined||process.env.SystemRoot.toLowerCase()===system.toLowerCase()));const program=path.win32.join(system,'System32/WindowsPowerShell/v1.0/powershell.exe');
  const env=nativeEnvironment();
- let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:['queues','private-child-files','files'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files'].includes(operation)?262144:65536});}catch(error){
+ let raw;try{raw=execFileSync(program,['-NoLogo','-NoProfile','-NonInteractive','-Command',script],{input:JSON.stringify({operation,file,maximum,private:privacy,pid:process.pid}),env,encoding:'utf8',stdio:['pipe','pipe','pipe'],windowsHide:true,timeout:operation==='artifact-files'?900000:['queues','private-child-files','files'].includes(operation)?120000:30000,maxBuffer:['private-child-files','files','artifact-files'].includes(operation)?262144:65536});}catch(error){
   const code=['ETIMEDOUT','ENOENT','EACCES','EPERM','ENOBUFS'].includes(error.code)?error.code:'native-exit';
   const diagnostic=Buffer.isBuffer(error.stderr)?error.stderr.toString('utf8'):String(error.stderr||'');
-  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-private-child-file|native-private-child-files|native-files|native-create-directory|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
+  const stage=/^Windows build custody denied: (request|parent-identity|native-compiler|native-file|native-private-child-file|native-private-child-files|native-files|native-artifact-files|native-create-directory|native-queues|queue-interpreter|queue-ancestor|queue-wrapper|queue-completeness)$/.exec(diagnostic)?.[1];
   throw Error(`Native Windows build custody unavailable (${code}${stage?': '+stage:''})`);
  }
  let result;try{result=JSON.parse(raw);}catch{throw Error('Closed native Windows custody proof required');}return result;
@@ -232,6 +239,18 @@ function heldPublicWindowsBatch(files,maximum=33554432){
 function admitWindowsDirectoryBatch(files,privacy){
  need(Array.isArray(files)&&files.length>=1&&files.length<=256&&new Set(files.map(file=>absolute(file).toLowerCase())).size===files.length&&typeof privacy==='boolean');const result=native('files',files,1,privacy);closed(result,schema.$defs.filesProof.required);need(result.kind===schema.$defs.filesProof.properties.kind.const&&Array.isArray(result.files)&&result.files.length===files.length);let sid;for(const raw of result.files){const proof=fileProof(raw,privacy);sid??=proof.sid;need(proof.sid===sid&&proof.bytes===0&&proof.sha256===null);}return Object.freeze(result.files.map(proof=>Object.freeze(proof)));
 }
+// Streaming release evidence only. Byte readers and the reusable compiler
+// session retain their smaller independent ceilings and never use this route.
+function admitWindowsArtifactFiles(files,privacy=false){
+ need(Array.isArray(files)&&files.length>=1&&files.length<=256&&typeof privacy==='boolean'&&new Set(files.map(file=>absolute(file).toLowerCase())).size===files.length);
+ const stamp=s=>[s.dev,s.ino,s.size,s.mtimeMs,s.ctimeMs,s.mode,s.nlink].join(':'),held=[];
+ try{
+  for(const file of files){const before=fs.lstatSync(file);need(before.isFile()&&!before.isSymbolicLink()&&before.nlink===1&&before.size>=1&&before.size<=2147483647&&fs.realpathSync(file).toLowerCase()===file.toLowerCase());const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);held.push({file,before,fd});need(stamp(fs.fstatSync(fd))===stamp(before));}
+  const result=native('artifact-files',files,2147483647,privacy),shape=schema.$defs.artifactFilesProof;closed(result,shape.required);need(result.kind===shape.properties.kind.const&&Array.isArray(result.files)&&result.files.length===held.length);let sid;
+  for(const [index,row]of held.entries()){const proof=result.files[index],rule=schema.$defs.artifactFileProof;closed(proof,rule.required);need(proof.kind===rule.properties.kind.const&&typeof proof.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(proof.sid)&&typeof proof.identity==='string'&&/^[a-f0-9]{8}:[a-f0-9]{16}$/.test(proof.identity)&&proof.private===privacy&&proof.bytes===row.before.size&&typeof proof.sha256==='string'&&/^[a-f0-9]{64}$/.test(proof.sha256));sid??=proof.sid;need(proof.sid===sid&&stamp(fs.fstatSync(row.fd))===stamp(row.before)&&stamp(fs.lstatSync(row.file))===stamp(row.before));}
+  return Object.freeze(result.files.map(proof=>Object.freeze(proof)));
+ }finally{for(const row of held)fs.closeSync(row.fd);}
+}
 function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.platform==='win32'&&root===repo&&fs.realpathSync(root).toLowerCase()===root.toLowerCase()&&os.getPriority()===19&&process.env.AGLIT_LOW_RESOURCE_ACTIVE==='1'&&process.env.AGLIT_LOW_RESOURCE_LEASE_HELD==='1'&&process.env.AGLIT_LOW_RESOURCE_SERIALIZE==='1');
  const before=native('queues',absolute(process.execPath),134217728,false);closed(before,['kind','sid','processes','finiteRoot','interpreter']);need(before.kind==='aglit-windows-build-queue-proof-v1'&&typeof before.sid==='string'&&/^S-1-5-21-(\d+-){3}\d+$/.test(before.sid)&&Array.isArray(before.processes)&&before.processes.length===2);
  const interpreter=fileProof(before.interpreter,false);need(interpreter.sid===before.sid&&interpreter.bytes>0&&interpreter.sha256!==null);
@@ -246,4 +265,4 @@ function admitCanonicalWindowsQueues(root){need(arguments.length===1&&process.pl
  for(const slot of [0,1]){const file=path.join(finiteRoot,`aglit-low-resource-${os.userInfo().uid}-${slot}.lock/owner.json`);if(!fs.existsSync(file))continue;const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let candidate;try{const bytes=Buffer.alloc(64);const count=fs.readSync(fd,bytes,0,64,0);candidate=Number(/^\{\s*"pid"\s*:\s*([1-9]\d*)\s*,/.exec(bytes.subarray(0,count).toString())?.[1]);}finally{fs.closeSync(fd);}if(candidate!==finite.pid)continue;const own=JSON.parse(heldBytes(file));need(own.pid===finite.pid);found=true;break;}need(found);
  const after=native('queues',absolute(process.execPath),134217728,false);need(JSON.stringify(after)===JSON.stringify(before));return Object.freeze({heavyPid:heavy.pid,finitePid:finite.pid});
 }
-module.exports={heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};
+module.exports={admitWindowsArtifactFiles,heldPublicWindowsBatch,admitWindowsDirectoryBatch,heldProtectedWindowsFileBytes,createWindowsCompilerSnapshotSession,admitWindowsCompilerSnapshot,admitWindowsDirectory,createPrivateWindowsDirectory,admitCanonicalWindowsQueues,heldBytes,createPrivateWindowsChild,heldPrivateWindowsBytes,heldPrivateWindowsBatch};

@@ -282,6 +282,7 @@ const gitStatus = sourceCommit ? null : tryExec('git status --porcelain');
 const dirty = sourceCommit ? false : !gitCommit || gitStatus !== '';
 
 const info = {
+  version: require('../package.json').version,
   buildId,
   fingerprint,
   supervisorFingerprint,
