@@ -1,0 +1,305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Administrative customer qualification maintenance contracts",
+  "$defs": {
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "jobId",
+        "resourceId",
+        "sourceCommit",
+        "sourceTree",
+        "versionString",
+        "inputSha256",
+        "installerSha256",
+        "executableSha256",
+        "asarSha256",
+        "entrySha256"
+      ],
+      "properties": {
+        "jobId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        },
+        "resourceId": {
+          "enum": [
+            "customer-download-mac",
+            "customer-download-win"
+          ]
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "sourceTree": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "versionString": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "installerSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "executableSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "asarSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "entrySha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "owner": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "uid",
+            "hostBinding"
+          ],
+          "properties": {
+            "uid": {
+              "type": "integer",
+              "minimum": 501,
+              "maximum": 2147483647
+            },
+            "hostBinding": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sid",
+            "hostBinding"
+          ],
+          "properties": {
+            "sid": {
+              "type": "string",
+              "pattern": "^S-1-5-21-(?:[0-9]+-){3}[0-9]+$"
+            },
+            "hostBinding": {
+              "type": "string",
+              "pattern": "^[A-Fa-f0-9]{8}-(?:[A-Fa-f0-9]{4}-){3}[A-Fa-f0-9]{12}$"
+            }
+          }
+        }
+      ]
+    },
+    "occurrence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "birthDigest",
+        "executableSha256"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2147483647
+        },
+        "birthDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "executableSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "original": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "deviceId",
+        "deviceFingerprint",
+        "vmId",
+        "installedSourceCommit"
+      ],
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{16}$"
+        },
+        "deviceFingerprint": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+        },
+        "installedSourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        }
+      }
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "action",
+        "scopeId",
+        "platform",
+        "owner",
+        "candidate",
+        "original",
+        "coordinator"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "aglit-customer-qualification-maintenance-request-v1"
+        },
+        "action": {
+          "enum": [
+            "checkpoint",
+            "status",
+            "restore"
+          ]
+        },
+        "scopeId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        },
+        "platform": {
+          "enum": [
+            "mac",
+            "win"
+          ]
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "candidate": {
+          "$ref": "#/$defs/candidate"
+        },
+        "original": {
+          "$ref": "#/$defs/original"
+        },
+        "coordinator": {
+          "$ref": "#/$defs/occurrence"
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "kind",
+        "scopeId",
+        "platform",
+        "phase",
+        "owner",
+        "candidate",
+        "coordinator",
+        "profilePath",
+        "appPath",
+        "checkpointSha256",
+        "helperSourceSha256",
+        "createdAt",
+        "updatedAt",
+        "originalRestored",
+        "freshProfilePreserved"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "kind": {
+          "const": "aglit-customer-qualification-maintenance-receipt-v1"
+        },
+        "scopeId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+        },
+        "platform": {
+          "enum": [
+            "mac",
+            "win"
+          ]
+        },
+        "phase": {
+          "enum": [
+            "active",
+            "restored"
+          ]
+        },
+        "owner": {
+          "$ref": "#/$defs/owner"
+        },
+        "candidate": {
+          "$ref": "#/$defs/candidate"
+        },
+        "coordinator": {
+          "$ref": "#/$defs/occurrence"
+        },
+        "profilePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "appPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "checkpointSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "helperSourceSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "createdAt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "updatedAt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "originalRestored": {
+          "type": "boolean"
+        },
+        "freshProfilePreserved": {
+          "type": "boolean"
+        },
+        "nativeEventJournalSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  },
+  "x-aglit-maintenance-helper-sources": {
+    "mac": "5897fa1ad1cedf5220e230a03906276cce26743c35ccfb6d92e0da7acf4f6c35"
+  }
+}
