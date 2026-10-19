@@ -15,7 +15,15 @@ if(recoverySource){
  // Installing this consumer is an explicit, reviewed original-proxy step. The
  // page never downloads, starts, or upgrades its own native execution code.
  if(!require('node:path').isAbsolute(recoverySource)||fs.realpathSync(recoverySource)!==recoverySource)throw Error('Original native recovery source unavailable');
- recovery=require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-native-recovery.cjs')).createNativeRecovery({config,configPath:process.env.AGLIT_PIPELINE_RUNNER_CONFIG,root:recoverySource});
+ // The authenticated runner bridge must remain available while a listener
+ // owns ordinary native work. Verify immutable installation custody now; every
+ // native repair still requires the complete live/idle profile at admission.
+ require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-listener-update.cjs')).verifyUpdaterInstallation({config,configPath:process.env.AGLIT_PIPELINE_RUNNER_CONFIG,root:recoverySource});
+}
+function nativeRecovery(){
+ if(!recoverySource)throw Error('Original native recovery consumer unavailable');
+ if(!recovery)recovery=require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-native-recovery.cjs')).createNativeRecovery({config,configPath:process.env.AGLIT_PIPELINE_RUNNER_CONFIG,root:recoverySource});
+ return recovery;
 }
 const allowed=new Set(['/','/pipeline','/pipeline/login','/api/pipeline','/api/pipeline/commits','/api/pipeline/commands','/api/pipeline/controls','/api/pipeline/service-status','/api/pipeline/service-controls','/api/pipeline/store-review-note','/auth/email/request-code','/auth/email/verify-code']);
 const server=http.createServer(async(req,res)=>{
@@ -38,9 +46,9 @@ const server=http.createServer(async(req,res)=>{
   // The operator API and recovery page have no TCP/Tailscale route. Only the
   // existing secret-bound child callback remains on the loopback bridge.
   if(url.pathname==='/api/pipeline/native-recovery/authorize'){
-   if(!recovery||req.method!=='POST'||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){res.writeHead(403);res.end();return;}
+   if(!recoverySource||req.method!=='POST'||!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)){res.writeHead(403);res.end();return;}
    let body=Buffer.alloc(0);for await(const chunk of req){body=Buffer.concat([body,chunk]);if(body.length>8192){res.writeHead(413);res.end();return;}}
-   try{const value=await recovery.authorizeChild(JSON.parse(body.toString()),req.headers['x-aglit-native-recovery']);res.setHeader('Content-Type','application/json');res.writeHead(200);res.end(JSON.stringify(value));}catch{res.writeHead(403);res.end('{"error":"Original native repair authorization denied"}');}return;
+   try{const value=await nativeRecovery().authorizeChild(JSON.parse(body.toString()),req.headers['x-aglit-native-recovery']);res.setHeader('Content-Type','application/json');res.writeHead(200);res.end(JSON.stringify(value));}catch{res.writeHead(403);res.end('{"error":"Original native repair authorization denied"}');}return;
   }
   if(!allowed.has(url.pathname)||!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
   const mutating=req.method==='POST';
@@ -63,7 +71,7 @@ server.requestTimeout=30000;server.headersTimeout=10000;server.listen(18766,'127
 // Local operator access uses the original private state directory, never a URL
 // served by Tailscale. Its existing human/session/policy checks remain mandatory.
 let operatorServer;
-if(recovery){
+if(recoverySource){
  const socketPath=require('node:path').join(config.stateDirectory,'native-recovery.sock');
  if(fs.existsSync(socketPath)){
   const previous=fs.lstatSync(socketPath);
@@ -84,7 +92,7 @@ if(recovery){
   if(req.method==='POST'&&req.headers.origin!==origin.origin){res.writeHead(403);res.end();return;}
   try{
    let body=Buffer.alloc(0);for await(const chunk of req){body=Buffer.concat([body,chunk]);if(body.length>8192){res.writeHead(413);res.end();return;}}
-   const value=await recovery.handle(req,body.length?JSON.parse(body.toString()):undefined);
+   const value=await nativeRecovery().handle(req,body.length?JSON.parse(body.toString()):undefined);
    res.writeHead(200);res.end(JSON.stringify(value));
   }catch(error){const status=[401,403,503].includes(error?.nativeRecoveryStatus)?error.nativeRecoveryStatus:409;res.writeHead(status);res.end(JSON.stringify({error:'Native repair admission or outcome requires inspection; original ownership preserved'}));}
  });
