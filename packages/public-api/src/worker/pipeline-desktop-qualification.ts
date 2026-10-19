@@ -21,6 +21,16 @@ export function parseWindowsDesktopProfile(value:unknown):WindowsDesktopProfile{
 export function sameWindowsDesktopProfile(a:WindowsDesktopProfile,b:WindowsDesktopProfile):boolean{
  return (['configurationDigest','publisherKeyId','physicalHardwareId','runtimeSid'] as const).every(key=>a[key]===b[key]);
 }
+/** Original versioned ownership only; an OS selector is never an owner. */
+export function originalNativeListenerPlatform(job:PipelineJob):'mac'|'win'|null{
+ const u=job.listenerUpdate;
+ if(job.action!=='resource-release'||job.resourceId!=='public-worker'||job.flowId!=='public-api'||job.channel!=='production'||!job.listenerUpdateOnly||job.listenerHandoffInspection||
+   !uuid.test(job.id)||!u||!['waiting-idle','staging-build','handoff-build','build-ready','staging','handoff','verified'].includes(u.state)||
+   typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||u.source!==job.sha)return null;
+ if(job.listenerPlatform===undefined&&u.version===2&&u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net')return 'mac';
+ if(job.listenerPlatform!=='win'||u.version!==3||u.deviceId!==windowsDesktopDevice||u.physicalHost!==windowsDesktopHost||!u.profile)return null;
+ try{parseWindowsDesktopProfile(u.profile);return 'win';}catch{return null;}
+}
 export function validNativeListenerPredecessor(version:number|undefined,kind:unknown,pid:unknown,initial:unknown):boolean{
  if(initial!==undefined)return initial===true&&version===3&&kind==='commands'&&pid===null;
  return Number.isSafeInteger(pid)&&Number(pid)>0;
