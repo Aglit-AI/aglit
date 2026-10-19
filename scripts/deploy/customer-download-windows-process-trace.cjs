@@ -17,7 +17,7 @@ try{
   $event=Wait-Event -SourceIdentifier $id -Timeout 1
   if(!$event){continue}
   try{$n=$event.SourceEventArgs.NewEvent;$pidValue=[int]$n.ProcessID;$parent=[int]$n.ParentProcessID
-   if($pidValue -eq $root -or $owned.ContainsKey($parent)){
+   if($pidValue -eq $root -or $owned.ContainsKey($pidValue) -or $owned.ContainsKey($parent)){
     if(++$count -gt 128){throw 'Bounded original installer tree required'};$owned[$pidValue]=$true
     $time=[DateTime]::FromFileTimeUtc([long]$n.TIME_CREATED)
     [pscustomobject]@{kind='aglit-native-owned-process-start-v1';pid=$pidValue;parentPid=$parent;startedAt=[long](($time-[DateTime]'1970-01-01T00:00:00Z').TotalMilliseconds)}|ConvertTo-Json -Compress|%{[Console]::WriteLine($_);[Console]::Out.Flush()}
@@ -31,10 +31,10 @@ async function start(){
  if(process.platform!=='win32'||!process.env.SystemRoot)throw Error('Native Windows installer trace required');
  const binary=path.win32.join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe');
  const child=spawn(binary,['-NoLogo','-NoProfile','-NonInteractive','-Command',source],{stdio:['pipe','pipe','ignore'],windowsHide:true});
- let original,buffer='',root,failed=false,closed=false,resolveReady,rejectReady,resolveClose;
+ let original,buffer='',root,failed=false,closed=false,nativeClosedAt,resolveReady,rejectReady,resolveClose;
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
  const closure=new Promise(resolve=>{resolveClose=resolve;});const rows=[];
- child.once('spawn',()=>{try{const p=processIdentity(child.pid);original={pid:p.pid,birthDigest:p.birthDigest,executableSha256:hashFile(p.executable),scriptSha256:hash(source)};}catch{failed=true;rejectReady(Error('Native trace occurrence unavailable'));}});
+ child.once('spawn',()=>{try{const p=processIdentity(child.pid);original={pid:p.pid,birthDigest:p.birthDigest,executableSha256:hashFile(p.executable),scriptSha256:hash(source),startedAt:Date.parse(p.birth)};}catch{failed=true;rejectReady(Error('Native trace occurrence unavailable'));}});
  child.stdout.on('data',chunk=>{
   buffer+=chunk;if(Buffer.byteLength(buffer)>65536){failed=true;return;}
   let at;while((at=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,at).trim();buffer=buffer.slice(at+1);try{
@@ -43,7 +43,7 @@ async function start(){
   }catch{failed=true;}}
  });
  child.once('error',()=>{failed=true;rejectReady(Error('Native installer trace unavailable'));});child.stdin.on('error',()=>{failed=true;});
- child.once('close',(code,signal)=>{closed=true;if(code!==0||signal||buffer.trim())failed=true;resolveClose();rejectReady(Error('Native installer trace closed before admission'));});
+ child.once('close',(code,signal)=>{closed=true;nativeClosedAt=Date.now();if(code!==0||signal||buffer.trim())failed=true;resolveClose();rejectReady(Error('Native installer trace closed before admission'));});
  async function joined(){
   const wait=async()=>{let timer;try{return await Promise.race([closure.then(()=>true),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),5000);})]);}finally{clearTimeout(timer);}};
   if(await wait())return;
@@ -55,7 +55,7 @@ async function start(){
  try{await ready;}catch(error){child.stdin.end();await joined();throw error;}finally{clearTimeout(timer);}
  return{setRoot(pid){if(root||!Number.isSafeInteger(pid)||pid<1)throw Error('One actual native installer child required');root=pid;child.stdin.write(String(pid)+'\n');},
   observed(pid){return!failed&&rows.some(row=>row.pid===pid);},
-  async close(){if(!closed)child.stdin.end('close\n');await joined();if(failed||!original)throw Error('Native installer trace closure unconfirmed');return{kind:'aglit-native-installer-process-trace-v1',...original,rootPid:root,rows,rowsSha256:hash(canonical(rows)),closed:true};},
+  async close(){if(!closed)child.stdin.end('close\n');await joined();if(failed||!original)throw Error('Native installer trace closure unconfirmed');return{kind:'aglit-native-installer-process-trace-v1',...original,closedAt:nativeClosedAt,rootPid:root,rows,rowsSha256:hash(canonical(rows)),closed:true};},
  };
 }
 module.exports={start,sourceSha256:hash(source)};

@@ -106,10 +106,10 @@ export function createCustomerDownloadObserver(deps:{
   }else{
    if(!isPrivateCustomerProfile(directory))throw Error('Original private native journal required');
    const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);let rows:any[];
-   try{const st=fs.fstatSync(fd);if(!st.isFile()||st.nlink!==1||st.size<1||st.size>1048576||process.platform!=='win32'&&(st.uid!==process.getuid()||(st.mode&63)))throw Error('Original native journal required');
+   try{const st=fs.fstatSync(fd);if(!st.isFile()||st.nlink!==1||st.size<1||st.size>1048576||process.platform!=='win32'&&(st.uid!==process.getuid?.()||(st.mode&63)))throw Error('Original native journal required');
     const raw=fs.readFileSync(fd,'utf8');if(!raw.endsWith('\n'))throw Error('Original native journal incomplete');rows=raw.trimEnd().split('\n').map(line=>JSON.parse(line));contract.chain(rows);
-    const first=rows[0];if(rows.filter(row=>row.event==='launch').length!==1||rows.at(-1)?.event!=='cleanup'||first.payload.scopeId!==scope.scopeId||first.payload.sourceCommit!==entry.sourceCommit||first.payload.profileIdentitySha256!==profileIdentity()||first.payload.nativeOwnerSha256!==contract.hash(contract.canonical(deps.owner)))throw Error('Original closed first customer run required');
-    sequence=rows.length;previous=rows.at(-1).eventSha256;
+    const first=rows[0];if(rows.filter(row=>row.event==='launch').length!==1||rows[rows.length-1]?.event!=='cleanup'||first.payload.scopeId!==scope.scopeId||first.payload.sourceCommit!==entry.sourceCommit||first.payload.profileIdentitySha256!==profileIdentity()||first.payload.nativeOwnerSha256!==contract.hash(contract.canonical(deps.owner)))throw Error('Original closed first customer run required');
+    sequence=rows.length;previous=rows[rows.length-1].eventSha256;
    }finally{fs.closeSync(fd);}
    journal=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_APPEND|fs.constants.O_NOFOLLOW);
   }

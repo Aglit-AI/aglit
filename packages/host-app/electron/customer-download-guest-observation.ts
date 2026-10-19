@@ -56,7 +56,17 @@ const job=await sdk('/customer-guest/session-job-state',{sessionId});
 need(job.kind==='customer-local-session-job-state-v1'&&job.local_installation_id===owner.installationId&&job.sessionId===sessionId&&job.state==='completed');
 const chat=(await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
 need(chat&&chat.id===sessionId&&chat.agentId===agentId&&!chat.sessionContext?.__aglitPlaceholderSnapshot);
-const replies=(chat.messages||[]).filter(x=>x.role==='assistant'&&x.messageType==='message'&&x.hidden!==true&&x.metadata?.isReasoning!==true&&!['task_lifecycle','task_message'].includes(x.metadata?.source)&&typeof x.content==='string'&&x.content.trim()&&Number.isFinite(Date.parse(x.timestamp))&&Date.parse(x.timestamp)>=proof.validatedAt);
+// A completed controller turn is not a model answer. Require the canonical
+// selected-provider producer and the latest real user boundary; never promote
+// AIDE controller/status/review prose or a reasoning/progress projection.
+const users=(chat.messages||[]).filter(x=>x.role==='user'&&x.hidden!==true&&typeof x.content==='string'&&x.content.trim()&&Number.isFinite(Date.parse(x.timestamp)));
+need(users.length>0);const latestUserAt=Math.max(...users.map(x=>Date.parse(x.timestamp)));
+const replies=(chat.messages||[]).filter(x=>{
+ const m=x.metadata||{},time=Date.parse(x.timestamp);
+ return x.role==='assistant'&&x.messageType==='message'&&x.hidden!==true&&typeof x.content==='string'&&x.content.trim()&&Number.isFinite(time)&&time>=proof.validatedAt&&time>=latestUserAt&&
+  m.provider===selection.provider&&m.source===undefined&&m.isReasoning!==true&&m.channel!=='analysis'&&m.providerExitProgressFallback!==true&&m.progress!==true&&
+  (m.providerItemType==='agent_message'||m.providerExitAutoFinalized===true||m.providerEventType==='session_finalized');
+});
 need(replies.length>0&&!chat.hasPendingApproval&&(!chat.pendingApprovals||chat.pendingApprovals.length===0)&&!chat.pausedAction);
 const tools=(chat.toolExecutions||[]).filter(x=>typeof x.id==='string'&&x.id.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.imageAssetUri===proof.imageAssetUri&&x.isError!==true&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.toolExecutionContext?.status==='completed'&&(x.fullToolData?.response??x.result)?.isError!==true&&(x.fullToolData?.response??x.result)?.structuredContent?.success===true);
 need(tools.length===1);
@@ -69,19 +79,42 @@ if(data.viewer){
  const actions=log.actions.filter(x=>x.source==='webrtc'&&['key','type','click'].includes(x.type)&&x.timestampMs>=view.createdAt&&x.target?.chatSessionId===view.chatSessionId&&x.target?.webrtcSessionId===view.sessionId&&x.target?.streamId===view.streamId&&x.target?.streamType==='desktop'&&typeof x.inputDebugId==='string'&&x.inputDebugId.length>0);
  need(actions.length>0);const action=actions[actions.length-1];result.input={sessionId:view.chatSessionId,webRtcSessionId:view.sessionId,streamId:view.streamId,inputDebugId:action.inputDebugId,action:action.type,nativeActionSha256:digest(canonical(action)),dispatchedAt:action.timestampMs};
 }
+need(canonical(chat)===canonical((await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation));
 need(canonical(proof)===canonical(await sdk('/customer-guest/session-authority',{action:'status'}))&&canonical(job)===canonical(await sdk('/customer-guest/session-job-state',{sessionId})));
 need(canonical(owner)===canonical(json('native-local-owner.json'))&&canonical(selection)===canonical(json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json')));
 for(const file of privateWindows)checkWindows(file);result.guestReadStartedAt=guestReadStartedAt;result.guestReadCompletedAt=Date.now();process.stdout.write(JSON.stringify(result));`;
 
+// A read whose closure is uncertain blocks further reads; it cannot accumulate
+// detached collectors while the host remains open or is trying to quit.
+const macObservationChildren=new Set<ReturnType<typeof spawn>>();
+const {processIdentity:observationProcessIdentity}=require('../../host-setup-shared/src/native/customer-download-process.cjs');
 export async function readCustomerMacDownloadObservation(deps:{sshArgs:readonly string[];destination:string;signal:AbortSignal;assertLive():Promise<void>},data:object):Promise<any>{
- await deps.assertLive();if(deps.signal.aborted)throw Error('Original guest observation revoked');
+ await deps.assertLive();if(deps.signal.aborted||macObservationChildren.size)throw Error('Original guest observation revoked or closure unconfirmed');
  const hostReadStartedAt=Date.now();
  const result=await new Promise<string>((resolve,reject)=>{
-  const child=spawn('/usr/bin/ssh',[...deps.sshArgs,deps.destination,guestProgram(guestPrelude+CUSTOMER_DOWNLOAD_GUEST_OBSERVATION+guestEnd)],{stdio:['pipe','pipe','ignore'],signal:deps.signal});
-  let output='',failed=false;const timer=setTimeout(()=>{failed=true;child.kill('SIGTERM');},45000);
-  child.stdout.on('data',b=>{output+=b;if(Buffer.byteLength(output)>16384){failed=true;child.kill('SIGTERM');}});
-  child.once('error',()=>{failed=true;});child.stdin.on('error',()=>{failed=true;});
-  child.once('close',code=>{clearTimeout(timer);failed||code!==0?reject(Error('Original guest observation unavailable')):resolve(output);});child.stdin.end(JSON.stringify(data));
+  const child=spawn('/usr/bin/ssh',[...deps.sshArgs,deps.destination,guestProgram(guestPrelude+CUSTOMER_DOWNLOAD_GUEST_OBSERVATION+guestEnd)],{stdio:['pipe','pipe','ignore']});
+  macObservationChildren.add(child);
+  let output='',failed=false,closed=false,settled=false,stopping=false,original:any;
+  const timers:ReturnType<typeof setTimeout>[]=[];
+  const fail=()=>{if(!settled){settled=true;reject(Error('Original guest observation unavailable; preserve any uncertain owned collector'));}};
+  const signalOwned=(signal:'SIGTERM'|'SIGKILL')=>{
+   if(closed||child.exitCode!==null||!original)return;
+   try{const current=observationProcessIdentity(child.pid);if(current.birthDigest===original.birthDigest&&current.executable===original.executable&&current.executable==='/usr/bin/ssh')child.kill(signal);}catch{/* Uncertain identity never authorizes a signal. */}
+  };
+  const stop=()=>{
+   failed=true;if(stopping)return;stopping=true;signalOwned('SIGTERM');
+   timers.push(setTimeout(()=>signalOwned('SIGKILL'),3000));
+   timers.push(setTimeout(fail,6000));
+  };
+  child.once('spawn',()=>{try{original=observationProcessIdentity(child.pid);if(original.executable!=='/usr/bin/ssh')throw Error();if(stopping)signalOwned('SIGTERM');}catch{stop();}});
+  child.stdout.on('data',b=>{if(Buffer.byteLength(output)+b.length>16384){output='';stop();}else if(!stopping)output+=b;});
+  child.once('error',stop);child.stdin.on('error',stop);
+  child.once('close',code=>{
+   closed=true;macObservationChildren.delete(child);for(const timer of timers)clearTimeout(timer);deps.signal.removeEventListener('abort',stop);
+   if(settled)return;settled=true;if(failed||code!==0||deps.signal.aborted)reject(Error('Original guest observation unavailable'));else resolve(output);
+  });
+  timers.push(setTimeout(stop,45000));deps.signal.addEventListener('abort',stop,{once:true});
+  if(deps.signal.aborted)stop();child.stdin.end(JSON.stringify(data));
  });
  await deps.assertLive();if(deps.signal.aborted)throw Error('Original guest observation revoked');return {...JSON.parse(result),hostReadStartedAt,hostReadCompletedAt:Date.now()};
 }

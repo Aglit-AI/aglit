@@ -155,7 +155,7 @@ async function collect(args,physical=false){
  // An uncertain original intent is never deleted, refreshed or automatically replayed.
  const active=activeScope(ctx),scope=active.receipt;
  write(path.join(ctx.recordRoot,'intent.json'),{kind:'aglit-native-final-installer-acceptance-intent-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,startedAt:Date.now()});
- let trace,installerLaunch,firstLauncher;
+ let trace,installerLaunch,firstLauncher,installerObservation=null;
  if(ctx.platform==='mac'){
   await installMac(ctx,active);activeScope(ctx);
   firstLauncher=await launch('/usr/bin/open',['-W','-n',scope.appPath]);
@@ -164,11 +164,11 @@ async function collect(args,physical=false){
   need(ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted'?ctx.config.allowUnsignedWindows===true:Boolean(ctx.receipt.publisher),'Existing explicit Windows signing policy required');
   require('./customer-windows-signature.cjs').admitWindowsSignature(ctx.installer,ctx.receipt.publisher,ctx.receipt.windowsSigningPolicy==='unsigned-user-accepted');
   trace=await require('./customer-download-windows-process-trace.cjs').start();
-  installerLaunch=await launch(ctx.installer,[]);trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
+  installerLaunch=await launch(ctx.installer,[]);need(samePath(installerLaunch.identity.executable,ctx.installer)&&installerLaunch.identity.ppid===process.pid&&hashFile(installerLaunch.identity.executable)===ctx.candidate.installerSha256,'Actual original installer process/bytes required');trace.setRoot(installerLaunch.child.pid);firstLauncher=installerLaunch;
  }
  let first,traceReceipt;
  try{first=await observeRun(ctx,scope,'first',firstLauncher,trace);}finally{if(trace)traceReceipt=await trace.close();}
- if(installerLaunch){const exit=await settled(installerLaunch);need(exit.code===0&&!exit.signal,'Original NSIS installer closure unconfirmed');}
+ if(installerLaunch){const exit=await settled(installerLaunch);need(exit.code===0&&!exit.signal,'Original NSIS installer closure unconfirmed');const roots=traceReceipt.rows.filter(row=>row.pid===installerLaunch.identity.pid);need(roots.length===1,'Actual original NSIS kernel start required');installerObservation={kind:'aglit-native-final-installer-launch-v1',identity:installerLaunch.identity,installerSha256:ctx.candidate.installerSha256,launchedAt:installerLaunch.started,rootStart:roots[0],closedAt:exit.closedAt,exitCode:exit.code};}
  else{const exit=await settled(firstLauncher);need(exit.code===0&&!exit.signal,'Original LaunchServices open did not settle');}
  activeScope(ctx);installed(scope,ctx.receipt);
  const secondLauncher=ctx.platform==='mac'?await launch('/usr/bin/open',['-W','-n',scope.appPath]):await launch(path.join(scope.appPath,'Aglit AI.exe'),[]);
@@ -178,7 +178,7 @@ async function collect(args,physical=false){
  const checkedAt=second.closedAt;
  write(path.join(ctx.recordRoot,'events.json'),second.journal.rows);
  const processRows=[first,second].map(({journal,...native})=>native);
- write(path.join(ctx.recordRoot,'native-observation.json'),{kind:'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,factory,checkedAt});
+ write(path.join(ctx.recordRoot,'native-observation.json'),{kind:'aglit-native-final-installer-observation-v1',core:ctx.core,coreSha256:ctx.coreSha256,scopeId:scope.scopeId,activeReceiptSha256:active.sha256,nativeJournalSha256:second.journal.sha256,processes:processRows,installerTrace:traceReceipt??null,installerLaunch:installerObservation,factory,checkedAt});
  // The root maintenance owner, not this producer, restores the original profile,
  // app and enrollment. Keep native proof frozen while waiting for its actual result.
  const deadline=Date.now()+30*60000;let restored;
@@ -189,6 +189,23 @@ async function collect(args,physical=false){
  write(path.join(ctx.recordRoot,'receipt.json'),{version:1,kind:'aglit-native-final-installer-acceptance-v1',coreSha256:ctx.coreSha256,scopeId:scope.scopeId,observationSha256:hash(privateBytes(path.join(ctx.recordRoot,'native-observation.json'))),eventsSha256:hash(privateBytes(path.join(ctx.recordRoot,'events.json'))),restoredReceiptSha256:restored.sha256,producerSource:ctx.job.sha,producerPid:process.pid,producerBirthDigest:worker.birthDigest,inputSha256:ctx.inputSha256,installerSha256:ctx.candidate.installerSha256,checkedAt});
  await admit(args,physical);
 }
+function admitInstallerLineage(ctx,observation,receipt,events){
+ const trace=observation.installerTrace,installer=observation.installerLaunch;
+ closed(trace,['kind','pid','birthDigest','executableSha256','scriptSha256','startedAt','closedAt','rootPid','rows','rowsSha256','closed']);
+ closed(installer,['kind','identity','installerSha256','launchedAt','rootStart','closedAt','exitCode']);
+ closed(installer.identity,['platform','pid','ppid','birth','executable','owner','birthDigest']);
+ const native=installer.identity,birth=Date.parse(native.birth),runs=observation.processes,launches=events.filter(e=>e.event==='launch');
+ need(installer.kind==='aglit-native-final-installer-launch-v1'&&native.platform==='win32'&&Number.isSafeInteger(native.pid)&&native.pid>1&&native.ppid===receipt.producerPid&&native.owner===runs[0].identity.owner&&Number.isFinite(birth)&&hash(native.birth)===native.birthDigest&&samePath(native.executable,ctx.installer)&&installer.installerSha256===ctx.candidate.installerSha256&&Number.isSafeInteger(installer.launchedAt)&&installer.launchedAt>=birth&&installer.launchedAt<=launches[0].observedAt&&Number.isSafeInteger(installer.closedAt)&&installer.closedAt>=installer.launchedAt&&installer.closedAt<=launches[1].payload.startedAt&&installer.exitCode===0&&occurrenceClosed(native.pid,native.birthDigest),'Original admitted installer occurrence/closure changed');
+ need(trace.kind==='aglit-native-installer-process-trace-v1'&&trace.closed===true&&trace.rootPid===native.pid&&Number.isSafeInteger(trace.startedAt)&&Number.isSafeInteger(trace.closedAt)&&trace.startedAt<=birth&&trace.closedAt>=Date.parse(observation.processes[0].identity.birth)&&trace.closedAt<=observation.processes[0].closedAt&&trace.closedAt-trace.startedAt<=330000&&trace.rowsSha256===hash(canonical(trace.rows))&&trace.scriptSha256===require('./customer-download-windows-process-trace.cjs').sourceSha256&&Number.isSafeInteger(trace.pid)&&trace.pid>1&&/^[a-f0-9]{64}$/.test(trace.birthDigest)&&/^[a-f0-9]{64}$/.test(trace.executableSha256)&&occurrenceClosed(trace.pid,trace.birthDigest));
+ need(Array.isArray(trace.rows)&&trace.rows.length>=2&&trace.rows.length<=128&&new Set(trace.rows.map(row=>row.pid)).size===trace.rows.length);
+ const lineage=new Map();for(const row of trace.rows){
+  closed(row,['kind','pid','parentPid','startedAt']);need(row.kind==='aglit-native-owned-process-start-v1'&&[row.pid,row.parentPid,row.startedAt].every(Number.isSafeInteger)&&row.pid>1&&row.parentPid>0&&row.startedAt>0);
+  if(row.pid===native.pid)need(row.parentPid===receipt.producerPid&&Math.abs(row.startedAt-birth)<=1000&&canonical(row)===canonical(installer.rootStart));
+  else{const parent=lineage.get(row.parentPid);need(parent&&row.startedAt>=parent.startedAt&&row.startedAt<=trace.closedAt);}
+  lineage.set(row.pid,row);
+ }
+ const first=runs[0].identity,leaf=lineage.get(first.pid);need(lineage.has(native.pid)&&leaf&&leaf.parentPid===first.ppid&&Math.abs(leaf.startedAt-Date.parse(first.birth))<=1000&&leaf.startedAt>=installer.rootStart.startedAt&&leaf.startedAt<=launches[0].payload.startedAt,'Original NSIS-to-first-host native lineage required');
+}
 async function admit(args,physical=false){
  const ctx=context(args,physical);directory(ctx.recordRoot);
  const receiptBytes=privateBytes(path.join(ctx.recordRoot,'receipt.json')),r=JSON.parse(receiptBytes);
@@ -197,20 +214,25 @@ async function admit(args,physical=false){
  const intent=JSON.parse(privateBytes(path.join(ctx.recordRoot,'intent.json')));closed(intent,['kind','coreSha256','scopeId','activeReceiptSha256','startedAt']);need(intent.kind==='aglit-native-final-installer-acceptance-intent-v1'&&intent.coreSha256===ctx.coreSha256&&intent.scopeId===r.scopeId&&/^[a-f0-9]{64}$/.test(intent.activeReceiptSha256)&&Number.isSafeInteger(intent.startedAt)&&intent.startedAt>0);
  const observationBytes=privateBytes(path.join(ctx.recordRoot,'native-observation.json')),eventsBytes=privateBytes(path.join(ctx.recordRoot,'events.json'));need(hash(observationBytes)===r.observationSha256&&hash(eventsBytes)===r.eventsSha256);
  const observation=JSON.parse(observationBytes),events=JSON.parse(eventsBytes);contract.complete(events);
- closed(observation,['kind','core','coreSha256','scopeId','activeReceiptSha256','nativeJournalSha256','processes','installerTrace','factory','checkedAt']);
+ closed(observation,['kind','core','coreSha256','scopeId','activeReceiptSha256','nativeJournalSha256','processes','installerTrace','installerLaunch','factory','checkedAt']);
  need(observation.kind==='aglit-native-final-installer-observation-v1'&&canonical(observation.core)===canonical(ctx.core)&&observation.coreSha256===ctx.coreSha256&&observation.scopeId===r.scopeId&&observation.activeReceiptSha256===intent.activeReceiptSha256&&observation.checkedAt===r.checkedAt);
  const restored=readMaintenance(r.scopeId);need(restored.sha256===r.restoredReceiptSha256&&restored.receipt.phase==='restored'&&restored.receipt.nativeEventJournalSha256===observation.nativeJournalSha256&&restored.receipt.candidate.sourceCommit===ctx.job.sha&&restored.receipt.candidate.sourceTree===ctx.sourceTree&&restored.receipt.candidate.inputSha256===ctx.inputSha256&&restored.receipt.candidate.installerSha256===ctx.candidate.installerSha256&&restored.receipt.coordinator.pid===r.producerPid&&restored.receipt.coordinator.birthDigest===r.producerBirthDigest);
  need(observation.nativeJournalSha256===hash(events.map(e=>canonical(e)+'\n').join(''))&&Array.isArray(observation.processes)&&observation.processes.length===2);
  for(const [index,run]of observation.processes.entries()){
   closed(run,['phase','identity','binding','launchEventSha256','cleanupEventSha256','closedAt']);const launches=events.filter(e=>e.event==='launch'),launch=launches[index],phase=index===0?'first':'reopen';
+  closed(run.identity,['platform','pid','ppid','birth','executable','owner','birthDigest']);closed(run.binding,['executable','resources','entrySha256','appAsarSha256','executableSha256']);
+  const expectedExecutable=ctx.platform==='mac'?path.join(restored.receipt.appPath,'Contents/MacOS/Aglit AI'):path.join(restored.receipt.appPath,'Aglit AI.exe'),expectedResources=ctx.platform==='mac'?path.join(restored.receipt.appPath,'Contents/Resources'):path.join(restored.receipt.appPath,'resources');
+  need(run.identity.platform===process.platform&&Number.isSafeInteger(run.identity.pid)&&run.identity.pid>1&&Number.isSafeInteger(run.identity.ppid)&&run.identity.ppid>0&&typeof run.identity.birth==='string'&&run.identity.birth.length>0&&hash(run.identity.birth)===run.identity.birthDigest&&run.identity.owner===String(restored.receipt.owner.uid??restored.receipt.owner.sid)&&samePath(run.identity.executable,expectedExecutable)&&samePath(run.binding.executable,expectedExecutable)&&samePath(run.binding.resources,expectedResources)&&samePath(launch.payload.appPath,expectedExecutable));
   need(launch.payload.scopeId===r.scopeId&&launch.payload.sourceCommit===ctx.job.sha&&launch.payload.entrySha256===restored.receipt.candidate.entrySha256&&launch.payload.appAsarSha256===restored.receipt.candidate.asarSha256&&launch.payload.executableSha256===restored.receipt.candidate.executableSha256&&run.phase===phase&&launch.payload.phase===phase&&run.launchEventSha256===launch.eventSha256&&run.identity.pid===launch.payload.pid&&run.identity.birthDigest===launch.payload.birthDigest&&run.binding.executableSha256===restored.receipt.candidate.executableSha256&&run.binding.appAsarSha256===restored.receipt.candidate.asarSha256&&run.binding.entrySha256===restored.receipt.candidate.entrySha256&&events.some(e=>e.event==='cleanup'&&e.eventSha256===run.cleanupEventSha256)&&Number.isSafeInteger(run.closedAt)&&run.closedAt>=launch.observedAt&&run.closedAt>=events.find(e=>e.eventSha256===run.cleanupEventSha256).observedAt&&run.closedAt<=r.checkedAt&&launch.payload.startedAt>=intent.startedAt&&launch.payload.startedAt<=launch.observedAt&&(index!==1||run.closedAt===r.checkedAt&&launch.payload.startedAt>=observation.processes[0].closedAt));
   need(occurrenceClosed(run.identity.pid,run.identity.birthDigest),'Original qualification host remains live');
  }
  if(ctx.platform==='mac'){
+  need(observation.installerLaunch===null&&observation.installerTrace===null);
   const guest=events.find(e=>e.event==='guest').payload,dependency=require('./customer-download-factory-dependency.cjs').admit(ctx.qualificationDirectory,{archiveSha256:guest.factoryArchiveSha256,checkpointSha256:guest.factoryCheckpointSha256});
   need(canonical(dependency)===canonical(observation.factory));
  }else{
-  const trace=observation.installerTrace;need(trace&&trace.kind==='aglit-native-installer-process-trace-v1'&&trace.closed===true&&trace.rowsSha256===hash(canonical(trace.rows))&&trace.rows.some(row=>row.pid===observation.processes[0].identity.pid)&&trace.scriptSha256===require('./customer-download-windows-process-trace.cjs').sourceSha256&&/^[a-f0-9]{64}$/.test(trace.birthDigest)&&occurrenceClosed(trace.pid,trace.birthDigest));
+  admitInstallerLineage(ctx,observation,r,events);
+
  }
  // Never refresh checkedAt or fabricate an event on read-only recovery.
  return{receiptSha256:hash(receiptBytes),producerSource:r.producerSource,producerPid:r.producerPid,producerBirthDigest:r.producerBirthDigest,inputSha256:r.inputSha256,installerSha256:r.installerSha256,checkedAt:r.checkedAt};
