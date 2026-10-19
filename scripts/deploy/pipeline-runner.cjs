@@ -214,7 +214,9 @@ async function deviceInventory(id,job){
   let hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser $pipelineScope.guestUser "+(assigned?"-GuestPassword $pipelineScope.guestPassword":"-ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json')")+" -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
   // Carry trusted code on encrypted SSH stdin. Putting the growing native
   // control service in argv exceeded Windows' shell limit before execution.
-  const bootstrap="& { try { $pipelineScope=[Console]::In.ReadToEnd()|ConvertFrom-Json; & ([scriptblock]::Create($pipelineScope.script)) } catch { $reason=[string]$_.Exception.Message; if(@('windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable') -contains $reason){[Console]::Error.Write($reason)}else{[Console]::Error.Write('Registered Windows guest control failed')}; exit 1 } }";
+  // The sender supplies one JSON line. Windows OpenSSH can retain stdin after
+  // its original client closes; waiting for EOF leaks remote control shells.
+  const bootstrap="& { try { $pipelineLine=[Console]::In.ReadLine();if($null -eq $pipelineLine -or $pipelineLine.Length -gt 128000){throw 'Bounded Windows control frame required'};$pipelineScope=$pipelineLine|ConvertFrom-Json; & ([scriptblock]::Create($pipelineScope.script)) } catch { $reason=[string]$_.Exception.Message; if(@('windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable') -contains $reason){[Console]::Error.Write($reason)}else{[Console]::Error.Write('Registered Windows guest control failed')}; exit 1 } }";
   command='powershell.exe -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
   if(input.action==='managed-runtime'){
    // The existing PowerShell Direct adapter carries private artifact bytes on
