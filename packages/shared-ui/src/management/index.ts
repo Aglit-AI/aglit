@@ -48,6 +48,46 @@ export function managementComponents() {
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
 
+/** Shared, metadata-free corporate sign-in for standalone management sites. */
+export function managementSignInDocument(nonce: string, options: {
+  title: string; returnPath: string; requestCodePath: string; verifyCodePath: string;
+}) {
+  return managementDocument(nonce, {
+    title: 'Sign in to '+options.title, eyebrow: 'Aglit / Sign in',
+    headingHtml: 'Sign in to '+escapeHtml(options.title),
+    descriptionHtml: 'Use your corporate email to continue.', refreshHtml: '',
+    bodyHtml: '<form id="sign-in-email"><label>Email<input id="email" type="email" autocomplete="email" required maxlength="254"></label><button type="submit" class="primary">Send sign-in code</button></form><form id="sign-in-code" hidden><label>Sign-in code<input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label><button type="submit" class="primary">Sign in</button><button id="change-email" type="button">Use another email</button></form>',
+    style: 'main{max-width:480px;margin:8vh auto}input{display:block;width:100%;margin-top:8px}header .refresh-tools{display:none}',
+    script: `const __name=(target,value)=>Object.defineProperty(target,'name',{value,configurable:true});(${managementSignInBrowser.toString()})(${JSON.stringify(options)});`,
+  });
+}
+
+function managementSignInBrowser(options: { returnPath: string; requestCodePath: string; verifyCodePath: string }) {
+  const emailForm=document.querySelector<HTMLFormElement>('#sign-in-email')!;
+  const codeForm=document.querySelector<HTMLFormElement>('#sign-in-code')!;
+  const email=document.querySelector<HTMLInputElement>('#email')!;
+  const code=document.querySelector<HTMLInputElement>('#code')!;
+  const message=document.querySelector<HTMLElement>('#message')!;
+  let pending=false;
+  async function submit(path: string, body: { email: string; code?: string }) {
+    if(pending)return false;
+    pending=true;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),20000);
+    const buttons=Array.from(document.querySelectorAll<HTMLButtonElement>('button'));buttons.forEach(button=>button.disabled=true);
+    try {
+      message.textContent='';
+      const response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:controller.signal});
+      if(!response.ok)throw Error(response.status===429?'Please wait before trying again.':'Sign-in was not accepted. Check your email and code.');
+      // The canonical auth handler sets the HTTP-only session cookie. Never
+      // copy session/refresh material into this component or browser storage.
+      await response.body?.cancel();return true;
+    } catch(error) {message.textContent=controller.signal.aborted?'Sign-in timed out. Please try again.':error instanceof Error?error.message:'Sign-in is unavailable.';return false;}
+    finally {clearTimeout(timeout);pending=false;buttons.forEach(button=>button.disabled=false);}
+  }
+  emailForm.onsubmit=async event=>{event.preventDefault();if(await submit(options.requestCodePath,{email:email.value.trim()})){emailForm.hidden=true;codeForm.hidden=false;message.textContent='Enter the code sent to your email.';code.focus();}};
+  codeForm.onsubmit=async event=>{event.preventDefault();if(await submit(options.verifyCodePath,{email:email.value.trim(),code:code.value})){code.value='';location.replace(options.returnPath);}};
+  document.querySelector<HTMLButtonElement>('#change-email')!.onclick=()=>{code.value='';codeForm.hidden=true;emailForm.hidden=false;message.textContent='';email.focus();};
+}
+
 /** HTML fragments and scripts are authored application code, never request or API data. */
 export function managementDocument(nonce: string, options: {
   title: string;

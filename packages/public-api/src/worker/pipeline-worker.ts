@@ -1,4 +1,4 @@
-import { canonicalPipelinePagePath, pipelinePageRoutes } from './pipeline-catalog';
+import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
 import { isPipelineOperator } from './pipeline-access';
 import { parseControl } from './pipeline-policy';
@@ -6,6 +6,7 @@ import { Hono, type Context } from 'hono';
 import { parsePipelineCommand, strictObject } from './pipeline-contract';
 import { github, type PipelineEnv } from './pipeline-state';
 import { pipelineShell } from './pipeline-shell';
+import { renderStandaloneSignIn } from './standalone-site-login';
 export function isPipelineRequest(url: URL, routedPath: string) { return url.hostname === 'pipeline.aglit.ai' || routedPath === '/pipeline' || routedPath.startsWith('/pipeline/') || routedPath.startsWith('/api/pipeline'); }
 export function isPipelinePageRequest(url:URL){return url.pathname==='/pipeline'||url.hostname==='pipeline.aglit.ai'&&canonicalPipelinePagePath(url.pathname)!==null;}
 /** Private Agle bridge only. Forwarded IPs and claimed Tailscale identities never grant access. */
@@ -41,17 +42,7 @@ function renderPipelinePage(c:Context){
 // The parent has already enforced the same human/operator authentication.
 // These closed page aliases introduce no API or public authorization exception.
 pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method==='GET'&&url.hostname==='pipeline.aglit.ai'&&url.pathname!=='/pipeline'&&isPipelinePageRequest(url))return renderPipelinePage(c);return next();});
-pipelineApp.get('/pipeline/login', c => {
-  const nonce=crypto.randomUUID();c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; base-uri 'none'; frame-ancestors 'none'`);
-  const consoleOrigin=new URL(c.req.url).origin==='https://console.aglit.ai';
-  // Keep the management return compatible with the currently deployed login
-  // page while clean-path support rolls out independently on the website.
-  const returnBase=consoleOrigin?'https://console.aglit.ai/pipeline':'https://pipeline.aglit.ai/pipeline';
-  const signIn='https://aglit.ai/?login=1&redirectTo='+encodeURIComponent(returnBase);
-  // Fragments never reach the server. Preserve legacy deep links through the
-  // existing login handoff, accepting only code-owned package/flow names.
-  return c.html(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Sign in to Pipeline</title><p>Continue to Aglit sign-in.</p><a href="${signIn.replaceAll('&','&amp;')}">Sign in</a><script nonce="${nonce}">const pages=${JSON.stringify(pipelinePageRoutes)},returnBase=${JSON.stringify(returnBase)};let name='';try{name=decodeURIComponent(location.hash.slice(1));}catch{}const page=pages.find(page=>page.name===name||page.aliases.includes('/'+name));location.replace('https://aglit.ai/?login=1&redirectTo='+encodeURIComponent(returnBase+(page?'#'+page.name:'')));</script></html>`);
-});
+pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipeline','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
 pipelineApp.get('/api/pipeline/native-recovery-capabilities',c=>state(c,'recovery-capabilities'));

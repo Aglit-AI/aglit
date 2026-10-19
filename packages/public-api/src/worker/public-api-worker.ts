@@ -3,6 +3,8 @@ import { isTeamManagementRequest, isTeamManagementPage, authorizeTeamManagementA
 import { unpackPublicApiHttpConfig } from './public-api-http-config';
 import { requestKvMiddleware } from './request-kv';
 import { pipelineApp, isPipelineIngress, isPipelineRequest, isPipelinePageRequest, isPipelineRunner, authorizePipelineActor } from './pipeline-worker';
+import { isStandaloneEmailLoginRequest, renderStandaloneSignIn } from './standalone-site-login';
+import { canonicalPipelinePagePath } from './pipeline-catalog';
 import type { PipelineEnv } from './pipeline-state';
 import {
   RemoteAuthenticationUnavailableError,
@@ -574,6 +576,16 @@ app.use('*', createRemoteRequestMiddleware());
 // before any dev proxy, mounted worker, tunnel, bootstrap, or asset fallback.
 app.use('*', async (c, next) => {
   const url = new URL(c.req.url);
+  // The existing schema-owned email bootstrap is shared by standalone sites.
+  // No other auth, user or management routes become public on these hosts.
+  if(isStandaloneEmailLoginRequest(url,c.req.method)){
+    c.header('Cache-Control','private, no-store');
+    if(c.req.header('Origin')!==url.origin)return c.json({error:'Same-origin sign-in required'},403);
+    const body=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+    const keys=url.pathname.endsWith('/verify-code')?['email','code']:['email'];
+    if(!body||Array.isArray(body)||Object.keys(body).length!==keys.length||keys.some(key=>typeof body[key]!=='string')||Object.keys(body).some(key=>!keys.includes(key)))return c.json({error:'Invalid sign-in inputs'},400);
+    return next();
+  }
   if (isTeamManagementRequest(url, c.req.path)) {
     c.header('Cache-Control', 'private, no-store');
     if (c.req.path === '/team/login' && c.req.method === 'GET') return next();
@@ -586,7 +598,7 @@ app.use('*', async (c, next) => {
       if (!known) { c.res = c.json({ error: 'Not found' }, 404); return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return c.redirect('/team/login', 302);
+    if (result instanceof Response && result.status === 401 && isTeamManagementPage(url, c.req.path) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Team',url.pathname==='/access'?'/access':'/');
     return result;
   }
   if (isPipelineRequest(url,c.req.path)) {
@@ -605,7 +617,7 @@ app.use('*', async (c, next) => {
       if (denial) { c.res=denial; return; }
       await next();
     });
-    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return c.redirect('/pipeline/login'+(url.pathname!=='/pipeline'&&url.pathname!=='/'?'#'+encodeURIComponent(url.pathname.replace(/^\/|\/$/g,'')):''),302);
+    if (result instanceof Response && result.status === 401 && isPipelinePageRequest(url) && c.req.method === 'GET') return renderStandaloneSignIn(c,'Pipeline',canonicalPipelinePagePath(url.pathname)??'/');
     return result;
   }
 
