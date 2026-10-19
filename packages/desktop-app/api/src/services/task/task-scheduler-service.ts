@@ -1737,9 +1737,9 @@ export class TaskSchedulerService {
     const persisted = await this.taskService.getTaskRun(run.taskId, run.id);
     if (!persisted) throw new Error('AIDE original root receipt missing');
     const summary = result.terminal === 'accepted'
-      ? `AIDE accepted the original goal after independent artifact review (${result.records.length} experiments).`
-      : result.hold ? `AIDE waiting: ${result.hold}`
-      : `AIDE ${result.reviewer ? 'reviewing' : 'executing'} experiment ${result.records.length}; original goal remains open.`;
+      ? 'Your request passed independent review.'
+      : result.hold ? `Waiting: ${result.hold}`
+      : result.reviewer ? 'Checking the result.' : 'Working on your request.';
     if (result.terminal === 'accepted') {
       const finishedAt = new Date();
       const currentTask = await this.taskService.getTaskForExecution(rootTask.id);
