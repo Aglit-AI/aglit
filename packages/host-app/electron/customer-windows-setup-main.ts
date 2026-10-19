@@ -195,10 +195,10 @@ export function mountCustomerWindowsFirstPartySetup(deps: {
   const dispose = () => { closed = true; setup.cancel(); ipcMain.removeHandler('customer-first-party-setup'); };
   app.once('will-quit', dispose);
   return { platform: 'windows' as const, dispose,
-    async readDownloadObservation(since:number,viewer?:object){
+    async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
       assertRuntime();const draft=await choices.read(),state=await setup.getState(),connection=await setup.getConnection();
       if(!draft?.primaryProvider||!draft.model||state.vm.runtime?.state!=='ready'||!state.vm.configuration?.agentId)throw Error('Actual configured Windows guest required');
-      const result=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,since,...(viewer?{viewer}:{})});
+      const result=await connection.readDownloadObservation({provider:draft.primaryProvider,model:draft.model,employeeName:draft.employeeName,systemPrompt:draft.systemPrompt,producerSourceCommit,since,...(viewer?{viewer}:{})});
       if(result.runtime.agentId!==state.vm.configuration.agentId||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await choices.read()))throw Error('Original Windows configuration changed');
       const baseline=installedCustomerWindowsGuestBaseline();
       return{configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},

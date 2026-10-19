@@ -57,7 +57,7 @@ export function mountCustomerSetup(deps: {
   const nativeGuidance = new Map<string, readonly string[]>();
   const nativeValidation = new Map<string, {
     request(action: 'start' | 'status'): Promise<CustomerLocalNativeValidation>;
-    observation(since:number,viewer?:object):Promise<any>;
+    observation(since:number,producerSourceCommit:string,viewer?:object):Promise<any>;
     enrollment:NativeCustomerGuestEnrollment;
     status?: CustomerLocalNativeValidation;
   }>();
@@ -119,8 +119,8 @@ export function mountCustomerSetup(deps: {
       const transport = await deps.guestModels({ enrollment, sshArgs, destination, signal, assertLive,
         assertOwner: () => assertScope(owner), provider: setup.primaryProvider, selectedAccountId: selected.id,
         browserAccountId: browserAccount?.id, employeeName: setup.employeeName, systemPrompt: setup.systemPrompt, model: setup.model });
-      const validation = { enrollment,observation:async(since:number,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
-        {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint},since,...(viewer?{viewer}:{})}),
+      const validation = { enrollment,observation:async(since:number,producerSourceCommit:string,viewer?:object)=>readCustomerMacDownloadObservation({sshArgs,destination,signal,assertLive},
+        {owner:{kind:'customer-local-guest-owner-v1',installationId:owner.installationId,hostBinding:owner.hostBinding,vmId:enrollment.options.vmId,enrollmentRevision:enrollment.revision},provider:setup.primaryProvider,model:setup.model,employeeName:setup.employeeName,systemPrompt:setup.systemPrompt,baseline:{sourceCommit:installedCustomerGuestBaseline().sourceCommit,fingerprint:installedCustomerGuestBaseline().baselineFingerprint},producerSourceCommit,since,...(viewer?{viewer}:{})}),
         request: (action: 'start' | 'status') => requestCustomerGuestNativeValidation({
         sshArgs, destination, installationId: owner.installationId, signal, assertLive,
       }, action) };
@@ -295,11 +295,11 @@ export function mountCustomerSetup(deps: {
   };
   app.once('will-quit', dispose);
   return { principal, custody, authority, dispose,
-    async readDownloadObservation(since:number,viewer?:object){
+    async readDownloadObservation(since:number,producerSourceCommit:string,viewer?:object){
       assertRuntime();const draft=await configuration.read(),current=await custody.current();
       const held=current.vmId?nativeValidation.get(current.vmId):undefined;
       if(!draft?.primaryProvider||!draft.model||!held||deps.status().state!=='ready'||current.configuration?.agentId===undefined)throw Error('Original configured customer runtime required');
-      await custody.assertLive(held.enrollment);const result=await held.observation(since,viewer);
+      await custody.assertLive(held.enrollment);const result=await held.observation(since,producerSourceCommit,viewer);
       if(result.runtime.agentId!==current.configuration.agentId||nativeValidation.get(current.vmId!)!==held||acceptanceContract.canonical(draft)!==acceptanceContract.canonical(await configuration.read()))throw Error('Original customer configuration changed');
       const baseline=installedCustomerGuestBaseline(),provenance=held.enrollment.factoryProvenance;
       return {configuration:{draftSha256:acceptanceContract.hash(acceptanceContract.canonical(draft)),nameSha256:acceptanceContract.hash(draft.employeeName),instructionsSha256:acceptanceContract.hash(draft.systemPrompt),provider:draft.primaryProvider,model:draft.model},

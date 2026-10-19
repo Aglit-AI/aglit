@@ -19,7 +19,7 @@ export type CustomerDownloadObservation={configuration:Record<string,unknown>;gu
 export function createCustomerDownloadObserver(deps:{
  resourcesPath:string;adopted:boolean;owner:object;window():BrowserWindow;
  assertOwner():Promise<void>;assertCleanup():Promise<void>;
- read(since:number,viewer?:Viewer):Promise<CustomerDownloadObservation>;
+ read(since:number,producerSourceCommit:string,viewer?:Viewer):Promise<CustomerDownloadObservation>;
 }){
  const startedAt=Date.now();let disabled=deps.adopted,ready=false,closed=false,busy=false;
  let sequence=0,previous:string|null=null,viewer:Viewer|undefined,viewerCount=0,activeReceiptSha256:string|undefined;
@@ -27,6 +27,7 @@ export function createCustomerDownloadObserver(deps:{
  const events=new Set<string>();let timer:ReturnType<typeof setInterval>|undefined;
  const witness=customerHostProfileCreationWitness();
  let journal:number|undefined,journalSize=0,journalIdentity:string|undefined;
+ let producerSourceCommit='';
  const fail=()=>{disabled=true;if(timer)clearInterval(timer);if(journal!==undefined){fs.closeSync(journal);journal=undefined;}};
  const send=async(value:object)=>{
   if(journal===undefined)throw Error('Original native event journal required');
@@ -47,7 +48,7 @@ export function createCustomerDownloadObserver(deps:{
  const observe=async()=>{
   if(!ready||disabled||closed||busy)return;busy=true;
   try{
-   await deps.assertOwner();const current=await deps.read(startedAt,viewer);
+   await deps.assertOwner();const current=await deps.read(startedAt,producerSourceCommit,viewer);
    if(!events.has('configuration'))await emit('configuration',current.configuration);
    if(!events.has('guest'))await emit('guest',current.guest);
    if(!events.has('runtime'))await emit('runtime',current.runtime);
@@ -97,6 +98,7 @@ export function createCustomerDownloadObserver(deps:{
   const identity=processIdentity(process.pid),entrySha256=hashFile(entryFile),appAsarSha256=hashFile(path.join(deps.resourcesPath,'app.asar')),executableSha256=hashFile(process.execPath);
   const expectedExecutable=process.platform==='darwin'?path.join(scope.appPath,'Contents/MacOS/Aglit AI'):path.join(scope.appPath,'Aglit AI.exe');
   if(scope.phase!=='active'||scope.profilePath!==witness.profile||path.resolve(process.execPath)!==expectedExecutable||entry.buildFlavor||entry.sourceCommit!==scope.candidate.sourceCommit||entry.version!==scope.candidate.versionString||entrySha256!==scope.candidate.entrySha256||appAsarSha256!==scope.candidate.asarSha256||executableSha256!==scope.candidate.executableSha256)throw Error('Actual admitted final customer package required');
+  producerSourceCommit=entry.sourceCommit;
   const directory=path.join(witness.profile,'customer-download-native-observation'),file=path.join(directory,'events.jsonl');
   const phase=witness.absentBeforeConfiguration?'first':'reopen';
   if(phase==='first'){
