@@ -245,9 +245,11 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Hoisted installs materialize unrelated workspace importers even when filtered.
   // The thin host compiler resolves its own pinned packages inside this lane.
   const nodeLinker = packageName === 'host-app' ? 'isolated' : undefined;
-  // The host compiler holds private single-link inputs; override any runner-wide
-  // hardlink preference while retaining pnpm's immutable download store cache.
-  const packageImportMethod = packageName === 'host-app' ? 'copy' : packageName === 'mobile-app' ? 'hardlink' : undefined;
+  // Sparse Git sources do not bound installed payload. Mac imports must share
+  // extents while retaining isolated writable inodes, without copy fallback.
+  const importer = require('./pipeline-pnpm-import.cjs');
+  const packageImportMethod = importer.packageImportMethod(packageName);
+  const nativeSharing = process.platform === 'darwin' && packageImportMethod === 'clone';
   const hostDependencies = packageName === 'host-app'
     ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot) : null;
   const pm = nativePackageManager('pnpm');
@@ -257,7 +259,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     const pin = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.exec(declaredManager);
     if (!pin || managerVersion !== pin[1]) throw Error('Pipeline package manager differs from the frozen repository pin');
   }
-  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, ...(packageImportMethod ? {packageImportMethod} : {}), platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion, ...(hostDependencies ? { nodeLinker, hostDependencyProtocol:hostDependencies.protocol, projection:hostDependencies.fingerprint } : {}) }));
+  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, ...(nativeSharing ? {nativeImportProtocol:importer.PROTOCOL} : {}), ...(packageImportMethod ? {packageImportMethod} : {}), platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion, ...(hostDependencies ? { nodeLinker, hostDependencyProtocol:hostDependencies.protocol, projection:hostDependencies.fingerprint } : {}) }));
   const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'];
   for (const entry of fs.readdirSync(path.join(lane.source, 'packages'), { withFileTypes: true })) if (entry.isDirectory()) files.push('packages/' + entry.name + '/package.json');
   for (const file of files.sort()) if (fs.existsSync(path.join(lane.source, file))) hash.update(file).update(fs.readFileSync(path.join(lane.source, file)));
@@ -320,8 +322,15 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     fs.rmSync(receipt, { force: true });
     if (durableInstall) fs.rmSync(pendingReceipt, { force: true });
     hostDependencies?.prepare();
-    await run(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(packageImportMethod ? ['--package-import-method=' + packageImportMethod] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    await run(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(packageImportMethod ? [(nativeSharing ? '--config.package-import-method=' : '--package-import-method=') + packageImportMethod] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
     hostDependencies?.verify();hostDependencies?.link();
+    // pnpm can report up-to-date after the import method changes. Repair old
+    // byte-identical CAS copies in place before admitting the new fingerprint;
+    // changing a receipt alone must never label a private graph as shared.
+    if (nativeSharing) {
+      await importer.shareNativeDependencies({source:lane.source,modules:path.dirname(modules),store:lane.store,revision:job.sha,jobId:job.id,run,authorize,stopped});
+      hostDependencies?.verify();hostDependencies?.verifyLink();
+    }
     // Record only successful native-child completion here. The normal cache
     // receipt is still withheld until the following full capacity gate passes.
     if (durableInstall) saveDependencies(pendingReceipt, { kind: 'aglit-pipeline-dependencies-pending-capacity-v1', version: 1, fingerprint, source: job.sha, completedAt: Date.now() });
