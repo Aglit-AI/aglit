@@ -60,6 +60,20 @@ signed by the guest's existing device key must all pass before the local viewer
 can connect. An invalid enrollment fails closed instead of offering replacement
 setup. The host app never copies the device private key or guest account files.
 
+Before the signed SSH challenge, the native main process makes one TCP connection
+to port 22 at the original running VM's verified private address. The socket sends
+no credentials and is destroyed on connect, error, cancellation or its 12-second
+deadline. This gives the persistent app the initial local-network operation,
+avoiding macOS's documented short-lived-helper alert issue
+([TN3179, FB16131937](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy#macOS-considerations)).
+It does not grant permission or authenticate the guest: existing strict SSH trust,
+the fresh device-key signature and SDK authorization must still pass. Allow Local
+Network access for Aglit AI if macOS prompts; if access was denied, change it in
+System Settings > Privacy & Security > Local Network. The app's recovery polling
+can retry after approval without restarting the VM. Network failures retain only
+allowlisted error codes/categories; a no-route error alone cannot distinguish
+privacy policy from an unavailable route or guest.
+
 ```mermaid
 flowchart LR
   Enrollment[Administrative enrollment on original host] --> Native[Verify owner, physical UUID and original VM config]
