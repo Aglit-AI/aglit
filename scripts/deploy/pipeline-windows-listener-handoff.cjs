@@ -51,9 +51,10 @@ async function nativeSnapshot(p,{successor=false,requireIdle=false,inspectionEng
   if(script!==null){rows.push(readHeld(script,1048576));if(rows[1].digest!==(successor?p.newScriptSha256:p.oldScriptSha256))throw Error('Frozen Windows listener script changed');}await admitWindowsFiles(rows,{privateFiles:false});
   await admitWindowsExecutable(p.nodeExecutable,p.nodeSha256);
   const request={requesterPid:process.pid,targetPid:successor?process.pid:p.oldPid,listenerKind:p.listenerKind,taskXmlSha256:successor?p.nextTaskXmlSha256:p.taskXmlSha256,nodeExecutable:p.nodeExecutable,nodeSha256:p.nodeSha256,script:script??p.newScript,scriptSha256:successor||script===null?p.newScriptSha256:p.oldScriptSha256,requireIdle,...(inspectionEnginePid!==null?{inspectionEnginePid}:{})};
-  // Launch the already-held/admitted canonical source file; the inspection
-  // variant exceeds Windows' EncodedCommand argument limit.
-  const output=await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-File',probe.file],{input:JSON.stringify(request),env:cleanEnv(),timeout:90000,maximum:4096});
+  // Keep the exact canonical program under a native no-write/delete handle
+  // throughout invocation, without encoding its full body into the command line.
+  const fileLiteral=probe.file.replaceAll("'","''"),launcher=`$ErrorActionPreference='Stop';$file='${fileLiteral}';$held=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{if($held.Length-lt1-or$held.Length-gt1048576){throw 'Bounded native listener source required'};$digest=[Security.Cryptography.SHA256]::Create();try{$actual=([BitConverter]::ToString($digest.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$digest.Dispose()};if($actual-cne'${probe.digest}'){throw 'Exact held native listener source required'};& $file}finally{$held.Dispose()}`;
+  const output=await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(launcher,'utf16le').toString('base64')],{input:JSON.stringify(request),env:cleanEnv(),timeout:90000,maximum:4096});
   for(const row of rows)row.assert();const result=JSON.parse(output);
   if(p.initialCommandListener&&!successor){closed(result,['absent','physicalHardwareId','runtimeSid','checkedAt']);if(result.absent!==true||result.physicalHardwareId!==p.physicalHardwareId||result.runtimeSid!==p.runtimeSid||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Initial command listener absence unconfirmed');return result;}
   if(result.stoppedOriginal===true){
