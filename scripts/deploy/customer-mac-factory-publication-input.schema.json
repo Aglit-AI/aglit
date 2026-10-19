@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Native publisher input. The fresh qualification candidate is the only source selector. No URL, credential, digest override, alternate certificate, readiness flag or public object key is accepted.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "kind",
+    "candidateDirectory"
+  ],
+  "properties": {
+    "kind": {
+      "const": "aglit-customer-mac-factory-publication-input-v1"
+    },
+    "candidateDirectory": {
+      "type": "string",
+      "pattern": "^/[^\\u0000-\\u001f]+/customer-factory-qualification-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+    }
+  },
+  "$defs": {
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "status",
+        "inputSha256",
+        "archiveSha256",
+        "checkpointSha256",
+        "vmId",
+        "restoreId",
+        "runtimeReady",
+        "modelAccountsCopied",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-mac-factory-qualification-observation-v1"
+        },
+        "status": {
+          "const": "native-first-desktop-observed"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "archiveSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "checkpointSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "vmId": {
+          "type": "string",
+          "pattern": "^aglit-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "restoreId": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+        },
+        "runtimeReady": {
+          "const": false
+        },
+        "modelAccountsCopied": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
+        }
+      }
+    }
+  }
+}
