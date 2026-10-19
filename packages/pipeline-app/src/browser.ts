@@ -530,7 +530,17 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
           retry.disabled=!policy?.deployEnabled;append(execution,retry);
         }
       }
-      if(job.listenerUpdateOnly&&job.listenerPlatform===undefined&&job.state==='uncertain'&&job.listenerUpdate?.version===2&&job.listenerUpdate.state==='handoff-build'&&job.listenerUpdate.buildNewPid===null&&!job.listenerContinuation){
+      const windowsListenerInspection=job.listenerUpdateOnly&&job.listenerPlatform==='win'&&job.state==='uncertain'&&
+        job.action==='resource-release'&&job.flowId==='public-api'&&job.resourceId==='public-worker'&&job.channel==='production'&&job.deviceIds.length===0&&
+        job.listenerUpdate?.version===3&&job.listenerUpdate.state==='handoff-build'&&job.listenerUpdate.revision===2&&job.listenerUpdate.source===job.sha&&
+        job.listenerUpdate.deviceId==='ecc0ab8810cb1ebf'&&job.listenerUpdate.physicalHost==='allens-windows.tailnet.ts.net'&&
+        Number.isSafeInteger(job.listenerUpdate.buildOldPid)&&(job.listenerUpdate.buildOldPid??0)>1&&job.listenerUpdate.buildNewPid===null&&job.listenerUpdate.buildBirthDigest===null&&
+        job.listenerUpdate.oldPid===null&&job.listenerUpdate.newPid===null&&job.listenerUpdate.newBirthDigest===null&&
+        job.listenerUpdate.profile?.physicalHardwareId==='89a8789a-a446-7914-ad3d-d843ae4e4089'&&
+        job.listenerUpdate.profile.runtimeSid==='S-1-5-21-1778931381-4266543411-850914771-1001'&&
+        /^[a-f0-9]{64}$/.test(job.listenerUpdate.profile.configurationDigest)&&/^[a-f0-9]{64}$/.test(job.listenerUpdate.profile.publisherKeyId)&&
+        !job.listenerContinuation&&!job.listenerHandoffInspection;
+      if((job.listenerUpdateOnly&&job.listenerPlatform===undefined&&job.state==='uncertain'&&job.listenerUpdate?.version===2&&job.listenerUpdate.state==='handoff-build'&&job.listenerUpdate.buildNewPid===null&&!job.listenerContinuation)||windowsListenerInspection){
         const inspect=button('Inspect interrupted listener update',async()=>{if(!source?.headSha)throw Error('Refresh the inspector source');await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt,sha:source.headSha,listenerInspectionOnly:true});});
         inspect.disabled=!source?.headSha||source.headSha===job.sha||observedJobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running','uncertain'].includes(j.state));
         append(execution,inspect,element('p','Read-only: checks the original selector, live process and preserved handoff. Releases ownership only when no replacement occurred.'));
