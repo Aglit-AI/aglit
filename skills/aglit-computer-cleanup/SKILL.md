@@ -643,3 +643,11 @@ or vacuum it as cleanup, or apply REINDEX without independently qualifying that 
 damage is limited to indexes. Use supported app recovery only after its active work
 is reconciled. Keep a private, verified snapshot outside Git; its apparent size is
 separate from actual allocated overhead. Preserve unknown outcomes after interruption.
+
+When a shipped cleanup policy leaves an eligible diagnostic pool untouched, verify
+the actual runtime entry point. Agle shipped Wrangler retention through the standalone
+API server, while Electron built its own HTTP server without starting that janitor.
+Keep the shared idempotent janitor on both startup paths, after desktop HTTP readiness,
+and preserve its production/dev boundary and open-file checks. Inspecting the helper
+inside an ASAR proves packaging, not that the serving entry point calls it. Native
+manual recovery and source integration remain separate from next-release adoption.
