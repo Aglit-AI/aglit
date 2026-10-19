@@ -149,6 +149,18 @@ holding the archive's exclusive delete handle. Keep unknown/unfinished archives 
 their diagnostic payloads/results/logs. Use its read-only `-DryRun` before a bounded
 manual recovery pass and retain actual free-byte changes outside Git.
 
+For explicitly requested Windows capacity recovery, the bundle collector's manual
+`-ProgramCompressionOnly -CandidatePaths <exact-bundle>` mode preserves the bundle
+and its embedded provider homes while compressing only `resources/app.asar`.
+Preview with `-DryRun` first. It retains the existing installer mutex and fresh
+serving/rollback/session/process guards, inspects native references to the program
+resources, and requires an unchanged single-link native file ID, hash, length and
+modification time. Keep its intent/completion and actual free-byte delta. It uses
+classic NTFS compression; do not substitute `/EXE` WOF compression, which can add
+reparse points and alter later retention admission. An incomplete compression
+intent is protected and must be reconciled before retrying. This mode does not
+delete a bundle, move provider history, or change normal deployment retention.
+
 Keep LaunchAgent backups outside `~/Library/LaunchAgents`: a backup ending in
 `.plist` remains eligible for login discovery, even when its label duplicates a
 serving listener. Retain original bytes, selector identity and private receipts.

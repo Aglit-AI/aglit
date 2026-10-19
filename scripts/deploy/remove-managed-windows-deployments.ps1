@@ -8,11 +8,16 @@ param(
   [string[]]$CandidatePaths = @(),
   [ValidateRange(10,300)][int]$NativeTimeoutSeconds = 180,
   [string]$NativeInspectionScript,
+  [switch]$ProgramCompressionOnly,
   [switch]$OrphanRenderersOnly,
   [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 $deployRoot = Join-Path ([IO.Path]::GetFullPath($AppRoot)) '.aglit-deploys'
+if ($ProgramCompressionOnly -and ($OrphanRenderersOnly -or -not $CandidatePaths.Count -or
+    [IO.Path]::GetFullPath($AppRoot).TrimEnd('\') -ine (Join-Path $env:USERPROFILE 'Apps\Aglit AI Prod'))) {
+  throw 'Program compression requires an exact selected managed bundle and cannot remove it.'
+}
 function Get-ManagedLiveProcess {
   param([int]$ProcessId)
   try { return Get-Process -Id $ProcessId -ErrorAction Stop }
@@ -365,7 +370,95 @@ function Write-ManagedRetentionEvidence {
   finally { $stream.Dispose() }
 }
 
-$orphanResults = @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun)
+function Get-ManagedProgramIdentity {
+  param([string]$Path)
+  $file = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+  if ($file.PSIsContainer -or $file.Length -lt 33554432 -or $file.Length -gt 1073741824 -or
+      ($file.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Encrypted))) {
+    throw 'Ordinary bounded retained program archive required.'
+  }
+  $idOutput = @(& "$env:WINDIR\System32\fsutil.exe" file queryfileid $Path 2>&1)
+  if ($LASTEXITCODE -ne 0) { throw 'Native program identity unavailable.' }
+  $ids = [regex]::Matches(($idOutput -join "`n"), '0x[0-9a-fA-F]+')
+  if ($ids.Count -ne 1) { throw 'Unambiguous native program identity required.' }
+  $links = @(& "$env:WINDIR\System32\fsutil.exe" hardlink list $Path 2>&1 | Where-Object { [string]$_ -match '\S' })
+  if ($LASTEXITCODE -ne 0 -or $links.Count -ne 1) { throw 'Shared or unknown program file is protected.' }
+  return [ordered]@{fileId=$ids[0].Value.ToLowerInvariant();bytes=$file.Length;lastWriteUtc=$file.LastWriteTimeUtc.ToString('o');attributes=[int]$file.Attributes}
+}
+
+function Compress-ManagedRetainedProgram {
+  param([string]$Path, [string[]]$Aliases)
+  $resources = Join-Path $Path 'resources'
+  $program = Join-Path $resources 'app.asar'
+  if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($program)).DriveFormat -cne 'NTFS') { throw 'Native NTFS required.' }
+  foreach ($parent in @($resources, $Path)) {
+    if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Aliased retained program is protected.' }
+  }
+  $identity = Get-ManagedProgramIdentity -Path $program
+  if ($identity.attributes -band [int][IO.FileAttributes]::Compressed) {
+    return [pscustomobject]@{path=$Path;program=$program;status='already-compressed'}
+  }
+  # Inspect only this program component. Provider homes remain at their original
+  # paths, and this mode never enters the bundle-removal branch below.
+  Invoke-ManagedNativeInspection -Path $resources
+  [Aglit.DeploymentTreeRemovalV8]::Validate($resources)
+  $stream = [IO.File]::Open($program, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+  $stream.Dispose()
+  $beforeHash = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash
+  $fresh = Get-ManagedProgramIdentity -Path $program
+  if (($fresh | ConvertTo-Json -Compress) -cne ($identity | ConvertTo-Json -Compress)) { throw 'Program changed during admission.' }
+  $protected = @(Get-ProtectedDeploymentPaths)
+  if (@($protected | Where-Object { $reference = $_; @($Aliases | Where-Object { $reference.IndexOf($_ + '\', [StringComparison]::OrdinalIgnoreCase) -ge 0 -or $reference -ieq $_ }).Count }).Count) { throw 'Retained program acquired an owner.' }
+  if ($DryRun) { return [pscustomobject]@{path=$Path;program=$program;status='eligible-for-program-compression';identity=$identity;sha256=$beforeHash} }
+  $proofRoot = Join-Path $env:LOCALAPPDATA 'Aglit AI\Maintenance\retained-program-compression'
+  [IO.Directory]::CreateDirectory($proofRoot) | Out-Null
+  for ($parent = $proofRoot; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
+    if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint -or
+        (Test-Path -LiteralPath (Join-Path $parent '.git'))) { throw 'Unaliased outside-Git program evidence required.' }
+  }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  try { $key = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($program.ToLowerInvariant())))).Replace('-','').ToLowerInvariant() }
+  finally { $sha.Dispose() }
+  $intent = Join-Path $proofRoot ($key + '.json')
+  if (Test-Path -LiteralPath $intent) { throw 'Original program compression intent needs reconciliation; do not replay.' }
+  $beforeFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($program)).AvailableFreeSpace
+  Write-ManagedRetentionEvidence -Path $intent -Value ([ordered]@{kind='managed-windows-program-compression-intent-v1';program=$program;identity=$identity;sha256=$beforeHash;at=[DateTime]::UtcNow.ToString('o');selection=$script:ManagedRetentionSelection;beforeFreeBytes=$beforeFree;nativeSourceSha256=$script:ManagedNativeSourceSha256})
+  $stdout = $intent + '.out'; $stderr = $intent + '.err'
+  $child = $null; $exited = $false
+  try {
+    # Classic NTFS compression keeps an ordinary file. /EXE WOF compression can
+    # add reparse points, which changes the existing native retention contract.
+    $child = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\compact.exe') -ArgumentList @('/C','/Q',('"'+$program+'"')) -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $handle = $child.Handle; $birth = $child.StartTime.ToUniversalTime()
+    if (-not $child.WaitForExit(180000)) {
+      $live = Get-Process -Id $child.Id -ErrorAction SilentlyContinue
+      if ($live -and $live.StartTime.ToUniversalTime() -eq $birth) { $live.Kill() }
+      $exited = $child.WaitForExit(5000)
+      throw 'Owned program compression timed out; preserve the original intent.'
+    }
+    $exited = $true; $child.WaitForExit()
+    $code = [Aglit.DeploymentTreeRemovalV8]::ExitCode($handle)
+    if ($code -ne 0 -or (Get-Item -LiteralPath $stderr).Length -ne 0 -or (Get-Item -LiteralPath $stdout).Length -gt 16384) { throw 'Program compression outcome needs inspection.' }
+    $after = Get-ManagedProgramIdentity -Path $program
+    if ($after.fileId -cne $identity.fileId -or $after.bytes -ne $identity.bytes -or
+        $after.lastWriteUtc -cne $identity.lastWriteUtc -or
+        $after.attributes -ne ($identity.attributes -bor [int][IO.FileAttributes]::Compressed) -or
+        (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash -cne $beforeHash) {
+      throw 'Program identity/content verification failed; preserve the original intent.'
+    }
+    $afterFree = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($program)).AvailableFreeSpace
+    $receipt = $intent + '.receipt.json'
+    Write-ManagedRetentionEvidence -Path $receipt -Value ([ordered]@{kind='managed-windows-program-compression-completed-v1';program=$program;identity=$after;sha256=$beforeHash;at=[DateTime]::UtcNow.ToString('o');beforeFreeBytes=$beforeFree;afterFreeBytes=$afterFree;intentSha256=(Get-FileHash -LiteralPath $intent -Algorithm SHA256).Hash.ToLowerInvariant()})
+    return [pscustomobject]@{path=$Path;program=$program;status='program-compressed';beforeFreeBytes=$beforeFree;afterFreeBytes=$afterFree;receipt=$receipt}
+  } catch {
+    return [pscustomobject]@{path=$Path;program=$program;status='compression-unconfirmed';reason=$_.Exception.Message;intent=$intent}
+  } finally {
+    if ($child) { $child.Dispose() }
+    # Keep the bounded native output with its original intent, including failure.
+  }
+}
+
+$orphanResults = if ($ProgramCompressionOnly) { @() } else { @(Remove-ManagedOrphanRenderers -DeployRoot $deployRoot -Before $ObservedBefore -DryRun:$DryRun) }
 $results = @(); $inspected = 0
 foreach ($candidate in $candidates) {
   $path = $candidate.FullName
@@ -387,6 +480,10 @@ foreach ($candidate in $candidates) {
       continue
     }
     $inspected++
+    if ($ProgramCompressionOnly) {
+      $results += Compress-ManagedRetainedProgram -Path $path -Aliases $aliases
+      continue
+    }
     # Delete probes also cover exact directory handles/cwds; Restart Manager
     # separately protects mapped images before the first surrounding deletion.
     Invoke-ManagedNativeInspection -Path $path
