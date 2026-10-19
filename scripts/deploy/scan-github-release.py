@@ -317,12 +317,14 @@ def extract_7z(program, archive, target):
             need(not any(key in fields for key in ('Symbolic Link', 'Hard Link')), 'native-archive-link')
     run([program, 'x', '-y', '-o' + str(target), str(archive)], 600)
 
-def inspect_windows(installer, zipped):
+def inspect_windows(installer, zipped, allow_unsigned=False):
     need(sys.platform == 'win32', 'native-windows-inspection-required')
     # No installer execution or installation. Native Authenticode is read-only.
     script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch '(?:^|,\\s*)CN=Aglit AI(?:,|$)'){exit 1};[Console]::Out.Write((@{subject=$s.SignerCertificate.Subject;certificateThumbprint=$s.SignerCertificate.Thumbprint.ToUpperInvariant()}|ConvertTo-Json -Compress))"
+    if allow_unsigned:
+        script = "$ErrorActionPreference='Stop';$p=[Console]::In.ReadToEnd();$s=Get-AuthenticodeSignature -LiteralPath $p;if($s.Status -ne 'NotSigned'){exit 1};[Console]::Out.Write('null')"
     publisher = json.loads(run(['powershell.exe', '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], input_bytes=str(installer).encode('utf8')))
-    need(set(publisher) == {'subject', 'certificateThumbprint'} and isinstance(publisher['subject'], str) and 0 < len(publisher['subject']) <= 1024 and not re.search(r'[\r\n\x00]', publisher['subject']) and re.fullmatch('[A-F0-9]{40}', publisher['certificateThumbprint']), 'windows-publisher')
+    need(publisher is None if allow_unsigned else isinstance(publisher, dict) and set(publisher) == {'subject', 'certificateThumbprint'} and isinstance(publisher['subject'], str) and 0 < len(publisher['subject']) <= 1024 and not re.search(r'[\r\n\x00]', publisher['subject']) and re.fullmatch('[A-F0-9]{40}', publisher['certificateThumbprint']), 'windows-publisher')
     encoded_publisher = json.dumps(publisher, separators=(',', ':')).encode()
     scan_stream(io.BytesIO(encoded_publisher), len(encoded_publisher))
     program = shutil.which('7z') or str(pathlib.Path(os.environ.get('ProgramFiles', r'C:\Program Files'), '7-Zip/7z.exe'))
@@ -348,8 +350,10 @@ def asset_names(version, platform, package):
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
-    need(len(sys.argv) == 6, 'arguments')
-    directory, package, platform, version, source = sys.argv[1:]
+    need(len(sys.argv) in (6, 7), 'arguments')
+    directory, package, platform, version, source = sys.argv[1:6]
+    allow_unsigned = len(sys.argv) == 7
+    need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and package == 'host-app' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
@@ -382,7 +386,7 @@ def main():
     if platform == 'mac':
         inspect_mac(installer, comparison_inventory, package)
     else:
-        publisher = inspect_windows(installer, inventory)
+        publisher = inspect_windows(installer, inventory, allow_unsigned)
     assets = []
     for name in names:
         file = root / name
@@ -409,7 +413,10 @@ def main():
         assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
     receipt = {'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}
     if package == 'host-app' and platform == 'win':
-        receipt['publisher'] = publisher
+        if allow_unsigned:
+            receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'
+        else:
+            receipt['publisher'] = publisher
     print(json.dumps(receipt, separators=(',', ':')))
 
 if __name__ == '__main__':
