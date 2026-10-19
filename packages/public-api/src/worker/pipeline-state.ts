@@ -2,6 +2,7 @@ import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listen
 import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
 import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,originalNativeListenerPlatform,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost,type NativeDesktopQualification} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
+import { readRetentionPins } from './pipeline-retention-pins';
 import { latestCdJob } from './pipeline-cd-job-query';
 import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
 import {parseModelProxyStatus} from './pipeline-model-proxy';
@@ -244,11 +245,15 @@ export class PipelineState {
   private hasQueued(): boolean {
     return [...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1")].length > 0;
   }
-  private retentionEligible(job: PipelineJob, hostIntermediates = false): boolean {
+  private retentionCandidate(job: PipelineJob, hostIntermediates = false): boolean {
     // Failed builds cannot be promoted; preserve uncertain/recent/artifact owners.
     if (job.action !== 'build' || job.state !== 'failed' || job.build || !job.sha ||
         !/^[a-f0-9]{40}$/.test(job.sha) || (hostIntermediates ? job.deploymentTarget !== 'host-controller' : Date.now() - job.updatedAt < 48 * 3600000) ||
         (job.leaseExpiresAt ?? 0) >= Date.now()) return false;
+    return true;
+  }
+  private retentionEligible(job: PipelineJob, hostIntermediates = false): boolean {
+    if (!this.retentionCandidate(job,hostIntermediates)) return false;
     const pins = [...this.ctx.storage.sql.exec<{id:string}>(
       "SELECT id FROM jobs WHERE id != ? AND (json_extract(data, '$.releaseId') = ? OR json_extract(data, '$.baselineReleaseId') = ? OR (json_extract(data, '$.sha') = ? AND state IN ('queued','dispatching','running','uncertain')) OR (json_extract(data, '$.sha') = ? AND json_extract(data, '$.build') IS NOT NULL)) LIMIT 1",
       job.id, job.id, job.id, job.sha, job.sha)];
@@ -1320,7 +1325,11 @@ export class PipelineState {
             const last = rows.at(-1);
             if (rows.length === limit && last) this.ctx.storage.sql.exec(`INSERT INTO ${table} VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id`,last.created_at,last.id);
             else this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE id = 1`);
-            const jobs = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionEligible(job,hostIntermediates));
+            const candidates = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionCandidate(job,hostIntermediates));
+            // Keep small pages on their cheap early-exit queries. Larger pages
+            // share bounded pin groups inside this same selection transaction.
+            const pins = candidates.length > 4 ? readRetentionPins(this.ctx.storage,candidates) : null;
+            const jobs = candidates.filter(job => pins ? !pins.has(job.id) : this.retentionEligible(job,hostIntermediates));
             return Response.json({jobs:jobs.map(job => ({jobId:job.id,sha:job.sha,updatedAt:job.updatedAt}))});
           });
         }
