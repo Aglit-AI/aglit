@@ -70,6 +70,7 @@ def public_path(name):
         except ValueError:
             raise Rejected('archive-path')
     underlying = [part[2:] if part.startswith('._') else part for part in parts]
+    need(not FORBIDDEN.search('/'.join(underlying)), 'private-resource-path')
     need(not any(part.casefold() in PRIVATE_STATE_NAMES or part.lower() == '.env' or
                  part.lower().startswith('.env.') for part in underlying),
          'private-resource-path')

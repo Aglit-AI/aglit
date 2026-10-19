@@ -67,6 +67,26 @@ if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE
 // Factory qualification has a separate signed build entry. Keep its source and
 // compiled directory out of ordinary customer/managed application file graphs.
 if (!Array.isArray(config.files)) config.files = [];
+// Workspace dependencies can retain Pipeline data beside their compiled code.
+// Runtime identity-bound configuration is installed separately into the profile;
+// no normal desktop/customer-guest package may copy these build-machine inputs.
+for (const pattern of [
+  '!**/managed-device-data.json',
+  '!**/managed-device-registry.json',
+  '!**/generated-enterprise-workspaces.json',
+  '!**/registered-device-catalog.json',
+  '!**/managed-vm-images.json',
+  '!**/enterprise-workspaces{,/**}',
+  '!**/workspaces/enterprise{,/**}',
+  '!**/company-assets{,/**}',
+  '!**/workspace-config{,s}.json',
+  '!**/workspace-settings.json',
+  '!**/team-config{,s}.json',
+  '!**/team-settings.json',
+  '!**/company-config{,s}.json',
+]) {
+  if (!config.files.includes(pattern)) config.files.push(pattern);
+}
 const qualificationExclusion = '!**/customer-factory-qualification/**';
 if (!config.files.includes(qualificationExclusion)) config.files.push(qualificationExclusion);
 if ((config.extraResources || []).some(resource => resource?.to === 'customer-mac-factory-qualification.json')) {
