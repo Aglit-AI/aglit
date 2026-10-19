@@ -13,10 +13,9 @@ export function pipelineShell(nonce: string, cleanupCompleted: PipelineCleanupCo
     command: external('/pipeline/commands'), control: external('/pipeline/controls') };
   return managementDocument(nonce, {
     title: 'Aglit Pipelines', eyebrow: 'Aglit / Release operations',
-    headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status">Continuous Deployment</span>',
-    descriptionHtml: 'Manage cleanup, checks and release workflows. <span id="cd-progress"></span>',
+    headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status cd-badge" hidden></span>',
+    descriptionHtml: 'Manage cleanup, checks and release workflows.',
     refreshHtml: '<div id="refresh"></div>', initialStatus: 'Connecting…', style: appStyle,
-    beforeMessageHtml: '<details id="cd-details"><summary>Continuous Deployment status</summary><ul id="cd-reasons"></ul></details>',
     bodyHtml: '<div id="source" class="source" hidden></div><div id="flows"></div><details id="history" hidden></details>',
     script: `window.pipelineRoutes=${JSON.stringify(routes)};const __name=(target,value)=>Object.defineProperty(target,'name',{value,configurable:true});(${pipelineBrowser.toString()})(${cleanupCompleted.toString()},${independentNativeBuild.toString()},${JSON.stringify(pageRoutes)},${managementComponents.toString()});`,
   });

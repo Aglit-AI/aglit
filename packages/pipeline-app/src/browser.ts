@@ -170,6 +170,30 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       const policy=data.policies?.find(policy=>policy.flowId===flow.id&&policy.channel===channel);
       return policy?.deployEnabled===true&&policy.autoDeployEnabled===true&&policy.steps.length===0;
     });
+    const flowCd=(flow:typeof packages[number])=>{
+      const reasons:string[]=[];
+      if(flow.package.deploymentTarget==='host-controller'){
+        const cd=data.hostCd;
+        if(!cd||!['mac','win'].every(platform=>['canary','production'].every(channel=>cd.policies.some(policy=>policy.platform===platform&&policy.channel===channel&&policy.enabled))))reasons.push('Automatic host deployment is disabled or unavailable.');
+        for(const blocker of cd?.blockers??[])reasons.push(blocker.reason);
+        for(const rollout of cd?.rollouts??[])if(['blocked','failed'].includes(rollout.state))reasons.push(rollout.reason||'Host deployment is blocked.');
+      }else{
+        if(!automaticFlow(flow))reasons.push('Automatic deployment is disabled or has manual gates.');
+        for(const resource of flow.resources){
+          if(resource.integration==='pending')reasons.push(resource.name+' is not connected to automatic deployment.');
+          if(resource.integration!=='resource-runner')continue;
+          const target=data.cd?.targets.find(target=>target.resourceId===resource.id);
+          if(!target||['blocked','unconfigured'].includes(target.state))reasons.push(target?.reason||resource.name+' automatic deployment is blocked or unavailable.');
+        }
+        if(flow.package.deploymentTarget==='guest-desktop'){
+          const cd=data.desktopCd;
+          if(!cd?.platforms.length)reasons.push('Automatic desktop deployment is unavailable.');
+          for(const platform of cd?.platforms??[])if(!platform.canaryEnabled||!platform.productionEnabled||platform.builder==='unqualified')reasons.push(platform.reason||platform.platform+' automatic desktop deployment is blocked.');
+          for(const rollout of cd?.rollouts??[])if(['blocked','failed'].includes(rollout.state))reasons.push(rollout.reason||'Desktop deployment is blocked.');
+        }
+      }
+      return {blocked:reasons.length>0,title:reasons.join('\n')||'Automatic deployment is enabled.'};
+    };
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
     const desktopJobs=(hostPage?hostJobs:observedJobs).filter(j=>!j.flowId&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
@@ -188,25 +212,13 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow;
     document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
-    const automaticCount=packages.filter(automaticFlow).length;
-    const cdEnabled=selectedFlow?automaticFlow(selectedFlow):automaticCount>0;
-    cdBadge.hidden=false;
-    cdBadge.className='status'+(cdEnabled?' good':'');
-    cdBadge.textContent=cdEnabled?'Continuous Deployment':'Continuous Deployment paused';
-    cdBadge.title=(selectedFlow?(cdEnabled?'Automatic deployment is enabled for this pipeline.':'Automatic deployment is disabled or has manual gates for this pipeline.'):
-      'Automatic deployment is enabled for '+automaticCount+' of '+packages.length+' pipelines.')+
-      (data.cd?.full?' All latest releases are verified.':' Release progress and blockers are shown below.');
-    const cdProgress=document.querySelector<HTMLElement>('#cd-progress')!;
-    cdProgress.textContent=data.cd?.full?'':data.cd?.reasons?.[0]||'CD status unavailable';
-    const cdDetails=document.querySelector<HTMLElement>('#cd-details')!;
-    cdDetails.hidden=data.cd?.full===true;
-    const cdReasons=document.querySelector<HTMLElement>('#cd-reasons')!;
-    cdReasons.replaceChildren(...(data.cd?.reasons||['CD status unavailable']).map(reason=>element('li',reason)));
+    cdBadge.hidden=!selectedFlow;
+    if(selectedFlow){const cd=flowCd(selectedFlow);cdBadge.className='status cd-badge '+(cd.blocked?'blocked':'good');cdBadge.textContent=cd.blocked?'Blocked':'Continuous Deployment';cdBadge.title=cd.title;}
     if(!selectedFlow){
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const enabled=automaticFlow(flow),badge=statusBadge(enabled?'Continuous Deployment':'CD paused','status cd-badge'+(enabled?' good':''));badge.title=enabled?'Automatic deployment is enabled; release results and blockers remain separate.':'Automatic deployment is disabled or has manual gates.';append(link,element('strong',flow.name),badge,arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const cd=flowCd(flow),badge=statusBadge(cd.blocked?'Blocked':'Continuous Deployment','status cd-badge '+(cd.blocked?'blocked':'good'));badge.title=cd.title;append(link,element('strong',flow.name),badge,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }
