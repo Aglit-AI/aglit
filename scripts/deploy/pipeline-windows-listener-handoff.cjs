@@ -188,8 +188,7 @@ async function inspectPlannedOriginalWindowsPair({config,configPath,job,authoriz
    const inspectorTree=await sourceIdentity(protectedConfig,{...p,sourceRoot:root,source:job.sha});
    const ancestryProgram=`'use strict';let s='';process.stdin.on('data',b=>{s+=b;if(s.length>16384)process.exit(1)});process.stdin.on('end',()=>{try{const r=JSON.parse(s);require('node:child_process').execFileSync('C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe',['-c','core.hooksPath=NUL','--no-optional-locks','-C',r.root,'merge-base','--is-ancestor',r.target,r.inspector],{timeout:5000,stdio:['ignore','ignore','ignore']});process.stdout.write('ancestor');}catch{process.exitCode=1;}});`;
    if(await boundedChild(process.execPath,['-e',ancestryProgram],{input:JSON.stringify({root,target:p.source,inspector:job.sha}),env:cleanEnv(),timeout:15000,maximum:16})!=='ancestor')throw Error('Original-pair inspector ancestry unavailable');
-   const nativePairProgram=String.raw`
-$ErrorActionPreference='Stop'
+   const nativePairProgram=String.raw`$ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
 $env:PSModulePath='C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
 Import-Module 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules\CimCmdlets\CimCmdlets.psd1' -ErrorAction Stop
