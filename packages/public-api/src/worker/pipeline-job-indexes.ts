@@ -12,6 +12,8 @@ export function installPipelineJobIndexes(storage: Pick<DurableObjectStorage, 's
         AND COALESCE(json_extract(data, '$.listenerUpdate.state'),'unknown')!='verified';
     CREATE INDEX IF NOT EXISTS jobs_host_action_created ON jobs(json_extract(data,'$.action'),created_at DESC)
       WHERE json_extract(data,'$.deploymentTarget')='host-controller';
+    CREATE INDEX IF NOT EXISTS jobs_reconcile_target_created ON jobs(json_extract(data,'$.targetJobId'),created_at DESC)
+      WHERE json_extract(data,'$.action')='reconcile';
     DROP INDEX IF EXISTS jobs_workflow;
     DROP INDEX IF EXISTS jobs_post_deploy;
   `));
