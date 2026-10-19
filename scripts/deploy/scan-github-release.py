@@ -22,6 +22,9 @@ import zipfile
 _vendor_spec = importlib.util.spec_from_file_location('release_public_vendor', pathlib.Path(__file__).with_name('public_vendor_provenance.py'))
 public_vendor = importlib.util.module_from_spec(_vendor_spec)
 _vendor_spec.loader.exec_module(public_vendor)
+_shared_spec = importlib.util.spec_from_file_location('shared_zip', pathlib.Path(__file__).with_name('inspect-shared-release-zip.py'))
+shared_zip = importlib.util.module_from_spec(_shared_spec)
+_shared_spec.loader.exec_module(shared_zip)
 
 MAX_FILE = 2 * 1024**3
 MAX_TOTAL = 16 * 1024**3
@@ -47,6 +50,7 @@ PRIVATE_STATE_NAMES = {
 }
 count = 0
 total = 0
+TARGET_PLATFORM = None
 
 class Rejected(Exception):
     pass
@@ -59,11 +63,27 @@ def public_path(name):
     need(isinstance(name, str) and 0 < len(name) <= 2048 and '\\' not in name and not name.startswith('/') and not re.search(r'[\x00-\x1f\x7f:]', name), 'archive-path')
     need(all(part not in ('', '.', '..') for part in name.rstrip('/').split('/')), 'archive-path')
     need(not FORBIDDEN.search(name), 'private-resource-path')
-    need(not any(part.casefold() in PRIVATE_STATE_NAMES for part in name.rstrip('/').split('/')),
+    parts = name.rstrip('/').split('/')
+    if TARGET_PLATFORM == 'win':
+        try:
+            shared_zip.windows_path(name)
+        except ValueError:
+            raise Rejected('archive-path')
+    underlying = [part[2:] if part.startswith('._') else part for part in parts]
+    need(not any(part.casefold() in PRIVATE_STATE_NAMES or part.lower() == '.env' or
+                 part.lower().startswith('.env.') for part in underlying),
          'private-resource-path')
-    need(not name.lower().endswith(('.keychain', '.keychain-db')), 'private-resource-path')
+    need(not any(part.lower().endswith(('.keychain', '.keychain-db')) for part in underlying),
+         'private-resource-path')
     for reason, pattern in RULES:
         need(not pattern.search(name.encode()), reason)
+    return name
+
+def member_name(name, seen):
+    public_path(name)
+    key = name.rstrip('/').casefold()
+    need(key not in seen and len(seen) < MAX_ENTRIES, 'archive-path-collision')
+    seen.add(key)
     return name
 
 def run(args, timeout=120, input_bytes=None):
@@ -142,6 +162,25 @@ def archive_kind(name):
 
 def inspect_entry(name, stream, length, depth):
     public_path(name)
+    if TARGET_PLATFORM == 'mac' and name.startswith('__MACOSX/') and posixpath.basename(name).startswith('._'):
+        # A ditto sidecar such as ._app.asar is AppleDouble metadata, not ASAR.
+        # Validate its native shape and scan every byte; no vendor exemption.
+        prefix = stream.read(50)
+        need(len(prefix) == 50 and struct.unpack('>II', prefix[:8]) == (0x51607, 0x20000) and
+             struct.unpack('>H', prefix[24:26])[0] == 2, 'appledouble-metadata')
+        finder, resource = struct.unpack('>III', prefix[26:38]), struct.unpack('>III', prefix[38:50])
+        need(finder == (9, 50, length - 50) and resource == (2, length, 0) and
+             50 <= length <= 16 * 1024**2, 'appledouble-metadata')
+        with tempfile.TemporaryFile() as saved:
+            saved.write(prefix)
+            copied = len(prefix)
+            while chunk := stream.read(1024 * 1024):
+                copied += len(chunk)
+                need(copied <= length, 'entry-size')
+                saved.write(chunk)
+            need(copied == length, 'entry-size')
+            saved.seek(0)
+            return scan_stream(saved, length)
     if public_vendor.applies(name):
         need(count < MAX_ENTRIES and 0 < length <= MAX_FILE and total + length <= MAX_TOTAL, 'inspection-budget')
         with tempfile.TemporaryFile() as saved:
@@ -193,14 +232,21 @@ def inspect_asar(stream, length, depth):
     size_length, header_size, payload_size, json_size = struct.unpack('<IIII', prefix)
     need(size_length == 4 and 8 <= header_size <= 32 * 1024**2 and payload_size + 4 == header_size and 0 < json_size <= header_size - 8 and 8 + header_size <= length, 'asar-header')
     raw = stream.read(json_size)
-    header = json.loads(raw)
+    def unique_fields(pairs):
+        result = {}
+        for key, value in pairs:
+            need(key not in result, 'asar-header')
+            result[key] = value
+        return result
+    header = json.loads(raw, object_pairs_hook=unique_fields)
     need(isinstance(header, dict) and set(header) == {'files'}, 'asar-header')
     base = 8 + header_size
+    seen = set()
     def visit(files, parent=''):
         need(isinstance(files, dict), 'asar-header')
         for leaf, entry in files.items():
             need(isinstance(leaf, str) and '/' not in leaf and isinstance(entry, dict), 'asar-header')
-            name = public_path(parent + leaf)
+            name = member_name(parent + leaf, seen)
             if 'files' in entry:
                 visit(entry['files'], name + '/')
             elif 'link' in entry:
@@ -229,11 +275,12 @@ def inspect_asar(stream, length, depth):
 
 def inspect_zip(stream, depth=0):
     inventory = {}
+    seen = set()
     with zipfile.ZipFile(stream) as archive:
         entries = archive.infolist()
         need(0 < len(entries) <= MAX_ENTRIES, 'zip-inventory')
         for entry in entries:
-            name = public_path(entry.filename)
+            name = member_name(entry.filename, seen)
             need(name not in inventory and not entry.flag_bits & 1, 'zip-inventory')
             if entry.is_dir():
                 continue
@@ -252,9 +299,10 @@ def inspect_zip(stream, depth=0):
     return inventory
 
 def inspect_tar(stream, depth):
+    seen = set()
     with tarfile.open(fileobj=stream, mode='r:*') as archive:
         for entry in archive:
-            public_path(entry.name)
+            member_name(entry.name, seen)
             if entry.isdir():
                 continue
             need(entry.isfile(), 'embedded-tar-link')
@@ -265,12 +313,13 @@ def inspect_tar(stream, depth):
 
 def directory_inventory(root, prefix=''):
     inventory = {}
+    seen = set()
     def unreadable(_error):
         raise Rejected('unreadable-native-resource')
     for current, directories, files in os.walk(root, followlinks=False, onerror=unreadable):
         for leaf in sorted(directories + files):
             file = pathlib.Path(current, leaf)
-            name = public_path(prefix + file.relative_to(root).as_posix())
+            name = member_name(prefix + file.relative_to(root).as_posix(), seen)
             if file.is_symlink():
                 target = os.readlink(file)
                 need(not os.path.isabs(target) and file.resolve().is_relative_to(root.resolve()), 'native-link')
@@ -322,10 +371,11 @@ def extract_7z(program, archive, target):
     listing = run([program, 'l', '-slt', str(archive)]).decode('utf8')
     need('\n----------\n' in listing.replace('\r\n', '\n'), 'native-archive-listing')
     listing = listing.replace('\r\n', '\n').split('\n----------\n', 1)[1]
+    seen = set()
     for block in listing.split('\n\n'):
         fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
         if 'Path' in fields:
-            public_path(fields['Path'].replace('\\', '/'))
+            member_name(fields['Path'].replace('\\', '/'), seen)
             need(not any(key in fields for key in ('Symbolic Link', 'Hard Link')), 'native-archive-link')
     run([program, 'x', '-y', '-o' + str(target), str(archive)], 600)
 
@@ -362,19 +412,18 @@ def asset_names(version, platform, package):
     return [stem + '.dmg', stem + '.zip', stem + '.zip.blockmap'] if platform == 'mac' else [stem + '.exe', stem + '.exe.blockmap', stem + '.zip']
 
 def main():
+    global TARGET_PLATFORM
     need(len(sys.argv) in (6, 7), 'arguments')
     directory, package, platform, version, source = sys.argv[1:6]
     allow_unsigned = len(sys.argv) == 7
     need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
+    TARGET_PLATFORM = platform
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
     names = asset_names(version, platform, package)
     zip_path = root / next(name for name in names if name.endswith('.zip'))
-    spec = importlib.util.spec_from_file_location('shared_zip', pathlib.Path(__file__).with_name('inspect-shared-release-zip.py'))
-    shared = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(shared)
-    shared.inspect(str(zip_path), platform)
+    shared_zip.inspect(str(zip_path), platform)
     with zip_path.open('rb') as data:
         inventory = inspect_zip(data)
     # ditto preserves signed macOS metadata as scanned AppleDouble sidecars.

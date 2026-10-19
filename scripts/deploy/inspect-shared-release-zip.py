@@ -13,6 +13,13 @@ PRIVATE_STATE_NAMES = {
 }
 
 
+def windows_path(name):
+    if any(part.endswith((".", " ")) or re.search(r'[<>"|?*]', part)
+           or re.match(r'(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)', part)
+           for part in name.rstrip('/').split('/')):
+        raise ValueError("Unsafe Windows release ZIP filename")
+
+
 def inspect(filename, platform):
     if platform not in ("mac", "win"):
         raise ValueError("Unsupported shared release platform")
@@ -33,11 +40,8 @@ def inspect(filename, platform):
             if key in seen:
                 raise ValueError("Release ZIP path collision")
             seen.add(key)
-            if platform == "win" and any(
-                    part.endswith((".", " ")) or re.search(r'[<>"|?*]', part)
-                    or re.match(r'(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)', part)
-                    for part in parts):
-                raise ValueError("Unsafe Windows release ZIP filename")
+            if platform == "win":
+                windows_path(name)
             if platform == "mac" and parts[0] not in ("Aglit AI.app", "__MACOSX"):
                 raise ValueError("Mac ZIP must contain only the shared Aglit AI app")
             if any(part.lower() in PRIVATE_STATE_NAMES

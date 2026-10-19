@@ -31,3 +31,17 @@ profile populated during acceptance back into a release or factory image.
 
 Follow AGENTS.md: focused syntax/compilation and actual native/product inspection;
 no automated test runners or formatting tooling.
+
+Nested Windows members reuse the outer ZIP verifier's filename constraints before
+private-name matching: trailing dot/space aliases, reserved names and invalid
+characters reject. All container inventories reject case-insensitive member
+collisions; ASAR JSON rejects duplicate fields. Keychain directory components
+reject even with a trailing slash or descendants. No filename is normalized into
+an accepted private name.
+
+A macOS ditto AppleDouble sidecar can itself be named `._app.asar`. Admit only
+its bounded version-2 Finder metadata shape with an empty resource fork, and scan
+every metadata byte. It does not become an ASAR payload or a vendor exemption.
+Private underlying sidecar names still reject. The retained real native Mac guest
+archive has 400 sidecars with this exact native shape; only their metadata shape
+has been observed so far, not a passing final content/privacy scan.
