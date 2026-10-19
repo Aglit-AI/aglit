@@ -1,0 +1,33 @@
+# Public package privacy admission
+
+Both `host-app` and `desktop-app` GitHub releases use `scan-github-release.py`
+before the first draft upload. The independent master-only publication workflow
+downloads the exact draft assets and runs the same native inspection again.
+Publication requires installer/update-ZIP payload equality, source binding,
+checksums and updater equality in addition to privacy admission.
+
+Inspect the bytes actually selected for release, including ASAR entries,
+unpacked files, nested ZIP/tar archives, installer extras and blockmaps. The
+same private-state path rules apply at every nesting level. Reject embedded
+emails, credentials/private keys, developer profile paths, private network
+addresses, environment files, private account/profile stores, internal device
+registries and workspace/team configuration files. Public vendor bytes require
+the existing immutable provenance proof; a vendor filename grants no exemption.
+Matches and surrounding private data must never appear in diagnostics.
+
+The desktop API's private-managed-data build plugin redirects its three internal
+Pipeline JSON imports to the existing identity-bound runtime loader. With no
+independently installed private runtime data, that loader returns empty registry,
+workspace and device collections. Customer name, instructions, model and selected
+accounts are runtime setup choices and must not come from the build machine.
+
+Source inspection is not a passing artifact receipt. Retain native receipts for
+the final installers and update ZIPs, then exercise a fresh customer install on
+the original Agle Mac and Eglit Windows host. Verify customer-selected name,
+instructions, provider/account and model, a working chat and simple tool action,
+reopen persistence, then an actual CD-delivered update preserving those choices.
+Preserve the hosts' existing employee identity, agents and work. Never package a
+profile populated during acceptance back into a release or factory image.
+
+Follow AGENTS.md: focused syntax/compilation and actual native/product inspection;
+no automated test runners or formatting tooling.

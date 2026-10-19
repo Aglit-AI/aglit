@@ -40,6 +40,23 @@ const config = {
   },
 };
 
+const unsignedGithubWindows = process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY === 'unsigned-user-accepted';
+if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
+  const signerNames = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD',
+    'GCP_KMS_KEY_URI', 'GCP_SIGNING_CERT_PATH', 'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
+    'WIN_CERTIFICATE_SUBJECT', 'WIN_CERTIFICATE_SHA1', 'AGLIT_WIN_CERT_SUBJECT', 'AGLIT_WIN_CERT_SHA1',
+    'AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT', 'AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
+  if (!unsignedGithubWindows || process.platform !== 'win32' || process.arch !== 'x64' ||
+      process.env.AGLIT_GITHUB_RELEASE !== '1' || process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' ||
+      process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || process.env.SKIP_CODE_SIGNING !== '1' ||
+      process.env.AGLIT_FORCE_WIN_SIGN !== '0' || signerNames.some(name => Boolean(process.env[name]))) {
+    throw new Error('Explicit isolated unsigned Windows desktop release required');
+  }
+  config.forceCodeSigning = false;
+  config.win.signAndEditExecutable = false;
+  config.win.signtoolOptions = {};
+}
+
 // The dedicated desktop GitHub target signs both the app and installer. The
 // guest runtime does not require a notarization round-trip for distribution.
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {

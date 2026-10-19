@@ -36,6 +36,15 @@ RULES = (
 )
 RULES = tuple((name, re.compile(pattern, re.I)) for name, pattern in RULES)
 FORBIDDEN = re.compile(r'(^|/)(?:\.env(?:\.[^/]*)?|\.git|credentials\.json|app-rsa-key\.pem|id_rsa|id_ed25519|managed-device-data\.json|managed-device-registry\.json|generated-enterprise-workspaces\.json|registered-device-catalog\.json|managed-vm-images\.json|.*\.(?:sqlite|sqlite3|db|p12|pfx|key))($|/)|(^|/)(?:enterprise-workspaces|company-assets)(/|$)|/workspaces/enterprise(/|$)', re.I)
+PRIVATE_STATE_NAMES = {
+    '.codex', '.ssh', '.aglit-ai', '.aws', '.azure', '.gnupg',
+    '.npmrc', '.netrc', '.pypirc', 'codex-home', 'codex-proxy-home',
+    'auth.json', 'sdk-ipc.json', 'application_default_credentials.json',
+    'cookies', 'login data', 'token.json', 'tokens.json',
+    'workspace-config.json', 'workspace-configs.json', 'workspace-settings.json',
+    'team-config.json', 'team-configs.json', 'team-settings.json',
+    'company-config.json', 'company-configs.json',
+}
 count = 0
 total = 0
 
@@ -50,6 +59,9 @@ def public_path(name):
     need(isinstance(name, str) and 0 < len(name) <= 2048 and '\\' not in name and not name.startswith('/') and not re.search(r'[\x00-\x1f\x7f:]', name), 'archive-path')
     need(all(part not in ('', '.', '..') for part in name.rstrip('/').split('/')), 'archive-path')
     need(not FORBIDDEN.search(name), 'private-resource-path')
+    need(not any(part.casefold() in PRIVATE_STATE_NAMES for part in name.rstrip('/').split('/')),
+         'private-resource-path')
+    need(not name.lower().endswith(('.keychain', '.keychain-db')), 'private-resource-path')
     for reason, pattern in RULES:
         need(not pattern.search(name.encode()), reason)
     return name
@@ -353,7 +365,7 @@ def main():
     need(len(sys.argv) in (6, 7), 'arguments')
     directory, package, platform, version, source = sys.argv[1:6]
     allow_unsigned = len(sys.argv) == 7
-    need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and package == 'host-app' and platform == 'win', 'unsigned-windows-policy')
+    need(not allow_unsigned or sys.argv[6] == '--allow-unsigned-windows' and platform == 'win', 'unsigned-windows-policy')
     need(package in ('desktop-app', 'host-app') and platform in ('mac', 'win') and re.fullmatch(r'\d+\.\d+\.\d+', version) and re.fullmatch('[a-f0-9]{40}', source), 'arguments')
     root = pathlib.Path(directory)
     need(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'canonical-release-directory')
@@ -412,10 +424,10 @@ def main():
             need(all(isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9+/]{24}', value) for value in row['checksums']) and all(type(value) is int and value > 0 for value in row['sizes']), 'blockmap-format')
         assets.append({'name': name, 'size': before.st_size, 'sha256': sha256.hexdigest(), 'sha512': base64.b64encode(sha512.digest()).decode()})
     receipt = {'kind': 'aglit-github-release-v1', 'package': package, 'platform': platform, 'version': version, 'sourceCommit': source, 'assets': assets}
-    if package == 'host-app' and platform == 'win':
+    if platform == 'win':
         if allow_unsigned:
             receipt['windowsSigningPolicy'] = 'unsigned-user-accepted'
-        else:
+        elif package == 'host-app':
             receipt['publisher'] = publisher
     print(json.dumps(receipt, separators=(',', ':')))
 
