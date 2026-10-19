@@ -612,3 +612,17 @@ metadata pool blocked CD before reporting changes. Preserve admission history
 and policy high-water checks through the sharded catalog migration in the
 storage lifecycle guide. Do not delete old admissions or bypass disabled release
 gates to make the source report appear current.
+
+
+Codex diagnostic log pruning can fail independently of Pipeline builds. Query only
+bounded diagnostic categories and allocation metadata first; a growing WAL that later
+resets is not proof of permanent allocation growth. Agle's native Codex desktop
+app-server repeatedly reported `SQLITE_CORRUPT_INDEX` (779) while pruning a 2.88 GB
+`logs_2.sqlite`. A consistent read-only online-backup snapshot then showed damaged
+`logs` table pages (root page 5), and a table scan returned `SQLITE_CORRUPT` (11).
+The warning alone therefore did not qualify an index rebuild. Preserve the original
+DB/WAL/SHM and all chat/state databases; never unlink a live diagnostic DB, checkpoint
+or vacuum it as cleanup, or apply REINDEX without independently qualifying that the
+damage is limited to indexes. Use supported app recovery only after its active work
+is reconciled. Keep a private, verified snapshot outside Git; its apparent size is
+separate from actual allocated overhead. Preserve unknown outcomes after interruption.
