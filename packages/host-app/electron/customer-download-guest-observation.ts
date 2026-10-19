@@ -47,6 +47,14 @@ const sessionId=proof.sessionId,agentId=asset[1];
 const image=bytes('agents/'+agentId+'/sessions/'+sessionId+'/native-control/browser/'+asset[3]+'/'+asset[4]+'.'+asset[5],14680064);let nativeImageSha256;try{need(asset[5]==='png'?image.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):image[0]===255&&image[1]===216&&image[2]===255&&image.at(-2)===255&&image.at(-1)===217);nativeImageSha256=digest(image)}finally{image.fill(0)};
 const agent=(await sdk('/agents/'+encodeURIComponent(agentId))).agent;need(agent&&agent.id===agentId&&agent.name===data.employeeName);
 const snapshot=json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152);
+const sessionConfigPath='agents/'+agentId+'/sessions/'+sessionId+'/session-config.json';
+const sessionConfig=json(sessionConfigPath,2097152);
+// These durable dispatch projections do not grant authority: the runtime-local
+// native proof above separately admits the original live provider invocation.
+// Together they bind its recorded provider/model to the saved customer choice.
+const harnessProvider=['grok','gemini'].includes(selection.provider)?'codex':selection.provider;
+for(const projection of [snapshot,sessionConfig])need(projection.providerSettings?.chatProvider===harnessProvider&&projection.providerSettings?.chatModel===selection.model);
+const dispatchSha256=digest(canonical({snapshot,sessionConfig}));
 const reasonRequired=Object.values(snapshot.toolIdToAgentSpecificToolContext||{}).some(x=>x&&(x.reason===true||typeof x.reason==='string'&&x.reason.trim()));
 const reasonInstruction='When calling any tool, include \`x_aglit_ai_tool_reason\` with a brief justification (e.g., "checking current page state", "clicking submit button").';
 const expectedPrompt=reasonRequired&&!data.systemPrompt.includes('reason')?(data.systemPrompt?data.systemPrompt.trim()+'\n\nCRITICAL: '+reasonInstruction:'CRITICAL: '+reasonInstruction):data.systemPrompt;
@@ -61,12 +69,39 @@ need(chat&&chat.id===sessionId&&chat.agentId===agentId&&!chat.sessionContext?.__
 // AIDE controller/status/review prose or a reasoning/progress projection.
 const users=(chat.messages||[]).filter(x=>x.role==='user'&&x.hidden!==true&&typeof x.content==='string'&&x.content.trim()&&Number.isFinite(Date.parse(x.timestamp)));
 need(users.length>0);const latestUserAt=Math.max(...users.map(x=>Date.parse(x.timestamp)));
-const replies=(chat.messages||[]).filter(x=>{
+const candidateReplies=(chat.messages||[]).filter(x=>{
  const m=x.metadata||{},time=Date.parse(x.timestamp);
  return x.role==='assistant'&&x.messageType==='message'&&x.hidden!==true&&typeof x.content==='string'&&x.content.trim()&&Number.isFinite(time)&&time>=proof.validatedAt&&time>=latestUserAt&&
-  m.provider===selection.provider&&m.source===undefined&&m.isReasoning!==true&&m.channel!=='analysis'&&m.providerExitProgressFallback!==true&&m.progress!==true&&
-  (m.providerItemType==='agent_message'||m.providerExitAutoFinalized===true||m.providerEventType==='session_finalized');
+  typeof x.id==='string'&&x.id.length>0&&m.isReasoning!==true&&m.channel!=='analysis'&&m.providerExitProgressFallback!==true&&m.progress!==true;
 });
+const replyArtifacts=new Map(),replies=[];
+for(const message of candidateReplies){
+ const m=message.metadata||{};
+ if(m.provider===harnessProvider&&m.source===undefined&&(m.providerExitAutoFinalized===true||m.providerEventType==='session_finalized')){
+  replies.push({message,producer:'provider-finalization',dispatchSha256});continue;
+ }
+ // The flag alone is not proof. Join the exact canonical completed tool-use
+ // artifact and the SDK ledger to this delivered message identity and text.
+ // Controller progress and ambiguous provider agent_message records never enter.
+ if(m.source!=='respond_to_user'||m.fromRespondToUserTool!==true)continue;
+ const matches=[];
+ for(const tool of chat.toolExecutions||[]){
+  if(tool.toolName!=='p1_system'||tool.arguments?.action!=='respond_to_user'||tool.isError!==false||tool.toolExecutionContext?.status!=='completed'||tool.metadata?.isExecuting!==false||tool.approvalStatus==='pending'||tool.approvalStatus==='rejected'||tool.requiresApproval===true&&tool.approvalStatus!=='approved')continue;
+  const name=tool.metadata?.toolUseFileName;
+  need(typeof tool.id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(tool.id)&&typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+tool.id+'.json'));
+  const relative='agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name;
+  const raw=bytes(relative,2097152);let artifact,artifactSha256;try{artifact=JSON.parse(raw.toString('utf8'));artifactSha256=digest(raw)}finally{raw.fill(0)};
+  const a=artifact,response=a.response,meta=response?._meta,ledger=tool.fullToolData;
+  if(meta?.finalMessage!==message.content.trim())continue;
+  const time=Date.parse(a.timestamp),completed=Date.parse(a.metadata?.completedAt);
+  const success=r=>r&&r.isError===false&&!r.error&&r.status!=='pending_approval'&&r.status!=='pending_execution'&&r.approvalRequired!==true&&Array.isArray(r.content)&&r.content.length===1&&r.content[0]?.type==='text'&&r.content[0]?.text==='Response delivered to the user.'&&r._meta?.toolName==='p1_system'&&r._meta?.action==='respond_to_user';
+  need(a.request?.toolName==='p1_system'&&a.request.arguments?.action==='respond_to_user'&&canonical(a.request.arguments)===canonical(tool.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.toolUseFileName===name&&a.metadata?.status==='completed'&&a.metadata?.isExecuting===false&&a.metadata?.approvalStatus!=='pending'&&a.metadata?.approvalStatus!=='rejected'&&(a.approvalRequired!==true||a.metadata?.approvalStatus==='approved')&&success(response)&&ledger&&success(ledger.response));
+  need(Number.isFinite(time)&&time===completed&&time===Date.parse(tool.timestamp)&&time>=Date.parse(message.timestamp)&&time>=latestUserAt&&time>=proof.validatedAt&&time<=Date.now());
+  need(['reply','complete_task'].includes(meta.responseIntent)&&meta.responseIntent===m.responseIntent&&meta.finalMessage===message.content.trim()&&canonical(ledger.response._meta)===canonical(meta)&&canonical(ledger.request)===canonical(a.request)&&ledger.metadata?.completedAt===a.metadata.completedAt);
+  replyArtifacts.set(relative,artifactSha256);matches.push({toolId:tool.id,artifactSha256,responseSha256:digest(canonical(response)),dispatchSha256});
+ }
+ need(matches.length===1);replies.push({message,producer:'canonical-respond-to-user',receipt:matches[0]});
+}
 need(replies.length>0&&!chat.hasPendingApproval&&(!chat.pendingApprovals||chat.pendingApprovals.length===0)&&!chat.pausedAction);
 const tools=(chat.toolExecutions||[]).filter(x=>typeof x.id==='string'&&x.id.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.imageAssetUri===proof.imageAssetUri&&x.isError!==true&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.toolExecutionContext?.status==='completed'&&(x.fullToolData?.response??x.result)?.isError!==true&&(x.fullToolData?.response??x.result)?.structuredContent?.success===true);
 need(tools.length===1);
@@ -82,6 +117,8 @@ if(data.viewer){
 need(canonical(chat)===canonical((await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation));
 need(canonical(proof)===canonical(await sdk('/customer-guest/session-authority',{action:'status'}))&&canonical(job)===canonical(await sdk('/customer-guest/session-job-state',{sessionId})));
 need(canonical(owner)===canonical(json('native-local-owner.json'))&&canonical(selection)===canonical(json(process.platform==='win32'?'windows-model-selection.json':'mac-model-selection.json')));
+need(dispatchSha256===digest(canonical({snapshot:json('agents/'+agentId+'/sessions/'+sessionId+'/agent.json',2097152),sessionConfig:json(sessionConfigPath,2097152)})));
+for(const [relative,expected] of replyArtifacts){const b=bytes(relative,2097152);try{need(digest(b)===expected)}finally{b.fill(0)}}
 for(const file of privateWindows)checkWindows(file);result.guestReadStartedAt=guestReadStartedAt;result.guestReadCompletedAt=Date.now();process.stdout.write(JSON.stringify(result));`;
 
 // A read whose closure is uncertain blocks further reads; it cannot accumulate
