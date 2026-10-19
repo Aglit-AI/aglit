@@ -250,6 +250,20 @@ For authorized deployment, select targeted checks for the changed surface; full-
 
 ## Recovery and release evidence
 
+If a source-only native recovery consumer install leaves an intent and admission
+fence while the new proxy already listens, preserve the uncertain attempt. A
+client timeout does not prove that launchd failed to start it. Use the reviewed
+installer's `--observe-install <targetSHA> <absolute-before.json> <sha256>` with
+the original private, source-specific before checkpoint. This verifies the
+frozen target independently from the observer's tooling source, exact prior
+selector bytes reconstructed by reversing only its two source-root substitutions,
+old native occurrence closure, the new childless proxy and port, unchanged
+listener occurrences, configuration, credentials and native history. It writes
+an observation-only source installation receipt, then archives the exact empty
+unheld fence inode. Unknown custody or a live holder remains blocked. This does
+not launch/reinstall, publish a Worker, update listeners, or prove VM continuity;
+retain the separately measured original VM/work comparison.
+
 - Freeze one reviewed source commit per authorized release and assign one release owner per target. Record public UI/worker and each employee runtime separately: requested commit, artifact fingerprint, start/end time, result, live version/active generation, observed commit and health. A push, public release or staged bundle does not prove fleet delivery. Explicitly report failed/pending targets.
 - Read authenticated live supervisor status at /\_\_aglit/deploy/status through the SDK transport. Resolve its active generation and read that generation's build-info commit. Checkout HEAD and generation disk caches are not evidence of the running revision. Record expected and active commits per device plus main/remote health.
 - For shared UI-only fixes, force a fresh production UI build with `AGLIT_FORCE_DESKTOP_CHAT_BUILD=1 pnpm --filter @aglit-ai/public-api run deploy:production`. Avoid restarting employee runtimes unnecessarily. Runtime, tool, or bundled prompt changes still require managed runtime rollout and active-generation verification.
