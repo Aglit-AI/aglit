@@ -3755,6 +3755,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let observedProviderSessionFinalized = false;
       let observedProviderClarificationRequested = false;
       let observedProviderVisibleAssistantReply = false;
+      let recordedFirstTextDelta = false;
+      let recordedFirstAssistantMessage = false;
 
       const safeWrite = (event: Record<string, unknown>) => {
         if (event.type === 'provider_error' || event.type === 'provider_quota_exceeded') {
@@ -3766,6 +3768,24 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
         captureProviderErrorHintFromEvent(event);
         const eventType = typeof event?.type === 'string' ? event.type : undefined;
+        if (!recordedFirstTextDelta && eventType === 'text_delta' &&
+            typeof event.delta === 'string' && event.delta.length > 0) {
+          recordedFirstTextDelta = true;
+          appendSessionProviderDebugLog(sessionPath, 'provider_first_text_delta', {
+            sessionId: actualSessionId,
+            requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
+          });
+        }
+        const streamedMessage = event.message as Record<string, unknown> | undefined;
+        if (!recordedFirstAssistantMessage && eventType === 'message_added' &&
+            streamedMessage?.role === 'assistant') {
+          recordedFirstAssistantMessage = true;
+          appendSessionProviderDebugLog(sessionPath, 'provider_first_assistant_message', {
+            sessionId: actualSessionId, messageType: streamedMessage.messageType,
+            chatDelivery: (streamedMessage.metadata as Record<string, unknown> | undefined)?.chatDelivery,
+            requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
+          });
+        }
         if (shouldDeferAglitFailureEvent(eventType)) {
           aglitDeferredProviderEvent = event;
           if (!terminalPolicyFailure) markAglitProviderFailoverInProgress(actualSessionId);
@@ -5807,6 +5827,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           safeWrite({ type: 'message_added', sessionId: actualSessionId, message: {
             id: `aide-admission:${userTurnId}`, role: 'assistant', content: admission.message,
             timestamp: new Date().toISOString(), messageType: 'message',
+            metadata: { source: 'aide-admission', chatDelivery: 'progress' },
           } });
           if (admission.status !== 'admitted' && !res.writableEnded) res.end();
           return;
@@ -6299,6 +6320,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             sessionId: actualSessionId,
             invocationProvider,
             invocationModel,
+            requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
             aglitRoutedAttempt,
             routeCandidateIndex: aglitRouteCandidateIndex,
             currentRouteCandidateProvider: currentRouteCandidateForAttempt?.provider,
@@ -7192,6 +7214,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
                 if (!firstOutputReceived) {
                   firstOutputReceived = true;
+                  appendSessionProviderDebugLog(sessionPath, 'provider_first_stdout', {
+                    sessionId: actualSessionId, provider: invocationProvider,
+                    requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
+                    invocationElapsedMs: Math.round(performance.now() - invocationStartedAt),
+                  });
                 }
                 if (effectiveProviderForAgent !== 'codex') {
                   const policyFailure = sanitizeProviderPolicyFailure(strippedChunk);
@@ -7324,6 +7351,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 cleanupResources();
 
                 const duration = Date.now() - startTime;
+                appendSessionProviderDebugLog(sessionPath, 'provider_process_exit', {
+                  sessionId: actualSessionId, provider: invocationProvider, code, signal,
+                  requestElapsedMs: Math.round(performance.now() - requestReceivedAt),
+                  invocationElapsedMs: Math.round(performance.now() - invocationStartedAt),
+                });
                 flushStderrDetailHints();
 
                 // Set exit signal on context so adapter can distinguish user-initiated stops
@@ -7647,7 +7679,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                             providerEventType: providerEventPayload.type,
                             messageType: 'message',
                             ...(policyFailure?.details ?? {}),
-                            fromProviderFinalAnswer: true,
                           },
                         },
                       });

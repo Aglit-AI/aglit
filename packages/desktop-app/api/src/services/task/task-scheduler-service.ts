@@ -5235,8 +5235,10 @@ export class TaskSchedulerService {
     const controller = await this.aideController.active(task.id);
     const controllerRun = controller ? await this.durableRuntime.get(controller.root.runId) : null;
     if (controller && (!controller.terminal || controllerRun?.state !== 'succeeded')) {
-      if (options?.runtime && (options.runtime.runId !== controller.root.runId ||
-          options.runtime.sessionId !== controller.root.sessionId))
+      // Manual task tools pass execution options without selecting an occurrence.
+      // Only an explicitly supplied identity can conflict with the durable owner.
+      if ((options?.runtime?.runId !== undefined && options.runtime.runId !== controller.root.runId) ||
+          (options?.runtime?.sessionId !== undefined && options.runtime.sessionId !== controller.root.sessionId))
         throw new Error('Native continuation must preserve the original controller occurrence');
       if ((options?.triggerSource ?? 'manual') !== 'manual')
         return { runId: controller.root.runId, sessionId: controller.root.sessionId, agentId: controller.root.agentId };

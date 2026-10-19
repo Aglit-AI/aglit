@@ -169,7 +169,7 @@ export class ChatAideAdmissionService {
     return { taskId: admission.taskId, runId: request.runId, sessionId: admission.sessionId,
       status: request.state, message: admission.hold ?? (request.state === 'accepted'
         ? 'The requested work passed independent review.'
-        : 'The original request is saved for controlled execution and independent review.') };
+        : 'Your request is saved. Work will continue in this chat.') };
   }
   private async advance(key: string, admission: Admission): Promise<void> {
     // Only the current generation may dispatch; an HTTP acceptance never starts another daemon.
@@ -278,7 +278,7 @@ export class ChatAideAdmissionService {
     if (existing && !writeEvent) return;
     registerProviderInvocation(streamId, { agentId, sessionId: receipt.sessionId,
       taskId: receipt.taskId, startTime: Date.now(), provider: 'task', status: 'active',
-      title: 'Controlled execution and independent review', ...(writeEvent ? { writeEvent } : {}) }, { persist: false });
+      title: 'Working on your request', ...(writeEvent ? { writeEvent } : {}) }, { persist: false });
   }
   async progress(taskId: string, runId: string, summary: string, accepted: boolean, artifacts: readonly { path: string; sha256: string }[] = []): Promise<void> {
     const pointer = await this.storage.taskRuntime<{ key: string } | null>('chat-aide.get', { key: `task:${taskId}` });
@@ -313,13 +313,16 @@ export class ChatAideAdmissionService {
       const messageId = `aide-${digest([runId, content])}`;
       if (admission.lastProgressId !== messageId) {
         const sessionPath = resolveSessionPath(this.storage, { agentId: admission.agentId, sessionId: admission.sessionId });
-        if (!readRecentSessionTimelineEntries(sessionPath, { limit: 100 }).some(entry => entry.metadata?.messageId === messageId))
-          appendSessionTimelineEntry(sessionPath, { role: 'assistant', content, timestamp: new Date().toISOString(),
-            metadata: { messageId, taskId, taskRunId: runId, source: 'aide-controller', messageType: 'message' } });
+        const metadata = { messageId, taskId, taskRunId: runId, source: 'aide-controller',
+          messageType: 'message', chatDelivery: accepted ? 'reply' : 'progress' };
+        const entry = readRecentSessionTimelineEntries(sessionPath, { limit: 100 })
+          .find(entry => (entry.metadata as Record<string, unknown> | undefined)?.messageId === messageId) ??
+          appendSessionTimelineEntry(sessionPath, { role: 'assistant', content,
+            timestamp: new Date().toISOString(), metadata });
         admission.lastProgressId = messageId;
         emitEventToSession(admission.sessionId, { type: 'message_added', message: {
-          id: messageId, role: 'assistant', content, timestamp: new Date().toISOString(),
-          messageType: 'message', metadata: { taskId, taskRunId: runId, source: 'aide-controller' },
+          id: messageId, role: 'assistant', content, timestamp: entry.timestamp,
+          messageType: 'message', metadata: { ...metadata, timelineSequence: entry.sequence },
         } });
       }
       if (accepted) for (const entry of admission.requests) if (entry.runId === runId) entry.state = 'accepted';

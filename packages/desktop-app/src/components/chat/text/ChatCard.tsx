@@ -40,6 +40,7 @@ export const AgentSpeechCard = (props: CardProps) => (
   <div {...props} data-chat-card-kind="speech" />
 );
 export const AgentReplyCard = (props: CardProps) => <div {...props} data-chat-card-kind="reply" />;
+export const ProgressCard = (props: CardProps) => <div {...props} data-chat-card-kind="progress" />;
 export const ClarificationCard = (props: CardProps) => (
   <div {...props} data-chat-card-kind="clarification" />
 );
@@ -56,6 +57,7 @@ const cards = {
   thought: ThoughtCard,
   speech: AgentSpeechCard,
   reply: AgentReplyCard,
+  progress: ProgressCard,
   clarification: ClarificationCard,
   'todo-completion': TodoCompletionCard,
   user: UserCard,

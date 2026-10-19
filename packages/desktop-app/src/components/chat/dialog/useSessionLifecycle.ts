@@ -37,6 +37,7 @@ import {
 } from './chatDialogStateHelpers';
 import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 import { matchesSessionConversationScope } from './sessionConversationScope';
+import { getMessageIdentityKeys, isSameSessionMessage } from '../../../stores/dedupeSessionMessages';
 
 const resolveLatestMessageMs = (
   messages: Array<{ timestamp?: unknown }> | undefined
@@ -115,7 +116,25 @@ const mergeHydrationEvents = (existingEvents: any[], incomingEvents: any[]): any
     return existingEvents;
   }
   const seen = new Set(incomingEvents.map(buildHydrationEventKey));
+  const incomingMessageIds = new Set<string>();
+  const incomingMessagesByTime = new Map<number, Array<any>>();
+  for (const event of incomingEvents) {
+    if (event?.kind !== 'message') continue;
+    for (const key of getMessageIdentityKeys(event.message))
+      incomingMessageIds.add(`${event.message.role}:${key}`);
+    const time = resolveTimestampMs(event.message.timestamp);
+    const messages = incomingMessagesByTime.get(time) ?? [];
+    messages.push(event.message);
+    incomingMessagesByTime.set(time, messages);
+  }
   const missingExistingEvents = existingEvents.filter(event => {
+    if (event?.kind === 'message') {
+      if (getMessageIdentityKeys(event.message).some(key =>
+        incomingMessageIds.has(`${event.message.role}:${key}`)
+      )) return false;
+      const candidates = incomingMessagesByTime.get(resolveTimestampMs(event.message.timestamp)) ?? [];
+      if (candidates.some(message => isSameSessionMessage(event.message, message))) return false;
+    }
     const key = buildHydrationEventKey(event);
     if (seen.has(key)) {
       return false;
