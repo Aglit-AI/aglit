@@ -15,6 +15,12 @@ registries and workspace/team configuration files. Public vendor bytes require
 the existing immutable provenance proof; a vendor filename grants no exemption.
 Matches and surrounding private data must never appear in diagnostics.
 
+macOS re-signing can zero individual bytes in the unused portion of the
+original Electron signature allocation. A surviving nonzero padding byte must
+match the hash-verified public vendor archive at the same offset. Zeroing does
+not admit new nonzero bytes, and the complete signature region remains subject
+to the private-data scan.
+
 The desktop API's private-managed-data build plugin redirects its three internal
 Pipeline JSON imports to the existing identity-bound runtime loader. With no
 independently installed private runtime data, that loader returns empty registry,

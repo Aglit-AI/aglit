@@ -71,11 +71,13 @@ def macho_prefix(stream, length, expected):
     require(magic == 0xfade0cc0 and 0 < slots <= 64 and 12 + slots * 8 <= used <= len(blob))
     if any(blob[used:]):
         original = original_signature(expected)
-        # codesign_allocate can retain bytes from the old public allocation.
-        # Unknown unreferenced bytes never acquire trust from the native signer.
+        # codesign_allocate can retain or zero bytes from the old public
+        # allocation. Every surviving nonzero byte must still equal the
+        # immutable vendor byte at that offset; signing grants no new trust.
         padding = original[used:len(blob)]
         padding += bytes(len(blob) - used - len(padding))
-        require(blob[used:] == padding)
+        require(all(actual == 0 or actual == vendor
+                    for actual, vendor in zip(blob[used:], padding)))
     ranges, identifiers = [], set()
     allowed = {0xfade0c00, 0xfade0c01, 0xfade0c02, 0xfade0b01, 0xfade7171, 0xfade7172}
     for index in range(slots):
