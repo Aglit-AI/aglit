@@ -735,3 +735,11 @@ archive clone, with no fallback; retain full digest/length and original archive 
 image + 32GiB free-space admission. Require its capability in build plan mode before
 large outputs. A source merge or primitive clone proof is separate from a freshly
 signed consumer actually using that writer.
+
+When a merged worktree stays protected by generated Console source output, inspect
+allowlist ordering. The specific `packages/desktop-app/public/remote-access/`
+exception was below an earlier desktop-wide return and could never be reached.
+Keep this exact generated-output exception before the compiler-generation guard;
+other desktop outputs and unknown ignored content remain protected. Verify the
+actual original registration and installed collector pass; source eligibility
+is separate from non-force removal and measured free-space recovery.

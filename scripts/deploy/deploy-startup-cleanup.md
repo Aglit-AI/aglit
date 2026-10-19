@@ -96,3 +96,10 @@ The wrapper marks a successful maintenance pass so the outer deploy does not rep
 it; committed-source children also skip it. Direct `deploy.js` invocations still run
 cleanup at their existing startup point. Dry-run/scan/opt-out flags skip the wrapper
 maintenance child as well as the ordinary hook. Cleanup completes before compilation starts.
+
+The exact generated source output `packages/desktop-app/public/remote-access/`
+is eligible ignored content for an otherwise clean, merged, inactive worktree.
+Its allowlist must run before the broader desktop compiler-generation guard;
+the old ordering made that existing exception unreachable and retained old
+Console-output checkouts indefinitely. Keep desktop `dist-electron`, API runtime
+output, credentials, configured sources and every native process/file pin protected.

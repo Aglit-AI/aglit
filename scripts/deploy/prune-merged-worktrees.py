@@ -148,6 +148,9 @@ def disposable_ignored(path, root=None):
                 return contents.read(len(legacy) + 1) in (b'', legacy)
         except OSError:
             return False
+    # This source-only Console output must precede the broad desktop guard.
+    if parts[1] == "desktop-app" and parts[2:4] == ("public", "remote-access"):
+        return True
     # Desktop caches/compiler generations can hold runtime pins or signed output.
     if parts[1] == "desktop-app" and parts[2] != "node_modules":
         return False
@@ -164,8 +167,6 @@ def disposable_ignored(path, root=None):
     if len(parts) >= 4 and parts[2:4] == ("src", "generated"):
         return True
     if len(parts) >= 5 and parts[2:5] == ("api", "src", "generated"):
-        return True
-    if parts[1] == "desktop-app" and parts[2:4] == ("public", "remote-access"):
         return True
     if parts[1] == "public-api" and parts[2:4] == ("remote-access-dist", "assets"):
         return True
