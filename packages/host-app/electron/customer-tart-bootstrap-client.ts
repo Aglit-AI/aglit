@@ -101,7 +101,10 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
       if (!(error instanceof StartupRelayClosed) || original.signal.aborted || performance.now() >= original.deadline) throw failure();
       // runConnection's finally has destroyed the old relay and joined its real
       // child close. Re-admit native ownership before waiting and before spawn.
-      await original.assertLive();
+      // The previous helper is already joined, but this native re-admission
+      // can itself fail or expire. Retain the observed transport boundary in
+      // the same closed diagnostic instead of leaking an unannotated error.
+      try { await original.assertLive(); } catch { throw failure(); }
       if (original.signal.aborted || original.vmChild.exitCode !== null || original.vmChild.signalCode !== null ||
           original.deadline - performance.now() <= 1000) throw failure();
       original.onPhase?.('startup-reconnect');
