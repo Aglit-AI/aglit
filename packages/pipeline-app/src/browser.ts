@@ -166,6 +166,10 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     const selected=cleanPaths?pageRoutes.find(page=>page.path===location.pathname)?.name||'':location.hash.slice(1),flows=data.flows||[];
     const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
     const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
+    const automaticFlow=(flow:typeof packages[number])=>['canary','production'].every(channel=>{
+      const policy=data.policies?.find(policy=>policy.flowId===flow.id&&policy.channel===channel);
+      return policy?.deployEnabled===true&&policy.autoDeployEnabled===true&&policy.steps.length===0;
+    });
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
     const desktopJobs=(hostPage?hostJobs:observedJobs).filter(j=>!j.flowId&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
@@ -184,8 +188,14 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow;
     document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
-    cdBadge.hidden=data.cd?.full!==true;
-    cdBadge.title=data.cd?.full?'All connected deployment paths automatically release changed packages with verified receipts':'';
+    const automaticCount=packages.filter(automaticFlow).length;
+    const cdEnabled=selectedFlow?automaticFlow(selectedFlow):automaticCount>0;
+    cdBadge.hidden=false;
+    cdBadge.className='status'+(cdEnabled?' good':'');
+    cdBadge.textContent=cdEnabled?'Continuous Deployment':'Continuous Deployment paused';
+    cdBadge.title=(selectedFlow?(cdEnabled?'Automatic deployment is enabled for this pipeline.':'Automatic deployment is disabled or has manual gates for this pipeline.'):
+      'Automatic deployment is enabled for '+automaticCount+' of '+packages.length+' pipelines.')+
+      (data.cd?.full?' All latest releases are verified.':' Release progress and blockers are shown below.');
     const cdProgress=document.querySelector<HTMLElement>('#cd-progress')!;
     cdProgress.textContent=data.cd?.full?'':data.cd?.reasons?.[0]||'CD status unavailable';
     const cdDetails=document.querySelector<HTMLElement>('#cd-details')!;
@@ -196,7 +206,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');append(link,element('strong',flow.name),arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const enabled=automaticFlow(flow),badge=statusBadge(enabled?'Continuous Deployment':'CD paused','status cd-badge'+(enabled?' good':''));badge.title=enabled?'Automatic deployment is enabled; release results and blockers remain separate.':'Automatic deployment is disabled or has manual gates.';append(link,element('strong',flow.name),badge,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }

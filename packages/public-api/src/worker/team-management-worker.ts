@@ -8,6 +8,7 @@ import { legacyMigrationPreview, isIndividualEmail } from './team-access-migrati
 import type { TeamNotificationMembershipEnv } from './team-notification-recipient-policy';
 import { authorizeTeamManagementActor } from './team-management-access';
 import { teamManagementShell } from './team-management-shell';
+import { renderStandaloneSignIn } from './standalone-site-login';
 
 const devices = normalizeManagedDeviceRegistry(registry);
 type AccessTeam = components['schemas']['TeamManagementTeam'];
@@ -97,7 +98,7 @@ function renderTeamManagement(c: import('hono').Context) {
   return c.html(teamManagementShell(nonce));
 }
 teamManagementApp.get('/team', renderTeamManagement);
-teamManagementApp.get('/team/login', c => c.redirect('https://aglit.ai/?login=1&redirectTo=https%3A%2F%2Fteam.aglit.ai%2F', 302));
+teamManagementApp.get('/team/login', c => renderStandaloneSignIn(c,'Team','/'));
 teamManagementApp.use('*', async (c, next) => {
   if (new URL(c.req.url).hostname === 'team.aglit.ai' && c.req.method === 'GET' && ['/', '/access'].includes(c.req.path)) return renderTeamManagement(c);
   return next();
