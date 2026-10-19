@@ -244,7 +244,7 @@ async function main(argv, worker = false) {
       '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', tartBundle]);
     c.native('/usr/sbin/spctl', ['--assess', '--type', 'execute', tartBundle]);
     c.need(/(?:^|\s)2\.32\.1(?:\s|$)/.test(c.native(path.join(tartBundle, 'Contents/MacOS/tart'), ['--version'])));
-    c.need(!fs.existsSync(path.join(candidate, 'Aglit AI.app')) && !fs.existsSync(path.join(candidate, 'native-profile')) &&
+    c.need(!fs.existsSync(path.join(candidate, 'Aglit AI.app')) && !fs.existsSync(path.join(candidate, 'qualification-build-receipt.json')) && !fs.existsSync(path.join(candidate, 'native-profile')) &&
       !fs.existsSync(path.join(candidate, 'qualification-observation.json')));
     frozen(input.toolingSourceCommit); custody.stable();
     if (!cli.build) return c.result({ kind: 'aglit-customer-mac-factory-qualification-build-plan-v1', state: 'admitted-plan',
