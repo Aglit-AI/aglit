@@ -8,6 +8,48 @@ whether installation is needed. Authored edits and unknown publication custody
 block reuse. An unfinished or uncertain publication keeps its original preparation
 until the original job is reconciled; it never causes an unbounded second slot.
 Historical per-revision sources remain under their existing recovery/retention ownership.
+
+An old source can still have a real compiler dependency: Agle's model proxy
+configuration pins the historical public-api installation below. Do not waive
+that pin. `pipeline-provision-model-proxy-compiler.cjs --prepare` provisions one
+fixed compiler slot using bounded copies of its exact TypeScript, YAML and Node type
+closure, resolving transitive dependencies from their own parent package. It
+retains frozen Git/source ownership and a completed dependency receipt, verifies
+every copied package byte, and exercises the unchanged model proxy compiler with
+`noEmit` against the reviewed provisioner's source. It performs no registry install,
+proxy deployment, signer change or traffic change.
+
+Both preparation and `--activate` require the original Agle machine-heavy lease,
+shared-store custody and idle lanes. Activation repeats package/semantic proof and
+conditionally replaces only `modelProxyCompilerRoot` in the unchanged private
+configuration, retaining original bytes and intent/completion receipts. The entire
+compiler copy is capped at 64 MiB; this never copies the workspace installation.
+The old install stays intact. A partial candidate resumes only from its original
+private intent and byte-identical package prefix; changed or unknown entries are
+protected in the same fixed slot. After verified activation, the
+separate manual dependency collector below can evaluate the original installation;
+its configured pin and native guards remain authoritative throughout.
+
+The reusable layout does not automatically retire an earlier installation. Agle's
+measured historical public-api lane installation has an explicit dependency-only
+migration in `pipeline-failed-candidate-retention.py`. Use the existing
+`--plan-manual-dependencies --worktree <exact-source> --expected-head <full-sha>`
+entry point under the original machine-heavy lease, then review its plan before
+`--recover-manual-dependencies`. The closed path/SHA cohort excludes reusable
+sources. Create the exact durable local recovery ref
+`refs/heads/codex/pipeline-lane-dependency-recovery-<full-sha>` at that already
+merged commit before planning; preserve it permanently. The collector neither
+creates nor replaces that ref.
+
+Admission verifies the original independent Git administration, private source
+owner, original object alternate, frozen HEAD, merged recovery, configured pins,
+idle Pipeline lanes, shared-store custody, native references and original pnpm
+project/entry provenance. Existing private plans, per-target deletion journals and
+interrupted-operation recovery apply unchanged. Only verified `node_modules`
+directories retire; source/status/diffs, Git objects and refs, build outputs,
+publication records and caches remain. This manual migration supplies no failed
+job authority or publication settlement and is not a general clone purge.
+
 Host dependency projections identify their complete frozen input bytes rather than
 the job's commit SHA. An unchanged projection can reuse its installation across
 commits in the same locked slot. Every input is still compared with the current

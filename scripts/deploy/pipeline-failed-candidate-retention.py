@@ -36,6 +36,13 @@ LEGACY_RESOURCE_DEPENDENCY_HEADS = {
     "cedd63ec-19eb-4950-ae99-34796ef0719d": "dfa9843aa4825160d6442e74120e972e81051e96",
 }
 
+# Exact original Agle installation measured before reusable-v1 adoption. This
+# operator-selected migration retires generated dependencies only, not sources,
+# caches, publications or their history. Reusable/current lanes are excluded.
+LEGACY_PIPELINE_DEPENDENCY_HEADS = {
+    "public-api/darwin-arm64-node26/source": "5cd23018a6cb18ae6be3fe74716f907ee067b9d8",
+}
+
 
 def require(condition, reason):
     if not condition:
@@ -254,6 +261,52 @@ def scoped_manual_references(source):
             "manual-live-open-cwd-map-reference-or-incomplete-inventory")
 
 
+def manual_pipeline_clone_identity(repo, source, sha, common, config):
+    root = Path(config.get("releasePipelineDirectory", str(Path.home() / "Projects/aglit-ai-release-pipeline")))
+    relative = str(source.relative_to(root)) if root in source.parents else ""
+    if LEGACY_PIPELINE_DEPENDENCY_HEADS.get(relative) != sha:
+        return None
+    directory(root)
+    require(sys.platform == "darwin" and os.uname().machine == "arm64"
+            and Path.home() == Path("/Users/admin"), "manual-original-native-lane-required")
+    for selected in (config.get("repo"), config.get("runnerDependencyRoot"),
+                     config.get("modelProxyCompilerRoot"), config.get("operatorConfigRoot")):
+        if selected:
+            pin = Path(selected)
+            require(not (pin == source or source in pin.parents), "manual-configured-lane-protected")
+    # These are independent Pipeline clones, never linked task worktrees.
+    local_git = source / ".git"
+    directory(local_git)
+    require(guards.git(source, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+            == str(local_git), "manual-independent-lane-git-required")
+    owner, _ = private_manual_record(source.parent / "source-owner.json")
+    require(isinstance(owner, dict) and set(owner) == {"version", "repository", "commonDirectory"}
+            and owner["version"] == 1 and owner["commonDirectory"] == str(common)
+            and Path(owner["repository"]).is_absolute(), "manual-original-lane-owner-required")
+    directory(Path(owner["repository"]))
+    require(guards.git(Path(owner["repository"]), "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+            == str(common), "manual-original-lane-owner-administration-changed")
+    alternate = local_git / "objects/info/alternates"
+    require(alternate.is_file() and not alternate.is_symlink() and alternate.stat().st_size <= 32768
+            and alternate.read_text() == str(common / "objects") + "\n",
+            "manual-original-lane-alternate-changed")
+    require(guards.git(source, "remote", "get-url", "origin").stdout.strip()
+            == "https://github.com/Aglit-AI/monorepo.git", "manual-original-lane-origin-changed")
+    branch = "refs/heads/codex/pipeline-lane-dependency-recovery-" + sha
+    require(guards.git(repo, "rev-parse", "--verify", branch).stdout.strip() == sha
+            and guards.git(source, "rev-parse", "HEAD").stdout.strip() == sha
+            and guards.merged(repo, sha) == "origin/master", "manual-lane-merged-recovery-reference-required")
+    # Unlike unrelated task worktrees, a Pipeline clone also needs every lane
+    # idle while the original shared-store lease excludes dependency installers.
+    node = guards.run(["/bin/ps", "-p", str(os.getppid()), "-o", "comm="], timeout=5).stdout.strip()
+    idle = guards.run([node, "-e", "require(process.argv[1]).assertIdleLanes(process.argv[2])",
+                       str(Path(__file__).with_name("pipeline-package-store.cjs")), str(root)],
+                      timeout=5, check=False)
+    require(idle.returncode == 0, "manual-original-lanes-not-idle")
+    scoped_manual_references(source)
+    return branch
+
+
 def manual_source_identity(repo, source, sha):
     require(source.is_absolute(), "absolute-manual-worktree-required")
     directory(source)
@@ -263,6 +316,9 @@ def manual_source_identity(repo, source, sha):
     require(guards.configured_source_disposition(source) is None,
             "manual-configured-source-pin-or-inventory-unavailable")
     config = json.loads(Path(os.environ["AGLIT_PIPELINE_RUNNER_CONFIG"]).read_text())
+    pipeline_branch = manual_pipeline_clone_identity(repo, source, sha, common, config)
+    if pipeline_branch is not None:
+        return pipeline_branch
     allowed = common.parent.parent / "aglit-task-worktrees"
     legacy_parent = Path(config["stateDirectory"]).parent / "pipeline-sources"
     legacy_resource = (source.parent == legacy_parent
