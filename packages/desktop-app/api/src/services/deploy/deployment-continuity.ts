@@ -3,7 +3,11 @@ import path from 'path';
 import { container } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
-import { getActiveProviderInvocations } from '../chat/chat-orchestrator-service';
+import {
+  getActiveProviderInvocations,
+  getActiveToolCount,
+  getResidentProviderInvocations,
+} from '../chat/chat-orchestrator-service';
 import { RemoteDesktopWebRtcService } from '../core/desktop/remote-desktop-webrtc-service';
 import { TaskService } from '../task/task-service';
 
@@ -110,7 +114,24 @@ export const readProviderTaskLinkage = async (input: {
 };
 
 export const getRuntimeDrainStatus = async (): Promise<RuntimeDrainStatus> => {
-  const providers = getActiveProviderInvocations(true, 'runtime');
+  // Active-session snapshots also retain stopped/ended history for presentation.
+  // Keep logical work, approvals and in-flight tools, then union physical owners:
+  // a released/finalized provider still blocks retirement until its PID exits.
+  const providersByStreamId = new Map<
+    string,
+    { agentId?: string; sessionId?: string }
+  >();
+  for (const invocation of getActiveProviderInvocations(true, 'runtime')) {
+    if (
+      (invocation.status !== 'ended' && invocation.status !== 'stopped') ||
+      invocation.hasPendingApproval === true ||
+      getActiveToolCount(invocation.sessionId ?? '') > 0
+    ) providersByStreamId.set(invocation.streamId, invocation);
+  }
+  for (const invocation of getResidentProviderInvocations('runtime')) {
+    providersByStreamId.set(invocation.streamId, invocation);
+  }
+  const providers = Array.from(providersByStreamId.values());
   const webRtcSessions = container.resolve(RemoteDesktopWebRtcService).listActiveSessions();
   const providerTaskLinkages = await Promise.all(providers.map(readProviderTaskLinkage));
   const activeTaskRuns = providerTaskLinkages.flatMap(linkage =>

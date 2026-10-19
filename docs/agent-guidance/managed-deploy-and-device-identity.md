@@ -15,6 +15,14 @@ byte pin needs an identical-value repair, retain the original inode and first
 prove native canonical equality. Prefer the additive canonical enrollment pin
 after the compatible signed host is installed.
 
+Runtime drain status counts logical provider work, pending approvals and in-flight
+tools together with resident native provider PIDs. Stopped/ended history without
+any of those owners does not block retirement. Released or finalized providers
+with a live PID remain blocking until native exit; known other-generation owners
+are excluded from the current runtime's resident view. A live provider with unknown
+owner metadata remains blocking. Drain reads preserve invocation history and task
+linkage checks; do not delete records or force-release a provider to obtain zero.
+
 This guide now lives in the [aglit-deploy-device-identity skill](../../skills/aglit-deploy-device-identity/SKILL.md). Its [maintained reference](../../skills/aglit-deploy-device-identity/references/guidance.md) preserves the detailed guidance.
 
 Pipeline login starts on the shared `https://aglit.ai` homepage. Its session-sync

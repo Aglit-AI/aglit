@@ -584,6 +584,7 @@ const readAutomaticProviderTaskIds = (
 
 export interface ResidentProviderInvocation {
   streamId: string;
+  agentId?: string;
   sessionId?: string;
   taskId?: string;
   sessionPath?: string;
@@ -1588,12 +1589,15 @@ const readPersistedInvocationRecords = (): PersistedInvocationEntry[] => {
   }
 };
 
-export const getResidentProviderInvocations = (): ResidentProviderInvocation[] => {
+export const getResidentProviderInvocations = (
+  scope: 'device' | 'runtime' = 'device'
+): ResidentProviderInvocation[] => {
   const residentByPid = new Map<number, ResidentProviderInvocation>();
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (!entry.pid || !isProcessAlive(entry.pid)) continue;
     residentByPid.set(entry.pid, {
       streamId,
+      agentId: entry.agentId,
       sessionId: entry.sessionId,
       taskId: entry.taskId,
       sessionPath: entry.sessionPath,
@@ -1609,9 +1613,19 @@ export const getResidentProviderInvocations = (): ResidentProviderInvocation[] =
     });
   }
   for (const record of readPersistedInvocationRecords()) {
+    // Another generation's known native owner must not hold this runtime's
+    // drain open. Missing/invalid owner metadata remains conservative: its live
+    // provider cannot be treated as drained merely because ownership is unknown.
+    if (
+      scope === 'runtime' &&
+      Number.isSafeInteger(record.ownerProcessPid) &&
+      (record.ownerProcessPid ?? 0) > 0 &&
+      record.ownerProcessPid !== process.pid
+    ) continue;
     if (!record.pid || !isProcessAlive(record.pid) || residentByPid.has(record.pid)) continue;
     residentByPid.set(record.pid, {
       streamId: record.streamId,
+      agentId: record.agentId,
       sessionId: record.sessionId,
       taskId: record.taskId,
       sessionPath: record.sessionPath,
