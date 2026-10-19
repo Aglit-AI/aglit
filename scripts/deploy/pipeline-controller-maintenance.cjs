@@ -4,6 +4,7 @@
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const crypto = require('node:crypto'), {execFileSync} = require('node:child_process');
 const {digestPath} = require('./pipeline-artifacts.cjs');
+const {verifyRuntimeArtifacts} = require('./pipeline-controller-artifacts.cjs');
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const canonical = '/Applications/Aglit AI.app';
 const service = 'electron/runtime-generation-supervisor.js';
@@ -37,11 +38,7 @@ function validate(input) {
   if (candidate.info.fingerprint !== receipt.fingerprint || candidate.info.gitCommit !== input.baselineRevision) throw Error('Manifest mismatch');
   const retained = candidate.info.files.filter(record => record.path !== service);
   if (JSON.stringify(retained) !== JSON.stringify(receipt.retainedArtifacts)) throw Error('Retained manifest changed');
-  for (const record of [...retained, receipt.service]) {
-    if (!record || typeof record.path !== 'string' || path.isAbsolute(record.path) || record.path.split('/').some(part => !part || part === '..')) throw Error('Invalid manifest path');
-    const bytes = fs.readFileSync(path.join(candidate.root, record.path));
-    if (hash(bytes) !== record.sha256 || bytes.length !== record.bytes) throw Error('Runtime artifact mismatch');
-  }
+  verifyRuntimeArtifacts(app,[...retained, receipt.service]);
   return {receipt,app};
 }
 function runtimeIdentity(inventory) {

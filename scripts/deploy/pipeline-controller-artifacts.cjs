@@ -41,6 +41,52 @@ function runtimeRecord(app){
  if(!Array.isArray(info.files)||typeof info.fingerprint!=='string')throw Error('Controller baseline manifest is unavailable');
  return {root,info};
 }
+function verifyRuntimeArtifacts(app,records){
+ const {root,info}=runtimeRecord(app),archive=path.join(app,'Contents/Resources/app.asar');
+ const manifest=fs.readFileSync(path.join(root,'build-info.json')),retainedInactiveRecords=[];let verifiedRecords=0;
+ const stamp=s=>[s.dev,s.ino,s.uid,s.mode,s.nlink,s.size,s.mtimeMs,s.ctimeMs].join(':');
+ let held,fd,asar,archiveDigest;
+ const assertArchive=()=>{if(stamp(fs.fstatSync(fd))!==stamp(held)||stamp(fs.lstatSync(archive))!==stamp(held))throw Error('Controller ASAR custody changed');};
+ const hashArchive=()=>{const hash=crypto.createHash('sha256'),buffer=Buffer.alloc(65536);let offset=0,count;while((count=fs.readSync(fd,buffer,0,buffer.length,offset))>0){hash.update(buffer.subarray(0,count));offset+=count;}if(offset!==held.size)throw Error('Controller ASAR size changed');return hash.digest('hex');};
+ try{
+  for(const record of records){
+   if(!record||typeof record.path!=='string'||record.path.length>512||/[\\:\x00-\x1f\x7f]/.test(record.path)||path.isAbsolute(record.path)||record.path.split('/').some(p=>!p||p==='.'||p==='..')||!Number.isSafeInteger(record.bytes)||record.bytes<0||record.bytes>134217728||!/^[a-f0-9]{64}$/.test(record.sha256))throw Error('Invalid controller artifact record');
+   let bytes;
+   try{bytes=fs.readFileSync(path.join(root,record.path));}
+   catch(error){
+    if(error.code!=='ENOENT'||root!==path.join(app,'Contents/Resources/app.asar.unpacked/dist-electron/desktop-app'))throw error;
+    // Installed signed apps retain JavaScript in ASAR. Verify its logical bytes;
+    // never expand code into the original bundle or replace missing native files.
+    if(fd===undefined){
+     held=fs.lstatSync(archive);
+     if(!held.isFile()||held.isSymbolicLink()||held.nlink!==1||held.uid!==process.getuid()||(held.mode&0o022)||held.size<1||held.size>4294967296||fs.realpathSync(archive)!==archive)throw Error('Canonical controller ASAR required');
+     fd=fs.openSync(archive,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);assertArchive();archiveDigest=hashArchive();
+     asar=require(require.resolve('@electron/asar',{paths:[path.resolve(__dirname,'../../packages/desktop-app')]}));
+    }
+    assertArchive();const relative='dist-electron/desktop-app/'+record.path;let metadata;
+    try{metadata=asar.statFile(archive,relative,false);}
+    catch(error){
+     const original=info.files.filter(row=>row.path===record.path);
+     if(process.platform!=='darwin'||record.path!=='native/WindowsInputHelper.exe'||original.length!==1||original[0].sha256!==record.sha256||original[0].bytes!==record.bytes)throw error;
+     const entries=asar.listPackage(archive);if(entries.length>200000||entries.some(entry=>entry.replace(/^\//,'')===relative))throw error;
+     // Mac packaging omits this Windows executable but preserves its original
+     // cross-platform manifest metadata. Only a strict original-publisher app
+     // with no bytes in either location may retain that exact inactive record.
+     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"',app],{stdio:'pipe',timeout:30000});
+     assertArchive();if(!fs.readFileSync(path.join(root,'build-info.json')).equals(manifest))throw Error('Controller manifest changed');
+     retainedInactiveRecords.push({...record});continue;
+    }
+    if(metadata.link||metadata.unpacked||metadata.size!==record.bytes)throw Error('Controller packed artifact metadata mismatch');
+    bytes=asar.extractFile(archive,relative);assertArchive();
+   }
+   if(bytes.length!==record.bytes||sha(bytes)!==record.sha256)throw Error('Controller runtime artifact mismatch');
+   verifiedRecords++;
+  }
+  if(fd!==undefined){assertArchive();if(hashArchive()!==archiveDigest)throw Error('Controller ASAR bytes changed');assertArchive();}
+  if(!fs.readFileSync(path.join(root,'build-info.json')).equals(manifest))throw Error('Controller manifest changed');
+  return {verifiedRecords,retainedInactiveRecords};
+ }finally{if(fd!==undefined)fs.closeSync(fd);}
+}
 async function controllerCandidate(directory,source,receiptDigest){
  const file=path.join(directory,'receipt.json'),bytes=fs.readFileSync(file);
  if(sha(bytes)!==receiptDigest)throw Error('Controller source receipt changed');
@@ -82,6 +128,7 @@ async function assembleControllerRevision(options){
  const baseline=baselinePrepared.payload,controller=controllerPrepared.payload;
  const before=runtimeRecord(baseline.sourceApp),replacement=runtimeRecord(controller.sourceApp);
  if(before.info.gitCommit!==options.baselineSha||replacement.info.gitCommit!==options.controllerSha)throw Error('Controller source manifest revision mismatch');
+ verifyRuntimeArtifacts(baseline.sourceApp,before.info.files);
  const sourceSha=execFileSync('git',['rev-parse','HEAD'],{cwd:options.baselineSource,encoding:'utf8'}).trim();
  if(sourceSha!==options.baselineSha)throw Error('Controller baseline build source changed');
  execFileSync('git',['diff','--quiet','HEAD','--','packages/desktop-app/scripts/write-build-info.js','packages/desktop-app/scripts/utils/electron-dist-paths.js','packages/desktop-app/scripts/utils/build-info-fingerprint.js','packages/desktop-app/electron-bootstrap.js'],{cwd:options.baselineSource,stdio:'pipe'});
@@ -118,13 +165,7 @@ async function assembleControllerRevision(options){
  // Re-seal only the outer application. Never deep-force-sign retained nested code.
  execFileSync('/usr/bin/codesign',['--force','--keychain',options.signingKeychain,'--sign',options.signingIdentity,'--preserve-metadata=entitlements,requirements,flags','--options','runtime','--timestamp=none',app],{stdio:'pipe',timeout:90000});
  execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',app],{stdio:'pipe',timeout:30000});
- for(const record of after.files){
-  if(typeof record.path!=='string'||path.isAbsolute(record.path)||record.path.split('/').some(p=>p==='..'||p===''))throw Error('Invalid controller artifact record');
-  const artifact=path.join(assembled.root,record.path);
-  if(!fs.existsSync(artifact))throw Error('Controller manifest artifact is missing');
-  const actual=fs.readFileSync(artifact);
-  if(sha(actual)!==record.sha256||actual.length!==record.bytes)throw Error('Signing changed a retained runtime artifact');
- }
+ verifyRuntimeArtifacts(app,after.files);
  if(runtimeRecord(app).info.fingerprint!==after.fingerprint)throw Error('Signing changed controller manifest identity');
  // Installation remains the baseline application, with separately declared controller provenance.
  for(const [directory,digest]of[[options.baselineDirectory,options.baselineReceiptDigest],[options.controllerDirectory,options.controllerReceiptDigest]])if(sha(fs.readFileSync(path.join(directory,'receipt.json')))!==digest)throw Error('Controller source receipt changed before sealing');
@@ -143,4 +184,4 @@ async function assembleControllerRevision(options){
  }
  }finally{try{preparations[1]?.dispose();}finally{preparations[0]?.dispose();}}
 }
-module.exports={assembleControllerRevision,runtimeRecord};
+module.exports={assembleControllerRevision,runtimeRecord,verifyRuntimeArtifacts};
