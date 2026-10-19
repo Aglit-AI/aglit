@@ -7,6 +7,7 @@ const {execFileSync}=require('node:child_process'),{createRequire}=require('node
 const custody=require('./customer-controller-windows-custody.cjs');
 const schema=require('./customer-windows-native-guest-archive-input.schema.json');
 const {computeBuildIdentity}=require('../../packages/desktop-app/scripts/utils/build-info-fingerprint.js');
+const {assertManagedWindowsNativeClosure}=require('./managed-windows-full-bundle.cjs');
 const repo=path.resolve(__dirname,'../..'),own=createRequire(path.join(repo,'packages/desktop-app/package.json'));
 const MAX_FILE=2147483647,unpacked='resources/app.asar.unpacked/',desktop=unpacked+'dist-electron/desktop-app/';
 const need=(value,message='Actual native Windows archive-only guest required')=>{if(!value)throw Error(message);};
@@ -68,6 +69,7 @@ function buildInfo(app,source,files){
  const extract=relative=>{need(typeof relative==='string'&&relative.length<=512&&!/[\\:\x00-\x1f\x7f]/.test(relative)&&relative.split('/').every(part=>part&&part!=='.'&&part!=='..'));const native=relative.split('/').join(path.sep),st=asar.statFile(asarFile,native);need(!st.link&&Number.isSafeInteger(st.size)&&st.size>0&&st.size<=134217728);const bytes=asar.extractFile(asarFile,native);need(bytes.length===st.size);return bytes;};
  const pkg=JSON.parse(extract('package.json'));need(pkg.version===info.version&&pkg.name==='@aglit-ai/desktop-app'&&pkg.main==='electron-bootstrap.js');extract(pkg.main);
  const rows=new Map(files.map(row=>[row.path,row])),seen=new Set();
+ assertManagedWindowsNativeClosure(app,new Set(rows.keys()));
  for(const row of info.files){need(row&&Object.keys(row).sort().join(',')==='bytes,path,sha256'&&typeof row.path==='string'&&!seen.has(row.path)&&Number.isSafeInteger(row.bytes)&&row.bytes>0&&/^[a-f0-9]{64}$/.test(row.sha256));seen.add(row.path);const bytes=extract('dist-electron/desktop-app/'+row.path),actual=rows.get(desktop+row.path);need(bytes.length===row.bytes&&sha(bytes)===row.sha256&&actual?.bytes===row.bytes&&actual?.sha256===row.sha256,'Actual native compiled runtime differs from build identity');}
  for(const required of ['electron/main.js','electron/runtime-supervisor.js','electron/runtime-generation-supervisor.js','electron/customer-windows-guest-worker.js','electron/customer-gemini-worker.js','native/WindowsInputHelper.exe'])need(seen.has(required));
  const roots=new Set(['index.html','dialog-overlay.html','interactive-learning.html','screen-overlay.html','session-overlay.html','stream-dock.html']);
