@@ -348,3 +348,11 @@ service-only controller artifact against its exact immutable baseline, preservin
 all non-service manifests and native I/O guards; use the canonical preserving
 maintenance path, then normal read-only reconciliation. Do not terminate work to
 clear quarantine or use a host installer as a guest-controller artifact.
+
+The service assembler is asynchronous: await `assembleControllerRevision` through
+its native child settlement. For normal v2 candidates, retain their original
+parent receipt and canonical admitted archive binding; use the existing shared
+release validator for a temporary native app, never a fabricated v1 receipt.
+Service provenance records each original source, archive checksum and native
+admission. Temporary validation payloads close after success or failure; the
+original ZIPs and admissions remain unchanged.
