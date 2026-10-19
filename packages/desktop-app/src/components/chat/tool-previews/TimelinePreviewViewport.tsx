@@ -94,13 +94,6 @@ function TimelinePreviewViewportContent({
             else setIsOpen(true);
           }}
         />
-        {focusSavedTarget ? (
-          <button type="button" className="absolute bottom-2 right-2 rounded bg-black/75 px-2 py-1 text-[10px] text-white"
-            aria-label="Open saved tool audit" onClick={event => {
-              event.stopPropagation();
-              if (onOpen) onOpen(execution); else setIsOpen(true);
-            }}>Audit</button>
-        ) : null}
       </div>
       {isOpen && (
         <ToolDetailDialog
@@ -113,7 +106,7 @@ function TimelinePreviewViewportContent({
   );
 }
 
-/** Primary thumbnail activation and saved audit have separate controls. */
+/** Activate the saved tool target directly from its thumbnail. */
 export function TimelinePreviewViewport(props: Parameters<typeof TimelinePreviewViewportContent>[0]) {
   return (
     <ToolExecutionPreviewFocusProvider execution={props.execution} sessionId={props.sessionId}
