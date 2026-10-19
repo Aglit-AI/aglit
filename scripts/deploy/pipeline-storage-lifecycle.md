@@ -12,7 +12,7 @@ Historical per-revision sources remain under their existing recovery/retention o
 An old source can still have a real compiler dependency: Agle's model proxy
 configuration pins the historical public-api installation below. Do not waive
 that pin. `pipeline-provision-model-proxy-compiler.cjs --prepare` provisions one
-fixed compiler slot using APFS clones of its exact TypeScript, YAML and Node type
+fixed compiler slot using bounded copies of its exact TypeScript, YAML and Node type
 closure, resolving transitive dependencies from their own parent package. It
 retains frozen Git/source ownership and a completed dependency receipt, verifies
 every copied package byte, and exercises the unchanged model proxy compiler with
@@ -22,9 +22,11 @@ proxy deployment, signer change or traffic change.
 Both preparation and `--activate` require the original Agle machine-heavy lease,
 shared-store custody and idle lanes. Activation repeats package/semantic proof and
 conditionally replaces only `modelProxyCompilerRoot` in the unchanged private
-configuration, retaining original bytes and intent/completion receipts. The old
-install stays intact. Unknown or partial preparation is preserved in the one fixed
-slot, rather than allocating another candidate. After verified activation, the
+configuration, retaining original bytes and intent/completion receipts. The entire
+compiler copy is capped at 64 MiB; this never copies the workspace installation.
+The old install stays intact. A partial candidate resumes only from its original
+private intent and byte-identical package prefix; changed or unknown entries are
+protected in the same fixed slot. After verified activation, the
 separate manual dependency collector below can evaluate the original installation;
 its configured pin and native guards remain authoritative throughout.
 
