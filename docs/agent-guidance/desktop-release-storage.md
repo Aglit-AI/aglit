@@ -84,3 +84,38 @@ Customer web downloads pin manifest and installer reads to
 never falls back to the latest pointer. Metadata/latest updater routes remain the
 channel discovery surface, while pinned asset URLs prevent a later promotion
 from changing the manifest or installer selected by the customer.
+
+The qualified publisher commits a closed `publication.json` under
+`desktop/customer-releases/{platform}/versions/{version}/` after every staged
+object passes byte readback and the existing native acceptance gate, before
+moving `latest.json`. This immutable record binds source, platform, version,
+release metadata and the exact installer manifest SHA-256. Pinned public reads
+admit that version's record and manifest, independently of the current latest
+pointer. Missing or invalid records, source/digest mismatches and unpublished
+staged assets return 404. Public exposure remains limited to the manifest and
+installer; authenticated updater routes keep their existing channel behavior.
+
+The entire selected immutable destination allowlist includes the publication
+record before staging starts. An existing record or partial stage fails closed;
+the publisher never overwrites it or reconstructs a historical publication from
+retained assets. Releases produced before this record exists need their original
+owner's reviewed qualification/publication procedure; do not backfill a record
+merely because old installer bytes or a latest pointer are present. An interrupted
+record/latest write retains the original pending intent and verified operations;
+it does not authorize a new upload or replay. Native/privacy acceptance remains
+required before the first pipeline R2 write and is re-admitted before publishing.
+
+```mermaid
+sequenceDiagram
+  participant P as Qualified customer publisher
+  participant R as Existing private R2 bucket
+  participant C as Public pinned download
+  P->>R: Preflight all immutable assets and version record
+  P->>R: Stage assets and verify exact readback
+  P->>P: Re-admit original native acceptance
+  P->>R: Commit version publication.json and verify readback
+  P->>R: Promote latest.json and verify readback
+  C->>R: Read requested version publication.json
+  C->>R: Verify bound manifest and stream exact installer
+  Note over C,R: A later latest promotion does not change version admission
+```
