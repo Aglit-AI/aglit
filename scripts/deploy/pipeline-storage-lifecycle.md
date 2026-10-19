@@ -533,3 +533,35 @@ original machine/store/source/native authorization and do not consume this routi
 cadence. No capacity floor, retirement guard, live owner or queue is bypassed.
 There is no new scheduler or per-job state pool. Source integration still needs
 normal listener adoption and actual next-pass verification.
+
+### Native package-sharing custody correction (v2)
+
+The v2 admission fingerprint requires a fresh audit instead of trusting a v1
+dependency receipt. Unsupported target flags may be preserved only for a
+single-link inode: a flagged hardlink defers the whole admission without changing
+its inode, bytes, flags, attributes or ownership. Metadata-bearing hardlinks
+remain protected too.
+
+A pending v2 operation has reserved, cloned and prepared phases. The cloned
+checkpoint durably binds the actual stage inode, full native stamp and creation
+time after controlled metadata restoration, before the bounded full read. The
+prepared checkpoint follows full hash/private-allocation qualification. Recovery
+reuses only that exact stage after checking its stamp, flags, ACL/xattr absence,
+ownership, timestamps, full bytes and native allocation. It never deletes or
+reclones an existing stage by filename/UID/hash alone. A reserved intent with an
+existing unrecorded stage, a legacy v1 intent, or changed/unsupported metadata
+remains intact and defers admission.
+
+The named stage must still be that recorded inode immediately before publication.
+Recovery after an already completed rename accepts only the recorded new inode,
+with the original metadata/content and no leftover stage. Pending custody is
+resolved under the existing store/source authorization before pnpm can rewrite a
+graph or its metadata; a pending operation also blocks dependency cache hits.
+Normal capacity checks remain before and after recovery. External native-archive
+preparers must follow the same ordering and bind the current PROTOCOL before their
+own ready receipt. No flags or foreign attributes are stripped.
+
+Source checks are separate from native verification. During the original Agle
+recovery hold, do not run new cloning, package installs or native fault probes;
+qualify flagged-hardlink and changed-stage preservation after that hold clears
+before activating this correction.
