@@ -15,7 +15,6 @@
 @property(nonatomic, copy) NSString *rpID;
 @property(nonatomic, copy) NSString *pin;
 @property(nonatomic, strong) id<YKFConnectionProtocol> connection;
-@property(nonatomic, copy) NSString *transport;
 @property(nonatomic, strong) YKFFIDO2Session *session;
 @property(nonatomic, strong) UIAlertController *prompt;
 @end
@@ -48,12 +47,10 @@ static NSString *encode(NSData *data) {
 - (void)closeHardwareKey {
   [self.session clearUserVerification]; self.session = nil;
   if ([self.connection isKindOfClass:YKFNFCConnection.class]) [(YKFNFCConnection *)self.connection cancelCommands];
-  else if ([self.connection isKindOfClass:YKFAccessoryConnection.class]) [(YKFAccessoryConnection *)self.connection cancelCommands];
   self.connection = nil;
   if (YubiKitManager.shared.delegate == self) {
     YubiKitManager.shared.delegate = nil;
     [YubiKitManager.shared stopNFCConnection];
-    [YubiKitManager.shared stopAccessoryConnection];
   }
 }
 - (void)clear {
@@ -61,7 +58,7 @@ static NSString *encode(NSData *data) {
   [self closeHardwareKey];
   for (UITextField *field in self.prompt.textFields) field.text = @"";
   [self.prompt dismissViewControllerAnimated:NO completion:nil]; self.prompt = nil;
-  self.pin = nil; self.options = nil; self.clientData = nil; self.rpID = nil; self.transport = nil;
+  self.pin = nil; self.options = nil; self.clientData = nil; self.rpID = nil;
   self.resolve = nil; self.reject = nil;
 }
 - (void)fail:(NSString *)name message:(NSString *)message {
@@ -70,16 +67,16 @@ static NSString *encode(NSData *data) {
   if (reject) reject(name, message, nil);
 }
 RCT_EXPORT_METHOD(capability:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
-  BOOL available = NFCTagReaderSession.readingAvailable || YubiKitDeviceCapabilities.supportsMFIAccessoryKey;
+  BOOL available = NFCTagReaderSession.readingAvailable;
   resolve(@{@"available": @(available), @"isUvpaa": @NO,
-    @"reason": available ? @"Use an NFC FIDO2 key or a supported Lightning security key. USB-C FIDO2 and iCloud passkeys are unavailable in this provider." : @"This device cannot use NFC or supported Lightning security keys. Use the Aglit desktop app."});
+    @"reason": available ? @"Use an NFC FIDO2 security key to sign in on your remote desktop." : @"This device cannot read NFC security keys. Use an NFC-capable iPhone or the Aglit desktop app."});
 }
 RCT_EXPORT_METHOD(cancel:(NSString *)identifier) {
   if ([self.owner isEqualToString:identifier]) [self fail:@"AbortError" message:@"Security-key request canceled."];
 }
 RCT_EXPORT_METHOD(perform:(NSString *)identifier operation:(NSString *)operation optionsJson:(NSString *)json origin:(NSString *)origin resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject) {
   if (self.owner) { reject(@"InvalidStateError", @"Another security-key request is active.", nil); return; }
-  if (!NFCTagReaderSession.readingAvailable && !YubiKitDeviceCapabilities.supportsMFIAccessoryKey) { reject(@"NotSupportedError", @"An NFC-capable iPhone or supported Lightning accessory is required.", nil); return; }
+  if (!NFCTagReaderSession.readingAvailable) { reject(@"NotSupportedError", @"An NFC-capable iPhone is required.", nil); return; }
   if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) { reject(@"AbortError", @"The app is not active.", nil); return; }
   // Initial hardware release supports signing in with existing keys only.
   if (![operation isEqualToString:@"get"]) { reject(@"NotSupportedError", @"Register the security key with the website first. Mobile key registration is not available yet.", nil); return; }
@@ -115,14 +112,9 @@ RCT_EXPORT_METHOD(perform:(NSString *)identifier operation:(NSString *)operation
 - (void)startHardwareKey {
   if (!self.owner || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) { [self fail:@"AbortError" message:@"The app is not active."]; return; }
   YubiKitManager.shared.delegate = self;
-  if (![self.transport isEqualToString:@"nfc"] && YubiKitDeviceCapabilities.supportsMFIAccessoryKey) {
-    os_log(OS_LOG_DEFAULT, "AglitSecurityKey stage=accessory-started");
-    [YubiKitManager.shared startAccessoryConnection];
-  }
-  if (![self.transport isEqualToString:@"accessory"] && NFCTagReaderSession.readingAvailable) {
-    os_log(OS_LOG_DEFAULT, "AglitSecurityKey stage=nfc-started");
-    [YubiKitManager.shared startNFCConnection];
-  }
+  if (!NFCTagReaderSession.readingAvailable) { [self fail:@"NotSupportedError" message:@"An NFC-capable iPhone is required."]; return; }
+  os_log(OS_LOG_DEFAULT, "AglitSecurityKey stage=nfc-started");
+  [YubiKitManager.shared startNFCConnection];
 }
 - (void)askForPIN:(NSString *)identifier {
   [self closeHardwareKey];
@@ -143,7 +135,7 @@ RCT_EXPORT_METHOD(perform:(NSString *)identifier operation:(NSString *)operation
     return;
   }
   os_log(OS_LOG_DEFAULT, "AglitSecurityKey stage=pin-prompt-shown");
-  NSString *instruction = [self.transport isEqualToString:@"accessory"] ? @"Enter the PIN for your connected security key to sign in to %@." : @"Enter the PIN for your security key to sign in to %@, then tap the key against your iPhone again.";
+  NSString *instruction = @"Enter the PIN for your security key to sign in to %@, then tap the key against your iPhone again.";
   UIAlertController *prompt = [UIAlertController alertControllerWithTitle:@"Security key PIN" message:[NSString stringWithFormat:instruction, self.rpID] preferredStyle:UIAlertControllerStyleAlert];
   self.prompt = prompt;
   [prompt addTextFieldWithConfigurationHandler:^(UITextField *field) { field.secureTextEntry = YES; field.autocorrectionType = UITextAutocorrectionTypeNo; field.textContentType = nil; }];
@@ -158,19 +150,8 @@ RCT_EXPORT_METHOD(perform:(NSString *)identifier operation:(NSString *)operation
 
 }
 - (void)didConnectNFC:(YKFNFCConnection *)connection {
-  if (!self.owner || self.connection || [self.transport isEqualToString:@"accessory"]) return;
-  self.transport = @"nfc";
-  [YubiKitManager.shared stopAccessoryConnection];
+  if (!self.owner || self.connection) return;
   [connection setAlertMessage:[NSString stringWithFormat:@"Hold your security key against your iPhone to sign in to %@.", self.rpID]];
-  [self acceptConnection:connection];
-}
-- (void)didConnectAccessory:(YKFAccessoryConnection *)connection {
-  if (!self.owner || self.connection || [self.transport isEqualToString:@"nfc"]) return;
-  self.transport = @"accessory";
-  // Select the connection before dismissing the NFC sheet so its disconnect
-  // callback cannot cancel a wired-key ceremony.
-  self.connection = connection;
-  [YubiKitManager.shared stopNFCConnection];
   [self acceptConnection:connection];
 }
 - (void)acceptConnection:(id<YKFConnectionProtocol>)connection {
@@ -239,9 +220,6 @@ RCT_EXPORT_METHOD(perform:(NSString *)identifier operation:(NSString *)operation
   }];
 }
 - (void)didDisconnectNFC:(YKFNFCConnection *)connection error:(NSError *)error {
-  if (self.owner && self.connection == connection) [self fail:@"AbortError" message:@"The security key disconnected. Try again."];
-}
-- (void)didDisconnectAccessory:(YKFAccessoryConnection *)connection error:(NSError *)error {
   if (self.owner && self.connection == connection) [self fail:@"AbortError" message:@"The security key disconnected. Try again."];
 }
 - (void)invalidate { if (self.owner) [self fail:@"AbortError" message:@"Security-key request canceled."]; }
