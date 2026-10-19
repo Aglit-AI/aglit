@@ -1,0 +1,625 @@
+{
+  "version": 1,
+  "kind": "aglit-original-physical-qualification-runtime-v1",
+  "physicalHost": "allens-macbook-pro.tailnet.ts.net",
+  "hostBinding": "5945f500-1e21-577a-b356-ac3c6654a236",
+  "uid": 501,
+  "node": {
+    "path": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+    "version": "v25.6.0",
+    "size": 68384,
+    "sha256": "9fbe4071d7f0e9b7043f130ec6cfdc08c0e005e04fd34189f97ef7af689df6e8",
+    "uid": 501,
+    "mode": 365
+  },
+  "libraries": [
+    {
+      "path": "/opt/homebrew/Cellar/ada-url/3.4.2/lib/libada.3.4.2.dylib",
+      "size": 596848,
+      "sha256": "05a0dd9834a7231a7904b2ab2ade3476c849148380853735b6fb1ea6086ff880",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlicommon.1.2.0.dylib",
+      "size": 167264,
+      "sha256": "3426742c78df5c3b523071df603f07f2bb8dea6bd8e65c366a2c6adf2bf0a3ad",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlidec.1.2.0.dylib",
+      "size": 87728,
+      "sha256": "d7ac1e69b6c443341fb4302de0169d187489d58d8a641c8eadd6db9ca2cd0cbf",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlienc.1.2.0.dylib",
+      "size": 653328,
+      "sha256": "32e38a8ab06c8770ea4bfaf11ea324d7bcb6fe5f07eaff9d6260f93984ee6729",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/c-ares/1.34.6/lib/libcares.2.19.5.dylib",
+      "size": 243456,
+      "sha256": "e5595a0c640a2341e2df5a0fedaa63e7e9afe99b01c9880338064e0746414518",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/hdrhistogram_c/0.11.9/lib/libhdr_histogram.6.2.3.dylib",
+      "size": 75600,
+      "sha256": "d1f4ba22087781611f0187787217ffef1ef97b96cd76ff2af3fb600a4434bbb6",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicudata.78.2.dylib",
+      "size": 33195120,
+      "sha256": "72de993488d9ec2237a129f7aedd3cbcd22a612ac712c2a11f03ab1c539ee3fa",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "size": 3168272,
+      "sha256": "47c209e04d1d6fb9107283db82aafa57a6f43eed68bf5ec1f5f0685927d0f25b",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "size": 1866592,
+      "sha256": "e8d57798bfc6f4bd2ae9c0a0546ae23bd3a7059630f4f4da4467ac13bdfa4a4c",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/libnghttp2/1.68.0/lib/libnghttp2.14.dylib",
+      "size": 201024,
+      "sha256": "eb958b5285712d474a6542d59be092361057e8abc7a03f0dccf0282417faacbf",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/libnghttp3/1.15.0/lib/libnghttp3.9.6.1.dylib",
+      "size": 199808,
+      "sha256": "f16407d21bebb61f141026116f304bd02ac9c2c44f7e2aee051293290c8bcd2f",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/libngtcp2/1.20.0/lib/libngtcp2.16.dylib",
+      "size": 345456,
+      "sha256": "07459d6fbac26b6cba859df5ab95db558047df3d4407622c3a23424d1be27fce",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/libuv/1.51.0/lib/libuv.1.0.0.dylib",
+      "size": 206000,
+      "sha256": "b8ce5e8e33c51db3a2d5ec5e21624b0116dde85b72bef5ce6a49279062b181b6",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/llhttp/9.3.0/lib/libllhttp.9.3.0.dylib",
+      "size": 95008,
+      "sha256": "ba84041305ad90c6bbb6b8ce0bfc93e291975e44d575388223efd6b1bd3eb45d",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "size": 65750704,
+      "sha256": "b2ec3eadbcc858fb4e83eae9660810b13d186fef92d012e010496abf575d2c36",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libcrypto.3.dylib",
+      "size": 4872736,
+      "sha256": "a7e687f76c5b69423480050f6bfa91dc2c2f616866476cca485ebc2b68ed0b15",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libssl.3.dylib",
+      "size": 888928,
+      "sha256": "e2d5671fabd287b1a8f062adfb53857a6fe8d1fa839ebb903183e1417e6cf692",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/simdjson/4.2.4/lib/libsimdjson.29.0.0.dylib",
+      "size": 112448,
+      "sha256": "dc86617ef5cdb2c780594fa6a5e46640720899792bda09a564fdfdc83ce4fcff",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/sqlite/3.53.4/lib/libsqlite3.3.53.4.dylib",
+      "size": 1276320,
+      "sha256": "6b8bb64feced74cd0766990ad5e089566be6fec655a6c96d4cc1358325afb35a",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/uvwasi/0.0.23/lib/libuvwasi.dylib",
+      "size": 83232,
+      "sha256": "c922288c5179279316b32b2c83d5c50d7b87216b442473ada8c99ef4a58ba312",
+      "uid": 501,
+      "mode": 292
+    },
+    {
+      "path": "/opt/homebrew/Cellar/zstd/1.5.7_1/lib/libzstd.1.5.7.dylib",
+      "size": 649648,
+      "sha256": "e2847c4613b386683c234913ae3b7b04299254096caf7616e3b3cd9bb97a39ab",
+      "uid": 501,
+      "mode": 292
+    }
+  ],
+  "dependencies": [
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "@rpath/libnode.141.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/usr/lib/libz.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/llhttp/lib/libllhttp.9.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/llhttp/9.3.0/lib/libllhttp.9.3.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/libuv/lib/libuv.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libuv/1.51.0/lib/libuv.1.0.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/ada-url/lib/libada.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/ada-url/3.4.2/lib/libada.3.4.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/simdjson/lib/libsimdjson.29.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/simdjson/4.2.4/lib/libsimdjson.29.0.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/brotli/lib/libbrotlidec.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlidec.1.2.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/brotli/lib/libbrotlienc.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlienc.1.2.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/c-ares/lib/libcares.2.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/c-ares/1.34.6/lib/libcares.2.19.5.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/hdrhistogram_c/lib/libhdr_histogram.6.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/hdrhistogram_c/0.11.9/lib/libhdr_histogram.6.2.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/libnghttp2/lib/libnghttp2.14.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libnghttp2/1.68.0/lib/libnghttp2.14.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/libnghttp3/lib/libnghttp3.9.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libnghttp3/1.15.0/lib/libnghttp3.9.6.1.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/libngtcp2/lib/libngtcp2.16.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libngtcp2/1.20.0/lib/libngtcp2.16.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/sqlite/3.53.4/lib/libsqlite3.3.53.4.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/uvwasi/lib/libuvwasi.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/uvwasi/0.0.23/lib/libuvwasi.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/zstd/lib/libzstd.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/zstd/1.5.7_1/lib/libzstd.1.5.7.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libcrypto.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libssl.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/icu4c@78/lib/libicui18n.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/opt/homebrew/opt/icu4c@78/lib/libicuuc.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/usr/lib/libc++.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/bin/node",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/usr/lib/libz.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/llhttp/lib/libllhttp.9.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/llhttp/9.3.0/lib/libllhttp.9.3.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/libuv/lib/libuv.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libuv/1.51.0/lib/libuv.1.0.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/ada-url/lib/libada.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/ada-url/3.4.2/lib/libada.3.4.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/simdjson/lib/libsimdjson.29.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/simdjson/4.2.4/lib/libsimdjson.29.0.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/brotli/lib/libbrotlidec.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlidec.1.2.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/brotli/lib/libbrotlienc.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlienc.1.2.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/c-ares/lib/libcares.2.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/c-ares/1.34.6/lib/libcares.2.19.5.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/hdrhistogram_c/lib/libhdr_histogram.6.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/hdrhistogram_c/0.11.9/lib/libhdr_histogram.6.2.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/libnghttp2/lib/libnghttp2.14.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libnghttp2/1.68.0/lib/libnghttp2.14.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/libnghttp3/lib/libnghttp3.9.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libnghttp3/1.15.0/lib/libnghttp3.9.6.1.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/libngtcp2/lib/libngtcp2.16.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libngtcp2/1.20.0/lib/libngtcp2.16.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/sqlite/3.53.4/lib/libsqlite3.3.53.4.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/uvwasi/lib/libuvwasi.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/uvwasi/0.0.23/lib/libuvwasi.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/zstd/lib/libzstd.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/zstd/1.5.7_1/lib/libzstd.1.5.7.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libcrypto.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libssl.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/icu4c@78/lib/libicui18n.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/opt/homebrew/opt/icu4c@78/lib/libicuuc.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/usr/lib/libc++.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/node/25.6.0/lib/libnode.141.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/llhttp/9.3.0/lib/libllhttp.9.3.0.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/libuv/1.51.0/lib/libuv.1.0.0.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/ada-url/3.4.2/lib/libada.3.4.2.dylib",
+      "installName": "/usr/lib/libc++.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/ada-url/3.4.2/lib/libada.3.4.2.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/simdjson/4.2.4/lib/libsimdjson.29.0.0.dylib",
+      "installName": "/usr/lib/libc++.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/simdjson/4.2.4/lib/libsimdjson.29.0.0.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlidec.1.2.0.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlidec.1.2.0.dylib",
+      "installName": "@rpath/libbrotlicommon.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlicommon.1.2.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlienc.1.2.0.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlienc.1.2.0.dylib",
+      "installName": "@rpath/libbrotlicommon.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlicommon.1.2.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/c-ares/1.34.6/lib/libcares.2.19.5.dylib",
+      "installName": "/usr/lib/libresolv.9.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/c-ares/1.34.6/lib/libcares.2.19.5.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/hdrhistogram_c/0.11.9/lib/libhdr_histogram.6.2.3.dylib",
+      "installName": "/usr/lib/libz.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/hdrhistogram_c/0.11.9/lib/libhdr_histogram.6.2.3.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/libnghttp2/1.68.0/lib/libnghttp2.14.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/libnghttp3/1.15.0/lib/libnghttp3.9.6.1.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/libngtcp2/1.20.0/lib/libngtcp2.16.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/sqlite/3.53.4/lib/libsqlite3.3.53.4.dylib",
+      "installName": "/usr/lib/libz.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/sqlite/3.53.4/lib/libsqlite3.3.53.4.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/uvwasi/0.0.23/lib/libuvwasi.dylib",
+      "installName": "/opt/homebrew/opt/libuv/lib/libuv.1.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/libuv/1.51.0/lib/libuv.1.0.0.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/uvwasi/0.0.23/lib/libuvwasi.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/zstd/1.5.7_1/lib/libzstd.1.5.7.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libcrypto.3.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libssl.3.dylib",
+      "installName": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libcrypto.3.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libcrypto.3.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/openssl@3/3.6.4_1/lib/libssl.3.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "installName": "@loader_path/libicuuc.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "installName": "@loader_path/libicudata.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicudata.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicui18n.78.2.dylib",
+      "installName": "/usr/lib/libc++.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "installName": "@loader_path/libicudata.78.dylib",
+      "resolvedPath": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicudata.78.2.dylib",
+      "system": false
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicuuc.78.2.dylib",
+      "installName": "/usr/lib/libc++.1.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/brotli/1.2.0/lib/libbrotlicommon.1.2.0.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    },
+    {
+      "from": "/opt/homebrew/Cellar/icu4c@78/78.2/lib/libicudata.78.2.dylib",
+      "installName": "/usr/lib/libSystem.B.dylib",
+      "system": true
+    }
+  ],
+  "systemLibraryBoundary": "authenticated-root-enabled",
+  "observedAt": 1792445879411,
+  "runtimeParentException": {
+    "path": "/opt/homebrew/Cellar",
+    "uid": 501,
+    "gid": 80,
+    "mode": 509,
+    "device": 16777232,
+    "inode": 5131618
+  }
+}
