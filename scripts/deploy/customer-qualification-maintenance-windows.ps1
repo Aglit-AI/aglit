@@ -61,7 +61,7 @@ public static class AglitQualificationCustody {
  static void Need(bool value){if(!value)throw new InvalidOperationException("Native qualification custody unavailable");}
  public static string Hash(byte[] bytes){using(SHA256 hash=SHA256.Create())return BitConverter.ToString(hash.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();}
  static string Native(SafeFileHandle handle){var b=new StringBuilder(32768);uint n=GetFinalPathNameByHandle(handle,b,32768,0);Need(n>0&&n<32768&&b.ToString().StartsWith(@"\\?\",StringComparison.Ordinal));return b.ToString().Substring(4);}
- static Info Meta(SafeFileHandle handle){Info value;Need(!handle.IsInvalid&&GetFileInformationByHandle(handle,out value)&&(value.Attributes&0x400)==0);Need((value.Attributes&0x10)!=0||value.Links==1);return value;}
+ static Info Meta(SafeFileHandle handle){Info value=default(Info);Need(!handle.IsInvalid&&GetFileInformationByHandle(handle,out value)&&(value.Attributes&0x400)==0);Need((value.Attributes&0x10)!=0||value.Links==1);return value;}
  static byte[] Security(SafeFileHandle handle){IntPtr o,g,d,s,p;Need(GetSecurityInfo(handle,1,7,out o,out g,out d,out s,out p)==0&&p!=IntPtr.Zero);try{uint n=GetSecurityDescriptorLength(p);Need(n>=20&&n<=65536);byte[] raw=new byte[n];Marshal.Copy(p,raw,0,(int)n);return raw;}finally{LocalFree(p);}}
  // kind0: protected public/native paths; kind1: opaque private runtime profile;
  // kind2: admin-only state; kind3: admin state readable by the original runtime.
