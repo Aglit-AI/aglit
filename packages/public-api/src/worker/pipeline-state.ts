@@ -1,5 +1,6 @@
 import {downloadPlatform,isDownloadResource,parseDownloadProducer,downloadProducerMatches,parseDownloadReceipt,type DownloadProducer} from './pipeline-download-release';
 import {parseMobileStores,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
+import { mobileReviewIntent } from './pipeline-mobile-review-intent';
 import { readHostSnapshotJobs } from './pipeline-host-snapshot';
 import { pipelineSqlCost } from './pipeline-sql-cost';
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
@@ -578,7 +579,8 @@ export class PipelineState {
         const listenerOwner=command.listenerUpdateOnly&&command.listenerPlatform===undefined&&this.nativeMacDesktopQualified?'mac':undefined;
         const policy=this.policies.read(command.flowId,command.channel);
         if(!policy.deployEnabled)throw new Conflict('Deploys disabled for this transition');
-        if(command.automaticPublication){const production=this.policies.read('mobile','production');if(!production.deployEnabled||!production.autoDeployEnabled||production.steps.length)throw new Conflict('Automatic App Store production publication is disabled or gated');}
+        if(command.automaticPublication){const production=this.policies.read('mobile','production');if(!production.deployEnabled||!production.autoDeployEnabled||production.steps.length||production.appStorePublication==='manual')throw new Conflict('Automatic App Store production publication is disabled or gated');}
+        if(command.submitForReview&&!this.policies.read('mobile','production').deployEnabled)throw new Conflict('App Store review submission requires enabled mobile Production');
         if(command.pairedMobileRelease&&!this.policies.read('mobile',command.channel==='canary'?'production':'canary').deployEnabled)throw new Conflict('Deploys disabled for a mobile release target');
         if(this.hasActiveJob(j=>{
           if(j.action!=='resource-release'||j.resourceId!==command.resourceId||j.id===listenerContinuation?.parentJobId)return false;
@@ -893,8 +895,8 @@ export class PipelineState {
       // Canonical atomic admission still requires fresh quarantine proof and
       // every release-window, ownership and workflow gate.
       const production=this.policies.read('mobile','production'),commit=source.commits.find(c=>c.sha===sha);
-      const automaticPublication=resourceId==='testflight'&&commit?.iosReviewSubmission===true&&commit.iosAutomaticPublication===true&&production.deployEnabled&&production.autoDeployEnabled&&production.steps.length===0;
-      const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{}),...(automaticPublication?{submitForReview:true,automaticPublication:true}:{})};
+      const reviewIntent=resourceId==='testflight'?mobileReviewIntent(production,commit):{};
+      const command:PipelineCommand={action:'resource-release',requestId,flowId,resourceId,channel,sha,...(resourceId==='google-play'?{pairedMobileRelease:true}:{}),...reviewIntent};
       try{this.command(command,'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
     }
   }
