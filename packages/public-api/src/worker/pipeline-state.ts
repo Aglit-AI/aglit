@@ -438,6 +438,18 @@ export class PipelineState {
         (command.platform===undefined||command.platform==='mac');
     }catch{return false;}
   }
+  private qualifiedWindowsGuestShell(job:PipelineJob,caller:NativeDesktopQualification|undefined):boolean {
+    if(!caller||caller.platform!=='win'||caller.producer!=='managed-shell-v1'||Date.now()<caller.checkedAt||Date.now()-caller.checkedAt>=150000||
+      !this.nativeWindowsDesktopQualified||!this.runnerSockets.matchesQualifiedWindowsBuild(caller)||caller.deviceId!==windowsDesktopDevice||caller.physicalHost!==windowsDesktopHost||
+      job.action!=='build'||job.listenerUpdateOnly||job.listenerInspectionOnly||job.deploymentTarget!=='guest-desktop'||job.buildMode!=='managed-shell'||
+      typeof job.sha!=='string'||!/^[a-f0-9]{40}$/.test(job.sha)||job.deviceIds.length!==1||job.deviceIds[0]!==windowsDesktopDevice)return false;
+    try{
+      const scope=nativeCommandDeviceIds('win',windowsDesktopDevice,pipelineTargets().flatMap(team=>team.devices));
+      const command=parsePipelineCommand((job as PipelineJob & {command?:PipelineCommand}).command);
+      return scope?.length===1&&scope[0]===job.deviceIds[0]&&command.action==='build'&&command.deploymentTarget==='guest-desktop'&&
+        command.buildMode==='managed-shell'&&command.sha===job.sha&&command.deviceId===job.deviceIds[0]&&(command.platform===undefined||command.platform==='win');
+    }catch{return false;}
+  }
   private listenerFence(owner?:'mac'|'win'):boolean {
     // Historical no-ticket preparation failures never hide a later admitted
     // handoff. This authoritative existence check has no result-page cutoff.
@@ -703,6 +715,9 @@ export class PipelineState {
       const nativeBuild={...command,...hostProducer,deviceIds};
       const nativeMacShell=command.action==='build'&&command.deploymentTarget==='guest-desktop'&&command.buildMode==='managed-shell'&&
         this.nativeMacDesktopQualified&&nativeCommandScopeMatches(deviceIds,'mac',teams.flatMap(team=>team.devices));
+      const nativeWindowsShell=command.action==='build'&&command.deploymentTarget==='guest-desktop'&&command.buildMode==='managed-shell'&&
+        this.nativeWindowsDesktopQualified&&deviceIds.length===1&&deviceIds[0]===windowsDesktopDevice&&
+        nativeCommandDeviceIds('win',windowsDesktopDevice,teams.flatMap(team=>team.devices))?.[0]===deviceIds[0];
       const cancelled:PipelineJob[]=[];
       for (const other of this.activeJobs(undefined,deviceIds)) {
         if (['inventory','sanity'].includes(other.action)||other.action==='reconcile'&&!other.verifyLegacyController) continue;
@@ -726,7 +741,7 @@ export class PipelineState {
           baselineBuildMode:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineBuildMode:runtimeBaseline.buildMode==='managed-shell'?'managed-shell' as const:'native' as const,
           baselineSource:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineSource:runtimeBaseline.sha,
           baselineReceiptDigest:runtimeBaseline.buildMode==='managed-runtime'?runtimeBaseline.baselineReceiptDigest:runtimeBaseline.build!.receiptDigest}:{}),
-        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && !nativeMacShell && command.hostProducerRecipeId===undefined && !(actor==='pipeline-cd'&&command.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(command.buildMode??'')) && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
+        deviceIds, sha, receiptDigest: 'releaseId' in command ? this.read(command.releaseId)?.build?.receiptDigest : undefined, createdAt: Date.now(), updatedAt: Date.now(), state: command.action === 'build' && !nativeMacShell && !nativeWindowsShell && command.hostProducerRecipeId===undefined && !(actor==='pipeline-cd'&&command.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(command.buildMode??'')) && this.env.PIPELINE_GITHUB_TOKEN ? 'dispatching' : 'queued' };
       this.save(job);
       this.prepareWorkflows(job);
       return { job, created:true };
@@ -1392,7 +1407,7 @@ export class PipelineState {
             job=this.firstQueued(j=>j.action==='reconcile'&&!j.listenerInspectionOnly&&j.reconciliationTargetAction==='build'&&j.deploymentTarget==='host-controller'&&j.state==='queued'&&nativePlatform==='mac'&&this.nativeMacDesktopQualified&&!buildFenced(j));
             if(!job)job=this.firstQueued(j=>j.action==='resource-release'&&!j.listenerUpdateOnly&&j.state==='queued'&&matchesPlatform(j)&&!this.policies.blocking(j)&&(!j.listenerUpdateOnly||!this.listenerBusy(j))&&!buildFenced(j));
             if(!job){
-              job=this.firstQueued(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&!buildFenced(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||this.independentMacArtifact(j,nativeBuild)||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(j.buildMode??'')||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
+              job=this.firstQueued(j=>j.action==='build'&&j.state==='queued'&&matchesPlatform(j)&&!this.cdBlocking(j)&&!buildFenced(j)&&(!this.env.PIPELINE_GITHUB_TOKEN||this.independentMacArtifact(j,nativeBuild)||this.qualifiedWindowsGuestShell(j,nativeBuild)||j.actor==='pipeline-cd'&&j.deploymentTarget==='guest-desktop'&&['managed-shell','managed-runtime'].includes(j.buildMode??'')||j.deploymentTarget==='host-controller'&&j.hostProducerAdmission!==undefined&&j.hostProducerRecipeId!==undefined));
               // GitHub-owned desktop builds still require an exact ID. Return
               // idle to the listener so guarded retention can run without claiming them.
             }
