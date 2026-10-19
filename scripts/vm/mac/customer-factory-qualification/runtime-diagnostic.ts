@@ -5,7 +5,7 @@ export const qualificationDiagnosticPhases = [
   'candidate-directory-custody', 'app-directory-custody', 'qualification-input', 'qualification-input-read', 'app-file-custody',
   'host-home-custody', 'artifact-parent-custody', 'artifacts-root-custody', 'app-bundle-custody', 'app-contents-custody',
   'app-resources-custody', 'app-executable-directory-custody', 'tart-bundle-custody', 'tart-contents-custody', 'tart-executable-directory-custody',
-  'app-input-digests', 'qualification-input-digest', 'app-physical-asar-digest', 'publisher-verify', 'publisher-asar', 'publisher-signature', 'publisher-gatekeeper-status',
+  'app-input-digests', 'qualification-input-digest', 'app-physical-asar-digest', 'publisher-verify', 'publisher-bundle-seal', 'publisher-bundle-stable', 'publisher-asar', 'publisher-signature', 'publisher-gatekeeper-status',
   'publisher-gatekeeper-assessment', 'publisher-code-flags', 'publisher-bundle-id', 'archive-custody',
   'tart-directory-custody', 'tart-digest', 'tart-verify', 'tart-signature', 'tart-gatekeeper', 'tart-version',
   'profile-create', 'profile-custody', 'electron-ready', 'protected-storage', 'native-owner', 'consumer-create',
@@ -14,7 +14,7 @@ export const qualificationDiagnosticPhases = [
 ] as const;
 export const qualificationDiagnosticFunctions = [
   'module', 'main', 'assertRuntime', 'Custody.directory', 'Custody.file', 'Custody.hash', 'Custody.small',
-  'Custody.stable', 'Custody.sync', 'Custody.close', 'native', 'verifyPublisher', 'verifyTart',
+  'Custody.stable', 'Custody.sync', 'Custody.close', 'native', 'verifyPublisher', 'assessPublisher', 'PublisherBundle.seal', 'PublisherBundle.stable', 'verifyTart',
   'parseQualificationInput', 'nativeOwner', 'consumer.create', 'consumer.current', 'consumer.runtimeHandoff',
   'consumer.cancelOwnedSetup', 'consumer.dispose', 'capability.assertLive', 'capability.stopOriginal',
   'checkDesktopContract', 'safeStorage',
