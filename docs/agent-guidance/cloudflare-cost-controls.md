@@ -87,3 +87,28 @@ calls fell from three to one, and hidden-tab calls from three to zero. An event
 overlapping an older independent fetch still caused the required trailing read
 (two total loader calls after the change). These are isolated request-count
 measurements, not a production cost or latency forecast.
+
+Large failed-build retention candidate pages batch their pin lookup in the same
+selection transaction. Four bounded groups cover release references, baseline
+references, active jobs at the same SHA and jobs with build metadata at that SHA.
+Each group retains its row count and sole owner so a candidate's self-reference
+does not protect itself. The result contains at most four groups per candidate,
+with a hard 100-candidate input bound. Pages with four or fewer eligible records
+retain their original early-exit queries; recent, leased, invalid or built jobs
+are filtered before batching. No indexes or heartbeat writes are added.
+
+Final `retention-authorize` still rereads the exact current job and repeats the
+original individual pin query. Batch selection is not deletion authorization.
+Age, state, artifact, host scope, lease, cursor and filesystem ownership guards
+remain in force; no retention policy or cleanup cadence changes.
+
+```mermaid
+flowchart LR
+  A[Authorized bounded failed-build page] --> B[Existing eligibility guards]
+  B --> C{More than four eligible candidates?}
+  C -->|Yes| D[One bounded grouped pin query]
+  C -->|No| E[Original individual pin lookups]
+  D --> F[Candidate IDs and unchanged revision]
+  E --> F
+  F --> G[Separate final authorization: fresh exact-job read and original pin query]
+```
