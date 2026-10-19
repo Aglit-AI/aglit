@@ -471,3 +471,5 @@ Task toolbar actions use one 8px gap and matching 36px phone / 40px larger-scree
 Compact approval actions also use the neutral icon/hover colors of adjacent controls, including Recent chats.
 
 Attachment picker siblings must have distinct stable React keys, including app, camera, audio, video and sketch dialogs. Reusing one storage key across different picker types leaks dialog portals during composer redraws and repeats native window-list requests. Preserve the storage-key reset by prefixing each picker identity.
+
+Recent chats uses ApprovalOversightLauncher for its request inventory; keep its neutral icon and hover surface aligned with PendingApprovalsButton.
