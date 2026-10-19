@@ -40,8 +40,21 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   ]},
 ];
 
+/** Short README-derived package introductions; display metadata only. */
+const packageSummaries:Record<string,string>={
+  'model-proxy-service':'Small device-hosted proxy for provider-compatible model endpoints.',
+  'mobile-app':'A lightweight mobile client that keeps the Aglit web experience, sign-in and agent controls in sync.',
+  'public-api':'The shared public API Worker for authentication, remote access and external API routes.',
+  'pipeline-app':'Managed-device configuration, workspace resources and release operations.',
+  'team-app':'Team administration, invitations and permissions for accepted team admins.',
+  'web-app':'The Aglit marketing website and authenticated web application.',
+  'desktop-app':'The desktop assistant runtime for AI, browser automation and local tools.',
+  'host-app':'The native controller that sets up, displays and maintains the local virtual computer.',
+  'downloads':'Build, qualify and publish the customer Mac and Windows applications.',
+};
+
 /** Closed shell paths only; API and authorization routes keep their namespace. */
-export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName);return {name,path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
+export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName);return {name,description:packageSummaries[name]??'',path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;

@@ -57,7 +57,6 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   function renderService(service?:ServiceStatus){
     if(!service||!pageVisible())return;
     const root=document.querySelector('#pipeline-service');if(!root)return;root.replaceChildren();
-    append(root,element('p',service.location==='device'?'Pipeline runs on '+service.deviceName+(service.connected?'':' · Reconnecting'):service.location==='moving'?'Moving Pipeline to '+service.deviceName:'Pipeline runs on Cloudflare'));
     if(service.reason)append(root,element('small',service.reason,'muted'));
     const submit=async(body:Record<string,unknown>)=>{const status=await api('serviceControl',{...body,requestId:crypto.randomUUID(),expectedRevision:service.revision}) as ServiceStatus;renderService(status);if(status.location!=='moving')await refresh();};
     if(service.canMove)append(root,button('Run on '+service.deviceName,async()=>{if(await askOperator('Move Pipeline coordination to '+service.deviceName+'? Existing jobs and release policies will be preserved.'))await submit({action:'move-to-device',deviceId:service.deviceId});}));
@@ -234,7 +233,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const cd=flowCd(flow),badge=statusBadge(cd.blocked?'Blocked':'Continuous Deployment','status cd-badge '+(cd.blocked?'blocked':'good'));badge.title=cd.title;append(link,element('strong',flow.name),badge,arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'https://pipeline.aglit.ai'+(pageRoutes.find(page=>page.name===flow.name)?.path||'/');const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const cd=flowCd(flow),badge=statusBadge(cd.blocked?'Blocked':'Continuous Deployment','status cd-badge '+(cd.blocked?'blocked':'good'));badge.title=cd.title;const copy=element('span',undefined,'pipeline-copy');append(copy,element('strong',flow.name));const description=pageRoutes.find(page=>page.name===flow.name)?.description;if(description){const summary=element('small',description,'pipeline-description');summary.title=description;append(copy,summary);}append(link,copy,badge,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }
