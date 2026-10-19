@@ -185,6 +185,10 @@ socket heartbeats; it must not synchronously block those protocols.
   task XML/running instance ancestry, config/three credentials and publisher;
   ready uses its own build or command plus ingress credentials and **no release
   lease field**. It returns the `verified` wrapper for protected persistence.
+  The canonical runner atomically persists that returned wrapper only after the
+  acknowledgement completes, before waiting for the verified pair. A native
+  operator must not reconstruct a verified wrapper from an intermediate status
+  response while the successor still holds its original handoff bytes.
   A module-local occurrence is recorded only after the backend ready receipt and
   a second actual native occurrence read. Later process restart remains
   authenticated but unqualified until a newly authorized handoff acknowledgement.
