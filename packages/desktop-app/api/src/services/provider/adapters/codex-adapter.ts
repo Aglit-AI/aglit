@@ -2260,17 +2260,23 @@ class CodexInvocationRuntime {
         );
         this.lastAssistantMessageText = finalText;
         this.finalAssistantMessageText = finalText;
+        // agent_message also carries public commentary. Only the provider's
+        // explicit final_answer phase establishes this final-reply provenance.
+        const finalMetadata = {
+          messageId,
+          messageType: 'message',
+          providerItemType: normalizedItemType || rawItemType || 'agent_message',
+          fromProviderFinalAnswer: true,
+        };
         logAssistantMessage(finalText, {
           timestamp,
-          metadata: {
-            messageId,
-            messageType: 'message',
-            providerItemType: normalizedItemType || rawItemType || 'agent_message',
-          },
+          metadata: finalMetadata,
         });
         safeWrite({
           type: 'session_finalized',
           finalMessage: finalText,
+          finalMessageId: messageId,
+          finalMessageSource: 'provider_final_answer',
           timestamp: new Date().toISOString(),
         });
         this.appendStreamingOutput(finalText + '\n');
@@ -2282,9 +2288,7 @@ class CodexInvocationRuntime {
             content: finalText,
             timestamp,
             messageType: 'message',
-            metadata: {
-              providerItemType: normalizedItemType || rawItemType || 'agent_message',
-            },
+            metadata: finalMetadata,
           },
         });
         return { handled: true };

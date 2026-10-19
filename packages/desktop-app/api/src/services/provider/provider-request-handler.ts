@@ -7679,7 +7679,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                             providerEventType: providerEventPayload.type,
                             messageType: 'message',
                             ...(policyFailure?.details ?? {}),
-                            fromProviderFinalAnswer: true,
                           },
                         },
                       });
