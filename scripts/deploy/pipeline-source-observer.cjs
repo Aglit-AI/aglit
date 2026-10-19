@@ -117,8 +117,11 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     const observed=await api({action:'source',source:{...source,checkedAt,hostProducers:[{platform:'win',observedAt:checkedAt,count:producers.length,producers}],...(download?{downloadProducers:download.downloadProducers.map(p=>({...p,observedAt:checkedAt})),resourceAdapters:download.resourceAdapters}:{})}});
     return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:false,iosCompileOnlyObserved:false};
    }
-   // Publish the legacy shape first so an older API can still admit its own update.
-   const observed=await api({action:'source',source});
+   // A known capable backend must see platform revocation before this first
+   // observation can schedule work against a prior fresh producer. Metadata-only
+   // bootstrap remains non-admitting; unknown older APIs still negotiate first.
+   const initialDownload=!sourceMetadataOnly&&cursor?.customerDownloadProducerSupported===true?downloadObservation():undefined;
+   const observed=await api({action:'source',source:{...source,...(initialDownload?{downloadProducers:initialDownload.downloadProducers.map(p=>({...p,observedAt:source.checkedAt})),resourceAdapters:[...source.resourceAdapters,...initialDownload.resourceAdapters]}:{})}});
    if(sourceMetadataOnly){
     // Bootstrap a stopped change report without advertising admissions that an
     // older serving listener cannot materialize. Host gates stay unqualified.
@@ -150,7 +153,7 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
    }
    if(observed.customerDownloadProducerSupported===true){
-    const download=downloadObservation();enriched.downloadProducers=download.downloadProducers.map(p=>({...p,observedAt:enriched.checkedAt}));
+    const download=initialDownload??downloadObservation();enriched.downloadProducers=download.downloadProducers.map(p=>({...p,observedAt:enriched.checkedAt}));
     enriched.resourceAdapters.push(...download.resourceAdapters);publish=true;
    }
    if(publish)await api({action:'source',source:enriched});
