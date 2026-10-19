@@ -7683,6 +7683,34 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async reconcileDrainingWebRtcPeers(generation: RuntimeGeneration): Promise<void> {
     const peers = generation.connectedWebRtcPeerSessionIds;
     const pid = generation.pid;
+    if (['failed', 'stopped'].includes(generation.status) && !generation.developmentEntryPath &&
+        generation.id !== this.state.activeGenerationId && generation.id !== this.state.rollbackGenerationId &&
+        generation.requiresReplacementWebRtcPeer && peers?.length && pid && !isPidAlive(pid)) {
+      const active = this.getActiveGeneration();
+      if (!active || active.status !== 'ready' || !isPidAlive(active.pid)) return;
+      try {
+        // A dead terminal owner cannot report closure of its old signaling peers.
+        // Reuse retirement's native process/port/reference proof, without deleting
+        // bytes or asserting that a live viewer acknowledged a handoff.
+        await this.inspectRetiredGenerationNativeClosure(generation);
+        const health = await this.checkGenerationHealth(active, { recoveryMode: 'none' });
+        if (!health.ok || this.isClosing || this.getActiveGeneration() !== active ||
+            active.status !== 'ready' || !isPidAlive(active.pid) ||
+            this.state.generations[generation.id] !== generation ||
+            !['failed', 'stopped'].includes(generation.status) ||
+            generation.id === this.state.activeGenerationId || generation.id === this.state.rollbackGenerationId ||
+            generation.pid !== pid || isPidAlive(pid) || generation.connectedWebRtcPeerSessionIds !== peers) return;
+        generation.connectedWebRtcPeerSessionIds = [];
+        generation.requiresReplacementWebRtcPeer = false;
+        await this.persistStateDurably();
+        console.info('[DeploySupervisor] Reconciled terminal WebRTC owner after native closure', {
+          generationId: generation.id, generationPid: pid, removed: peers.length,
+        });
+      } catch {
+        // Unknown native ownership, active routing or state keeps this protection.
+      }
+      return;
+    }
     if (generation.status !== 'draining' || generation.id === this.state.activeGenerationId ||
         !generation.requiresReplacementWebRtcPeer || !peers?.length || !pid || !isPidAlive(pid)) return;
     try {
@@ -7996,7 +8024,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       processReferences: processes.map(entry => entry.command) });
   }
 
-  private async verifyAndDeleteRetiredGeneration(generation: RuntimeGeneration): Promise<void> {
+  private async inspectRetiredGenerationNativeClosure(generation: RuntimeGeneration): Promise<{
+    profile: string; generationRoot: string; ownsBundle: boolean;
+  } | null> {
     if (this.state.activeGenerationId === generation.id || isPidAlive(generation.pid)) {
       throw new Error(`Generation ${generation.id} is still serving`);
     }
@@ -8028,7 +8058,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         );
       });
     }
-    if (generation.developmentEntryPath) return; // Isolated local build removal follows below.
+    if (generation.developmentEntryPath) return null; // Isolated local build removal follows below.
     const generationsRoot = path.join(resolveDeployRootForAppPath(this.appPath), 'generations');
     const generationRoot = path.join(generationsRoot, safeGenerationLogName(generation.id));
     const relativeApp = path.relative(generationRoot, path.resolve(generation.appPath));
@@ -8052,13 +8082,23 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         (ownsBundle &&
           entry.command.replace(/\\/g, '/').includes(generationRoot.replace(/\\/g, '/')))
     );
+    if (inventory.some(entry => entry.pid === generation.pid))
+      throw new Error(`Generation ${generation.id} still has a native PID occurrence`);
     if (references.length > 0) {
       throw new Error(
         `Generation ${generation.id} still has process references: ${references.map(entry => entry.pid).join(', ')}`
       );
     }
-    if (this.state.activeGenerationId === generation.id)
-      throw new Error('Retirement target became active');
+    if (this.isClosing || this.state.activeGenerationId === generation.id ||
+        this.state.generations[generation.id] !== generation || isPidAlive(generation.pid))
+      throw new Error('Retirement target ownership changed');
+    return { profile, generationRoot, ownsBundle };
+  }
+
+  private async verifyAndDeleteRetiredGeneration(generation: RuntimeGeneration): Promise<void> {
+    const closure = await this.inspectRetiredGenerationNativeClosure(generation);
+    if (!closure) return;
+    const { profile, generationRoot, ownsBundle } = closure;
     await removePathRecursive(profile);
     await assertGenerationPathDeleted(profile);
     if (generation.id === this.state.rollbackGenerationId && generation.rollbackBuildIdentity) {
