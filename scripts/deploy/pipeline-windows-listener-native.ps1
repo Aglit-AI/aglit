@@ -9,6 +9,7 @@ function Hash([byte[]]$Bytes){$a=[Security.Cryptography.SHA256]::Create();try{re
 $raw=[Console]::In.ReadToEnd();Need ($raw.Length -ge 1 -and $raw.Length -le 32768)
 $r=$raw|ConvertFrom-Json
 $fields=@('requesterPid','targetPid','listenerKind','taskXmlSha256','nodeExecutable','nodeSha256','script','scriptSha256','requireIdle')
+$inspection=$null-ne$r.PSObject.Properties['inspectionEnginePid'];$stopped=$false;if($inspection){$fields+='inspectionEnginePid';Need ($r.listenerKind-ceq'build'-and$r.requireIdle-eq$true-and$r.inspectionEnginePid-is[int]-and$r.inspectionEnginePid-gt1-and$r.inspectionEnginePid-ne$r.targetPid)}
 Need ((@($r.PSObject.Properties.Name|Sort-Object) -join ',') -ceq (@($fields|Sort-Object) -join ','))
 Need ($r.requesterPid -is [int] -and $r.requesterPid -gt 0 -and (($null -eq $r.targetPid -and $r.listenerKind -ceq 'commands' -and $null -eq $r.taskXmlSha256 -and $r.requireIdle -eq $true) -or ($r.targetPid -is [int] -and $r.targetPid -gt 0)) -and $r.requireIdle -is [bool])
 Need ($r.listenerKind -ceq 'build' -or $r.listenerKind -ceq 'commands')
@@ -31,6 +32,7 @@ public sealed class AglitListenerProcess:IDisposable {
  [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
  IntPtr handle;public readonly string Image,Sid,Birth;
  public AglitListenerProcess(int pid){handle=OpenProcess(0x1000,false,pid);if(handle==IntPtr.Zero)throw new Win32Exception();try{int n=32768;var b=new StringBuilder(n);long c,e,k,u;IntPtr t;if(!QueryFullProcessImageName(handle,0,b,ref n)||!GetProcessTimes(handle,out c,out e,out k,out u)||e!=0||!OpenProcessToken(handle,8,out t))throw new Win32Exception();Image=b.ToString();Birth=c.ToString(System.Globalization.CultureInfo.InvariantCulture);try{Sid=new WindowsIdentity(t).User.Value;}finally{CloseHandle(t);}}catch{Dispose();throw;}}
+ public static bool Closed(int pid){IntPtr p=OpenProcess(0x1000,false,pid);if(p==IntPtr.Zero){if(Marshal.GetLastWin32Error()!=87)throw new Win32Exception();return true;}try{long c,e,k,u;if(!GetProcessTimes(p,out c,out e,out k,out u))throw new Win32Exception();return e!=0;}finally{CloseHandle(p);}}
  public static string[] Args(string value){int n;IntPtr p=CommandLineToArgvW(value,out n);if(p==IntPtr.Zero||n<1||n>16)throw new InvalidOperationException();try{string[] a=new string[n];for(int i=0;i<n;i++)a[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(p,i*IntPtr.Size));return a;}finally{LocalFree(p);}}
  public void Assert(){long c,e,k,u;if(handle==IntPtr.Zero||!GetProcessTimes(handle,out c,out e,out k,out u)||e!=0||c.ToString(System.Globalization.CultureInfo.InvariantCulture)!=Birth)throw new InvalidOperationException();}
  public void Dispose(){if(handle!=IntPtr.Zero){CloseHandle(handle);handle=IntPtr.Zero;}}
@@ -64,6 +66,13 @@ try{
   @{absent=$true;physicalHardwareId=$hw.UUID.ToLowerInvariant();runtimeSid=$expectedSid;checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}|ConvertTo-Json -Compress
   return
  }
+ if($inspection){
+  $classification=New-Object -ComObject 'Schedule.Service';$classification.Connect();$selected=$classification.GetFolder('\').GetTask('Aglit-Pipeline-Windows-Build')
+  Need ((Hash ([Text.Encoding]::UTF8.GetBytes([string]$selected.Xml)))-ceq$r.taskXmlSha256)
+  $selectedInstances=$selected.GetInstances(0);$stopped=([int]$selected.State-eq3-and$selectedInstances.Count-eq0)
+  if(-not$stopped){Need ([int]$selected.State-eq4-and$selectedInstances.Count-eq1-and[int]$selectedInstances.Item(1).EnginePID-eq$r.inspectionEnginePid)}
+ }
+ if($stopped){Need ([AglitListenerProcess]::Closed([int]$r.targetPid));Need ([AglitListenerProcess]::Closed([int]$r.inspectionEnginePid))}else{
  $target=New-Object AglitListenerProcess -ArgumentList ([int]$r.targetPid)
  Need ($target.Sid -ceq $expectedSid -and $target.Image -ieq $r.nodeExecutable)
  $proc=Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId='+$r.targetPid) -OperationTimeoutSec 5
@@ -71,6 +80,7 @@ try{
  $count=2;if($r.listenerKind -ceq 'build'){$count=3}
  Need ($argv.Count -eq $count -and $argv[0] -ieq $r.nodeExecutable -and $argv[1] -ceq $r.script)
  if($count -eq 3){Need ($argv[2] -ceq 'listen-builds')}
+ }
  $scriptStream=[IO.File]::Open($r.script,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
  try{Need ($scriptStream.Length -gt 0 -and $scriptStream.Length -le 1048576);$scriptBytes=New-Object byte[] ([int]$scriptStream.Length);Need ($scriptStream.Read($scriptBytes,0,$scriptBytes.Length) -eq $scriptBytes.Length);Need ((Hash $scriptBytes) -ceq $r.scriptSha256)}finally{$scriptStream.Dispose()}
  # Executable hash is checked from a read handle excluding writes/deletes; the
@@ -93,6 +103,15 @@ try{
  Need ($task.Definition.Actions.Count -eq 1 -and $task.Definition.Actions.Item(1).Type -eq 0)
  $action=$task.Definition.Actions.Item(1)
  Need ($action.Path -ieq 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -or $action.Path -ieq $r.nodeExecutable)
+ if($stopped){
+  Need ([int]$task.State-eq3-and$task.Enabled-eq$true-and$task.GetInstances(0).Count-eq0)
+  Need ([AglitListenerProcess]::Closed([int]$r.targetPid));Need ([AglitListenerProcess]::Closed([int]$r.inspectionEnginePid))
+  Need ((Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$r.taskXmlSha256)
+  $hwAfter=Get-CimInstance -ClassName Win32_ComputerSystemProduct -OperationTimeoutSec 5
+  Need ($hwAfter.UUID.ToLowerInvariant()-ceq$hw.UUID.ToLowerInvariant())
+  @{stoppedOriginal=$true;oldPid=[int]$r.targetPid;oldEnginePid=[int]$r.inspectionEnginePid;taskXmlSha256=$r.taskXmlSha256;taskDaclSha256=(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.GetSecurityDescriptor(4))));taskOwnerSid=$sd.Owner.Value;nodeSha256=$nodeHash;runtimeSid=$expectedSid;physicalHardwareId=$hw.UUID.ToLowerInvariant();checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}|ConvertTo-Json -Compress
+  return
+ }
  # Require this exact running native task instance, not just a registered name.
  $instances=$task.GetInstances(0);$engineIds=@();foreach($instance in $instances){$engineIds+=([int]$instance.EnginePID)}
  Need ($engineIds.Count -eq 1 -and $engineIds[0] -gt 0)
