@@ -9,6 +9,8 @@ const planLegacy=process.argv[2]==='--plan-legacy-dependencies';
 const recoverLegacy=process.argv[2]==='--recover-legacy-dependencies';
 const planGradle=process.argv.length===3&&process.argv[2]==='--plan-gradle-cache';
 const recoverGradle=process.argv.length===3&&process.argv[2]==='--recover-gradle-cache';
+const planLegacyNx=process.argv.length===3&&process.argv[2]==='--plan-legacy-nx-cache';
+const recoverLegacyNx=process.argv.length===3&&process.argv[2]==='--recover-legacy-nx-cache';
 const planManual=process.argv[2]==='--plan-manual-dependencies';
 const recoverManual=process.argv[2]==='--recover-manual-dependencies';
 const manualWorktree=process.argv[4],manualHead=process.argv[6];
@@ -25,7 +27,7 @@ if(retireSelectedTooling){
  for(let i=0;i<args.length;i+=2){if(args[i]!=='--source-sha'||! /^[a-f0-9]{40}$/.test(args[i+1])||toolingShas.includes(args[i+1]))throw Error('Invalid tooling source selection');toolingShas.push(args[i+1]);}
 }
 if(planTooling||recoverTooling){if(process.argv.length!==5||process.argv[3]!=='--owner-observation'||!path.isAbsolute(toolingObservation))throw Error('Exact private tooling owner observation required');}
-if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle&&!planTooling&&!recoverTooling&&!retireSelectedTooling&&!planManual&&!recoverManual)throw Error('Unknown Pipeline retention arguments');
+if(process.argv.length!==2&&!recoverCapacity&&!planLegacy&&!recoverLegacy&&!planGradle&&!recoverGradle&&!planTooling&&!recoverTooling&&!retireSelectedTooling&&!planManual&&!recoverManual&&!planLegacyNx&&!recoverLegacyNx)throw Error('Unknown Pipeline retention arguments');
 const legacyJobIds=[];
 if(planLegacy||recoverLegacy){
  const args=process.argv.slice(3);
@@ -45,7 +47,7 @@ function assertRecoveryLease(){
  const owner=JSON.parse(fs.readFileSync(file,'utf8'));
  if(Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)!==process.ppid||owner.pid!==process.ppid||owner.family!=='build'||!execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(path.join(sourceRoot,'scripts/deploy/with-heavy-deploy-lease.js')))throw Error('Recovery must be the original heavy lease child');
 }
-if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle||planTooling||recoverTooling||retireSelectedTooling||planManual||recoverManual)assertRecoveryLease();
+if(recoverCapacity||planLegacy||recoverLegacy||planGradle||recoverGradle||planTooling||recoverTooling||retireSelectedTooling||planManual||recoverManual||planLegacyNx||recoverLegacyNx)assertRecoveryLease();
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||!path.isAbsolute(config.repo)||!path.isAbsolute(config.stateDirectory))throw Error('Automatic retention needs verified macOS paths');
 const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
@@ -60,6 +62,16 @@ async function api(body){
  const {nativePackageManager}=require('./native-package-manager.cjs');
  const {pipelineRoot}=require('./pipeline-build-lane.cjs');
  const store=path.join(pipelineRoot(config),'shared','package-store');
+ let legacyNxDeferred=false;
+ const retireLegacyNx=apply=>{
+  const assertIdle=()=>{assertRecoveryLease();require('./pipeline-package-store.cjs').assertIdleLanes(pipelineRoot(config));};
+  const result=require('./pipeline-legacy-nx-cache-retention.cjs').retireLegacyNxCache({config,apply,assertIdle});
+  console.log(JSON.stringify({legacyNxCacheRetention:result}));
+  if(result.deferred)legacyNxDeferred=true;
+  return result;
+ };
+ if(planLegacyNx||recoverLegacyNx){if(retireLegacyNx(recoverLegacyNx).deferred)throw Error('Legacy Nx cache retirement deferred; no fallback');return;}
+
  if(planManual||recoverManual){
   const policy=require('./pipeline-package-store.cjs');
   const close=await policy.acquireStore({store,jobId:'idle-manual-worktree-dependency-retention',wait:false});
@@ -142,6 +154,7 @@ async function api(body){
   if(version.error||version.status!==0||typeof pin!=='string'||pin.split('+')[0]!=='pnpm@'+version.stdout.trim())throw Error('Capacity recovery requires the frozen package-manager pin');
  }
  if(!recoverCapacity){
+  retireLegacyNx(true);
   assertRecoveryLease();
   const policy=require('./pipeline-package-store.cjs');
   let jobs;
@@ -194,4 +207,5 @@ async function api(body){
   process.stdout.write(result.stdout||'');
   if(result.stderr)process.stderr.write(result.stderr.slice(-2000));
  }
+ if(legacyNxDeferred)throw Error('Legacy Nx cache retirement deferred; other independent retention completed');
 })().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -584,3 +584,12 @@ Use the bounded `share-registered-generated-inputs.py` migration for exact
 registered, inactive sources; preserve every byte, index, authored edit and path.
 Measure private allocation and actual free bytes, and verify fresh task-worktree
 creator sharing separately before claiming this source of duplication is fixed.
+
+
+When Pipeline moves a cache namespace, include the abandoned predecessor in
+retention. Agle retained 144 validated global Nx v1 entries (1.67 GB) after v2
+lanes took over. Use the bounded legacy Nx collector through the original idle
+heavy-lease entry point described in the storage lifecycle guide. Preserve
+current v2 caches, signed artifacts and unknown/owned entries; namespace age
+alone never grants deletion. Native eligibility and merged code are separate
+from actual cleanup and installed next-pass adoption.
