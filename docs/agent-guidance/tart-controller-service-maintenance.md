@@ -16,6 +16,15 @@ Both local and Tart registrations must match the requested VM name. The input
 field set remains closed; the artifact receipt and strict native publisher
 signature are checked before installation.
 
+Sample actual free bytes on the original physical host before materialization or
+staging; guest filesystem free space does not establish host headroom. Retain the
+canonical physical staging floor and machine/device leases. Maintenance staging
+uses the existing `clone-controller-app.py` native APFS `CLONE_FORCE` boundary,
+with no data-copy fallback. Its private operation uses the ordinary `Aglit AI.app`
+leaf required by that helper. Digest and deep strict signature checks still run
+after cloning. Resume also protects the earlier `candidate.app` staging name;
+an uncompleted copy at either name requires inspection.
+
 An older shell may report `persistentPublisher: null` because its retained
 runtime owns capture. The helper now accepts that explicit absence. Undefined,
 malformed, dead or nonpositive publisher states remain refused. A present
