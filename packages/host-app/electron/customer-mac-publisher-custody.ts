@@ -1,11 +1,11 @@
-/** Build-only publisher admission custody. Never follows a bundle link outside its signed tree. */
+/** Native publisher admission custody. Never follows a bundle link outside its signed tree. */
 import type fs from 'node:fs';
 import path from 'node:path';
 
 const stamp = (s: fs.BigIntStats) => [s.dev, s.ino, s.uid, s.gid, s.mode, s.nlink, s.size, s.mtimeNs, s.ctimeNs];
 type Entry = { file: string; stamp: bigint[]; link?: string };
 
-export async function sealQualificationPublisherBundle(physicalFs: typeof fs, bundle: string, rejected: () => Error) {
+export async function sealCustomerMacPublisherBundle(physicalFs: typeof fs, bundle: string, rejected: () => Error) {
   const uid = process.getuid?.();
   if (!uid || !path.isAbsolute(bundle) || await physicalFs.promises.realpath(bundle) !== bundle) throw rejected();
   const entries: Entry[] = []; let bytes = 0n;
@@ -13,7 +13,9 @@ export async function sealQualificationPublisherBundle(physicalFs: typeof fs, bu
   const capture = async (file: string): Promise<void> => {
     if (entries.length >= 8192 || !inside(file)) throw rejected();
     const stat = await physicalFs.promises.lstat(file, { bigint: true });
-    if (stat.uid !== BigInt(uid)) throw rejected();
+    // Customer installs can be owned by the logged-in user or the OS installer.
+    // Every observed owner remains pinned; a different local user's tree rejects.
+    if (stat.uid !== BigInt(uid) && stat.uid !== 0n) throw rejected();
     const entry: Entry = { file, stamp: stamp(stat) }; entries.push(entry);
     if (stat.isSymbolicLink()) {
       entry.link = await physicalFs.promises.readlink(file);

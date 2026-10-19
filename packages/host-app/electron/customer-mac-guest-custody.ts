@@ -1,5 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { CustomerMacFactoryConsumer } from './customer-mac-factory-consumer';
+import { sealCustomerMacPublisherBundle } from './customer-mac-publisher-custody';
 import { canonicalDesktopJson } from './customer-mac-desktop-credential-store';
 import { validateCustomerMacFactoryRuntimeProvenance, type NativeCustomerMacFactoryRuntime, type CustomerMacFactoryRuntimeProvenance } from './customer-mac-factory-runtime-handoff';
 import { createHash, randomUUID } from 'node:crypto';
@@ -68,7 +69,10 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
   private tart?: string;
   private tartSha256?: string;
   private readonly setupScopes = new Map<string, () => Promise<void>>();
-  private publisherCheckedAt = 0;
+  private publisherBundle?: Promise<Awaited<ReturnType<typeof sealCustomerMacPublisherBundle>>>;
+  private publisherCheck?: Promise<void>;
+  private publisherAdmitted = false;
+  private publisherFailed = false;
   private activeScope?: () => Promise<void>;
   private polling = false;
   private progress?: { vmId: string; phase: string; downloadedBytes?: number };
@@ -230,19 +234,38 @@ export class CustomerMacGuestCustody implements NativeCustomerGuestCustody {
     catch { throw new Error(`Customer setup command failed: ${path.basename(executable)}`); }
   }
   private async verifyPublisher(force = false) {
-    const bundle = this.deps.appBundle;
-    if (!path.isAbsolute(bundle) || !bundle.endsWith('.app')) throw new Error('Installed signed app required');
-    const currentDigest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
-    if (this.installedDigest && currentDigest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
-    if (!force && Date.now() - this.publisherCheckedAt < 5000) return;
-    await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
-      `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (${team})"`, bundle]);
-    await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
-    const bundleId = await this.command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')]);
-    if (bundleId !== 'ai.aglit.desktop') throw new Error('Shared installed Aglit app required');
-    const digest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
-    if (this.installedDigest && digest !== this.installedDigest) throw new Error('Installed app changed; restart setup');
-    this.installedDigest = digest; this.publisherCheckedAt = Date.now();
+    const rejected = () => new Error('Installed app changed or publisher admission unavailable; restart setup');
+    try {
+      this.deps.assertRuntime();
+      if (this.closed || this.publisherFailed || this.cancellation.signal.aborted) throw rejected();
+      const bundle = this.deps.appBundle;
+      if (!path.isAbsolute(bundle) || !bundle.endsWith('.app')) throw rejected();
+      const physicalFs = require('original-fs') as typeof fs;
+      const sealed = await (this.publisherBundle ??= sealCustomerMacPublisherBundle(physicalFs, bundle, rejected));
+      await sealed.stable();
+      const currentDigest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
+      if (this.installedDigest && currentDigest !== this.installedDigest) throw rejected();
+      if (force || !this.publisherAdmitted) {
+        // Existing explicit setup/activation gates still assess native policy.
+        // Owner/guardian checks prove the same admitted code while one runs.
+        const checking = this.publisherCheck ??= (async () => {
+          await this.command('/usr/bin/codesign', ['--verify', '--deep', '--strict', '-R',
+            `=anchor apple generic and certificate leaf[subject.OU] = "${team}" and certificate leaf[subject.CN] = "Developer ID Application: Aglit AI, Inc. (${team})"`, bundle]);
+          await this.command('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle]);
+          const bundleId = await this.command('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')]);
+          if (bundleId !== 'ai.aglit.desktop') throw rejected();
+          await sealed.stable();
+          const digest = await this.digest(path.join(bundle, 'Contents/Resources/app.asar'));
+          if (digest !== currentDigest || this.publisherFailed || this.cancellation.signal.aborted) throw rejected();
+          this.installedDigest = digest; this.publisherAdmitted = true;
+        })();
+        try { await checking; } finally { if (this.publisherCheck === checking) this.publisherCheck = undefined; }
+      }
+      await sealed.stable();
+      if (this.publisherFailed || this.cancellation.signal.aborted) throw rejected();
+    } catch (error) {
+      this.publisherFailed = true; this.publisherAdmitted = false; this.cancellation.abort(); throw error;
+    }
   }
   private async appArtifact() {
     await this.verifyPublisher(true);

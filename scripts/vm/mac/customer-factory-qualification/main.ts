@@ -11,7 +11,7 @@ import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../p
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
 import { checkCustomerMacDesktopContract } from '../../../../packages/desktop-app/electron/customer-mac-desktop-credential-store';
 import { parseCustomerMacFactoryQualificationInput } from './input';
-import { sealQualificationPublisherBundle } from './publisher-custody';
+import { sealCustomerMacPublisherBundle } from '../../../../packages/host-app/electron/customer-mac-publisher-custody';
 import { PhysicalCustody, publicNative } from './physical-custody';
 import { qualificationPhase, qualificationContext, restoreQualificationContext, recordQualificationFailure,
   qualificationGuard, reportQualificationFailure } from './runtime-diagnostic';
@@ -132,7 +132,7 @@ async function main() {
     qualificationPhase('app-physical-asar-digest', 'Custody.hash');
     const asarSha256 = await custody.hash(asar, 1024 ** 3);
     qualificationPhase('publisher-bundle-seal', 'PublisherBundle.seal');
-    const publisherBundle = await sealQualificationPublisherBundle(physicalFs, bundle, rejected);
+    const publisherBundle = await sealCustomerMacPublisherBundle(physicalFs, bundle, rejected);
     let publisherAdmitted = false; let publisherCheck: Promise<void> | undefined;
     const assessPublisher = async () => {
       const caller = qualificationContext();
