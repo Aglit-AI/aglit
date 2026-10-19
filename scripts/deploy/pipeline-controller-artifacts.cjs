@@ -141,7 +141,10 @@ async function assembleControllerRevision(options){
  const stat=fs.lstatSync(output),owned={dev:stat.dev,ino:stat.ino,real:fs.realpathSync(output)};
  try{
  const app=path.join(options.outputDirectory,'Aglit AI.app');
- fs.cpSync(baseline.sourceApp,app,{recursive:true,dereference:false,verbatimSymlinks:true,errorOnExist:true,force:false,mode:fs.constants.COPYFILE_FICLONE});
+ // Agle's Node 26 reports FICLONE success while allocating private copies.
+ // Native CLONE_FORCE preserves the signed bundle and refuses a full-copy fallback.
+ const cloned=JSON.parse(execFileSync('/usr/bin/python3',[path.join(__dirname,'clone-controller-app.py'),baseline.sourceApp,app],{encoding:'utf8',timeout:150000,maxBuffer:65536}));
+ if(cloned.version!==1||cloned.method!=='native-copyfile-clone-force')throw Error('Native controller clone was not verified');
  const assembled=runtimeRecord(app);
  const baselineManifest=path.join(options.outputDirectory,'baseline-build-info.json');
  fs.writeFileSync(baselineManifest,JSON.stringify(before.info),{flag:'wx',mode:0o600});
