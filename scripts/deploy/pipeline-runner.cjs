@@ -49,7 +49,7 @@ const inspecting=process.argv[2]==='inspect';
 const credentialPath=buildMode?config.buildCredentialPath:config.commandCredentialPath;
 const token=inspecting?'':(!updatingListeners&&!inspectingListeners&&(buildMode?process.env.PIPELINE_BUILD_TOKEN:process.env.PIPELINE_RUNNER_TOKEN))||(credentialPath&&fs.readFileSync(credentialPath,'utf8').trim());
 if(!token&&!inspecting)throw Error('Pipeline credential is unavailable');
-const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
+const endpoint=require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config);
 const ingress=inspecting?'':config.ingressCredentialPath&&fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!inspecting&&!ingress)throw Error('Private pipeline ingress credential unavailable');
 let runnerConnection;

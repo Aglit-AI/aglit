@@ -7,6 +7,19 @@ import type { PipelineWakeChannel } from './pipeline-runner-wake';
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 type Qualification = components['schemas']['PipelineNativeDesktopQualification'];
 type Attachment = { scope: PipelineRunnerScope; credential: string; ingress: string; channel: string; qualification?: Qualification };
+/** Shared native/cloud runner authentication; no claimed actor or device grants access. */
+export async function runnerConnectionAttachment(request: Request, env: PipelineEnv): Promise<Attachment | Response> {
+  const scope = await pipelineRunnerScope(request, env);
+  const ingress = request.headers.get('x-aglit-pipeline-ingress');
+  if (!scope || !env.PIPELINE_INGRESS_TOKEN || ingress !== env.PIPELINE_INGRESS_TOKEN)
+    return Response.json({ error: 'Runner authentication required' }, { status: 401 });
+  const url = new URL(request.url), channel = url.searchParams.get('channel');
+  if (!channel || [...url.searchParams.keys()].some(key => key !== 'channel') ||
+      !(scope === 'build-runner' ? channel === 'builds' : channel === 'commands' || channel === 'inventory'))
+    return Response.json({ error: 'Invalid runner channel' }, { status: 400 });
+  return { scope, channel, credential: await runnerCredentialDigest(request.headers.get('authorization')!),
+    ingress: await runnerCredentialDigest(ingress) };
+}
 /** Metadata-free wakeups and existing strict runner operations over hibernating sockets. */
 export class PipelineRunnerSockets {
   private qualifiedMacBuild: Qualification | null = null;
@@ -15,24 +28,22 @@ export class PipelineRunnerSockets {
   private env:PipelineEnv;
   private qualifies:(proof:Qualification,channel:string,ticket?:string)=>boolean;
   constructor(ctx:DurableObjectState,env:PipelineEnv,qualifies:(proof:Qualification,channel:string,ticket?:string)=>boolean){this.ctx=ctx;this.env=env;this.qualifies=qualifies;}
-  async connect(request: Request): Promise<Response> {
-    const scope = await pipelineRunnerScope(request, this.env);
-    const ingress = request.headers.get('x-aglit-pipeline-ingress');
-    if (!scope || !this.env.PIPELINE_INGRESS_TOKEN || ingress !== this.env.PIPELINE_INGRESS_TOKEN)
-      return Response.json({ error: 'Runner authentication required' }, { status: 401 });
-    const url = new URL(request.url), channel = url.searchParams.get('channel');
-    if (!channel || [...url.searchParams.keys()].some(key => key !== 'channel') ||
-        !(scope === 'build-runner' ? channel === 'builds' : channel === 'commands' || channel === 'inventory'))
-      return Response.json({ error: 'Invalid runner channel' }, { status: 400 });
-    const pair = new WebSocketPair();
-    const client = pair[0], server = pair[1];
-    this.ctx.acceptWebSocket(server as unknown as WorkerWebSocket, [scope, channel]);
-    server.serializeAttachment({ scope, channel,
-      credential: await runnerCredentialDigest(request.headers.get('authorization')!),
-      ingress: await runnerCredentialDigest(ingress),
-    } satisfies Attachment);
+  private attach(server: WorkerWebSocket, attachment: Attachment): void {
+    this.ctx.acceptWebSocket(server, [attachment.scope, attachment.channel]);
+    server.serializeAttachment(attachment);
     server.send(JSON.stringify({ type: 'wake', nativeDesktopQualification: 1, nativeWindowsDesktopQualification: 2 }));
-    return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+  }
+  async accept(request: Request, server: WorkerWebSocket): Promise<Response | undefined> {
+    const attachment = await runnerConnectionAttachment(request, this.env);
+    if (attachment instanceof Response) return attachment;
+    this.attach(server, attachment);
+  }
+  async connect(request: Request): Promise<Response> {
+    const attachment = await runnerConnectionAttachment(request, this.env);
+    if (attachment instanceof Response) return attachment;
+    const pair = new WebSocketPair();
+    this.attach(pair[1] as unknown as WorkerWebSocket, attachment);
+    return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
   }
   private async current(socket: WorkerWebSocket): Promise<Attachment | null> {
     if (socket.readyState !== 1) return null;

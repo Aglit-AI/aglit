@@ -199,9 +199,17 @@ export interface GeneratedPublicApiRoutes {
   };
   '/pipeline/runner/connection': {
     input: {
-  "channel": "commands" | "builds" | "inventory";
+  "channel": "commands" | "builds" | "inventory" | "controller";
 };
     output: unknown;
+  };
+  '/pipeline/service-controls': {
+    input: components['schemas']['PipelineDeviceServiceControl'];
+    output: components['schemas']['PipelineDeviceServiceStatus'];
+  };
+  '/pipeline/service-status': {
+    input: {};
+    output: components['schemas']['PipelineDeviceServiceStatus'];
   };
   '/subdomains/register-device': {
     input: components['schemas']['PublicApiDeviceTunnelRegistrationRequest'];
@@ -961,6 +969,22 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'api',
     responseKind: 'void',
+    requestBodyKeys: null,
+  },
+  '/pipeline/service-controls': {
+    pathTemplate: '/pipeline/service-controls',
+    method: 'POST',
+    methods: ["POST"],
+    target: 'api',
+    responseKind: 'json',
+    requestBodyKeys: ["action","requestId","expectedRevision","deviceId","transferId"],
+  },
+  '/pipeline/service-status': {
+    pathTemplate: '/pipeline/service-status',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'json',
     requestBodyKeys: null,
   },
   '/subdomains/register-device': {

@@ -30,6 +30,7 @@ import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parsePipelineCommand, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, retainedWorkOnly, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
+  PIPELINE_DEVICE_SERVICE_READY?: string;
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
 };
@@ -776,6 +777,9 @@ export class PipelineState {
       const current = this.read(job.id)!;
       if (current.state === 'dispatching') { current.state = 'uncertain'; current.error = 'GitHub dispatch was not confirmed; reconcile workflow runs before creating another build'; this.save(current); }
     }
+  }
+  async acceptRunnerSocket(request: Request, socket: import('@cloudflare/workers-types').WebSocket): Promise<Response | undefined> {
+    return this.runnerSockets.accept(request,socket);
   }
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')

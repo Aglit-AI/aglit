@@ -394,18 +394,53 @@ paths:
         '400': { description: Unknown or invalid inputs }
         '403': { description: Verified Allen actor and same-origin request required }
         '409': { description: Stale policy revision or release }
+  /api/pipeline/service-status:
+    get:
+      operationId: pipeline_device_service_status
+      summary: Read the current Pipeline service location on demand
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Verified service location and availability
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelineDeviceServiceStatus' }
+        '401': { description: Human authentication required }
+        '403': { description: Verified Pipeline operator required }
+  /api/pipeline/service-controls:
+    post:
+      operationId: pipeline_device_service_control
+      summary: Move Pipeline coordination to its original registered device
+      description: Operator-only, same-origin control. Freezes the cloud authority before a verified, hashed state transfer; no second scheduler can activate. Existing jobs, leases, policies and native ownership remain intact.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PipelineDeviceServiceControl' }
+      responses:
+        '200':
+          description: Current verified service transition
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PipelineDeviceServiceStatus' }
+        '400': { description: Invalid or unknown control fields }
+        '401': { description: Human authentication required }
+        '403': { description: Verified non-impersonating Pipeline operator required }
+        '409': { description: State changed, native work still active, or original service unavailable }
+        '503': { description: Pipeline device service unavailable }
   /api/pipeline/runner/connection:
     get:
       operationId: pipeline_runner_connection
-      x-websocket-client-message: { $ref: '#/components/schemas/PipelineRunnerSocketRequest' }
-      x-websocket-server-message: { $ref: '#/components/schemas/PipelineRunnerSocketEvent' }
-      description: Authenticated private runner wakeups and strict runner RPCs over a hibernating WebSocket. Requires the existing runner and private ingress credentials.
+      x-websocket-client-message: { oneOf: [{ $ref: '#/components/schemas/PipelineRunnerSocketRequest' }, { $ref: '#/components/schemas/PipelineRunnerQualificationFrame' }, { $ref: '#/components/schemas/PipelineDeviceClientFrame' }] }
+      x-websocket-server-message: { oneOf: [{ $ref: '#/components/schemas/PipelineRunnerSocketEvent' }, { $ref: '#/components/schemas/PipelineDeviceServerFrame' }] }
+      description: Authenticated private runner wakeups and strict runner RPCs over a hibernating WebSocket. Requires the existing runner and private ingress credentials. The controller channel additionally requires a fresh challenge signed by the original registered device; transferring authority requires an authenticated human operator.
       security: [{ pipelineRunnerToken: [] }]
       parameters:
         - in: query
           name: channel
           required: true
-          schema: { type: string, enum: [commands, builds, inventory] }
+          schema: { type: string, enum: [commands, builds, inventory, controller] }
       responses:
         '101': { description: Authorized runner connection upgraded }
         '400': { description: Invalid channel or upgrade }
@@ -4551,6 +4586,207 @@ components:
               operationState: { type: string, enum: [idle, active, unknown] }
               reason: { type: string, enum: [verified, retained-work-only, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable, controller-guard-rejected] }
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
+    PipelineDeviceServiceStatus:
+      type: object
+      additionalProperties: false
+      required: [location, deviceId, deviceName, connected, revision, canMove]
+      properties:
+        location: { type: string, enum: [cloud, moving, device], readOnly: true }
+        deviceId: { type: string, const: 6274c588cc041450, readOnly: true }
+        deviceName: { type: string, readOnly: true }
+        connected: { type: boolean, readOnly: true }
+        revision: { type: integer, minimum: 0, readOnly: true }
+        canMove: { type: boolean, readOnly: true }
+        reason: { type: string, maxLength: 300, readOnly: true }
+        source: { type: string, pattern: '^[a-f0-9]{40}$', readOnly: true }
+        transferId: { type: string, format: uuid, readOnly: true }
+    PipelineDeviceServiceControl:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, expectedRevision, deviceId]
+          properties:
+            action: { type: string, const: move-to-device }
+            requestId: { type: string, format: uuid }
+            expectedRevision: { type: integer, minimum: 0 }
+            deviceId: { type: string, const: 6274c588cc041450 }
+        - type: object
+          additionalProperties: false
+          required: [action, requestId, expectedRevision, transferId]
+          properties:
+            action: { type: string, const: cancel-move }
+            requestId: { type: string, format: uuid }
+            expectedRevision: { type: integer, minimum: 0 }
+            transferId: { type: string, format: uuid }
+    PipelineDeviceExportRequest:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, transferId]
+          properties:
+            action: { type: string, const: abort }
+            transferId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [action]
+          properties:
+            action: { type: string, const: status }
+        - type: object
+          additionalProperties: false
+          required: [action, transferId]
+          properties:
+            action: { type: string, const: manifest }
+            transferId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [action, transferId, chain, tableIndex, afterRowId]
+          properties:
+            action: { type: string, const: page }
+            transferId: { type: string, format: uuid }
+            chain: { type: string, pattern: '^[a-f0-9]{64}$' }
+            tableIndex: { type: integer, minimum: 0 }
+            afterRowId: { type: [integer, 'null'] }
+        - type: object
+          additionalProperties: false
+          required: [action, transferId, manifestHash, chain]
+          properties:
+            action: { type: string, const: activate }
+            transferId: { type: string, format: uuid }
+            manifestHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+            chain: { type: string, pattern: '^[a-f0-9]{64}$' }
+    PipelineDeviceHello:
+      type: object
+      additionalProperties: false
+      required: [type, version, deviceId, source, epoch, nonce, signature]
+      properties:
+        type: { type: string, const: hello }
+        version: { type: integer, const: 1 }
+        deviceId: { type: string, const: 6274c588cc041450 }
+        source: { type: string, pattern: '^[a-f0-9]{40}$' }
+        epoch: { type: [string, 'null'], format: uuid }
+        nonce: { type: string, format: uuid }
+        signature: { type: string, pattern: '^[A-Za-z0-9+/]+={0,2}$', maxLength: 1024 }
+    PipelineDeviceClientFrame:
+      oneOf:
+        - { $ref: '#/components/schemas/PipelineDeviceHello' }
+        - type: object
+          additionalProperties: false
+          required: [type, epoch, manifestHash]
+          properties:
+            type: { type: string, const: activated }
+            epoch: { type: string, format: uuid }
+            manifestHash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        - type: object
+          additionalProperties: false
+          required: [type, id, status, body]
+          properties:
+            type: { type: string, const: response }
+            id: { type: string, format: uuid }
+            status: { type: integer, minimum: 200, maximum: 599 }
+            body: { type: object, additionalProperties: true }
+        - type: object
+          additionalProperties: false
+          required: [type, id, body]
+          properties:
+            type: { type: string, const: device-request }
+            id: { type: string, format: uuid }
+            body: { $ref: '#/components/schemas/PipelineDeviceExportRequest' }
+        - type: object
+          additionalProperties: false
+          required: [type, socketId, message]
+          properties:
+            type: { type: string, const: runner-event }
+            socketId: { type: string, format: uuid }
+            message: { type: string, maxLength: 2097152 }
+        - type: object
+          additionalProperties: false
+          required: [type, socketId, code]
+          properties:
+            type: { type: string, const: runner-close }
+            socketId: { type: string, format: uuid }
+            code: { type: integer, minimum: 1000, maximum: 4999 }
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, const: ping }
+    PipelineDeviceServerFrame:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type, version, deviceId, nonce]
+          properties:
+            type: { type: string, const: challenge }
+            version: { type: integer, const: 1 }
+            deviceId: { type: string, const: 6274c588cc041450 }
+            nonce: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [type, location, epoch]
+          properties:
+            type: { type: string, const: ready }
+            location: { type: string, enum: [cloud, moving, device] }
+            epoch: { type: [string, 'null'], format: uuid }
+            transferId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [type, id, operation, body]
+          properties:
+            type: { type: string, const: request }
+            id: { type: string, format: uuid }
+            operation: { type: string, enum: [snapshot, source, command, control, runner, build-runner, recovery-capabilities, service-prepare] }
+            body: { type: object, additionalProperties: true }
+            actor: { type: string, format: email }
+        - type: object
+          additionalProperties: false
+          required: [type, id, status, body]
+          properties:
+            type: { type: string, const: device-response }
+            id: { type: string, format: uuid }
+            status: { type: integer, minimum: 200, maximum: 599 }
+            body: { type: object, additionalProperties: true }
+        - type: object
+          additionalProperties: false
+          required: [type, transferId]
+          properties:
+            type: { type: string, const: transfer }
+            transferId: { type: string, format: uuid }
+        - type: object
+          additionalProperties: false
+          required: [type, socketId, scope, channel]
+          properties:
+            type: { type: string, const: runner-open }
+            socketId: { type: string, format: uuid }
+            scope: { type: string, enum: [runner, build-runner] }
+            channel: { type: string, enum: [builds, commands, inventory] }
+        - type: object
+          additionalProperties: false
+          required: [type, socketId, message]
+          properties:
+            type: { type: string, const: runner-message }
+            socketId: { type: string, format: uuid }
+            message: { type: string, maxLength: 128000 }
+        - type: object
+          additionalProperties: false
+          required: [type, socketId, code]
+          properties:
+            type: { type: string, const: runner-close }
+            socketId: { type: string, format: uuid }
+            code: { type: integer, minimum: 1000, maximum: 4999 }
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, const: pong }
+    PipelineRunnerQualificationFrame:
+      type: object
+      additionalProperties: false
+      required: [type, proof, ticket]
+      properties:
+        type: { type: string, const: native-desktop-qualification }
+        proof: { $ref: '#/components/schemas/PipelineNativeDesktopQualification' }
+        ticket: { type: string, format: uuid }
+        serverClock: { type: integer, const: 1 }
     PipelineRunnerSocketRequest:
       type: object
       additionalProperties: false
@@ -4566,6 +4802,8 @@ components:
           required: [type]
           properties:
             type: { type: string, const: wake }
+            nativeDesktopQualification: { type: integer, const: 1 }
+            nativeWindowsDesktopQualification: { type: integer, const: 2 }
         - type: object
           additionalProperties: false
           required: [type, id, status, body]
@@ -4574,6 +4812,14 @@ components:
             id: { type: string, format: uuid }
             status: { type: integer, minimum: 200, maximum: 599 }
             body: { type: object, additionalProperties: true }
+            serverCheckedAt: { type: integer, minimum: 1 }
+        - type: object
+          additionalProperties: false
+          required: [type, qualificationCheckedAt, serverCheckedAt]
+          properties:
+            type: { type: string, const: native-desktop-qualified }
+            qualificationCheckedAt: { type: integer, minimum: 1 }
+            serverCheckedAt: { type: integer, minimum: 1 }
     PipelineRunnerRequest:
       oneOf:
         - {"type":"object","additionalProperties":false,"required":["action","jobId","lease","planDigest","oldPid","listenerKind"],"properties":{"action":{"const":"listener-prepare"},"jobId":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"lease":{"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},"planDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"oldPid":{"type":["integer","null"],"minimum":1},"listenerKind":{"enum":["build","commands"]},"profile":{"$ref":"#/components/schemas/PipelineWindowsDesktopProfile"},"initialCommandListener":{"const":true}},"allOf":[{"if":{"required":["initialCommandListener"]},"then":{"required":["profile"],"properties":{"listenerKind":{"const":"commands"},"oldPid":{"const":null}}},"else":{"properties":{"oldPid":{"type":"integer","minimum":1}}}}]}
@@ -5172,6 +5418,7 @@ components:
         - inventory
         - localCanaryUrl
       properties:
+        service: { $ref: '#/components/schemas/PipelineDeviceServiceStatus' }
         currentGuestDeployments: {type: object, readOnly: true, maxProperties: 8, additionalProperties: {$ref: '#/components/schemas/PipelineJob'}, description: Latest original guest deployment only when successful and bound to fresh current inventory. Pending or failed replacements expose no eligible renewal target.}
         teams:
           type: array

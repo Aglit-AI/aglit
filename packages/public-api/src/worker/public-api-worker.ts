@@ -1273,4 +1273,4 @@ export { UserNotificationEventState } from './notification-event-state';
 
 export { MusicJobState } from './music-job-state';
 
-export { PipelineState } from './pipeline-state';
+export { PipelineDeviceState, PipelineDeviceState as PipelineState } from './pipeline-device-state';

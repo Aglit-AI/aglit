@@ -5,7 +5,7 @@ const {PipelineRunnerConnection}=require('./pipeline-runner-connection.cjs');
 const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
 if(process.platform!=='darwin'||process.arch!=='arm64')throw Error('A native Mac resource inspector is required');
 const token=fs.readFileSync(config.buildCredentialPath,'utf8').trim(),ingress=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
-const endpoint='https://pipeline.aglit.ai/api/pipeline/runner';
+const endpoint=require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config);
 const connection=new PipelineRunnerConnection({endpoint,token,ingress,dependencyRoot:process.env.AGLIT_PIPELINE_RESOURCE_DEPENDENCY_ROOT||path.resolve(__dirname,'../..'),channel:'builds'});
 const lock=path.join(config.stateDirectory,'resource-inspector.lock');
 const fd=fs.openSync(lock,'wx',0o600);fs.writeSync(fd,String(process.pid));

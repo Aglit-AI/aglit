@@ -1,6 +1,7 @@
 import { canonicalPipelinePagePath } from './pipeline-catalog';
 import { pipelineRunnerScope } from './pipeline-runner-auth';
 import { isPipelineOperator } from './pipeline-access';
+import {parseDeviceServiceControl} from './pipeline-device-protocol';
 import { parseControl } from './pipeline-policy';
 import { Hono, type Context } from 'hono';
 import { parsePipelineCommand, strictObject } from './pipeline-contract';
@@ -45,6 +46,12 @@ pipelineApp.use('*',async(c,next)=>{const url=new URL(c.req.url);if(c.req.method
 pipelineApp.get('/pipeline/login', c => renderStandaloneSignIn(c,'Pipeline','/'));
 pipelineApp.get('/pipeline',renderPipelinePage);
 pipelineApp.get('/api/pipeline', c => state(c,'snapshot'));
+pipelineApp.get('/api/pipeline/service-status',c=>state(c,'service-status'));
+pipelineApp.post('/api/pipeline/service-controls',async c=>{
+  if(c.req.header('Origin')!==new URL(c.req.url).origin)return c.json({error:'Same-origin service control required'},403);
+  try{const text=await c.req.text();if(text.length>4096)throw Error('Service control too large');return state(c,'service-control',parseDeviceServiceControl(JSON.parse(text)));}
+  catch(error){return c.json({error:error instanceof Error?error.message:'Invalid service control'},400);}
+});
 pipelineApp.get('/api/pipeline/native-recovery-capabilities',c=>state(c,'recovery-capabilities'));
 pipelineApp.get('/api/pipeline/commits', async c => {
   // Native source observations include exact adapter capabilities; a direct

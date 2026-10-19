@@ -13,12 +13,12 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   let activeActions=0,actionRevision=0;
   let pageActive=true;
   const pageReads=new Set<AbortController>();
-  const stopPageReads=()=>{for(const controller of pageReads)controller.abort();pageReads.clear();};
+  const stopPageReads=()=>{for(const controller of pageReads)controller.abort('page-inactive');pageReads.clear();};
   const button = (label: string, run: () => Promise<void>) => actionButton(label, async()=>{
     activeActions++;actionRevision++;try{await run();}finally{activeActions--;}
   }, {
     before: () => { message.textContent = ''; },
-    onError: error => { message.textContent = error instanceof Error ? error.message : 'Request failed'; const dialogError = document.querySelector('.dialog-error'); if (dialogError) dialogError.textContent = message.textContent; },
+    onError: error => { if(error instanceof DOMException&&error.name==='AbortError')return; message.textContent = error instanceof Error ? error.message : 'Request failed'; const dialogError = document.querySelector('.dialog-error'); if (dialogError) dialogError.textContent = message.textContent; },
   });
   function askOperator(question:string,reasonRequired=false,entryLabel?:string):Promise<string|null>{
     return new Promise(resolve=>{
@@ -38,7 +38,10 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       dialog.showModal();(reason||cancel).focus();
     });
   }
+  const pageVisible=()=>pageActive&&document.visibilityState==='visible';
+  const inactiveRead=()=>new DOMException('Pipeline page is inactive','AbortError');
   async function api(name:string,body?:unknown){
+    if(!body&&!pageVisible())throw inactiveRead();
     const csrf=document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith('aglit_csrf_token='));
     const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);
     if(!body)pageReads.add(controller);
@@ -46,10 +49,21 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       const response=await fetch(routes[name],{method:body?'POST':'GET',credentials:'same-origin',signal:controller.signal,headers:body?{'Content-Type':'application/json','X-AGLIT-CSRF':csrf?decodeURIComponent(csrf.split('=').slice(1).join('=')):''}:{},body:body?JSON.stringify(body):undefined});
       if(response.status===401||response.status===403)throw Error('Your Pipeline session needs attention. Reload to sign in again.');
       const data=await response.json() as {error?:string};if(!response.ok)throw Error(data.error||'Request failed');return data;
-    }catch(error){if(controller.signal.aborted)throw Error('Pipeline request timed out. Your last view is still shown; retry Refresh.');throw error;}finally{clearTimeout(timeout);pageReads.delete(controller);}
+    }catch(error){if(!body&&(!pageVisible()||controller.signal.reason==='page-inactive'))throw inactiveRead();if(controller.signal.aborted)throw Error('Pipeline request timed out. Your last view is still shown; retry Refresh.');throw error;}finally{clearTimeout(timeout);pageReads.delete(controller);}
   }
   async function command(body:Record<string,unknown>){await api('command',{...body,requestId:crypto.randomUUID()});await refresh();}
   type Snapshot=components['schemas']['PipelineSnapshot'];
+  type ServiceStatus=components['schemas']['PipelineDeviceServiceStatus'];
+  function renderService(service?:ServiceStatus){
+    if(!service||!pageVisible())return;
+    const root=document.querySelector('#pipeline-service');if(!root)return;root.replaceChildren();
+    append(root,element('p',service.location==='device'?'Pipeline runs on '+service.deviceName+(service.connected?'':' · Reconnecting'):service.location==='moving'?'Moving Pipeline to '+service.deviceName:'Pipeline runs on Cloudflare'));
+    if(service.reason)append(root,element('small',service.reason,'muted'));
+    const submit=async(body:Record<string,unknown>)=>{const status=await api('serviceControl',{...body,requestId:crypto.randomUUID(),expectedRevision:service.revision}) as ServiceStatus;renderService(status);if(status.location!=='moving')await refresh();};
+    if(service.canMove)append(root,button('Run on '+service.deviceName,async()=>{if(await askOperator('Move Pipeline coordination to '+service.deviceName+'? Existing jobs and release policies will be preserved.'))await submit({action:'move-to-device',deviceId:service.deviceId});}));
+    if(service.location==='moving'&&service.transferId)append(root,button('Cancel move',async()=>{await submit({action:'cancel-move',transferId:service.transferId});}));
+  }
+
   const cleanupLabel=(job:Job,id:string)=>{
     const capacity=job.maintenanceCapacity?.[id];
     if(capacity&&cleanupCompleted(job,id))return 'Capacity satisfied · '+(capacity.diskFreeBytes/1e9).toFixed(1)+' GB free';
@@ -65,7 +79,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   const syncState=document.querySelector<HTMLElement>('#sync-state')!;
   async function commits(force:boolean){
     if(!force&&sourceCache&&Date.now()-sourceCheckedAt<120000)return sourceCache;
-    try{sourceCache=await api('commits') as Source;sourceCheckedAt=Date.now();return sourceCache;}catch{sourceCache=null;return null;}
+    try{sourceCache=await api('commits') as Source;sourceCheckedAt=Date.now();return sourceCache;}catch(error){if(error instanceof DOMException&&error.name==='AbortError')return sourceCache;sourceCache=null;return null;}
   }
   function refresh(forceCommits=false):Promise<void>{
     refreshAgain=true;refreshCommits=refreshCommits||forceCommits;
@@ -106,7 +120,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     syncState.textContent='Updating…';syncState.dataset.state='loading';
     let data:Snapshot;let source:Source|null;
     try{[data,source]=await Promise.all([api('snapshot') as Promise<Snapshot>,commits(forceCommits)]);}
-    catch(error){syncState.textContent='Update failed · Retry refresh';syncState.dataset.state='error';throw error;}
+    catch(error){if(!pageVisible()||error instanceof DOMException&&error.name==='AbortError')return;try{renderService(await api('serviceStatus') as ServiceStatus);}catch{}syncState.textContent='Update failed · Retry refresh';syncState.dataset.state='error';throw error;}
+    if(!pageVisible())return;
+    renderService(data.service);
     if(startedRevision!==actionRevision){syncState.textContent='Update pending';return;}
     const hostBuildProducer=(deviceId:string,sha:string)=>{
       const device=data.teams.flatMap(team=>team.devices).find(d=>d.deviceId===deviceId);
@@ -653,7 +669,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     }else append(content,element('p','This resource release adapter is not connected. Enabling its policy does not publish it.','muted'));
     dialog.showModal();
   }
-  const showError=(error:unknown)=>{refreshError=error instanceof Error?error.message:'Request failed';message.textContent=refreshError;};
+  const showError=(error:unknown)=>{if(error instanceof DOMException&&error.name==='AbortError')return;refreshError=error instanceof Error?error.message:'Request failed';message.textContent=refreshError;};
   // Load on entry, return to this tab, navigation, or an explicit action.
   // A parked dashboard must never keep scanning historical deployment jobs.
   const refreshVisible=()=>{
