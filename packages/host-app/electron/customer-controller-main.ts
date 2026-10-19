@@ -1,3 +1,4 @@
+import {CUSTOMER_HOST_WINDOW_CSS} from './customer-host-window';
 import { isManagedExistingVmPackage } from './customer-host-package';
 import {createCustomerHostBridgeAudit} from './customer-host-bridge-audit';
 import {createHash} from 'node:crypto';
@@ -75,8 +76,16 @@ async function startController() {
   const address = server.address(); if (!address || typeof address === 'string') throw new Error('Local setup unavailable');
   const origin = 'http://127.0.0.1:' + address.port, entry = origin + '/setup/local-employee';
   const window = new BrowserWindow({ title: 'Aglit AI', width: 1000, height: 800, show: false,
+    titleBarStyle: 'hidden', autoHideMenuBar: true,
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 16, y: 20 } } :
+      { titleBarOverlay: { color: '#00000000', symbolColor: '#171717', height: 56 } }),
     backgroundColor: '#ffffff', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true,
       preload: path.join(__dirname, 'setup-preload.cjs') } });
+  window.webContents.on('dom-ready', () => {
+    void window.webContents.insertCSS(CUSTOMER_HOST_WINDOW_CSS).catch(() => {
+      console.warn('Native window header unavailable');
+    });
+  });
   window.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false));
   window.webContents.session.setPermissionCheckHandler(() => false);
   let product: CustomerHostProductConnection | undefined;

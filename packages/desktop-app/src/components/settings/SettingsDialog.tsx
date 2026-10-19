@@ -585,6 +585,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const {
     user,
+    isAuthResolved,
     isSigningIn,
     signIn,
     signInWithX,
@@ -785,6 +786,12 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = useState(false);
+  useEffect(() => {
+    if (isOpen && isAuthResolved && !hasEffectiveAccount &&
+        resolveSettingsTab(defaultTab) === 'account-management') {
+      setIsLoginDialogOpen(true);
+    }
+  }, [defaultTab, hasEffectiveAccount, isAuthResolved, isOpen, resolveSettingsTab]);
 
   // Language preference state
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
@@ -834,10 +841,10 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [isOpen]);
 
   useEffect(() => {
-    if (user && isLoginDialogOpen) {
+    if (hasEffectiveAccount && isLoginDialogOpen) {
       setIsLoginDialogOpen(false);
     }
-  }, [isLoginDialogOpen, user]);
+  }, [hasEffectiveAccount, isLoginDialogOpen]);
 
   // API hint auto-dismiss
   useEffect(() => {
@@ -1332,13 +1339,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: Bell,
           },
           {
-            id: 'desktop-download',
-            label: 'Desktop Download',
-            description: 'Get Aglit AI for macOS, Windows, and Linux.',
-            Icon: Monitor,
-            status: 'macOS · Windows · Linux',
-          },
-          {
             id: 'mobile-download',
             label: 'Mobile Download',
             description: 'Take Aglit AI with you on iOS and Android.',
@@ -1350,19 +1350,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: 'Emergency Kill Switch',
             description: 'Stop active Aglit computers, sessions, and remote access.',
             Icon: AlertOctagon,
-          },
-          {
-            id: 'computer-metrics-overview',
-            label: 'Computer Metrics',
-            description: 'Local system and runtime health metrics.',
-            Icon: Monitor,
-          },
-          {
-            id: 'devices-overview',
-            label: 'Devices',
-            description: 'Devices this account can use for Anywhere Access.',
-            Icon: Smartphone,
-            status: builderAccessDeviceId ? '1 device' : undefined,
           },
           {
             id: 'billing-overview',
@@ -2292,7 +2279,16 @@ export const SettingsDialog = memo(function SettingsDialog({
                 >
                   Sign out
                 </button>
-              ) : null}
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsLoginDialogOpen(true)}
+                  disabled={isSigningIn}
+                  className="mt-5 w-full rounded-lg bg-neutral-950 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-60"
+                >
+                  Sign in or sign up
+                </button>
+              )}
             </div>
 
             <div className="rounded-xl border border-red-200 bg-white p-4 shadow-sm">
@@ -3611,7 +3607,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   return (
     <>
       <Dialog
-        isOpen={isOpen}
+        isOpen={isOpen && !isLoginDialogOpen}
         onClose={onClose}
         maxWidth="3xl"
         title={selectedSettingsSectionMeta?.label ?? selectedSettingsTabMeta.label}
@@ -3647,7 +3643,10 @@ export const SettingsDialog = memo(function SettingsDialog({
       </Dialog>
       <SettingsLoginDialog
         isOpen={isLoginDialogOpen}
-        onClose={() => setIsLoginDialogOpen(false)}
+        onClose={() => {
+          setIsLoginDialogOpen(false);
+          if (!hasEffectiveAccount) onClose();
+        }}
         isSigningIn={isSigningIn}
         onGoogleSignIn={handleGoogleSignIn}
         onXSignIn={handleXSignIn}
