@@ -755,3 +755,14 @@ native CAS-sharing admission step preserves original bytes/metadata and resumes
 its own exact interrupted intent. Keep external active archive owners in control
 of adoption. Never report a merged policy as live fleet enforcement or sum nominal
 dependency sizes as reclaimed bytes. See Pipeline storage lifecycle for the API.
+
+
+A successful-hourly timestamp kept only in listener memory does not bound failed
+maintenance. Agle's long failed routine pass could become eligible again
+immediately under a thirty-second start-based retry, and a restart reset cadence.
+Keep the canonical shared attempt record across listeners/reboots; reserve it only
+inside actual machine-heavy admission before collector work, and have the parent
+read it before competing for the slot. Acquired failed/interrupted attempts retain
+cooldown; a busy lease creates no attempt. Preserve explicit manual capacity
+recovery and all native guards. This prevents retry storms, not arbitrary FIFO
+queue ordering; source integration and live adoption remain separate evidence.

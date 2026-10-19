@@ -506,3 +506,30 @@ evidence. There is no global per-source catalog to fill as revisions advance. Na
 bounded; native children always close. Counts of private bytes before sharing are
 allocation evidence, not a claim of net filesystem recovery. Qualify the installed
 producer and real free bytes separately from this source integration.
+
+### Routine retention admission across listener restarts
+
+The build listener previously kept its hourly success timestamp only in memory.
+A failed pass could retry after thirty seconds measured from its start, making
+a long failed pass immediately eligible again; every listener restart also reset
+that history. Agle observed repeated postboot retention slots while a native
+build waited. That build later acquired the ordinary lease normally; the observed
+delay is not proof of indefinite queue starvation or of every pass failing.
+
+Routine no-argument retention now reserves one shared hourly attempt in the fixed
+private routine-retention-cadence.json in the existing Pipeline state directory.
+The child writes it only after original canonical machine-heavy admission and
+before collector work. Successful, failed and interrupted acquired attempts keep
+that same cooldown. The parent checks it before competing for a lease; busy lease
+acquisition records no attempt, and its short retry delay starts after completion.
+The marker retains the latest source, parent/child PIDs, start, next eligible time
+and outcome across restarts. It is scheduling evidence, never a lock, cleanup
+authority or grounds for clearing a PID or protected artifact.
+
+Private held-file reads are bounded, updates are atomic/durable, and malformed,
+redirected, nonprivate or changed evidence defers routine work without overwriting
+it. Existing explicit capacity-recovery and selected manual modes keep their
+original machine/store/source/native authorization and do not consume this routine
+cadence. No capacity floor, retirement guard, live owner or queue is bypassed.
+There is no new scheduler or per-job state pool. Source integration still needs
+normal listener adoption and actual next-pass verification.

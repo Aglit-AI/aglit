@@ -65,7 +65,14 @@ async function api(body){
  if(!response.ok){const error=Error('Retention authorization unavailable ('+response.status+')');error.status=response.status;throw error;}
  return response.json();
 }
+let routineAttempt;
 (async()=>{
+ if(process.argv.length===2){
+  assertRecoveryLease();
+  routineAttempt=require('./pipeline-retention-cadence.cjs').beginRoutineRetention(config.stateDirectory,sourceRoot,process.ppid);
+  if(!routineAttempt){console.log(JSON.stringify({routinePipelineRetention:{state:'deferred',reason:'hourly-attempt-cadence'}}));return;}
+  console.log(JSON.stringify({routinePipelineRetention:{state:'started',...routineAttempt.value}}));
+ }
  const {nativePackageManager}=require('./native-package-manager.cjs');
  const {pipelineRoot}=require('./pipeline-build-lane.cjs');
  const store=path.join(pipelineRoot(config),'shared','package-store');
@@ -248,4 +255,9 @@ async function api(body){
   if(result.stderr)process.stderr.write(result.stderr.slice(-2000));
  }
  if(legacyNxDeferred)throw Error('Legacy Nx cache retirement deferred; other independent retention completed');
-})().catch(error=>{console.error(error.message);process.exitCode=1;});
+})().then(()=>{
+ if(routineAttempt){assertRecoveryLease();routineAttempt.finish('completed');}
+}).catch(error=>{
+ if(routineAttempt)try{assertRecoveryLease();routineAttempt.finish('failed');}catch{}
+ console.error(error.message);process.exitCode=1;
+});

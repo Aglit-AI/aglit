@@ -1017,13 +1017,15 @@ async function execute(job,supervision=null){
   const retainIdleCandidates=async()=>{
    const now=Date.now();
    if(process.platform!=='darwin'||retentionPending||now-lastRetentionAt<3600000||now-lastRetentionAttemptAt<30000)return;
+   if(!require('./pipeline-retention-cadence.cjs').routineRetentionDue(config.stateDirectory))return;
    lastRetentionAttemptAt=now;retentionPending=true;
    try{
     await run(process.execPath,[path.join(__dirname,'with-heavy-deploy-lease.js'),'--label','pipeline-retention','--wait-ms','0','--',process.execPath,path.join(__dirname,'pipeline-automatic-retention.cjs')],{timeout:1100000});
-    // A failed/busy pass must not consume the successful hourly cadence.
+    // Only an acquired routine attempt consumes shared hourly cadence; busy
+    // lease acquisition stays retryable without running collector work.
     lastRetentionAt=Date.now();
     logger.log(JSON.stringify({pipelineRetention:{state:'finished-pass',finishedAt:lastRetentionAt,...diskBudget.inspect(config)}}));
-   }finally{retentionPending=false;}
+   }finally{lastRetentionAttemptAt=Date.now();retentionPending=false;}
   };
   // Native custody and Git probes may block synchronously. Keep them
   // outside the listener event loop so claims, replies and heartbeats keep moving.
