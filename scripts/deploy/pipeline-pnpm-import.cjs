@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-const PROTOCOL='aglit-darwin-pnpm-clone-v1';
+const PROTOCOL='aglit-darwin-pnpm-clone-v2';
 const present=file=>{try{fs.lstatSync(file);return true;}catch(error){if(error.code==='ENOENT')return false;throw error;}};
 function packageImportMethod(packageName,platform=process.platform){
  // CoW clones have separate writable inodes, unlike store hardlinks. Explicit
@@ -11,6 +11,17 @@ function directory(file){
  if(!present(file))fs.mkdirSync(file,{mode:0o700});
  const s=fs.lstatSync(file);
  if(!s.isDirectory()||s.isSymbolicLink()||fs.realpathSync(file)!==file||s.uid!==process.getuid()||s.mode&0o077)throw Error('Private native dependency state required');
+}
+function nativeSharingPending(modules){
+ if(typeof modules!=='string'||!path.isAbsolute(modules)||path.resolve(modules)!==modules)throw Error('Canonical native dependency graph required');
+ if(!present(modules))return false;
+ const graph=fs.lstatSync(modules);
+ if(!graph.isDirectory()||graph.isSymbolicLink()||fs.realpathSync(modules)!==modules||graph.uid!==process.getuid()||graph.mode&0o022)throw Error('Original native dependency graph required');
+ const state=path.join(modules,'.aglit-native-sharing');
+ if(!present(state))return false;
+ const st=fs.lstatSync(state);
+ if(!st.isDirectory()||st.isSymbolicLink()||fs.realpathSync(state)!==state||st.uid!==process.getuid()||st.mode&0o077)throw Error('Unknown native dependency custody protected');
+ return present(path.join(state,'pending.json'));
 }
 async function shareNativeDependencies({source,modules,store,revision,jobId,run,authorize,stopped}){
  if(process.platform!=='darwin')throw Error('Native Mac dependency sharing required');
@@ -54,4 +65,4 @@ async function shareNativeDependencies({source,modules,store,revision,jobId,run,
   if(present(file)&&fs.readFileSync(file).equals(value))fs.unlinkSync(file);
  }
 }
-module.exports={PROTOCOL,packageImportMethod,shareNativeDependencies};
+module.exports={PROTOCOL,packageImportMethod,nativeSharingPending,shareNativeDependencies};

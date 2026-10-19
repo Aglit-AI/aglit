@@ -766,3 +766,13 @@ read it before competing for the slot. Acquired failed/interrupted attempts reta
 cooldown; a busy lease creates no attempt. Preserve explicit manual capacity
 recovery and all native guards. This prevents retry storms, not arbitrary FIFO
 queue ordering; source integration and live adoption remain separate evidence.
+
+
+A same-byte stage is not proof of ownership. Native package-sharing recovery must
+bind the created inode and full metadata in a durable phase before reuse, preserve
+changed ACL/xattrs/flags or a replacement inode, and never delete/reclone an
+existing stage from its name and hash alone. Unsupported flags do not make a
+hardlink private: defer flagged shared inodes without stripping flags. The v2
+admission protocol invalidates earlier receipts and resolves pending custody
+before package-manager writes. Keep legacy/unrecorded stages protected and
+separate source review from post-hold native qualification and live adoption.

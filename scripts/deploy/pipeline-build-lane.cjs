@@ -283,7 +283,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
       }
     }
   }
-  if (previous?.fingerprint === fingerprint && modulesPresent && layoutMatches) {
+  if (previous?.fingerprint === fingerprint && modulesPresent && layoutMatches && !(nativeSharing && importer.nativeSharingPending(path.dirname(modules)))) {
     hostDependencies?.verify();hostDependencies?.verifyLink();
     log(JSON.stringify({ pipelineDependencies: { jobId: job.id, cacheHit: true, elapsedMs: Date.now() - started } })); return;
   }
@@ -314,6 +314,15 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   const close = await acquireStore({ store: lane.store, jobId: job.id, authorize, stopped });
   try {
     await assertCapacity(lane.store);
+    if (nativeSharing && importer.nativeSharingPending(path.dirname(modules))) {
+      // Resolve custody before pnpm can rewrite metadata or touch a staged file.
+      // An unknown/changed stage must remain intact, even on an install retry.
+      fs.rmSync(receipt, { force: true });
+      hostDependencies?.verify();
+      await importer.shareNativeDependencies({source:lane.source,modules:path.dirname(modules),store:lane.store,revision:job.sha,jobId:job.id,run,authorize,stopped});
+      hostDependencies?.verify();
+      await assertCapacity(lane.store);
+    }
     if (pendingCapacity) {
       hostDependencies?.verify();hostDependencies?.verifyLink();
       // Supported idle pruning can restore capacity without rebuilding its store.
