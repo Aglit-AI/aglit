@@ -122,7 +122,7 @@ if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
 fi
 MANAGED_CHROME_POLICY_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/install-managed-chrome-file-url-policy.sh" | tr -d '\n')"
 MANAGED_MACOS_TCC_SCRIPT_B64="$(base64 < "$MANAGED_MACOS_TCC_SCRIPT_PATH" | tr -d '\n')"
-MANAGED_MACOS_RETENTION_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" | tr -d '\n')"
+MANAGED_MACOS_RETENTION_SCRIPT_B64="$(python3 "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" --bundle-source-base64)"
 MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-replayd-watchdog.py" | tr -d '\n')"
 
 while [[ $# -gt 0 ]]; do
