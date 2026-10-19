@@ -45,3 +45,11 @@ every metadata byte. It does not become an ASAR payload or a vendor exemption.
 Private underlying sidecar names still reject. The retained real native Mac guest
 archive has 400 sidecars with this exact native shape; only their metadata shape
 has been observed so far, not a passing final content/privacy scan.
+
+
+The native Mac guest archive producer also requires
+`scan-public-native-guest.py /absolute/archive.zip mac <actual-source>`. This
+read-only native adapter applies the same nested scanner and source binding to
+the baseline ZIP, derives a closed hash receipt, and emits no baseline descriptor
+on failure. The adapter supports native Windows ZIP inspection too; a separate
+Windows baseline producer/installation still needs its normal admission.

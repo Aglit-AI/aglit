@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Actual native guest ZIP privacy observation. This is not signature, runtime, installation or publication authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "platform", "sourceCommit", "archiveBytes", "archiveSha256"],
+  "properties": {
+    "kind": {"const": "aglit-public-native-guest-privacy-v1"},
+    "platform": {"enum": ["mac", "win"]},
+    "sourceCommit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+    "archiveBytes": {"type": "integer", "minimum": 1, "maximum": 2147483648},
+    "archiveSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+  }
+}
