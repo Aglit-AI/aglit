@@ -18,8 +18,9 @@ import stat
 import sys
 import uuid
 from customer_shared_admin_native import (
-    HERE, POLICY, REPO, SOURCES, admit_bundle, guards, new_file, parse,
-    public_bytes, require, sha, source_closure, validate,
+    HERE, POLICY, REPO, SOURCES, STANDALONE_RECEIPT, admit_bundle, guards,
+    native_signature, new_file, parse, public_bytes, require, sha,
+    source_closure, standalone_worker_signature, validate,
 )
 SCHEMA = HERE / "customer-factory-shared-admin-offline.schema.json"
 WORKER_SCHEMA = HERE / "customer-guest-pristine-enrollment-v3.schema.json"
@@ -145,11 +146,14 @@ def run(argv):
         STAGE = "publisher-admission"
         compilation, sealed_binaries = admit_bundle(ctx, custody, native_bundle,
             input["nativeCompilationManifestSha256"], input["workerSourceCommit"])
+        standalone_admission_sha256 = sha(ctx["read"](custody.hold(
+            native_bundle / "Contents/Resources" / STANDALONE_RECEIPT, maximum=65536), 65536))
         binaries = {name: sealed_binaries[name] for name in ("customer-guest-enrollment", "tart-guest-agent")}
         boot = ctx["daemon"]("ai.aglit.customer-bootstrap", ["/usr/local/libexec/aglit-customer/tart-guest-agent", "--run-rpc",
                        "--exec-wrapper=/usr/local/libexec/aglit-customer/customer-guest-enrollment", "--exec-wrapper=--rpc-gate"])
         ssh = ctx["daemon"]("ai.aglit.customer-ssh", ["/usr/sbin/sshd", "-D", "-e", "-f", "/private/etc/ssh/aglit_customer_sshd_config"], ssh=True)
-        recipe = sha(json.dumps({"source": source, "vendor": ctx["VENDOR_COMMIT"], "vendorCode": ctx["VENDOR_CODE"],
+        recipe = sha(json.dumps({"source": source, "standaloneWorkerAdmissionSha256": standalone_admission_sha256,
+                                "vendor": ctx["VENDOR_COMMIT"], "vendorCode": ctx["VENDOR_CODE"],
                                 "boot": sha(boot), "sshService": sha(ssh), "sshPolicy": sha(SSH_POLICY)}, sort_keys=True).encode())
         manifest = {"kind": "aglit-customer-mac-pristine-factory-v3", "setupMode": "pristine-first-boot", "credentialPolicy": POLICY, "factoryId": factory_id,
                     "factoryMac": configuration["macAddress"], "factoryVZIdentifierSha256": sha(identifier),
@@ -192,6 +196,11 @@ def run(argv):
         public_files["private/etc/ssh/aglit_customer_sshd_config"] = (SSH_POLICY, 0o644)
         for relative, (data, mode) in public_files.items():
             ctx["write_data"](custody, mount, relative, data, mode)
+        STAGE = "installed-flat-signature-admission"
+        # Verify at the actual mounted guest path before sealing an offline
+        # receipt. Checking the original bundle main executable is insufficient.
+        standalone_worker_signature(ctx, mount / "usr/local/libexec/aglit-customer/customer-guest-enrollment")
+        native_signature(ctx, mount / "usr/local/libexec/aglit-customer/tart-guest-agent", ("arm64", "x86_64"))
         custody.stable()
         custody.release_below(mount)
         require(ctx["media_identity"](whole, cleanup=True) == media, "cleanup")
@@ -205,6 +214,7 @@ def run(argv):
                       afterDiskSha256=ctx["digest"](disk_fd), configurationSha256=input["configurationSha256"], nvramSha256=input["nvramSha256"],
                       factoryVZIdentifierSha256=sha(identifier), dataVolumeUUID=ctx["guid"](info["VolumeUUID"]), volumeGroupUUID=volume_group,
                       factoryRecipeSha256=recipe, files={name: sha(data) for name, (data, _) in public_files.items()},
+                      standaloneWorkerAdmissionSha256=standalone_admission_sha256, standaloneRelocationSignatureVerified=True,
                       accountCreated=False, cryptoUserPresent=False)
         custody.stable()
         validate_output(result, "receipt")

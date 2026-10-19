@@ -105,7 +105,9 @@
         "modelAccountsCopied",
         "distributionEligible",
         "normalBootPerformed",
-        "credentialPolicy"
+        "credentialPolicy",
+        "standaloneWorkerAdmissionSha256",
+        "standaloneRelocationSignatureVerified"
       ],
       "properties": {
         "kind": {
@@ -233,6 +235,13 @@
         },
         "credentialPolicy": {
           "const": "shared-admin-v1"
+        },
+        "standaloneWorkerAdmissionSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "standaloneRelocationSignatureVerified": {
+          "const": true
         }
       }
     },

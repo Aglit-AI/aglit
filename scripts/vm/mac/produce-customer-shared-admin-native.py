@@ -17,8 +17,9 @@ import sys
 
 from customer_shared_admin_native import (
     AGENT_SHA256, BUNDLE_NAME, HELPER_SOURCES, IDENTITY, IDENTIFIER, MANIFEST,
-    POLICY, REPO, SCHEMA, SOURCES, admit_bundle, guards, new_file, parse,
-    public_bytes, require, sha, source_closure, validate,
+    POLICY, REPO, SCHEMA, SOURCES, STANDALONE_RECEIPT, STANDALONE_WORKER,
+    admit_bundle, guards, new_file, parse, public_bytes, require, sha,
+    sign_standalone_worker, source_closure, validate,
 )
 
 STAGE = "schema"
@@ -191,8 +192,23 @@ def run(argv):
                     "guestAgentUnsignedSha256": AGENT_SHA256,
                     "guestAgentSourceCommit": ctx["VENDOR_COMMIT"], **READY_FALSE}
         validate(manifest, contract["$defs"]["compilation"])
+        STAGE = "standalone-worker-signing"
+        standalone_worker = sign_standalone_worker(ctx, custody, job,
+            ctx["read"](custody.hold(unsigned / "customer-guest-enrollment"), 1048576),
+            outputs["customer-guest-enrollment"])
+        manifest_raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        standalone_receipt = {"kind": "aglit-customer-shared-admin-standalone-worker-v1",
+            "credentialPolicy": POLICY, "compilationManifestSha256": sha(manifest_raw),
+            "unsignedBinarySha256": outputs["customer-guest-enrollment"]["binarySha256"],
+            "codePrefixSha256": outputs["customer-guest-enrollment"]["codePrefixSha256"],
+            "signedBinarySha256": sha(standalone_worker), "infoPlistBound": False,
+            "sealedResourcesBound": False, "strictRelocatedSignatureVerified": True,
+            "helpersExecuted": False, "distributionEligible": False}
+        validate(standalone_receipt, contract["$defs"]["standaloneWorker"])
+        standalone_raw = (json.dumps(standalone_receipt, sort_keys=True, separators=(",", ":")) + "\n").encode()
         bundle = job / BUNDLE_NAME
-        for directory in (bundle, bundle / "Contents", bundle / "Contents/MacOS", bundle / "Contents/Helpers", bundle / "Contents/Resources"):
+        for directory in (bundle, bundle / "Contents", bundle / "Contents/MacOS", bundle / "Contents/Helpers",
+                          bundle / "Contents/Resources", bundle / "Contents/Resources/Standalone"):
             os.mkdir(directory, 0o700)
         binaries = {}
         for name in [*HELPER_SOURCES, "tart-guest-agent"]:
@@ -200,8 +216,9 @@ def run(argv):
             data = agent if name == "tart-guest-agent" else ctx["read"](custody.hold(unsigned / name), 1048576)
             new_file(destination, data, 0o755)
             binaries[name] = destination
-        manifest_raw = (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode()
         new_file(bundle / "Contents/Resources" / MANIFEST, manifest_raw, 0o600)
+        new_file(bundle / "Contents/Resources" / STANDALONE_RECEIPT, standalone_raw, 0o600)
+        new_file(bundle / "Contents/Resources" / STANDALONE_WORKER, standalone_worker, 0o755)
         for name in ("customer-guest-pristine-enrollment-v3.schema.json", "customer-mac-desktop-continuation-v3.schema.json"):
             new_file(bundle / "Contents/Resources" / name, public_bytes(source / name), 0o644)
         new_file(bundle / "Contents/Info.plist", plistlib.dumps({"CFBundleIdentifier": IDENTIFIER,
@@ -222,6 +239,7 @@ def run(argv):
         require(sealed == manifest, "artifact")
         result.update(kind="aglit-customer-mac-shared-admin-native-result-v1", state="publisher-sealed",
                       compilationManifestSha256=sha(manifest_raw),
+                      standaloneWorkerAdmissionSha256=sha(standalone_raw),
                       signedBinarySha256={name: sha(data) for name, data in signed.items()})
         validate(result, contract["$defs"]["result"])
         custody.stable()
