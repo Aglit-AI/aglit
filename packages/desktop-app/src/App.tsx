@@ -2525,7 +2525,9 @@ function AppShell({
   }, []);
 
   useEffect(() => {
-    if (remoteScoped) {
+    // These security challenges belong to the local computer. The hosted
+    // account shell has no device scope and must not retry this local-only API.
+    if (remoteScoped || isBrowserHostedAppShell || !isAuthResolved) {
       return;
     }
     if (typeof window === 'undefined') {
@@ -2595,7 +2597,7 @@ function AppShell({
         challengeStreamRef.current = null;
       }
     };
-  }, [processChallengeSummary, remoteScoped]);
+  }, [isAuthResolved, isBrowserHostedAppShell, processChallengeSummary, remoteScoped]);
 
   useEffect(() => {
     if (challengeQueue.length === 0) {
