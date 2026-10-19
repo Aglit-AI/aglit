@@ -48,6 +48,10 @@ pnpm --dir packages/desktop-app exec electron-builder --config electron-builder.
 The config requires that fresh namespace, native x64 context, the explicit public
 unsigned flags, and unchanged source/projection before and after native hooks.
 It produces `win-unpacked`; it does not publish or qualify it.
+The guest-only config omits the exact `resources/workspaces/.keep` mapping after
+verifying that the frozen source blob is empty. That Git placeholder has no
+runtime content, and the existing v2 file contract requires nonempty files. No
+blanket filtering, source modification or consumer relaxation occurs.
 
 Create one protected input matching
 `customer-windows-native-guest-archive-input.schema.json`. `appPath` is that exact
