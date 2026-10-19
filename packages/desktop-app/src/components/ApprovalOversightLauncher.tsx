@@ -132,7 +132,7 @@ export function ApprovalOversightLauncher({
     <>
       <button
         type="button"
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-600 hover:bg-amber-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-600 hover:bg-neutral-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
         aria-label="Review pending requests"
         title="Review pending requests"
         aria-haspopup="dialog"
