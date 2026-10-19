@@ -5,7 +5,8 @@
     "@aglit-ai/shared-ui",
     "@aglit-ai/types",
     "@aglit-ai/crypto",
-    "@aglit-ai/public-api-client"
+    "@aglit-ai/public-api-client",
+    "@aglit-ai/host-setup-shared"
   ],
   "targets": {
     "build": {
