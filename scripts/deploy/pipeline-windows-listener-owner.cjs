@@ -67,7 +67,6 @@ async function waitForActualSuccessor(wrapper,file,entry){
  for(const entry of plan.listeners){
   if(fs.existsSync(path.join(handoffDirectory,jobId+'-'+entry.kind+'.json')))throw Error('Existing private handoff retained');
   await persist(path.join(operation,'original-'+entry.kind+'-task.json'),{xml:entry.oldXml,xmlSha256:entry.taskXmlSha256,dacl:entry.securityDescriptor,daclSha256:hash(entry.securityDescriptor)},{exclusive:true,allowIdentical:true});
-  await persist(path.join(operation,entry.kind+'-next-task.json'),{xml:entry.nextXml,sha256:entry.nextTaskXmlSha256},{exclusive:true,allowIdentical:true});
  }
  await persist(path.join(operation,'bootstrap-original-task.json'),{bootstrapXml:plan.listeners[0].oldXml,originalXml:plan.listeners[0].oldXml,enginePid:plan.listeners[0].enginePid,actualPredecessor:{pid:plan.listeners[0].oldPid,birthDigest:plan.listeners[0].oldBirthDigest,taskXmlSha256:plan.listeners[0].taskXmlSha256}},{exclusive:true,allowIdentical:true});
  phase='claiming';const response=await api({action:'claim-build',jobId,platform:'win',listenerCapability:'guarded-windows-listeners-v1',listenerSource:source});
@@ -80,6 +79,8 @@ async function waitForActualSuccessor(wrapper,file,entry){
  const receipts={};
  for(const entry of plan.listeners){
   kind=entry.kind;phase='preparing-'+kind;await marker();guard();
+  // Planned command XML becomes stage evidence only after the real build ACK.
+  await persist(path.join(operation,entry.kind+'-next-task.json'),{xml:entry.nextXml,sha256:entry.nextTaskXmlSha256},{exclusive:true,allowIdentical:true});
   const prepared=await mod.prepareWindowsListenerHandoff({configurationPath,listenerKind:kind,jobId,source,sourceRoot,nextTaskXmlSha256:entry.nextTaskXmlSha256,oldPid:entry.oldPid,oldBirthDigest:entry.oldBirthDigest,oldScript:plan.oldScript,taskXmlSha256:entry.taskXmlSha256,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,initialCommandListener:false});
   await persist(prepared.file,prepared.handoff,{exclusive:true});phase='prepared-'+kind;await marker();guard();
   const before=await admit(prepared.file),attempted=await mod.attemptWindowsListenerHandoff(before);guard();await persist(prepared.file,attempted,{expected:before});before.fill(0);
