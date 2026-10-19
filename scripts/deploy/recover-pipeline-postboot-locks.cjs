@@ -7,7 +7,7 @@ const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const native=(exe,args)=>cp.execFileSync(exe,args,{encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['ignore','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
 const configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG;
 const root=path.resolve(__dirname,'../..');
-function regular(file,max=65536){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o022)||s.size>max||fs.realpathSync(file)!==file)throw Error('Original regular-file custody unavailable');const b=fs.readFileSync(file);return{b,s};}
+function regular(file,max=65536){const s=fs.lstatSync(file);if(!s.isFile()||s.isSymbolicLink()||s.nlink!==1||s.uid!==process.getuid()||(s.mode&0o022)||s.size>max||fs.realpathSync(file)!==file)throw Error('Original regular-file custody unavailable');const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);try{if(stamp(fs.fstatSync(fd))!==stamp(s))throw Error('Original held-file custody changed');const b=fs.readFileSync(fd);if(b.length!==s.size||stamp(fs.fstatSync(fd))!==stamp(s)||stamp(fs.lstatSync(file))!==stamp(s))throw Error('Original file changed while read');return{b,s};}finally{fs.closeSync(fd);}}
 function stamp(s){return [s.dev,s.ino,s.uid,s.mode,s.size,s.mtimeMs,s.ctimeMs].join(':');}
 function absent(pid){try{process.kill(pid,0);}catch(e){if(e.code==='ESRCH')return;throw e;}throw Error('Original preboot PID exists or has been reused');}
 function noHolder(file){const r=cp.spawnSync('/usr/sbin/lsof',['-t','--',file],{encoding:'utf8',timeout:5000,maxBuffer:65536});if(r.error||r.status!==1||r.stdout||r.stderr)throw Error('Original preboot evidence has a holder or unknown liveness');}
