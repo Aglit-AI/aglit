@@ -52,3 +52,30 @@ native process/reference admission and complete before/after clone verification.
 Qualify it against native `git hash-object --no-filters` on actual selected files.
 The owned maintenance child retains nice>=15 and clears only its Darwin
 background role before native inspection; no other process priority is changed.
+
+
+## Exact retained task-23 export
+
+Task-23's `source` has no Git administration: Git discovery there resolves to
+`/Users/admin/.git`, whose HEAD and index do not describe the export. Do not
+adopt that home repository or silently treat this directory as an independent
+checkout. Its original retained handoff records source revision
+`d317c55242a88a1b081865623183edbc5d103f6d`; the package and lockfile match that
+revision's local recovery objects.
+
+Only `--archived-target` admits this exact original path. Pass that original
+revision as `--target-head` and an independently verified existing review donor.
+The operation freezes the original handoff SHA-256, validates both package inputs,
+requires the original recovery commit/blobs, and checks the canonical configured
+source pins. It binds the original handoff and package-file identities instead
+of borrowing an unrelated index. The root, package custody and handoff are
+rechecked; configured pins are freshly checked immediately before each clone.
+Every selected screenshot must still equal both original committed blobs and
+both native file hashes. Changed or unknown files remain untouched.
+
+Use a private new ledger, preview, then qualify one real file before a bounded
+batch. Ship `prune-merged-worktrees.py` alongside the helper for its original
+configuration guard. The source export, handoff, package files, release evidence,
+Git objects and donor are retained. This admits only screenshot sharing, never
+source retirement or other plain exports. Incomplete media intents remain
+protected and must not be cleared for retry.
