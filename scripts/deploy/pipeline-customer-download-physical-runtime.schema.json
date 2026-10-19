@@ -13,7 +13,8 @@
     "libraries",
     "dependencies",
     "systemLibraryBoundary",
-    "observedAt"
+    "observedAt",
+    "runtimeParentException"
   ],
   "properties": {
     "version": {
@@ -170,6 +171,16 @@
             }
           }
         ]
+      }
+    },
+    "runtimeParentException": {
+      "const": {
+        "path": "/opt/homebrew/Cellar",
+        "uid": 501,
+        "gid": 80,
+        "mode": 509,
+        "device": 16777232,
+        "inode": 5131618
       }
     }
   }

@@ -6,6 +6,7 @@ const {spawn,execFileSync,spawnSync}=require('node:child_process');
 const source=require('./pipeline-customer-download-physical-source.cjs');
 const {sha,closed}=source;
 const DEVICE='6274c588cc041450',HOST='allens-macbook-pro.tailnet.ts.net',UUID='5945f500-1e21-577a-b356-ac3c6654a236';
+const CELLAR_PARENT=Object.freeze({path:'/opt/homebrew/Cellar',uid:501,gid:80,mode:0o775,device:16777232,inode:5131618});
 const NODE='/opt/homebrew/Cellar/node/25.6.0/bin/node',NODE_SHA='9fbe4071d7f0e9b7043f130ec6cfdc08c0e005e04fd34189f97ef7af689df6e8';
 const need=(x,message='Original physical customer qualification unavailable')=>{if(!x)throw Error(message);};
 const stamp=s=>[s.dev,s.ino,s.nlink,s.size,s.uid,s.mode,s.mtimeMs,s.ctimeMs].join(':');
@@ -22,7 +23,7 @@ function publicSourceBytes(file){const fd=fs.openSync(file,fs.constants.O_RDONLY
 function persist(file,value){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);try{const bytes=json(value);need(bytes.length<=65536);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}privateBytes(file,65536);}
 function shouldUse(config){return process.platform==='darwin'&&config.devices?.[DEVICE]?.transport==='local';}
 function runtimePins(value){
- closed(value,['version','kind','physicalHost','hostBinding','uid','node','libraries','dependencies','systemLibraryBoundary','observedAt']);closed(value.node,['path','version','size','sha256','uid','mode']);
+ closed(value,['version','kind','physicalHost','hostBinding','uid','node','libraries','dependencies','systemLibraryBoundary','observedAt','runtimeParentException']);need(canonical(value.runtimeParentException)===canonical(CELLAR_PARENT));closed(value.node,['path','version','size','sha256','uid','mode']);
  need(value.version===1&&value.kind==='aglit-original-physical-qualification-runtime-v1'&&value.physicalHost===HOST&&value.hostBinding===UUID&&value.uid===501&&value.node.path===NODE&&value.node.version==='v25.6.0'&&value.node.size===68384&&value.node.sha256===NODE_SHA&&value.node.uid===501&&value.node.mode===0o555&&value.systemLibraryBoundary==='authenticated-root-enabled'&&Number.isSafeInteger(value.observedAt)&&value.observedAt>0&&value.observedAt<=Date.now());
  need(Array.isArray(value.libraries)&&value.libraries.length>0&&value.libraries.length<=128&&new Set(value.libraries.map(x=>x.path)).size===value.libraries.length&&value.libraries.reduce((sum,x)=>sum+(Number.isSafeInteger(x.size)?x.size:Infinity),0)<=1073741824);
  for(const lib of value.libraries){closed(lib,['path','size','sha256','uid','mode']);need(typeof lib.path==='string'&&lib.path.length<=1024&&/^\/opt\/homebrew\/(?:Cellar|lib)\/[A-Za-z0-9._+/@-]+\.dylib$/.test(lib.path)&&path.resolve(lib.path)===lib.path&&Number.isSafeInteger(lib.size)&&lib.size>0&&lib.size<=268435456&&/^[a-f0-9]{64}$/.test(lib.sha256)&&lib.uid===501&&lib.mode===0o444);}
@@ -97,7 +98,7 @@ async function admit(args){return invoke('admit',args);}
 
 function nativeText(binary,args,maximum=65536){const r=spawnSync(binary,args,{encoding:'utf8',timeout:5000,maxBuffer:maximum,env:{PATH:'/usr/bin:/bin:/usr/sbin:/sbin',LC_ALL:'C',LANG:'C'}});need(!r.error&&!r.signal&&r.status===0&&!r.stderr.trim());return r.stdout;}
 function noExtendedAcl(file){need(nativeText('/bin/ls',['-lde',file],8192).trimEnd().split('\n').length===1);}
-function runtimeParents(file){for(let dir=path.dirname(file);;dir=path.dirname(dir)){const s=fs.lstatSync(dir);need(s.isDirectory()&&!s.isSymbolicLink()&&[0,501].includes(s.uid)&&!(s.mode&0o022)&&fs.realpathSync(dir)===dir);noExtendedAcl(dir);need(stamp(s)===stamp(fs.lstatSync(dir)));if(dir==='/opt')break;need(dir.startsWith('/opt/'));}}
+function runtimeParents(file){for(let dir=path.dirname(file);;dir=path.dirname(dir)){const s=fs.lstatSync(dir);need(s.isDirectory()&&!s.isSymbolicLink()&&[0,501].includes(s.uid)&&(dir===CELLAR_PARENT.path?(s.uid===CELLAR_PARENT.uid&&s.gid===CELLAR_PARENT.gid&&(s.mode&0o7777)===CELLAR_PARENT.mode&&s.dev===CELLAR_PARENT.device&&s.ino===CELLAR_PARENT.inode):!(s.mode&0o022))&&fs.realpathSync(dir)===dir);noExtendedAcl(dir);need(stamp(s)===stamp(fs.lstatSync(dir)));if(dir==='/opt')break;need(dir.startsWith('/opt/'));}}
 function nativeOccurrence(executableSha256){const birth=execFileSync('/bin/ps',['-p',String(process.pid),'-o','lstart='],{encoding:'utf8',timeout:5000,env:{PATH:'/usr/bin:/bin',LC_ALL:'C'}}).trim();need(birth);need(executableSha256===NODE_SHA);return{pid:process.pid,birthDigest:sha(birth),executableSha256};}
 function processClosed(native){const r=spawnSync('/bin/ps',['-p',String(native.pid),'-o','lstart='],{encoding:'utf8',timeout:5000,maxBuffer:4096,env:{PATH:'/usr/bin:/bin',LC_ALL:'C'}});need(!r.error&&!r.signal&&!r.stderr.trim()&&((r.status===1&&!r.stdout.trim())||(r.status===0&&r.stdout.trim())));return r.status===1||sha(r.stdout.trim())!==native.birthDigest;}
 function admitRuntime(pins,nativeFiles){
@@ -124,7 +125,10 @@ async function remoteMain(header,nativeFiles){
  const candidate=JSON.parse(candidateBytes),inspection=JSON.parse(inspectionBytes);need(candidate.jobId===header.job.id&&candidate.sourceCommit===header.job.sha&&candidate.sourceTree===header.sourceTree&&candidate.inputSha256===header.inputSha256);
  const dir=path.join(stage,'artifacts','jobs',header.job.id,'outputs'),releaseDirectory=path.join(root,'release','candidate'),local={...candidate,releaseDirectory};
  const args={config:{stateDirectory:path.join(stage,'state'),artifactDirectory:path.join(stage,'artifacts'),releasePipelineDirectory:path.join(stage,'pipeline'),repo:root,allowUnsignedWindows:false},job:header.job,qualificationDirectory:header.qualificationDirectory,producer:{kind:'aglit-physical-customer-download-producer-v1',platform:'mac',sourceCommit:header.job.sha},inputSha256:header.inputSha256,releaseDirectory,inspectionReceipt:inspection.receipt};
- const self=nativeOccurrence(nativeRuntime.executableSha256),frame=(kind,value)=>process.stdout.write(JSON.stringify({version:1,kind,nonce:header.nonce,action:header.action,jobId:header.job.id,sourceCommit:header.job.sha,stage,native:self,proof:value})+'\n');
+ const self=nativeOccurrence(nativeRuntime.executableSha256),frame=(kind,value)=>{
+  const bytes=Buffer.from(JSON.stringify({version:1,kind,nonce:header.nonce,action:header.action,jobId:header.job.id,sourceCommit:header.job.sha,stage,native:self,proof:value})+'\n');
+  need(bytes.length<=4096&&fs.writeSync(1,bytes)===bytes.length);
+ };
  const readyFile=path.join(stage,'coordinator.json');
  if(header.action==='collect'){
   persist(path.join(dir,'customer-download-candidate.json'),local);persist(path.join(dir,'customer-download-byte-inspection.json'),inspection);persist(readyFile,{jobId:header.job.id,sourceCommit:header.job.sha,sourceTree:header.sourceTree,inputSha256:header.inputSha256,originalCandidateSha256:header.originalCandidateSha256,runtimeSha256:header.runtimeSha256,native:self});frame('aglit-physical-customer-ready-v1',null);
@@ -154,15 +158,20 @@ try{
  const cache=new Map(),builtins=new Set(Module.builtinModules.flatMap(x=>[x,'node:'+x]));
  function resolve(id,parent){need(typeof id==='string');if(builtins.has(id))return id;need(id.startsWith('./')||id.startsWith('../'));const target=path.resolve(path.dirname(parent),id);const found=[target,target+'.cjs',target+'.json'].find(x=>files.has(x));need(found);return found;}
  function load(file){if(builtins.has(file))return require(file);if(cache.has(file))return cache.get(file).exports;need(files.has(file));const m=new Module(file);m.filename=file;m.paths=[];cache.set(file,m);m.require=id=>load(resolve(id,file));if(file.endsWith('.json'))m.exports=JSON.parse(files.get(file).toString('utf8'));else{need(file.endsWith('.cjs'));m._compile(files.get(file).toString('utf8'),file);}m.loaded=true;return m.exports;}
+ const gate=expected=>{need(Number.isSafeInteger(c.gateFd)&&c.gateFd>=3);const b=Buffer.alloc(1);need(fs.readSync(c.gateFd,b,0,1,null)===1&&b[0]===expected);};
+ const checkpoint=stage=>{const b=Buffer.from(JSON.stringify({kind:'aglit-physical-runtime-checkpoint-v1',stage})+'\n');need(fs.writeSync(1,b)===b.length);};
+ checkpoint('loaded');
+ gate(1); // Trusted system-Python parent has admitted this actual native image.
  const entry=load(path.join(c.root,'scripts/deploy/pipeline-customer-download-physical.cjs'));
- Promise.resolve(entry.remoteMain(c.header,c.runtimeFiles)).catch(()=>{process.stderr.write('Physical customer qualification stopped; retain original custody.\n');process.exitCode=1;});
+ Promise.resolve(entry.remoteMain(c.header,c.runtimeFiles)).then(()=>{checkpoint('complete');gate(2);}).catch(()=>{process.stderr.write('Physical customer qualification stopped; retain original custody.\n');process.exitCode=1;});
 }catch{process.stderr.write('Physical customer source admission stopped.\n');process.exitCode=1;}
 `;
 const BOOTSTRAP=String.raw`
-import base64,hashlib,json,os,re,stat,struct,subprocess,sys
+import base64,ctypes,errno,hashlib,json,os,re,selectors,stat,struct,subprocess,sys,time
 BASE='/Users/allen/.aglit-ai/pipeline/customer-download-physical'
 NODE='/opt/homebrew/Cellar/node/25.6.0/bin/node'
 NODE_SHA='9fbe4071d7f0e9b7043f130ec6cfdc08c0e005e04fd34189f97ef7af689df6e8'
+CELLAR_PARENT={'path':'/opt/homebrew/Cellar','uid':501,'gid':80,'mode':0o775,'device':16777232,'inode':5131618}
 ALLOWED=json.loads(base64.b64decode('${Buffer.from(JSON.stringify(source.SOURCE_FILES)).toString('base64')}'))
 LOADER=base64.b64decode('${Buffer.from(NODE_BOOTSTRAP).toString('base64')}').decode('utf8')
 def need(v):
@@ -181,16 +190,16 @@ def exact(n):
   c=sys.stdin.buffer.read(min(n-len(b),1048576));need(c);b.extend(c)
  return bytes(b)
 def canonical(p): need(os.path.isabs(p) and os.path.normpath(p)==p and os.path.realpath(p)==p)
-def directory(p,create=False):
+def directory(p,create=False,private=True):
  canonical(p)
  if create and not os.path.lexists(p): os.mkdir(p,0o700)
- s=os.lstat(p);need(stat.S_ISDIR(s.st_mode) and not stat.S_ISLNK(s.st_mode) and s.st_uid==501 and not s.st_mode&0o077)
+ s=os.lstat(p);need(stat.S_ISDIR(s.st_mode) and not stat.S_ISLNK(s.st_mode) and s.st_uid==501 and (stat.S_IMODE(s.st_mode)==0o700 if private else not s.st_mode&0o022))
 def chain(p,create=False):
  need(p==BASE or p.startswith(BASE+'/'))
  parts=p.split('/');current='/Users/allen'
  s=os.lstat(current);need(stat.S_ISDIR(s.st_mode) and s.st_uid==501 and not s.st_mode&0o022);canonical(current)
  for part in parts[3:]:
-  current+='/'+part;directory(current,create)
+  current+='/'+part;directory(current,create,current==BASE or current.startswith(BASE+'/'))
 def stamp(s): return (s.st_dev,s.st_ino,s.st_nlink,s.st_size,s.st_uid,s.st_mode,s.st_mtime_ns,s.st_ctime_ns)
 def held(p,maximum,private=True):
  canonical(p);f=os.open(p,os.O_RDONLY|os.O_NOFOLLOW);a=os.fstat(f)
@@ -252,11 +261,11 @@ def no_acl(p):
 def runtime_parents(p):
  current=os.path.dirname(p)
  while True:
-  canonical(current);s=os.lstat(current);need(stat.S_ISDIR(s.st_mode) and s.st_uid in [0,501] and not s.st_mode&0o022);no_acl(current);need(stamp(s)==stamp(os.lstat(current)))
+  canonical(current);s=os.lstat(current);need(stat.S_ISDIR(s.st_mode) and s.st_uid in [0,501]);need((s.st_uid,s.st_gid,stat.S_IMODE(s.st_mode),s.st_dev,s.st_ino)==(501,80,0o775,16777232,5131618) if current==CELLAR_PARENT['path'] else not s.st_mode&0o022);no_acl(current);need(stamp(s)==stamp(os.lstat(current)))
   if current=='/opt': break
   need(current.startswith('/opt/'));current=os.path.dirname(current)
 def namespace(pins):
- closed(pins,['version','kind','physicalHost','hostBinding','uid','node','libraries','dependencies','systemLibraryBoundary','observedAt']);need(pins['version']==1 and pins['kind']=='aglit-original-physical-qualification-runtime-v1' and pins['physicalHost']=='allens-macbook-pro.tailnet.ts.net' and pins['hostBinding']=='5945f500-1e21-577a-b356-ac3c6654a236' and pins['uid']==501 and pins['systemLibraryBoundary']=='authenticated-root-enabled')
+ closed(pins,['version','kind','physicalHost','hostBinding','uid','node','libraries','dependencies','systemLibraryBoundary','observedAt','runtimeParentException']);need(pins['runtimeParentException']==CELLAR_PARENT);need(pins['version']==1 and pins['kind']=='aglit-original-physical-qualification-runtime-v1' and pins['physicalHost']=='allens-macbook-pro.tailnet.ts.net' and pins['hostBinding']=='5945f500-1e21-577a-b356-ac3c6654a236' and pins['uid']==501 and pins['systemLibraryBoundary']=='authenticated-root-enabled')
  need(type(pins['libraries'])==list and 0<len(pins['libraries'])<=128 and type(pins['dependencies'])==list and 0<len(pins['dependencies'])<=256)
  expected={};total=0
  for item in [pins['node']]+pins['libraries']:
@@ -283,9 +292,109 @@ def namespace(pins):
   need(stamp(before)==stamp(os.fstat(fd))==stamp(os.lstat(selected)))
  need(set(seen)==set(expected) and sorted(json.dumps(x,sort_keys=True) for x in edges)==sorted(json.dumps(x,sort_keys=True) for x in pins['dependencies']))
  def current():
-  for selected,fd,before in identities: need(stamp(before)==stamp(os.fstat(fd))==stamp(os.lstat(selected)))
+  for selected,fd,before in identities:
+   runtime_parents(selected);no_acl(selected);need(stamp(before)==stamp(os.fstat(fd))==stamp(os.lstat(selected)));digest=hashlib.sha256();at=0
+   while at<before.st_size:
+    part=os.pread(fd,min(1048576,before.st_size-at),at);need(part);at+=len(part);digest.update(part)
+   need(digest.hexdigest()==expected[selected]['sha256'] and stamp(before)==stamp(os.fstat(fd)))
   for candidates,target in aliases: need({os.path.realpath(p) for p in candidates if os.path.isfile(p)}=={target})
  current();return list(seen.values()),current
+
+# Public SDK sys/proc_info.h layouts, compile-checked against the arm64 SDK.
+# This queries only the exact owned child, never all PIDs or a Mach task port.
+class RegionInfo(ctypes.Structure):
+ _fields_=[('protection',ctypes.c_uint32),('max_protection',ctypes.c_uint32),('inheritance',ctypes.c_uint32),('flags',ctypes.c_uint32),('offset',ctypes.c_uint64),('details',ctypes.c_uint32*14),('address',ctypes.c_uint64),('size',ctypes.c_uint64)]
+class VnodeStat(ctypes.Structure):
+ _fields_=[('device',ctypes.c_uint32),('mode',ctypes.c_uint16),('links',ctypes.c_uint16),('inode',ctypes.c_uint64),('uid',ctypes.c_uint32),('gid',ctypes.c_uint32),('atime',ctypes.c_int64),('atime_ns',ctypes.c_int64),('mtime',ctypes.c_int64),('mtime_ns',ctypes.c_int64),('ctime',ctypes.c_int64),('ctime_ns',ctypes.c_int64),('birth',ctypes.c_int64),('birth_ns',ctypes.c_int64),('size',ctypes.c_int64),('blocks',ctypes.c_int64),('blksize',ctypes.c_int32),('flags',ctypes.c_uint32),('generation',ctypes.c_uint32),('rdevice',ctypes.c_uint32),('spare',ctypes.c_int64*2)]
+class VnodeInfo(ctypes.Structure):
+ _fields_=[('stat',VnodeStat),('type',ctypes.c_int),('pad',ctypes.c_int),('fsid',ctypes.c_int32*2)]
+class VnodePath(ctypes.Structure):
+ _fields_=[('info',VnodeInfo),('path',ctypes.c_char*1024)]
+class RegionPath(ctypes.Structure):
+ _fields_=[('region',RegionInfo),('vnode',VnodePath)]
+def child_occurrence(child,expected=None):
+ need(child.poll() is None)
+ raw=subprocess.run(['/bin/ps','-p',str(child.pid),'-o','uid=','-o','ppid=','-o','lstart=','-o','comm='],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=True,env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
+ need(not raw.stderr and len(raw.stdout)<=8192)
+ m=re.fullmatch(r'\s*(\d+)\s+(\d+)\s+([A-Za-z]{3}\s+[A-Za-z]{3}\s+\d+\s+\d\d:\d\d:\d\d\s+\d{4})\s+([^\r\n]+)\s*',raw.stdout.decode())
+ need(m and int(m[1])==501 and int(m[2])==os.getpid())
+ query=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True).proc_pidpath
+ query.argtypes=[ctypes.c_int,ctypes.c_void_p,ctypes.c_uint32];query.restype=ctypes.c_int
+ executable=ctypes.create_string_buffer(4096);count=query(child.pid,executable,4096)
+ need(0<count<4096 and executable.value.decode('utf8')==NODE)
+ actual={'pid':child.pid,'birthDigest':sha(m[3].encode()),'executableSha256':NODE_SHA}
+ need((expected is None or actual==expected) and child.poll() is None)
+ return actual
+
+def admit_child_images(child,original,runtime_files,recheck_namespace):
+ child_occurrence(child,original);recheck_namespace()
+ need(ctypes.sizeof(RegionInfo)==96 and ctypes.sizeof(VnodeStat)==136 and ctypes.sizeof(VnodeInfo)==152 and ctypes.sizeof(RegionPath)==1272)
+ native=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True).proc_pidinfo
+ native.argtypes=[ctypes.c_int,ctypes.c_int,ctypes.c_uint64,ctypes.c_void_p,ctypes.c_int];native.restype=ctypes.c_int
+ expected={(int(row['identity']['device']),int(row['identity']['inode'])):row for row in runtime_files}
+ need(len(expected)==len(runtime_files));seen=set();address=0;ended=False;deadline=time.monotonic()+30
+ for _ in range(10000):
+  need(time.monotonic()<deadline);info=RegionPath();ctypes.set_errno(0)
+  count=native(child.pid,8,address,ctypes.byref(info),ctypes.sizeof(info))
+  if count==0:
+   need(ctypes.get_errno()==errno.EINVAL);ended=True;break
+  need(count==ctypes.sizeof(info) and info.region.size>0 and info.region.address>=address)
+  next_address=info.region.address+info.region.size;need(address<next_address<2**64);address=next_address
+  name=bytes(info.vnode.path).decode('utf8');v=info.vnode.info.stat
+  if not name:
+   need(v.inode==0);continue # Anonymous/JIT pages do not assert a file image.
+  need(os.path.isabs(name) and os.path.normpath(name)==name and not re.search(r'[\x00-\x1f\x7f]',name))
+  if name.startswith('/usr/lib/') or name.startswith('/System/Library/'): continue
+  key=(v.device,v.inode);need(key in expected and stat.S_ISREG(v.mode))
+  row=expected[key];held_stat=os.fstat(row['fd'])
+  need(name==row['path'] and (v.uid,v.gid,v.mode,v.links,v.size,v.mtime*1000000000+v.mtime_ns,v.ctime*1000000000+v.ctime_ns)==(held_stat.st_uid,held_stat.st_gid,held_stat.st_mode,held_stat.st_nlink,held_stat.st_size,held_stat.st_mtime_ns,held_stat.st_ctime_ns))
+  if info.region.protection&4: seen.add(key) # Each pinned image must actually have executable mapped pages.
+ need(ended and seen==set(expected));child_occurrence(child,original);recheck_namespace()
+
+
+def supervise_node(control_fd,control_hash,gate_read,gate_write,files,runtime_files,environment,h,stage,recheck_namespace):
+ inherited=tuple(sorted({control_fd,gate_read,*[row['fd'] for row in files],*[row['fd'] for row in runtime_files]}))
+ child=None;selector=selectors.DefaultSelector();complete=None;original=None
+ try:
+  recheck_namespace()
+  child=subprocess.Popen([NODE,'-e',LOADER,str(control_fd),control_hash],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=environment,close_fds=True,pass_fds=inherited)
+  os.close(gate_read);gate_read=None
+  selector.register(child.stdout,selectors.EVENT_READ,'stdout');selector.register(child.stderr,selectors.EVENT_READ,'stderr')
+  pending=bytearray();total=0;loaded=False;ready=False;acknowledged=False;deadline=time.monotonic()+120*60
+  while selector.get_map():
+   need(time.monotonic()<deadline)
+   for selected,_ in selector.select(timeout=1):
+    data=os.read(selected.fileobj.fileno(),4096)
+    if not data: selector.unregister(selected.fileobj);continue
+    need(selected.data=='stdout');total+=len(data);need(total<=65536);pending.extend(data)
+    while b'\n' in pending:
+     raw,_,tail=pending.partition(b'\n');pending=bytearray(tail);frame=parse(raw)
+     if frame.get('kind')=='aglit-physical-runtime-checkpoint-v1':
+      closed(frame,['kind','stage'])
+      if frame['stage']=='loaded':
+       need(not loaded and complete is None);original=child_occurrence(child);admit_child_images(child,original,runtime_files,recheck_namespace);need(os.write(gate_write,b'\x01')==1);loaded=True
+      else:
+       need(frame['stage']=='complete' and loaded and complete is not None and not acknowledged);admit_child_images(child,original,runtime_files,recheck_namespace);need(os.write(gate_write,b'\x02')==1);acknowledged=True
+      continue
+     closed(frame,['version','kind','nonce','action','jobId','sourceCommit','stage','native','proof'])
+     need(loaded and not acknowledged and frame['version']==1 and frame['nonce']==h['nonce'] and frame['action']==h['action'] and frame['jobId']==h['job']['id'] and frame['sourceCommit']==h['job']['sha'] and frame['stage']==stage and frame['native']==original)
+     if frame['kind']=='aglit-physical-customer-ready-v1':
+      need(h['action']=='collect' and not ready and complete is None and frame['proof'] is None);admit_child_images(child,original,runtime_files,recheck_namespace);sys.stdout.buffer.write(raw+b'\n');sys.stdout.buffer.flush();ready=True
+     else:
+      need(frame['kind']=='aglit-physical-customer-complete-v1' and complete is None and (ready or h['action']=='admit'))
+      closed(frame['proof'],['receiptSha256','producerSource','producerPid','producerBirthDigest','inputSha256','installerSha256','checkedAt']);complete=raw
+  need(not pending and acknowledged and complete is not None and child.wait(timeout=5)==0)
+  # Completion is released only after the same admitted child actually closes.
+  sys.stdout.buffer.write(complete+b'\n');sys.stdout.buffer.flush()
+ finally:
+  selector.close()
+  for fd in [gate_read,gate_write]:
+   if fd is not None: os.close(fd)
+  if child is not None:
+   if child.stdout: child.stdout.close()
+   if child.stderr: child.stderr.close()
+  # No signals, retry or inferred closure on an admission/transport failure.
+
 try:
  need(sys.platform=='darwin' and os.getuid()==501 and os.uname().machine=='arm64' and os.path.expanduser('~')=='/Users/allen')
  observed=subprocess.run(['/usr/sbin/ioreg','-rd1','-c','IOPlatformExpertDevice'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,check=True);ids=re.findall(rb'"IOPlatformUUID"\s*=\s*"([A-Fa-f0-9-]{36})"',observed.stdout);need(not observed.stderr and len(ids)==1 and ids[0].decode().lower()=='5945f500-1e21-577a-b356-ac3c6654a236')
@@ -320,9 +429,10 @@ try:
  need(sys.stdin.buffer.read(1)==b'')
  files=source_proof(root,h);_,runtime,_=held(stage+'/runtime.json',1048576);need(sha(runtime)==h['runtimeSha256']);_,policy,_=held(root+'/scripts/deploy/pipeline-customer-download-physical-runtime-pins.json',1048576);need(runtime==policy);pins=parse(runtime);runtime_files,recheck_namespace=namespace(pins)
  if h['action']=='collect': write(stage+'/handoff.json',(json.dumps(seal,separators=(',',':'))+'\n').encode())
- control={'root':root,'files':files,'header':h,'runtimeFiles':runtime_files};raw=(json.dumps(control,separators=(',',':'))+'\n').encode();controlfile=stage+'/bootstrap-'+h['nonce']+'.json';write(controlfile,raw);fd,actual,_=held(controlfile,4194304);need(actual==raw)
+ gate_read,gate_write=os.pipe()
+ control={'root':root,'files':files,'header':h,'runtimeFiles':runtime_files,'gateFd':gate_read};raw=(json.dumps(control,separators=(',',':'))+'\n').encode();controlfile=stage+'/bootstrap-'+h['nonce']+'.json';write(controlfile,raw);fd,actual,_=held(controlfile,4194304);need(actual==raw)
  os.chdir(root);environment={'HOME':'/Users/allen','USER':'allen','LOGNAME':'allen','PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'C','LC_ALL':'C','TMPDIR':'/tmp/'}
- recheck_namespace();os.execve(NODE,[NODE,'-e',LOADER,str(fd),sha(raw)],environment)
+ supervise_node(fd,sha(raw),gate_read,gate_write,files,runtime_files,environment,h,stage,recheck_namespace)
 except:
  sys.stderr.write('Physical customer handoff stopped; retained source and original scope require inspection.\n');sys.exit(1)
 `;

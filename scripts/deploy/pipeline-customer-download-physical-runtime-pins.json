@@ -613,5 +613,13 @@
     }
   ],
   "systemLibraryBoundary": "authenticated-root-enabled",
-  "observedAt": 1792445879411
+  "observedAt": 1792445879411,
+  "runtimeParentException": {
+    "path": "/opt/homebrew/Cellar",
+    "uid": 501,
+    "gid": 80,
+    "mode": 509,
+    "device": 16777232,
+    "inode": 5131618
+  }
 }
