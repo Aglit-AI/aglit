@@ -30,6 +30,11 @@ export const subscribeCustomerHostTransport=(listener:()=>void)=>{transportListe
 const setLocalView=(next:boolean)=>{if(!next)configuredLocalAgent=null;if(next===localView)return;localView=next;transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* Presentation observers cannot interrupt transport selection. */}}};
 /** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
 export const isCustomerHostGuestView=()=>localView&&Boolean(customerHostBridge());
+/** Compare native presentation scope only after the original guest authenticated the read. */
+export function customerHostChatDeviceMatches(expected:string|null|undefined,observed:string|null|undefined,agentId:string|null|undefined):boolean{
+ if(!observed||observed===expected)return true;
+ return isCustomerHostGuestView()&&configuredLocalAgent!==null&&agentId===configuredLocalAgent&&expected===`agent:${configuredLocalAgent}`&&/^[a-f0-9]{16}$/.test(observed);
+}
 export function customerHostBridge():HostBridge|null {
  const bridge=typeof window!=='undefined'?(window as unknown as {electronAPI?:{customerHost?:HostBridge}}).electronAPI?.customerHost:null;
  return bridge&&['getConnectionState','request','openStream'].every(key=>typeof bridge[key as keyof HostBridge]==='function')?bridge:null;

@@ -14,6 +14,7 @@ import {
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { customerHostChatDeviceMatches } from '../../../api/customer-host-transport';
 import {
   readChatRouteSession,
   warmChatHistorySnapshot,
@@ -436,8 +437,7 @@ const MiniChat = memo(function MiniChat({
         if (
           hydrated.id !== chat.sessionId ||
           hydrated.agentId !== chat.agentId ||
-          (hydrated.sessionContext?.deviceId &&
-            hydrated.sessionContext.deviceId !== chat.deviceId)
+          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.agentId)
         ) {
           throw new Error('Chat history owner does not match the requested scope');
         }
@@ -547,7 +547,7 @@ const MiniChat = memo(function MiniChat({
         }
         const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
         if (!hydrated || hydrated.id !== chat.sessionId || hydrated.agentId !== chat.agentId ||
-          (hydrated.sessionContext?.deviceId && hydrated.sessionContext.deviceId !== chat.deviceId)) {
+          !customerHostChatDeviceMatches(chat.deviceId, hydrated.sessionContext?.deviceId, hydrated.agentId)) {
           throw new Error('Chat history owner does not match the requested scope');
         }
         const store = useSessionConversationStore.getState();
