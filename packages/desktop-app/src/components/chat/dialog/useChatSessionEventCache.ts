@@ -17,7 +17,10 @@ import {
   type SessionContextSnapshot,
   type SessionEvent,
 } from './chatDialogStateHelpers';
-import { normalizeConversationToolExecutions } from './chatDialogStateHistory';
+import {
+  normalizeConversationToolExecutions,
+  resolveLatestAssistantFinalMessageMs,
+} from './chatDialogStateHistory';
 
 type UseChatSessionEventCacheParams = {
   sessionContextRef: MutableRefObject<Record<string, SessionContextSnapshot>>;
@@ -59,23 +62,6 @@ const createMessageEvent = (message: SessionMessage, timestamp: Date): SessionEv
   message,
 });
 
-const hasFinalAssistantMessage = (messages: SessionMessage[] | undefined): boolean =>
-  Array.isArray(messages) &&
-  messages.some(message => {
-    if (message?.role !== 'assistant') {
-      return false;
-    }
-    const metadata =
-      message.metadata && typeof message.metadata === 'object'
-        ? (message.metadata as Record<string, unknown>)
-        : null;
-    return (
-      message.messageType === 'message' ||
-      metadata?.messageType === 'message' ||
-      metadata?.fromRespondToUserTool === true
-    );
-  });
-
 export const useChatSessionEventCache = ({
   sessionContextRef,
   sessionEventsRef,
@@ -112,16 +98,17 @@ export const useChatSessionEventCache = ({
           }
           const existingTools = prev.toolExecutions ?? [];
           const nextTools = mergedConversation.toolExecutions ?? [];
-          const conversationHasFinalAssistant = hasFinalAssistantMessage(
-            mergedConversation.messages
-          );
+          const conversationHasFinalAssistant =
+            resolveLatestAssistantFinalMessageMs(mergedConversation.messages ?? []) !== null;
+          // A cache merge is not a terminal event. Progress cannot settle tools,
+          // and an earlier reply cannot complete tools started in a later turn.
+          // The shared normalizer retains its timestamp and approval checks.
           if (nextTools.length === 0 && existingTools.length > 0) {
             const toolExecutions = conversationHasFinalAssistant
               ? normalizeConversationToolExecutions({
                   toolExecutions: existingTools,
                   messages: mergedConversation.messages ?? [],
-                  awaitingUserMessage: true,
-                  forceComplete: true,
+                  awaitingUserMessage: false,
                 })
               : existingTools;
             return {
@@ -141,8 +128,7 @@ export const useChatSessionEventCache = ({
             ? normalizeConversationToolExecutions({
                 toolExecutions: preservedTools,
                 messages: mergedConversation.messages ?? [],
-                awaitingUserMessage: true,
-                forceComplete: true,
+                awaitingUserMessage: false,
               })
             : preservedTools;
           return {
