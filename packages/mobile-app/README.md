@@ -107,3 +107,9 @@ sequenceDiagram
 - Tokens and session data from the web experience are bridged into the native layer. Refresh tokens are stored securely with `expo-secure-store`, and the app transparently refreshes Google access tokens before they expire.
 - `App.tsx` keeps navigation inside the main domain and opens external links with the native browser.
 - The package is Expo-managed. `pnpm run ios` is intentionally wired to the physical-device-only runner; `pnpm run android` and `pnpm run web` retain their platform-specific behavior.
+
+## iOS security keys
+
+Remote-desktop security-key forwarding on iOS uses NFC FIDO2 keys on an NFC-capable iPhone. The key must already be registered with the website. For keys requiring a PIN, enter the PIN and tap the same key again. iPads without NFC cannot provide this capability.
+
+The iOS provider does not open Lightning accessory connections or declare UISupportedExternalAccessoryProtocols. Keep the NFC reader usage description, FIDO application identifier, and NFC tag-reading entitlement when building or regenerating native configuration. NFC-only support does not require Yubico MFi product-plan registration.
