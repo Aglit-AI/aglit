@@ -115,6 +115,11 @@ paths:
                   - untrackedRuntimeCount
                   - generations
                 properties:
+                  operationState: { type: string, enum: [idle, active] }
+                  deploymentOperationState:
+                    type: string
+                    enum: [idle, active]
+                    description: Active deployment mutation, candidate, recovery or reaping; retained live draining work remains separately active in operationState.
                   deviceId:
                     type: string
                     pattern: ^[a-f0-9]{16}$

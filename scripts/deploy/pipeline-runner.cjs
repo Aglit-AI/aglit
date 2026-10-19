@@ -754,7 +754,7 @@ async function execute(job,supervision=null){
     if(inventory)results.push(inventory);
     const stale=inventory&&Date.now()-inventory.observedAt>25000;
     const operationState=!stale&&(inventory?.operationState==='idle'||inventory?.operationState==='active')?inventory.operationState:'unknown';
-    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?'active-operation':inventory?(stale?'inventory-stale':inventory.legacyControllerVerification==='rejected'?'controller-guard-rejected':'operation-telemetry-missing'):'inventory-unavailable'});
+    devices.push({deviceId,operationState,reason:operationState==='idle'?'verified':operationState==='active'?(job.deploymentTarget!=='host-controller'&&['canary','promote','rollback'].includes(job.reconciliationTargetAction)&&inventory.deploymentOperationState==='idle'&&inventory.generations.some(g=>g.id!==inventory.activeGenerationId&&g.status==='draining'&&g.live)?'retained-work-only':'active-operation'):inventory?(stale?'inventory-stale':inventory.legacyControllerVerification==='rejected'?'controller-guard-rejected':'operation-telemetry-missing'):'inventory-unavailable'});
    }
    // Default probes are read-only. Explicit legacy verification uses preserving controller guards; no process is terminated.
    const reconciliation={targetJobId:job.targetJobId,expectedUpdatedAt:job.expectedUpdatedAt,checkedAt:Date.now(),runnerState:initialRunnerState==='idle'?runnerOperationState(job.targetJobId,job.reconciliationTargetAction):initialRunnerState,devices};

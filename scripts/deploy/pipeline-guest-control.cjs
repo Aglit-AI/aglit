@@ -423,10 +423,10 @@ async function control(input) {
       }
     }
   }
-  if(result.operationState==='idle'){
+  if(result.operationState==='idle'||result.deploymentOperationState==='idle'){
     const local=localOperationState();
-    if(local==='active')result.operationState='active';
-    if(local==='unknown'){delete result.operationState;delete result.operationEvidence;}
+    if(local==='active'){result.operationState='active';if(result.deploymentOperationState!==undefined)result.deploymentOperationState='active';}
+    if(local==='unknown'){delete result.operationState;delete result.deploymentOperationState;delete result.operationEvidence;}
   }
   result.computerMetrics=await computerMetrics();
   const health=await deviceHealth();

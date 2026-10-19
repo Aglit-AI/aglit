@@ -6416,9 +6416,23 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (method === 'GET' && url.pathname === `${CONTROL_PREFIX}/inventory`) {
       const roots = await listAglitAppRootPids();
       const tracked = new Set(Object.values(this.state.generations).map(g => g.pid).filter(Boolean));
+      const active = this.getActiveGeneration();
+      // Retained work owns its generation, not an ended deployment command. Keep
+      // the broad operationState below unchanged; only positive native telemetry
+      // can distinguish it from a candidate, mutation, recovery or retirement.
+      const deploymentActive = (controlMutationCounts.get(this) || 0) > 0 ||
+        this.isStandby || this.isClosing || this.stateWritesFrozen || controllerAdoptions.has(this) ||
+        this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
+        this.retiringGenerationIds.size > 0 || !active || active.status !== 'ready' || !isPidAlive(active.pid) ||
+        Object.values(this.state.generations).some(g =>
+          !['ready','draining','stopped','failed'].includes(g.status) ||
+          g.id !== active.id && (g.status === 'ready' ||
+            g.status === 'draining' && !isPidAlive(g.pid) ||
+            ['stopped','failed'].includes(g.status) && (isPidAlive(g.pid) || g.retirementPending === true)));
       jsonResponse(res, 200, {
         deviceId: (process.env.AGLIT_MANAGED_DEVICE_ID || process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID || '').trim(),
         observedAt: now(), supervisorPid: process.pid, activeGenerationId: this.state.activeGenerationId,
+        deploymentOperationState: deploymentActive ? 'active' : 'idle',
         operationState: (controlMutationCounts.get(this) || 0) > 0 || this.isClosing ||
           this.promotionInFlightGenerationId || this.activeRecoveryPromise || this.reapPromise ||
           this.retiringGenerationIds.size > 0 || Object.values(this.state.generations).some(g => g.status === 'starting' || g.status === 'draining')

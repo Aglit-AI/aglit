@@ -127,7 +127,7 @@ export function parsePipelineCommand(value: unknown): PipelineCommand {
   return value as PipelineCommand;
 }
 export function parseInventory(value: unknown): PipelineInventory {
-  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations', 'operationState', 'operationEvidence', 'legacyControllerVerification', 'computerMetrics','health']);
+  strictObject(value, ['deviceId', 'observedAt', 'supervisorPid', 'activeGenerationId', 'liveRuntimeCount', 'untrackedRuntimeCount', 'generations', 'operationState', 'deploymentOperationState', 'operationEvidence', 'legacyControllerVerification', 'computerMetrics','health']);
   if (typeof value.deviceId !== 'string' || !/^[a-f0-9]{16}$/.test(value.deviceId) ||
       !Number.isSafeInteger(value.observedAt) || Math.abs(Date.now() - Number(value.observedAt)) > 120_000 ||
       !Number.isSafeInteger(value.supervisorPid) || Number(value.supervisorPid) < 1 ||
@@ -146,6 +146,7 @@ export function parseInventory(value: unknown): PipelineInventory {
   if(value.operationEvidence==='guarded-controller-adoption'&&value.legacyControllerVerification!=='accepted')throw Error('Guarded adoption receipt is not accepted');
   if(value.operationEvidence!==undefined&&(!['supervisor-counter','guarded-controller-adoption'].includes(String(value.operationEvidence))||value.operationState===undefined))throw Error('Invalid operation evidence');
   if(value.operationState!==undefined&&!['idle','active'].includes(String(value.operationState)))throw Error('Invalid operation state');
+  if(value.deploymentOperationState!==undefined&&(!['idle','active'].includes(String(value.deploymentOperationState))||value.operationEvidence!=='supervisor-counter'||value.operationState===undefined))throw Error('Native deployment operation evidence required');
   if(value.computerMetrics!==undefined)parseComputerMetrics(value.computerMetrics);
   const health=value.health!==undefined?parseDeviceHealth(value.health):undefined;
   if(health?.supervisorReachable&&(health.supervisorPid!==value.supervisorPid||health.activeGenerationId!==value.activeGenerationId))throw Error('Health and inventory owner mismatch');
@@ -192,4 +193,15 @@ export function parseHostControllerReceipt(value:unknown):components['schemas'][
   strictObject(value,keys);
   if(Object.keys(value).length!==keys.length||value.kind!=='aglit-host-controller-install-receipt-v1'||typeof value.jobId!=='string'||!idPattern.test(value.jobId)||typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||!['mac','win'].includes(String(value.platform))||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.installerSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.installerSha256)||typeof value.installedVersion!=='string'||!/^\d+\.\d+\.\d+$/.test(value.installedVersion)||!(value.platform==='mac'?['notarized-developer-id']:['authenticode-windows','explicit-unsigned-windows']).includes(String(value.nativeSignatureAdmitted))||['hostEntryAdmitted','enrollmentPreserved','vmPreserved'].some(key=>value[key]!==true)||['guestRuntimeModified','desktopVerified','modelAccountsVerified'].some(key=>value[key]!==false))throw Error('Closed native host installer receipt required');
   return value as components['schemas']['PipelineHostControllerReceipt'];
+}
+
+// This releases only an ended command's quarantine. Every live draining owner
+// remains in inventory and continues through the unchanged retirement guards.
+export function retainedWorkOnly(inventory: PipelineInventory): boolean {
+  return inventory.operationState === 'active' && inventory.deploymentOperationState === 'idle' &&
+    inventory.operationEvidence === 'supervisor-counter' && inventory.untrackedRuntimeCount === 0 &&
+    inventory.generations.some(g => g.id === inventory.activeGenerationId && g.status === 'ready' && g.live) &&
+    inventory.generations.some(g => g.id !== inventory.activeGenerationId && g.status === 'draining' && g.live) &&
+    inventory.generations.every(g => g.id === inventory.activeGenerationId ||
+      g.status === 'draining' && g.live || ['stopped','failed'].includes(g.status) && !g.live);
 }

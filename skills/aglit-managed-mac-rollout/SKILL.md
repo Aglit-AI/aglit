@@ -302,3 +302,21 @@ Record its receipt and repeat to confirm zero matching dialogs remain. An
 accessibility automation denial is a blocker, not permission to dismiss blindly.
 
 Managed bootstrap installs a missing Codex app from the official macOS distributor and verifies its OpenAI signature before atomic activation. Aglit continues to execute its bundled Codex CLI; native desktop/browser helpers and the mandatory Store extension are separate required control resources. Keep installed app/profile state, exact browser-bootstrap version/hash guards and actual control acceptance.
+
+## Ended deployment with retained work
+
+A retained draining generation can still own native I/O, tasks and sessions after
+its deployment command has ended. Keep its broad `operationState` active and all
+retirement guards unchanged. A newer authenticated supervisor can separately
+report `deploymentOperationState`: candidates, mutations, recovery, reaping,
+closing or ambiguous runtime state remain active. Missing telemetry is not idle.
+
+Normal reconciliation may release only an expired guest command when its runner
+is closed, fresh native telemetry proves no deployment operation, and inventory
+still positively identifies the serving and retained draining owners. It records
+`retained-work-only`, without declaring those owners stopped or free. If the
+loaded controller lacks this telemetry, first assemble the existing signed
+service-only controller artifact against its exact immutable baseline, preserving
+all non-service manifests and native I/O guards; use the canonical preserving
+maintenance path, then normal read-only reconciliation. Do not terminate work to
+clear quarantine or use a host installer as a guest-controller artifact.
