@@ -4,7 +4,7 @@ $ProgressPreference='SilentlyContinue'
 $env:PSModulePath='C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
 Import-Module 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules\Microsoft.PowerShell.Management\Microsoft.PowerShell.Management.psd1' -ErrorAction Stop
 Import-Module 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules\CimCmdlets\CimCmdlets.psd1' -ErrorAction Stop
-function Need([bool]$Ok){if(-not $Ok){throw 'Original Windows listener native custody unavailable'}}
+function Need([bool]$Ok){if(-not $Ok){$line=[Math]::Min(65535,[Math]::Max(0,[int]$MyInvocation.ScriptLineNumber));[Console]::Error.WriteLine('AGLIT_NATIVE_NEED_LINE='+$line);throw 'Original Windows listener native custody unavailable'}}
 function Hash([byte[]]$Bytes){$a=[Security.Cryptography.SHA256]::Create();try{return ([BitConverter]::ToString($a.ComputeHash($Bytes))).Replace('-','').ToLowerInvariant()}finally{$a.Dispose()}}
 $raw=[Console]::In.ReadToEnd();Need ($raw.Length -ge 1 -and $raw.Length -le 32768)
 $r=$raw|ConvertFrom-Json
