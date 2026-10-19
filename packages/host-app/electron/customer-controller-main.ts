@@ -92,10 +92,16 @@ async function startController() {
   if(isManagedExistingVmPackage(process.resourcesPath)&&!adopted)throw new Error('This signed host artifact requires existing administrator-enrolled original VM');
   let authority: CustomerGuestAuthority | undefined = managed;
   let updating = false;
+  let closing: Promise<void> | undefined, quitting = false;
+  let managedRecoveryWanted=false,nextManagedRecoveryAt=0;
+  let managedRecovering:Promise<void>|undefined;
   let updateCustody: Awaited<ReturnType<typeof mountCustomerHostUpdateCustody>> | undefined;
   const chatInvalidations=new Set<()=>void>();
   const invalidateChat=()=>{for(const listener of chatInvalidations){try{listener();}catch{/* Presentation cannot interrupt native lifecycle. */}}};
-  const controller = new LocalMacGuestController(invalidateChat, { resolve: options => {
+  const controller = new LocalMacGuestController(status=>{
+    invalidateChat();
+    if(managed&&status.state==='recovering')managedRecoveryWanted=true;
+  }, { resolve: options => {
     if (!authority) throw new Error('Original native guest enrollment required'); return authority.resolve(options);
   } }, () => {
     if (!setup || !('custody' in setup)) throw new Error('Native Tart enrollment required'); return setup.custody.tartExecutable();
@@ -148,6 +154,7 @@ async function startController() {
   startupPhase = 'native-sdk-mount';
   const bridgeAudit=adopted?createCustomerHostBridgeAudit({profile:app.getPath('userData'),resourcesPath:process.resourcesPath,assertOwner:assertHostOwner,identity:chatIdentity}):undefined;
   const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,identity:adopted?chatIdentity:undefined,
+    recover:recoverManagedGuest,
     currentConnection:()=>product??null,connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,
     state:()=>product?(process.platform==='darwin'&&controller.getStatus().state!=='ready'?'unavailable':'ready'):adopted?'unavailable':'setup'});
   window.webContents.session.webRequest.onBeforeSendHeaders((details,callback)=>{
@@ -177,7 +184,7 @@ async function startController() {
   };
   window.webContents.on('did-navigate',(_event,target,status)=>{if(status>=400&&new URL(target).origin===CUSTOMER_HOST_CONSOLE_ORIGIN)void window.loadURL(product?.url??entry).catch(()=>undefined);});
   window.webContents.on('did-fail-load',(_event,code,_description,target,mainFrame)=>{if(mainFrame&&code!==-3&&target!==entry&&target!==product?.url)void window.loadURL(product?.url??entry).catch(()=>undefined);});
-  const stopGuest=async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();return controller.stop();};
+  const stopGuest=async()=>{managedRecoveryWanted=false;if(managedRecovering)await managedRecovering;nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();return controller.stop();};
   const openGuest=async(options:Parameters<LocalMacGuestController['start']>[0])=>{
     if(updating)throw new Error('Host update already preparing');
     invalidateChat();nativeSdk.invalidateChat();
@@ -186,6 +193,31 @@ async function startController() {
     startupPhase = 'console-presentation';
     await showPrimary();return{success:true,...active.status};
   };
+  /** Recover only a previously opened, administratively enrolled Mac viewer.
+   * Its authority owns no VM lifetime; stop/start here detaches and re-proves the
+   * original transport, never starts, stops or substitutes the employee VM. */
+  async function recoverManagedGuest():Promise<void>{
+    if(!managed||!managedRecoveryWanted||updating||closing)return;
+    if(managedRecovering)return managedRecovering;
+    if(Date.now()<nextManagedRecoveryAt)return;
+    nextManagedRecoveryAt=Date.now()+30000;
+    managedRecovering=(async()=>{
+      try{
+        await assertHostOwner();
+        if(!managedRecoveryWanted||updating||closing)return;
+        invalidateChat();nativeSdk.revoke();
+        const old=product;product=undefined;await old?.detach?.();
+        await controller.stop();
+        if(!managedRecoveryWanted||updating||closing)return;
+        await assertHostOwner();
+        const active=await controller.start(managed.options);
+        if(!managedRecoveryWanted||updating||closing){await controller.stop();return;}
+        product={url:active.url,token:active.token,isLive:()=>controller.getStatus().state==='ready',onInvalidated:listener=>{chatInvalidations.add(listener);return()=>{chatInvalidations.delete(listener);};}};
+        managedRecoveryWanted=false;
+      }catch{/* Preserve native custody and deny requests until a later bounded retry. */}
+    })().finally(()=>{managedRecovering=undefined;});
+    return managedRecovering;
+  }
   if (process.platform === 'darwin' && !managed) {
     const storage = createCustomerControllerStorage(app.getPath('userData'), assertRuntime);
     accounts = mountCustomerControllerAccounts(assertRuntime);
@@ -199,7 +231,6 @@ async function startController() {
   } else if (adopted) { /* Native administrative adoption never mounts fresh setup. */
   } else if (process.platform === 'win32') setup = mountCustomerWindowsFirstPartySetup({ window: () => window.isDestroyed() ? null : window, origin, onGuestReady:async connection=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();product=connection;await showPrimary();}, onGuestDisconnected:async()=>{nativeSdk.revoke();const old=product;product=undefined;await old?.detach?.();} });
   else throw new Error('Supported native host required');
-  let closing: Promise<void> | undefined, quitting = false;
   const stopOriginal = async () => {
     let failure: unknown;
     try { if (setup && 'custody' in setup) await setup.custody.cancelFactorySetup(); } catch (error) { failure = error; }
