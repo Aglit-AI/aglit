@@ -23,9 +23,25 @@ function validate(input) {
   for (const key of ['baselineRevision','controllerRevision']) if (!/^[a-f0-9]{40}$/.test(input[key])) throw Error('Exact revision required');
   if (!/^[a-f0-9]{16}$/.test(input.deviceId) || !Number.isSafeInteger(input.ownerPid) || input.ownerPid <= 0 || !/^[a-zA-Z0-9_-]+$/.test(input.activeGenerationId) || !/^[a-zA-Z0-9_-]+$/.test(input.vmSlug)) throw Error('Invalid target identity');
   if (!path.isAbsolute(input.artifactDirectory) || /[\r\n]/.test(input.artifactDirectory)) throw Error('Absolute artifact path required');
-  const config = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.aglit-ai/pipeline/config.json')));
+  // A registered Tart guest has no independent Pipeline runner registration.
+  // Its operator carries only the original non-secret device binding, retaining
+  // transport/physicalHost/vmName; the managed private key below binds the guest.
+  const configPath = process.env.AGLIT_PIPELINE_RUNNER_CONFIG || path.join(os.homedir(), '.aglit-ai/pipeline/config.json');
+  if (!path.isAbsolute(configPath)) throw Error('Absolute original registration path required');
+  const configStat = fs.lstatSync(configPath);
+  if (!configStat.isFile() || configStat.isSymbolicLink() || configStat.uid !== process.getuid() || configStat.mode & 0o077 || configStat.size < 1 || configStat.size > 65536 || fs.realpathSync(configPath) !== configPath) throw Error('Private original device registration required');
+  const configBytes = fs.readFileSync(configPath);
+  const config = JSON.parse(configBytes);
+  const assertRegistration = () => {
+    const current = fs.lstatSync(configPath);
+    if (!current.isFile() || current.isSymbolicLink() || current.dev !== configStat.dev || current.ino !== configStat.ino || current.uid !== configStat.uid || current.mode !== configStat.mode || current.size !== configStat.size || current.mtimeMs !== configStat.mtimeMs || current.ctimeMs !== configStat.ctimeMs || !fs.readFileSync(configPath).equals(configBytes)) throw Error('Original device registration changed');
+  };
+  assertRegistration();
   const target = config.devices?.[input.deviceId];
-  if (!target || target.guestDns !== input.guestDns || target.physicalHost !== input.physicalHost || target.transport !== 'local') throw Error('Registered guest binding mismatch');
+  const bindingMatches = target && target.physicalHost === input.physicalHost && target.vmName === input.vmSlug &&
+    (target.transport === 'local' && target.guestDns === input.guestDns ||
+      target.transport === 'tart' && input.guestDns === null && target.guestDns == null);
+  if (!bindingMatches) throw Error('Registered original guest binding mismatch');
   const directory = fs.realpathSync(input.artifactDirectory);
   const receiptBytes = fs.readFileSync(path.join(directory, 'receipt.json'));
   if (hash(receiptBytes) !== input.receiptSha256) throw Error('Sealed receipt mismatch');
@@ -39,10 +55,19 @@ function validate(input) {
   const retained = candidate.info.files.filter(record => record.path !== service);
   if (JSON.stringify(retained) !== JSON.stringify(receipt.retainedArtifacts)) throw Error('Retained manifest changed');
   verifyRuntimeArtifacts(app,[...retained, receipt.service]);
-  return {receipt,app};
+  assertRegistration();
+  return {receipt,app,assertRegistration};
 }
 function runtimeIdentity(inventory) {
   return JSON.stringify(inventory.generations.map(g => ({id:g.id,pid:g.pid,live:g.live,status:g.status,gitCommit:g.gitCommit})).sort((a,b)=>a.id.localeCompare(b.id)));
+}
+function publisherIdentity(status) {
+  // Older enrolled shells publish through their retained runtime. Absence is a
+  // concrete state, not permission to omit or restart an unknown publisher.
+  if (status.persistentPublisher === null) return null;
+  const publisher = status.persistentPublisher;
+  if (!publisher || !Number.isSafeInteger(publisher.pid) || publisher.pid <= 0 || publisher.alive !== true) throw Error('Known native publisher state required');
+  return publisher.pid;
 }
 function preservedRuntime(before, after, startedAt) {
   if (before.inventory.generations.length !== after.inventory.generations.length) return false;
@@ -73,6 +98,7 @@ async function maintain(input) {
     return response.json();
   };
   const check = async () => {
+    artifact.assertRegistration();
     const inventory = await call('inventory'), status = (await call('status')).supervisor;
     const retainedDraining = inventory.generations.some(g => g.status === 'draining' && g.live === true);
     // Generic inventory calls retained draining work "active". Native handoff
@@ -81,7 +107,8 @@ async function maintain(input) {
     if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 ||
       !['idle','active'].includes(inventory.operationState) || inventory.operationState === 'active' && !retainedDraining || inventory.generations.some(g=>g.status === 'starting') ||
       status?.process?.pid !== input.ownerPid || status.process.buildInfo?.fingerprint !== input.loadedFingerprint || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
-    if (!Number.isSafeInteger(status.persistentPublisher?.pid) || status.persistentPublisher.pid <= 0 || status.persistentPublisher.alive !== true || !Number.isSafeInteger(status.cloudflareTunnel?.pid) || status.cloudflareTunnel.pid <= 0 || status.cloudflareTunnel.processAlive !== true) throw Error('Positive publisher/tunnel identity required');
+    publisherIdentity(status);
+    if (!Number.isSafeInteger(status.cloudflareTunnel?.pid) || status.cloudflareTunnel.pid <= 0 || status.cloudflareTunnel.processAlive !== true) throw Error('Positive native tunnel identity required');
     if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
     const loaded = manifest(status.process.appPath);
     const retained = loaded.info.files.filter(record=>record.path!==service);
@@ -117,7 +144,7 @@ async function maintain(input) {
     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',staged],{stdio:'pipe',timeout:30000});
     const ready = await check();
     if (runtimeIdentity(ready.inventory) !== runtimeIdentity(before.inventory) || ready.status.process.appPath !== before.status.process.appPath ||
-      ready.status.persistentPublisher.pid !== before.status.persistentPublisher.pid || ready.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid ||
+      publisherIdentity(ready.status) !== publisherIdentity(before.status) || ready.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid ||
       Object.entries(before.status.sessionPins || {}).some(([key,value])=>JSON.stringify(ready.status.sessionPins?.[key]) !== JSON.stringify(value))) throw Error('Runtime or work pins changed during staging');
     before = ready; // Preserve every current pin, including ones added during staging.
     if (fs.lstatSync(canonical).isSymbolicLink()) throw Error('Canonical app must not be a symlink');
@@ -130,7 +157,7 @@ async function maintain(input) {
     if (digestPath(canonical) !== artifact.receipt.digest) throw Error('Adopted controller artifact changed; quarantine preserved');
     const after = await check();
     const pinsPreserved = Object.entries(before.status.sessionPins || {}).every(([key,value])=>JSON.stringify(after.status.sessionPins?.[key]) === JSON.stringify(value));
-    if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== before.status.process.buildInfo.supervisorFingerprint || !pinsPreserved || after.status.persistentPublisher.pid !== before.status.persistentPublisher.pid || after.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid) throw Error('Adoption continuity not verified; quarantine preserved');
+    if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== before.status.process.buildInfo.supervisorFingerprint || !pinsPreserved || publisherIdentity(after.status) !== publisherIdentity(before.status) || after.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid) throw Error('Adoption continuity not verified; quarantine preserved');
     // The immutable Electron owner/buildInfo remains the baseline. The successful
     // native handoff loaded the separately sealed canonical service artifact.
     const result = {success:true,mode:'install',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,controllerServiceSha256:artifact.receipt.service.sha256,ownerFingerprint:input.loadedFingerprint,operationState:after.inventory.operationState,runtimeContinuity:true,completedAt:new Date().toISOString()};
