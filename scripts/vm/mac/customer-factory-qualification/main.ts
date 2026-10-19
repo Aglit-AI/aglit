@@ -127,28 +127,35 @@ async function main() {
     const inputSha256 = await custody.hash(input, 65536);
     qualificationPhase('app-physical-asar-digest', 'Custody.hash');
     const asarSha256 = await custody.hash(asar, 1024 ** 3);
-    let publisherCheckedAt = -Infinity;
+    let publisherCheckedAt = -Infinity; let publisherCheck: Promise<void> | undefined;
     const verifyPublisher = async () => {
       const caller = qualificationContext();
       try {
         assertRuntime(); await custody.stable();
         if (cancellation.signal.aborted) throw rejected();
-        if (performance.now() - publisherCheckedAt < 5000) return;
-        qualificationPhase('publisher-asar', 'Custody.hash');
-        if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
-        qualificationPhase('publisher-signature', 'native');
-        await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', publisher, bundle], cancellation.signal);
-        qualificationPhase('publisher-gatekeeper-status', 'native');
-        if (await native('/usr/sbin/spctl', ['--status'], cancellation.signal) !== 'assessments enabled') throw rejected();
-        qualificationPhase('publisher-gatekeeper-assessment', 'native');
-        await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle], cancellation.signal);
-        qualificationPhase('publisher-code-flags', 'native');
-        const signed = await native('/usr/bin/codesign', ['-dv', '--verbose=4', process.execPath], cancellation.signal);
-        const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
-        qualificationPhase('publisher-bundle-id', 'native');
-        if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
-        await custody.stable(); publisherCheckedAt = performance.now();
-      } catch (error) { recordQualificationFailure(error); throw error; }
+        if (performance.now() - publisherCheckedAt >= 5000) {
+          // Foreground admission and the lifetime lease share this operation's
+          // full assessment; every caller still checks its own custody below.
+          const checking = publisherCheck ??= (async () => {
+            qualificationPhase('publisher-asar', 'Custody.hash');
+            if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
+            qualificationPhase('publisher-signature', 'native');
+            await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', publisher, bundle], cancellation.signal);
+            qualificationPhase('publisher-gatekeeper-status', 'native');
+            if (await native('/usr/sbin/spctl', ['--status'], cancellation.signal) !== 'assessments enabled') throw rejected();
+            qualificationPhase('publisher-gatekeeper-assessment', 'native');
+            await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle], cancellation.signal);
+            qualificationPhase('publisher-code-flags', 'native');
+            const signed = await native('/usr/bin/codesign', ['-dv', '--verbose=4', process.execPath], cancellation.signal);
+            const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
+            qualificationPhase('publisher-bundle-id', 'native');
+            if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
+            await custody.stable(); if (cancellation.signal.aborted) throw rejected(); publisherCheckedAt = performance.now();
+          })();
+          try { await checking; } finally { if (publisherCheck === checking) publisherCheck = undefined; }
+        }
+        assertRuntime(); await custody.stable(); if (cancellation.signal.aborted) throw rejected();
+      } catch (error) { publisherCheckedAt = -Infinity; recordQualificationFailure(error); throw error; }
       finally { restoreQualificationContext(caller); }
     };
     qualificationPhase('publisher-verify', 'verifyPublisher');
