@@ -166,7 +166,7 @@ async function startController() {
   const downloadObserver=createCustomerDownloadObserver({resourcesPath:process.resourcesPath,adopted,window:()=>window,assertOwner:assertHostOwner,
     owner:'sid' in originalPrincipal?{sid:originalPrincipal.sid,hostBinding:originalPrincipal.hostBinding}:{uid:originalPrincipal.uid,hostBinding:originalPrincipal.hostBinding,installationId:originalPrincipal.installationId},
     assertCleanup:async()=>{if(setup&&'assertDownloadCleanup' in setup)await setup.assertDownloadCleanup();},
-    read:async(since,viewer)=>{if(!setup)throw Error('Actual fresh customer setup required');return setup.readDownloadObservation(since,viewer);}});
+    read:async(since,producerSourceCommit,viewer)=>{if(!setup)throw Error('Actual fresh customer setup required');return setup.readDownloadObservation(since,producerSourceCommit,viewer);}});
   const nativeSdk=mountCustomerHostSdk({window:()=>window,assertOwner:assertHostOwner,audit:bridgeAudit,observeResponse:downloadObserver.response,identity:adopted?chatIdentity:undefined,
     recover:recoverManagedGuest,
     currentConnection:()=>product??null,connection:async()=>product&&(process.platform!=='darwin'||controller.getStatus().state==='ready')?product:null,

@@ -64,6 +64,8 @@ const job=await sdk('/customer-guest/session-job-state',{sessionId});
 need(job.kind==='customer-local-session-job-state-v1'&&job.local_installation_id===owner.installationId&&job.sessionId===sessionId&&job.state==='completed');
 const chat=(await sdk('/chats/'+encodeURIComponent(sessionId)+'?includeMessages=true&includeToolExecutions=true&includeFullToolData=true')).conversation;
 need(chat&&chat.id===sessionId&&chat.agentId===agentId&&!chat.sessionContext?.__aglitPlaceholderSnapshot);
+const tools=(chat.toolExecutions||[]).filter(x=>typeof x.id==='string'&&x.id.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.imageAssetUri===proof.imageAssetUri&&x.isError!==true&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.toolExecutionContext?.status==='completed'&&(x.fullToolData?.response??x.result)?.isError!==true&&(x.fullToolData?.response??x.result)?.structuredContent?.success===true);
+need(tools.length===1);
 // A completed controller turn is not a model answer. Require the canonical
 // selected-provider producer and the latest real user boundary; never promote
 // AIDE controller/status/review prose or a reasoning/progress projection.
@@ -77,6 +79,19 @@ const candidateReplies=(chat.messages||[]).filter(x=>{
 const replyArtifacts=new Map(),replies=[];
 for(const message of candidateReplies){
  const m=message.metadata||{};
+ // This marker was ambiguous in older producers. Admit it only from the same
+ // frozen source as this native observer, whose package entry/payload is held
+ // by the actual maintenance scope. The guest build-info source/fingerprint
+ // above is separately bound to its admitted baseline, never caller evidence.
+ if(selection.provider==='codex'&&m.provider==='codex'&&m.source===undefined&&m.chatDelivery!=='progress'&&m.fromProviderFinalAnswer===true&&typeof data.producerSourceCommit==='string'&&/^[a-f0-9]{40}$/.test(data.producerSourceCommit)&&data.producerSourceCommit===data.baseline.sourceCommit){
+  const prefix=sessionId+':'+agentId+':codex:';
+  need(m.messageId===message.id&&message.id.startsWith(prefix));
+  const parts=message.id.slice(prefix.length).split(':');
+  need(parts.length===2&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(parts[0])&&/^[A-Za-z0-9_-]{1,256}$/.test(parts[1]));
+  const nativeItemId=tools[0].arguments.native_item_id;
+  need(typeof nativeItemId==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(nativeItemId)&&tools[0].id==='codex-native-'+digest(sessionId+':'+parts[0]+':'+nativeItemId));
+  replies.push({message,producer:'codex-explicit-final-answer',producerSourceCommit:data.producerSourceCommit,dispatchSha256,nativeToolId:tools[0].id,turnId:parts[0]});continue;
+ }
  if(m.provider===harnessProvider&&m.source===undefined&&m.providerExitAutoFinalized===true){
   replies.push({message,producer:'provider-finalization',dispatchSha256});continue;
  }
@@ -108,8 +123,6 @@ for(const message of candidateReplies){
  need(matches.length===1);replies.push({message,producer:'canonical-respond-to-user',receipt:matches[0]});
 }
 need(replies.length>0&&!chat.hasPendingApproval&&(!chat.pendingApprovals||chat.pendingApprovals.length===0)&&!chat.pausedAction);
-const tools=(chat.toolExecutions||[]).filter(x=>typeof x.id==='string'&&x.id.startsWith('codex-native-')&&x.arguments?.native_server==='cua_repl'&&x.arguments?.native_tool==='js'&&x.metadata?.imageAssetUri===proof.imageAssetUri&&x.isError!==true&&x.approvalStatus!=='pending'&&x.approvalStatus!=='rejected'&&x.toolExecutionContext?.status==='completed'&&(x.fullToolData?.response??x.result)?.isError!==true&&(x.fullToolData?.response??x.result)?.structuredContent?.success===true);
-need(tools.length===1);
 const taskId=chat.taskId||chat.sessionContext?.taskId||null;need(taskId===null||typeof taskId==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(taskId));
 const result={configurationSha256,guestIdentitySha256:digest(canonical({...owner,enrollmentRevision:null})),providerIdentitySha256:digest(canonical({provider:account.provider,accountId:account.accountId,installationId:account.installationId,vmId:account.vmId,hostBinding:owner.hostBinding})),ownerSha256:digest(canonical(owner)),selectionSha256:digest(canonical(selection)),accountSha256:digest(canonical(account)),
  runtime:{sessionId,agentId,conversationSha256:digest(canonical(chat)),toolLedgerSha256:digest(canonical(tools)),modelReplySha256:digest(canonical(replies)),taskId,sessionState:'completed',nativeProofSha256:digest(canonical(proof)),nativeImageSha256,validatedAt:proof.validatedAt,provider:selection.provider,model:selection.model}};
