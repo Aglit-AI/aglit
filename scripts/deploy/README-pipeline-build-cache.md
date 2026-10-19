@@ -27,6 +27,16 @@ store/lane owner waiting for an unrelated compiler slot. Host-controller and
 runtime builds use the same per-job heavy-work custody as other Pipeline builds.
 Device activation and maintenance retain their existing locks.
 
+Signed controller-service maintenance retains the immutable Electron owner and
+every non-service baseline artifact. A retained draining generation can make
+inventory report `active` without an in-flight deployment; maintenance preserves
+that observation and delegates mutation/recovery/reaper admission to the native
+handoff's existing guards. It rechecks serving ownership, publisher, tunnel and
+work pins, and accepts a changed old generation only after the supervisor records
+its completed ordinary retirement. The receipt keeps the original owner fingerprint
+separate from the adopted service revision/hash. This does not release a quarantined
+deployment or prove global idle; ordinary reconciliation still requires fresh evidence.
+
 The Build control follows the backend's separation of artifact preparation from
 device activation. A queued, running or uncertain guest deployment does not
 disable preparation of another artifact. Existing builds for that target still
