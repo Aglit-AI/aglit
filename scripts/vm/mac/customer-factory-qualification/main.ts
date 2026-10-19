@@ -11,6 +11,7 @@ import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../p
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
 import { checkCustomerMacDesktopContract } from '../../../../packages/desktop-app/electron/customer-mac-desktop-credential-store';
 import { parseCustomerMacFactoryQualificationInput } from './input';
+import { sealCustomerMacPublisherBundle } from '../../../../packages/host-app/electron/customer-mac-publisher-custody';
 import { PhysicalCustody, publicNative } from './physical-custody';
 import { qualificationPhase, qualificationContext, restoreQualificationContext, recordQualificationFailure,
   qualificationGuard, reportQualificationFailure } from './runtime-diagnostic';
@@ -130,15 +131,18 @@ async function main() {
     const inputSha256 = await custody.hash(input, 65536);
     qualificationPhase('app-physical-asar-digest', 'Custody.hash');
     const asarSha256 = await custody.hash(asar, 1024 ** 3);
-    let publisherCheckedAt = -Infinity; let publisherCheck: Promise<void> | undefined;
-    const verifyPublisher = async () => {
+    qualificationPhase('publisher-bundle-seal', 'PublisherBundle.seal');
+    const publisherBundle = await sealCustomerMacPublisherBundle(physicalFs, bundle, rejected);
+    let publisherAdmitted = false; let publisherCheck: Promise<void> | undefined;
+    const assessPublisher = async () => {
       const caller = qualificationContext();
       try {
         assertRuntime(); await custody.stable();
         if (cancellation.signal.aborted) throw rejected();
-        if (performance.now() - publisherCheckedAt >= 5000) {
-          // Foreground admission and the lifetime lease share this operation's
-          // full assessment; every caller still checks its own custody below.
+        {
+          // Full native policy admission happens before any VM and again before
+          // qualification evidence. Lease renewal proves the same sealed code
+          // without waiting on an unrelated global Gatekeeper assessment.
           const checking = publisherCheck ??= (async () => {
             qualificationPhase('publisher-asar', 'Custody.hash');
             if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
@@ -153,12 +157,24 @@ async function main() {
             const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
             qualificationPhase('publisher-bundle-id', 'native');
             if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
-            await custody.stable(); if (cancellation.signal.aborted) throw rejected(); publisherCheckedAt = performance.now();
+            await custody.stable(); await publisherBundle.stable();
+            if (cancellation.signal.aborted) throw rejected(); publisherAdmitted = true;
           })();
           try { await checking; } finally { if (publisherCheck === checking) publisherCheck = undefined; }
         }
         assertRuntime(); await custody.stable(); if (cancellation.signal.aborted) throw rejected();
-      } catch (error) { publisherCheckedAt = -Infinity; recordQualificationFailure(error); throw error; }
+      } catch (error) { publisherAdmitted = false; recordQualificationFailure(error); cancellation.abort(); throw error; }
+      finally { restoreQualificationContext(caller); }
+    };
+    const verifyPublisher = async () => {
+      const caller = qualificationContext();
+      try {
+        assertRuntime(); if (cancellation.signal.aborted) throw rejected();
+        qualificationPhase('publisher-bundle-stable', 'PublisherBundle.stable');
+        await publisherBundle.stable(); await custody.stable();
+        if (!publisherAdmitted) await assessPublisher();
+        assertRuntime(); if (cancellation.signal.aborted) throw rejected();
+      } catch (error) { publisherAdmitted = false; recordQualificationFailure(error); cancellation.abort(); throw error; }
       finally { restoreQualificationContext(caller); }
     };
     qualificationPhase('publisher-verify', 'verifyPublisher');
@@ -229,6 +245,7 @@ async function main() {
     const observed = parseFactoryJson(checkpointRaw) as { binding?: { vmId?: string }; runtimeReady?: unknown; modelAccountsCopied?: unknown; distributionEligible?: unknown };
     if (observed.binding?.vmId !== created.vmId || observed.runtimeReady !== false || observed.modelAccountsCopied !== false || observed.distributionEligible !== false) throw rejected();
     await nativeOwner(); await verifyPublisher(); await capability.assertLive();
+    await assessPublisher(); await capability.assertLive();
     const result = { kind: 'aglit-customer-mac-factory-qualification-observation-v1', status: 'native-first-desktop-observed',
       inputSha256, archiveSha256: material.archive.sha256, checkpointSha256,
       vmId: created.vmId, restoreId: created.restoreId, runtimeReady: false, modelAccountsCopied: false, distributionEligible: false };
