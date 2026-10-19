@@ -3584,7 +3584,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 work.
               </p>
             </div>
-            <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-2">
+            <div className="aglit-tasks-actions relative flex w-full min-w-0 flex-wrap items-center gap-2 lg:w-auto">
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
@@ -3829,7 +3829,7 @@ export const TasksPage = React.memo(function TasksPage() {
               </div>
               <nav
                 aria-label="Task views"
-                className="inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
+                className="ml-auto inline-flex h-9 shrink-0 items-center rounded-lg border border-neutral-200 bg-white p-0.5 sm:h-10"
               >
                 {(
                   [
