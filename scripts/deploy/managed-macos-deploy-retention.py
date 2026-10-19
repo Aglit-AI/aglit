@@ -4,6 +4,7 @@
 import argparse
 import base64
 import contextlib
+import ctypes
 import fcntl
 import hashlib
 import io
@@ -13,8 +14,10 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 import urllib.parse
@@ -237,10 +240,74 @@ def controller_bundle_identity(app):
     return {**identity, 'manifestSha256': file_digest(manifest)}
 
 
+def clone_source_bytes(path, maximum):
+    """Read the same reviewed helper source without following a replacement."""
+    path = Path(path).absolute()
+    before = path.lstat()
+    if (path.resolve() != path or not stat.S_ISREG(before.st_mode)
+            or before.st_uid != os.getuid() or before.st_nlink != 1
+            or before.st_mode & 0o022 or not 0 < before.st_size <= maximum):
+        raise RuntimeError('Original private native clone source required')
+    stamp = lambda value: (value.st_dev, value.st_ino, value.st_mode, value.st_uid,
+                           value.st_nlink, value.st_size, value.st_mtime_ns, value.st_ctime_ns)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as stream:
+        if stamp(os.fstat(stream.fileno())) != stamp(before):
+            raise RuntimeError('Native clone source changed before read')
+        data = stream.read(maximum + 1)
+        if (len(data) != before.st_size or stamp(os.fstat(stream.fileno())) != stamp(before)
+                or stamp(path.lstat()) != stamp(before)):
+            raise RuntimeError('Native clone source changed during read')
+    return data
+
+
+def native_app_cloner():
+    # Inline deployment and the persistent collector receive this same helper
+    # inside their source bundle. Direct repository execution uses its sibling.
+    clone = globals().get('_native_clone_app')
+    if clone is None:
+        helper = Path(__file__).absolute().with_name('clone-controller-app.py')
+        namespace = {'__name__': 'aglit_native_controller_clone'}
+        exec(compile(clone_source_bytes(helper, 65536), str(helper), 'exec'), namespace)
+        clone = namespace['clone_app']
+        globals()['_native_clone_app'] = clone
+    return clone
+
+
+def bundle_retention_source():
+    """Keep native recovery cloning available after disposable source retirement."""
+    source = Path(__file__).absolute()
+    helper = clone_source_bytes(source.with_name('clone-controller-app.py'), 65536)
+    collector = clone_source_bytes(source, 1024 * 1024)
+    compile(helper, '<native-controller-clone>', 'exec')
+    marker = b'\nif __name__ == "__main__":\n'
+    if collector.count(marker) != 1:
+        raise RuntimeError('Original collector entrypoint required')
+    prefix = (b"\n_native_clone_namespace = {'__name__': 'aglit_native_controller_clone'}\n"
+              b"exec(compile(base64.b64decode('" + base64.b64encode(helper)
+              + b"'), '<native-controller-clone>', 'exec'), _native_clone_namespace)\n"
+              b"_native_clone_app = _native_clone_namespace['clone_app']\n")
+    bundled = collector.replace(marker, prefix + marker)
+    compile(bundled, '<bundled-retention-collector>', 'exec')
+    return bundled
+
+
 def clone_controller_bundle(source, destination):
-    # Same-volume APFS cloning preserves the signed bundle without an extra full copy.
-    subprocess.run(['/bin/cp', '-cR', str(source), str(destination)],
-                   capture_output=True, text=True, check=True, timeout=900)
+    # COPYFILE_CLONE_FORCE rejects unavailable cloning instead of allocating a
+    # full private app. The outer recovery writer still verifies both seals.
+    clone = native_app_cloner()
+    destination = Path(destination).absolute()
+    if destination.parent.resolve() != destination.parent or os.path.lexists(destination):
+        raise RuntimeError('Separate canonical recovery output required')
+    with tempfile.TemporaryDirectory(prefix='.native-clone-', dir=destination.parent) as directory:
+        staged = Path(directory) / 'Aglit AI.app'
+        clone(Path(source).absolute(), staged)
+        rename = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True).renamex_np
+        rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        # Darwin sys/stdio.h: RENAME_EXCL, never replace a peer output.
+        if rename(os.fsencode(staged), os.fsencode(destination), 0x00000004):
+            raise OSError(ctypes.get_errno(), 'Exclusive native recovery publication failed')
 
 
 def prepare_controller_payload(root, source, *, verify=controller_bundle_identity,
@@ -371,7 +438,7 @@ def recover_stale_markers(root, slug, app_path, status, expected_id, *,
         if temporary.exists() or temporary.is_symlink():
             raise RuntimeError('Recovery copy is already present; inspect it before retrying')
         try:
-            shutil.copytree(app_path, temporary, symlinks=True)
+            clone_controller_bundle(app_path, temporary)
             if verify(temporary) != identity or verify(app_path) != identity:
                 raise RuntimeError('Recovery payload changed while copying')
             os.rename(temporary, snapshot)
@@ -452,7 +519,7 @@ def repair_missing_rollback(root, slug, status, expected_id, *,
         if temporary.exists() or temporary.is_symlink():
             raise RuntimeError('Recovery copy already exists; inspect before retrying')
         try:
-            shutil.copytree(app, temporary, symlinks=True)
+            clone_controller_bundle(app, temporary)
             if verify(temporary) != identity or verify(app) != identity:
                 raise RuntimeError('Recovery payload changed while copying')
             os.rename(temporary, snapshot)
@@ -568,7 +635,7 @@ def reconcile_missing_legacy_markers(root, slug, status, expected_id, *,
             if temporary.exists() or temporary.is_symlink():
                 raise RuntimeError('Recovery copy already exists')
             try:
-                shutil.copytree(app, temporary, symlinks=True)
+                clone_controller_bundle(app, temporary)
                 if verify(temporary) != identity or verify(app) != identity:
                     raise RuntimeError('Signed recovery source changed')
                 os.rename(temporary, snapshot)
@@ -978,6 +1045,8 @@ def main():
                         help="Also collect known retired backups and stage bundles with the same safety checks")
     parser.add_argument("--install-schedule-source-base64",
                         help="Install this collector as recurring user maintenance without promoting an app")
+    parser.add_argument("--bundle-source-base64", action="store_true",
+                        help="Emit the collector with its same-release native clone helper")
     parser.add_argument("--scheduled", action="store_true",
                         help="Write bounded last-run evidence for the recurring collector")
     parser.add_argument(
@@ -986,6 +1055,11 @@ def main():
         help="Allow collection while the guest deploy lock is held (pre-stage reclaim only)",
     )
     args = parser.parse_args()
+    if args.bundle_source_base64:
+        if len(sys.argv) != 2:
+            parser.error('Source bundling cannot perform device operations')
+        print(base64.b64encode(bundle_retention_source()).decode('ascii'))
+        return
     if args.record_routed_app:
         if (not args.slug or not args.expected_active_id or args.record_current_app
                 or args.promotion_status_base64 or args.recover_stale_markers or args.apply

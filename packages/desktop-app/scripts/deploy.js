@@ -10702,6 +10702,7 @@ function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
     ...(spawnSync('git', ['cat-file', '-e', `${revision}:scripts/deploy/managed-mac-component-fingerprint.py`], { cwd: repoRoot, stdio: 'ignore' }).status === 0
       ? ['scripts/deploy/managed-mac-component-fingerprint.py'] : []),
     'scripts/deploy/managed-macos-deploy-retention.py',
+    'scripts/deploy/clone-controller-app.py',
     'scripts/deploy/managed-production-access.cjs',
     'scripts/deploy/cloudflare-deploy-auth.cjs',
     'scripts/deploy/managed-demo-isolation.py',

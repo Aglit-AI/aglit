@@ -671,16 +671,11 @@ sudo -n install -m 755 "$binary" /usr/local/bin/gh
 /usr/local/bin/gh --version
 """, input_bytes=binary, timeout=60)
 
-def open_tart_host_ui():
-    if sys.platform != 'darwin':
-        return
-    run(['open', '-ga', 'Tart'], timeout=20, check=False)
-
 def start_tart_vm(vm_name, *, use_vnc=False):
-    if not use_vnc:
-        open_tart_host_ui()
-    args = [tart, 'run']
-    args.extend(tart_run_extra_args)
+    # Aglit owns the device display and input surface. Keep Tart's native
+    # window out of both normal startup and the existing VNC setup transport.
+    args = [tart, 'run', '--no-graphics']
+    args.extend(arg for arg in tart_run_extra_args if arg != '--no-graphics')
     if use_vnc:
         args.append('--vnc')
     args.append(vm_name)

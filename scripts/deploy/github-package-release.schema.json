@@ -23,11 +23,18 @@
         }
       }
     },
-    "publisher": {"$ref": "customer-installer-windows-manifest.schema.json#/properties/publisher"}
+    "publisher": {"$ref": "customer-installer-windows-manifest.schema.json#/properties/publisher"},
+    "windowsSigningPolicy": {"const": "unsigned-user-accepted"}
   },
   "allOf": [{
     "if": {"properties": {"package": {"const": "host-app"}, "platform": {"const": "win"}}},
-    "then": {"required": ["publisher"]},
-    "else": {"properties": {"publisher": false}}
+    "then": {"oneOf": [
+      {"required": ["publisher"], "properties": {"windowsSigningPolicy": false}},
+      {"required": ["windowsSigningPolicy"], "properties": {"publisher": false}}
+    ]},
+    "else": {"properties": {"publisher": false}, "allOf": [{
+      "if": {"properties": {"platform": {"const": "mac"}}},
+      "then": {"properties": {"windowsSigningPolicy": false}}
+    }]}
   }]
 }

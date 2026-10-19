@@ -1,3 +1,4 @@
+import {customerHostBridge} from './api/customer-host-transport';
 import { useRemoteConnectionFailureNotice } from './hooks/useRemoteConnectionFailureNotice';
 import { nativeComputerUi } from './utils/native-control-ui';
 import { parseTeamInvitationUrl } from '@aglit-ai/types';
@@ -772,6 +773,7 @@ function AppShell({
   // Desktop: enable once auth resolves (login not required for local use)
   // Remote: require authentication
   const isDesktop = isElectronDesktopContext();
+  const isNativeHostWindow = Boolean(customerHostBridge());
   const isBrowserHostedAppShell = !isDesktop && isBrowserHostedAppContext();
   const shouldRedirectBrowserHostedLogin =
     isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
@@ -2415,7 +2417,7 @@ function AppShell({
   }, [findEditableElement, isReadOnlyEditableElement]);
 
   useEffect(() => {
-    if (remoteScoped || !isDesktop) {
+    if (remoteScoped || !isDesktop || isNativeHostWindow) {
       return;
     }
     const handleMouseEnter = () => {
@@ -2436,7 +2438,7 @@ function AppShell({
         trafficLightElement.removeEventListener('mouseleave', handleMouseLeave);
       };
     }
-  }, [isDesktop, remoteScoped]);
+  }, [isDesktop, isNativeHostWindow, remoteScoped]);
 
   const processChallengeSummary = useCallback(async (summary: RemoteSessionSummary) => {
     const pending = (summary?.challenges ?? []).filter(challenge => challenge.status === 'pending');
@@ -3053,14 +3055,14 @@ function AppShell({
                 ) : null}
 
                 {/* macOS traffic light safe area with hover zone */}
-                {!remoteScoped ? (
+                {!remoteScoped && !isNativeHostWindow ? (
                   <div ref={trafficLightRef} className="absolute top-3 left-5 z-20 h-8 w-16 group">
                     <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
                   </div>
                 ) : null}
 
                 {/* Draggable zones for window movement */}
-                {!remoteScoped ? (
+                {!remoteScoped && !isNativeHostWindow ? (
                   <div
                     className="absolute top-0 left-20 right-0 z-30 h-6 pointer-events-auto"
                     style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}

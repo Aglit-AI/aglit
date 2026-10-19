@@ -3763,6 +3763,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopeDeviceId?.trim() ||
     headerSelectorDevices[0]?.deviceId ||
     fallbackHeaderDeviceId;
+  // Native SDK authorization already binds the original guest. Header fallback IDs
+  // identify display options only and must never become remote transport scopes.
+  const runtimeDeviceId = nativeAgent ? undefined : headerSelectorSelectedDeviceId;
   const selectedEmployeeDisplayName =
     headerSelectorDevices
       .find(device => device.deviceId === headerSelectorSelectedDeviceId)
@@ -6755,7 +6758,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     enabled: Boolean(desktopMetadataSessionId && activeChatAgentId),
     sessionId: desktopMetadataSessionId,
     agentId: activeChatAgentId,
-    deviceId: headerSelectorSelectedDeviceId,
+    deviceId: runtimeDeviceId,
   });
   const defaultCompactDesktopPreview =
     shouldUseCompactStreamStage && compactDesktopStream?.sessionId ? (
@@ -6763,7 +6766,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         sessionId={compactDesktopStream.sessionId}
         streamId={compactDesktopStream.streamId}
         stream={compactDesktopStream}
-        deviceId={headerSelectorSelectedDeviceId}
+        deviceId={runtimeDeviceId}
         previewImageSrc={
           chatDesktopParticipants.participants.find(
             participant => participant.deviceId === headerSelectorSelectedDeviceId
@@ -7220,13 +7223,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
-            recentChatDeviceId={headerSelectorSelectedDeviceId}
+            recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
                 employeeStreams={headerSelectorDevices}
-                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeDeviceId={runtimeDeviceId}
                 onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
@@ -7297,13 +7300,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
-            recentChatDeviceId={headerSelectorSelectedDeviceId}
+            recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
                 employeeStreams={headerSelectorDevices}
-                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeDeviceId={runtimeDeviceId}
                 onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
@@ -7386,13 +7389,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
-            recentChatDeviceId={headerSelectorSelectedDeviceId}
+            recentChatDeviceId={runtimeDeviceId}
             chatsOpen={chatsDrawerOpen}
             chatsPanel={
               <RecentConversationsPanel
                 hideHeader={true}
                 employeeStreams={headerSelectorDevices}
-                selectedEmployeeDeviceId={headerSelectorSelectedDeviceId}
+                selectedEmployeeDeviceId={runtimeDeviceId}
                 onEmployeeSelect={handleRecentEmployeeSelect}
                 onConversationClick={summary => handleRecentConversationClick(summary)}
               />
@@ -7485,7 +7488,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     attachmentSessionId={attachmentSessionId}
                     attachmentStorageKey={attachmentKey}
                     fullscreenLiveStreamId={fullscreenLiveStreamId}
-                    deviceId={focusedEmployeeDesktop?.deviceId ?? headerSelectorSelectedDeviceId}
+                    deviceId={nativeAgent ? undefined : focusedEmployeeDesktop?.deviceId ?? runtimeDeviceId}
                     employeeName={
                       focusedEmployeeDesktop?.displayName ??
                       selectedAssistant?.name ??

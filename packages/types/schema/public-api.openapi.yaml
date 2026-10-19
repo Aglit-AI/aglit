@@ -32,6 +32,7 @@ x-aglit-public-api-client:
     - /api/team/access
     - /api/downloads/customer/mac
     - /api/downloads/customer/mac/versions/{version}/assets/{assetName}
+    - /api/downloads/customer/mac/factories/{archiveName}
     - /api/downloads/customer/windows
     - /api/downloads/customer/windows/versions/{version}/assets/{assetName}
     - /api/demo-requests
@@ -115,6 +116,27 @@ paths:
                 format: binary
         '404':
           description: Asset unavailable or not admitted
+  /api/downloads/customer/mac/factories/{archiveName}:
+    get:
+      operationId: get_api_downloads_customer_mac_factories_archiveName
+      summary: Public immutable qualified customer Mac factory archive
+      description: Only publisher-admitted factory archive bytes are exposed. The archive name is its SHA-256 digest. Unknown queries, arbitrary storage paths and unpublished images are rejected. No user, employee, device or storage metadata is returned. The signed installer catalog independently pins the complete archive digest and size.
+      security: []
+      parameters:
+        - name: archiveName
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-f0-9]{64}\.tvm$'
+      responses:
+        '200':
+          description: Qualified immutable factory archive bytes
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '400': { description: Invalid archive name or unsupported query }
+        '404': { description: Qualified factory archive unavailable }
   /api/downloads/customer/windows:
     get:
       operationId: get_api_downloads_customer_windows

@@ -1,8 +1,11 @@
 import {parseMobileStores,parseStoreReviewNote,withStoreReviewNotes,type StoreReviewNote} from './pipeline-mobile-stores';
+import { readHostSnapshotJobs } from './pipeline-host-snapshot';
+import { pipelineSqlCost } from './pipeline-sql-cost';
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
 import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
 import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,originalNativeListenerPlatform,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost,type NativeDesktopQualification} from './pipeline-desktop-qualification';
 import { installPipelineJobIndexes } from './pipeline-job-indexes';
+import { readRetentionPins } from './pipeline-retention-pins';
 import { latestCdJob } from './pipeline-cd-job-query';
 import {verifyDelegationEvidence} from './pipeline-feature-delegation-evidence';
 import {parseModelProxyStatus} from './pipeline-model-proxy';
@@ -78,6 +81,7 @@ function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, che
   return priorWebPublicationInspectionMatches(job,nextSha,check)&&Date.now()-check!.reconciliation!.checkedAt<120000;
 }
 export class PipelineState {
+  private sqlCost: ReturnType<typeof pipelineSqlCost>;
   private policies:PipelinePolicies;
   private hostCd:PipelineHostCd;
   private desktopCd:PipelineDesktopCd;
@@ -92,6 +96,8 @@ export class PipelineState {
     return this.nativeWindowsDesktopQualified&&target.deviceIds.length===1&&target.deviceIds[0]===windowsDesktopDevice?'win':null;
   }
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
+    this.sqlCost=pipelineSqlCost(ctx);
+    this.ctx=ctx=this.sqlCost.ctx;
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
       const job=this.read(proof.jobId),build=channel==='builds';
@@ -245,11 +251,15 @@ export class PipelineState {
   private hasQueued(): boolean {
     return [...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE state='queued' LIMIT 1")].length > 0;
   }
-  private retentionEligible(job: PipelineJob, hostIntermediates = false): boolean {
+  private retentionCandidate(job: PipelineJob, hostIntermediates = false): boolean {
     // Failed builds cannot be promoted; preserve uncertain/recent/artifact owners.
     if (job.action !== 'build' || job.state !== 'failed' || job.build || !job.sha ||
         !/^[a-f0-9]{40}$/.test(job.sha) || (hostIntermediates ? job.deploymentTarget !== 'host-controller' : Date.now() - job.updatedAt < 48 * 3600000) ||
         (job.leaseExpiresAt ?? 0) >= Date.now()) return false;
+    return true;
+  }
+  private retentionEligible(job: PipelineJob, hostIntermediates = false): boolean {
+    if (!this.retentionCandidate(job,hostIntermediates)) return false;
     const pins = [...this.ctx.storage.sql.exec<{id:string}>(
       "SELECT id FROM jobs WHERE id != ? AND (json_extract(data, '$.releaseId') = ? OR json_extract(data, '$.baselineReleaseId') = ? OR (json_extract(data, '$.sha') = ? AND state IN ('queued','dispatching','running','uncertain')) OR (json_extract(data, '$.sha') = ? AND json_extract(data, '$.build') IS NOT NULL)) LIMIT 1",
       job.id, job.id, job.id, job.sha, job.sha)];
@@ -773,7 +783,10 @@ export class PipelineState {
       return this.runnerSockets.connect(request);
     return this.dispatchPayload(await request.json().catch(() => null));
   }
-  private async dispatchPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
+  private dispatchPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
+    return this.sqlCost.run(value,()=>this.dispatchMeasuredPayload(value,nativeBuild));
+  }
+  private async dispatchMeasuredPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     this.nativeWindowsDesktopQualified=await this.runnerSockets.nativeWindowsQualified();
     const payload = value as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
@@ -889,7 +902,7 @@ export class PipelineState {
     });
     return {full:reasons.length===0,headSha:cursor?.head_sha??null,reasons,targets:projected};
   }
-  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
+  async alarm(): Promise<void> { return this.sqlCost.run({operation:'alarm'},async()=>{this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake();}); }
   private async handleRequest(payload: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     try {
       const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };
@@ -934,16 +947,10 @@ export class PipelineState {
               if(baseline?.action==='build'&&baseline.deploymentTarget!=='host-controller')visible.set(baseline.id,baseline);
             }
           }
-          // Keep these device/receipt lookups within host jobs, even when a
-          // general state/order index would otherwise scan the entire history.
-          const target="json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS(SELECT 1 FROM json_each(json_extract(jobs.data,'$.deviceIds')) WHERE value=?)";
-          for(const filter of ["json_extract(data,'$.action')='build'", "json_extract(data,'$.action')='build' AND state='succeeded'", "json_extract(data,'$.action') IN ('canary','promote')", "json_extract(data,'$.action') IN ('canary','promote') AND state!='cancelled'", "json_extract(data,'$.action') IN ('canary','promote') AND state='succeeded' AND json_type(data,?)='object'"]){
-            const receiptPath='$.hostControllerReceipts."'+device.deviceId+'"',hasReceipt=filter.includes('json_type');
-            const args=hasReceipt?[device.deviceId,receiptPath,receiptPath+'.checkedAt']:[device.deviceId];
-            const order=hasReceipt?'json_extract(data,?) DESC, created_at DESC':'created_at DESC';
-            const rows=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs INDEXED BY jobs_host_action_created WHERE '+target+' AND '+filter+' ORDER BY '+order+' LIMIT 1',...args)];
-            for(const row of rows){const job=JSON.parse(row.data) as PipelineJob;hostVisible.set(job.id,job);if(job.releaseId){const release=this.read(job.releaseId);if(release?.deploymentTarget==='host-controller')hostVisible.set(release.id,release);}}
-          }
+        }
+        for(const row of readHostSnapshotJobs(this.ctx.storage,pipelineTargets().flatMap(team=>team.devices.map(device=>device.deviceId)))){
+          const job=JSON.parse(row.data) as PipelineJob;hostVisible.set(job.id,job);
+          if(job.releaseId&&!hostVisible.has(job.releaseId)){const release=this.read(job.releaseId);if(release?.deploymentTarget==='host-controller')hostVisible.set(release.id,release);}
         }
         const featureWorkers=new Set([...this.ctx.storage.sql.exec<{job_id:string;device_id:string}>('SELECT job_id,device_id FROM feature_leases WHERE expires_at>? LIMIT 100',Date.now())].map(row=>row.job_id+':'+row.device_id));
         const projectJob=(value:PipelineJob)=>{const {lease,leaseExpiresAt,command,...job}=value as PipelineJob & {command?:PipelineCommand};if(job.hostAcceptance)job.hostAcceptance=Object.fromEntries(Object.entries(job.hostAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));if(job.featureAcceptance)job.featureAcceptance=Object.fromEntries(Object.entries(job.featureAcceptance).map(([id,check])=>[id,{...check,workerActive:featureWorkers.has(job.id+':'+id)}]));for(const result of Object.values(job.results??{}))if(result.health&&!result.health.sdk)result.health={...result.health,sdk:sdkReadinessUnknown(result.health.checkedAt)};const successor=[...this.ctx.storage.sql.exec<{data:string}>("SELECT successor.data FROM listener_continuations c JOIN jobs successor ON successor.id=c.successor_job_id WHERE c.parent_job_id=? AND json_extract(successor.data,'$.listenerUpdate.state')='verified'",job.id)][0];const continued=successor?JSON.parse(successor.data) as PipelineJob:undefined;return {...job,...(continued?{listenerContinuedBy:{jobId:continued.id,source:continued.sha!,verifiedAt:continued.listenerUpdate!.updatedAt}}:{}),...(['queued','running'].includes(job.state)?{blockingReason:this.policies.blocking(job)??this.workflowBlocking(job)??undefined}:{})};};
@@ -1333,7 +1340,11 @@ export class PipelineState {
             const last = rows.at(-1);
             if (rows.length === limit && last) this.ctx.storage.sql.exec(`INSERT INTO ${table} VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at,job_id=excluded.job_id`,last.created_at,last.id);
             else this.ctx.storage.sql.exec(`DELETE FROM ${table} WHERE id = 1`);
-            const jobs = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionEligible(job,hostIntermediates));
+            const candidates = rows.map(row => JSON.parse(row.data) as PipelineJob).filter(job => this.retentionCandidate(job,hostIntermediates));
+            // Keep small pages on their cheap early-exit queries. Larger pages
+            // share bounded pin groups inside this same selection transaction.
+            const pins = candidates.length > 4 ? readRetentionPins(this.ctx.storage,candidates) : null;
+            const jobs = candidates.filter(job => pins ? !pins.has(job.id) : this.retentionEligible(job,hostIntermediates));
             return Response.json({jobs:jobs.map(job => ({jobId:job.id,sha:job.sha,updatedAt:job.updatedAt}))});
           });
         }

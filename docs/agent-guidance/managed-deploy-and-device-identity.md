@@ -1,5 +1,28 @@
 # Aglit guidance
 
+Managed Mac startup runs Tart with `--no-graphics`; the Aglit host app owns the
+visible device view and input. Both the bootstrap path and the generated
+launchd watchdog retain this mode, including the existing VNC setup transport.
+Do not convert an already running graphical VM by starting a second Tart owner.
+Install the corrected launcher for its next activation, checkpoint and drain
+original work, then coordinate one normal stop/start of that same registered VM.
+An existing watchdog keeps its loaded code until that controlled activation.
+Preserve the original VM disk, identity, profiles and held approvals. Verify
+actual video, pointer and keyboard input inside Aglit after recovery; hiding the
+Tart window alone is not migration acceptance. Never atomically replace a live
+Tart `config.json`: it can detach the VM's lock from the named inode. If a legacy
+byte pin needs an identical-value repair, retain the original inode and first
+prove native canonical equality. Prefer the additive canonical enrollment pin
+after the compatible signed host is installed.
+
+Runtime drain status counts logical provider work, pending approvals and in-flight
+tools together with resident native provider PIDs. Stopped/ended history without
+any of those owners does not block retirement. Released or finalized providers
+with a live PID remain blocking until native exit; known other-generation owners
+are excluded from the current runtime's resident view. A live provider with unknown
+owner metadata remains blocking. Drain reads preserve invocation history and task
+linkage checks; do not delete records or force-release a provider to obtain zero.
+
 This guide now lives in the [aglit-deploy-device-identity skill](../../skills/aglit-deploy-device-identity/SKILL.md). Its [maintained reference](../../skills/aglit-deploy-device-identity/references/guidance.md) preserves the detailed guidance.
 
 Pipeline login starts on the shared `https://aglit.ai` homepage. Its session-sync

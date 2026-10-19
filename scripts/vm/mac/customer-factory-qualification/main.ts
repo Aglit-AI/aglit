@@ -11,6 +11,7 @@ import { parseFactoryJson, type CustomerMacFactoryMaterial } from '../../../../p
 import { createCustomerLocalOsOwner, parseCustomerLocalOsPrincipal, sameLocalOsSession } from '../../../../packages/desktop-app/electron/customer-local-os-owner';
 import { checkCustomerMacDesktopContract } from '../../../../packages/desktop-app/electron/customer-mac-desktop-credential-store';
 import { parseCustomerMacFactoryQualificationInput } from './input';
+import { sealCustomerMacPublisherBundle } from '../../../../packages/host-app/electron/customer-mac-publisher-custody';
 import { PhysicalCustody, publicNative } from './physical-custody';
 import { qualificationPhase, qualificationContext, restoreQualificationContext, recordQualificationFailure,
   qualificationGuard, reportQualificationFailure } from './runtime-diagnostic';
@@ -92,6 +93,7 @@ async function main() {
   qualificationPhase('runtime-entry', 'main');
   const cancellation = new AbortController(); const custody = new Custody(); let consumer: NativeQualificationConsumer | undefined;
   let stopOriginal: (() => Promise<void>) | undefined; let ok = false;
+  let completed: { candidate: string; observationSha256: string } | undefined;
   // Native owner observation remains available for exact-owned cleanup after cancellation.
   // Private operations separately require the consumer's joined live signal.
   const assertRuntime = () => { if (process.platform !== 'darwin' || process.arch !== 'arm64' || process.type !== 'browser' ||
@@ -130,15 +132,18 @@ async function main() {
     const inputSha256 = await custody.hash(input, 65536);
     qualificationPhase('app-physical-asar-digest', 'Custody.hash');
     const asarSha256 = await custody.hash(asar, 1024 ** 3);
-    let publisherCheckedAt = -Infinity; let publisherCheck: Promise<void> | undefined;
-    const verifyPublisher = async () => {
+    qualificationPhase('publisher-bundle-seal', 'PublisherBundle.seal');
+    const publisherBundle = await sealCustomerMacPublisherBundle(physicalFs, bundle, rejected);
+    let publisherAdmitted = false; let publisherCheck: Promise<void> | undefined;
+    const assessPublisher = async () => {
       const caller = qualificationContext();
       try {
         assertRuntime(); await custody.stable();
         if (cancellation.signal.aborted) throw rejected();
-        if (performance.now() - publisherCheckedAt >= 5000) {
-          // Foreground admission and the lifetime lease share this operation's
-          // full assessment; every caller still checks its own custody below.
+        {
+          // Full native policy admission happens before any VM and again before
+          // qualification evidence. Lease renewal proves the same sealed code
+          // without waiting on an unrelated global Gatekeeper assessment.
           const checking = publisherCheck ??= (async () => {
             qualificationPhase('publisher-asar', 'Custody.hash');
             if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
@@ -153,12 +158,24 @@ async function main() {
             const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
             qualificationPhase('publisher-bundle-id', 'native');
             if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
-            await custody.stable(); if (cancellation.signal.aborted) throw rejected(); publisherCheckedAt = performance.now();
+            await custody.stable(); await publisherBundle.stable();
+            if (cancellation.signal.aborted) throw rejected(); publisherAdmitted = true;
           })();
           try { await checking; } finally { if (publisherCheck === checking) publisherCheck = undefined; }
         }
         assertRuntime(); await custody.stable(); if (cancellation.signal.aborted) throw rejected();
-      } catch (error) { publisherCheckedAt = -Infinity; recordQualificationFailure(error); throw error; }
+      } catch (error) { publisherAdmitted = false; recordQualificationFailure(error); cancellation.abort(); throw error; }
+      finally { restoreQualificationContext(caller); }
+    };
+    const verifyPublisher = async () => {
+      const caller = qualificationContext();
+      try {
+        assertRuntime(); if (cancellation.signal.aborted) throw rejected();
+        qualificationPhase('publisher-bundle-stable', 'PublisherBundle.stable');
+        await publisherBundle.stable(); await custody.stable();
+        if (!publisherAdmitted) await assessPublisher();
+        assertRuntime(); if (cancellation.signal.aborted) throw rejected();
+      } catch (error) { publisherAdmitted = false; recordQualificationFailure(error); cancellation.abort(); throw error; }
       finally { restoreQualificationContext(caller); }
     };
     qualificationPhase('publisher-verify', 'verifyPublisher');
@@ -229,13 +246,16 @@ async function main() {
     const observed = parseFactoryJson(checkpointRaw) as { binding?: { vmId?: string }; runtimeReady?: unknown; modelAccountsCopied?: unknown; distributionEligible?: unknown };
     if (observed.binding?.vmId !== created.vmId || observed.runtimeReady !== false || observed.modelAccountsCopied !== false || observed.distributionEligible !== false) throw rejected();
     await nativeOwner(); await verifyPublisher(); await capability.assertLive();
+    await assessPublisher(); await capability.assertLive();
     const result = { kind: 'aglit-customer-mac-factory-qualification-observation-v1', status: 'native-first-desktop-observed',
       inputSha256, archiveSha256: material.archive.sha256, checkpointSha256,
       vmId: created.vmId, restoreId: created.restoreId, runtimeReady: false, modelAccountsCopied: false, distributionEligible: false };
     qualificationPhase('observation-write', 'main');
     const output = await physicalFs.promises.open(path.join(candidate, 'qualification-observation.json'), physicalFs.constants.O_WRONLY | physicalFs.constants.O_CREAT | physicalFs.constants.O_EXCL | physicalFs.constants.O_NOFOLLOW, 0o600);
-    try { await output.writeFile(JSON.stringify(result) + '\n'); await output.sync(); } finally { await output.close(); }
-    await custody.sync(candidate); ok = true;
+    const observationBytes = JSON.stringify(result) + '\n';
+    try { await output.writeFile(observationBytes); await output.sync(); } finally { await output.close(); }
+    await custody.sync(candidate);
+    completed = { candidate, observationSha256: createHash('sha256').update(observationBytes).digest('hex') }; ok = true;
   } catch (error) { reportQualificationFailure(error); process.stderr.write('Native factory qualification stopped; the original candidate is preserved.\n'); }
   finally {
     clearTimeout(ceiling);
@@ -250,6 +270,26 @@ async function main() {
     }
     cancellation.abort(); qualificationPhase('cleanup-custody', 'Custody.close');
     try { await custody.close(); } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
+    // First-desktop evidence is retained even if cleanup fails. Only a separate
+    // marker written after every cleanup gate may admit publication.
+    if (ok && completed) {
+      const finalCustody = new Custody();
+      try {
+        assertRuntime(); await finalCustody.directory(completed.candidate, true);
+        if (await finalCustody.hash(path.join(completed.candidate, 'qualification-observation.json'), 65536, true) !== completed.observationSha256) throw rejected('cleanup');
+        qualificationPhase('observation-write', 'main');
+        const output = await physicalFs.promises.open(path.join(completed.candidate, 'qualification-completion.json'),
+          physicalFs.constants.O_WRONLY | physicalFs.constants.O_CREAT | physicalFs.constants.O_EXCL | physicalFs.constants.O_NOFOLLOW, 0o600);
+        try {
+          await output.writeFile(JSON.stringify({ kind: 'aglit-customer-mac-factory-qualification-completion-v1',
+            status: 'native-qualification-closed', observationSha256: completed.observationSha256,
+            runtimeReady: false, modelAccountsCopied: false, distributionEligible: false }) + '\n');
+          await output.sync();
+        } finally { await output.close(); }
+        await finalCustody.sync(completed.candidate);
+      } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; }
+      finally { try { await finalCustody.close(); } catch (error) { reportQualificationFailure(error, 'cleanup'); ok = false; } }
+    }
     process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt);
     qualificationPhase('finished', 'main');
     app.exit(ok ? 0 : 1);

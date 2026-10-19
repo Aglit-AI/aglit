@@ -648,6 +648,7 @@ export const useWebRtcLiveStreamViewer = ({
   setWebRtcBootstrapping,
   setWebRtcConnected,
   setWebRtcInputReady,
+  onInputSessionBinding,
   setDesktopInputControl,
   takeDesktopInputControlRef,
   setRemoteCursorOverlay,
@@ -997,6 +998,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcInputVolatileChannelRef.current = null;
       setWebRtcInputReady(false);
       webRtcSessionIdRef.current = null;
+      onInputSessionBinding?.(null);
       webRtcSinceRef.current = 0;
       webRtcStartAttemptStartedAtRef.current = 0;
       viewerStartAttemptKeyRef.current = null;
@@ -1052,6 +1054,7 @@ export const useWebRtcLiveStreamViewer = ({
     },
     [
       setDesktopInputControl,
+      onInputSessionBinding,
       isVmDisplayVisible,
       speakerAudioEnabled,
       setWebRtcBootstrapping,
@@ -1387,6 +1390,11 @@ export const useWebRtcLiveStreamViewer = ({
           onSession: realtimeSessionId => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               webRtcSessionIdRef.current = realtimeSessionId;
+              onInputSessionBinding?.({
+                viewerStateKey: webRtcStateKey,
+                webrtcSessionId: realtimeSessionId,
+                chatSessionId: sessionId,
+              });
               recordViewerDebugStep('cloudflare-realtime-session-created', {
                 realtimeSessionId,
               });
@@ -1540,6 +1548,10 @@ export const useWebRtcLiveStreamViewer = ({
           ? MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS
           : WEBRTC_CREATE_SESSION_TIMEOUT_MS
       );
+      if (instanceToken !== webRtcInstanceTokenRef.current) {
+        clearStaleStartupLock();
+        return;
+      }
       const webrtcSessionId =
         typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
       if (!webrtcSessionId) {
@@ -1549,7 +1561,10 @@ export const useWebRtcLiveStreamViewer = ({
         typeof (createBody as any)?.chatSessionId === 'string' &&
         (createBody as any).chatSessionId.trim().length > 0
           ? (createBody as any).chatSessionId.trim()
-          : sessionId;
+          : isCustomerHostGuestView() ? null : sessionId;
+      if (!resolvedWebRtcChatSessionId) {
+        throw new Error('viewer chat session binding missing');
+      }
       const resolvedWebRtcAgentId =
         typeof (createBody as any)?.agentId === 'string' &&
         (createBody as any).agentId.trim().length > 0
@@ -1579,6 +1594,11 @@ export const useWebRtcLiveStreamViewer = ({
       });
       recordViewerDebugStep('after-session-create', { webrtcSessionId });
       webRtcSessionIdRef.current = webrtcSessionId;
+      onInputSessionBinding?.({
+        viewerStateKey: webRtcStateKey,
+        webrtcSessionId,
+        chatSessionId: resolvedWebRtcChatSessionId,
+      });
       requireDirectWebRtcMedia(createBody as { fanout?: unknown });
       if (typeof window !== 'undefined' && !isRemoteUserChat() && !isScopedRemoteChat()) {
         const eventDetail = {
@@ -2877,6 +2897,7 @@ export const useWebRtcLiveStreamViewer = ({
     sessionId,
     setRestartNonce,
     onHostDisplayBounds,
+    onInputSessionBinding,
     setRemoteCursorOverlay,
     setWebRtcBootstrapping,
     setWebRtcConnected,

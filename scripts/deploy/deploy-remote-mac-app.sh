@@ -122,7 +122,7 @@ if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
 fi
 MANAGED_CHROME_POLICY_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/install-managed-chrome-file-url-policy.sh" | tr -d '\n')"
 MANAGED_MACOS_TCC_SCRIPT_B64="$(base64 < "$MANAGED_MACOS_TCC_SCRIPT_PATH" | tr -d '\n')"
-MANAGED_MACOS_RETENTION_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" | tr -d '\n')"
+MANAGED_MACOS_RETENTION_SCRIPT_B64="$(python3 "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" --bundle-source-base64)"
 MANAGED_MACOS_REPLAYD_WATCHDOG_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-replayd-watchdog.py" | tr -d '\n')"
 
 while [[ $# -gt 0 ]]; do
@@ -3415,13 +3415,11 @@ while true; do
   if [[ "$display_refit" != "false" ]]; then
     "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
-  if [[ "$(uname -s)" == "Darwin" ]]; then
-    open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  fi
   # Keep managed guests isolated from private LANs while using the host's
   # reliable uplink. Fall back to Tart NAT instead of boot-looping when a
   # host does not have an executable Softnet helper yet.
-  tart_run_args=()
+  # Aglit owns the viewer and input; Tart is only the background VM engine.
+  tart_run_args=(--no-graphics)
   if softnet_ready; then
     tart_run_args+=(--net-softnet)
   else
@@ -3431,7 +3429,11 @@ while true; do
     # Split operator-provided Tart run flags such as "--capture-system-keys".
     # Keep this configurable because Tart's supported device flags vary by version.
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
-    tart_run_args+=("${{tart_run_extra_args[@]}}")
+    for tart_run_extra_arg in "${{tart_run_extra_args[@]}}"; do
+      if [[ "$tart_run_extra_arg" != "--no-graphics" ]]; then
+        tart_run_args+=("$tart_run_extra_arg")
+      fi
+    done
   fi
   "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!
@@ -8624,13 +8626,11 @@ while true; do
   if [[ "$display_refit" != "false" ]]; then
     "$tart_bin" set "$vm_name" --no-display-refit >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
-  if [[ "$(uname -s)" == "Darwin" ]]; then
-    open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
-  fi
   # Keep managed guests isolated from private LANs while using the host's
   # reliable uplink. Fall back to Tart NAT instead of boot-looping when a
   # host does not have an executable Softnet helper yet.
-  tart_run_args=()
+  # Aglit owns the viewer and input; Tart is only the background VM engine.
+  tart_run_args=(--no-graphics)
   if softnet_ready; then
     tart_run_args+=(--net-softnet)
   else
@@ -8640,7 +8640,11 @@ while true; do
     # Split operator-provided Tart run flags such as "--capture-system-keys".
     # Keep this configurable because Tart's supported device flags vary by version.
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
-    tart_run_args+=("${{tart_run_extra_args[@]}}")
+    for tart_run_extra_arg in "${{tart_run_extra_args[@]}}"; do
+      if [[ "$tart_run_extra_arg" != "--no-graphics" ]]; then
+        tart_run_args+=("$tart_run_extra_arg")
+      fi
+    done
   fi
   "$tart_bin" run ${{tart_run_args[@]+"${{tart_run_args[@]}}"}} "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 &
   tart_pid=$!

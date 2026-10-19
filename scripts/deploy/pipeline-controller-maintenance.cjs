@@ -141,14 +141,14 @@ async function maintain(input) {
   fs.writeFileSync(path.join(lock,'deploy_id'),id,{flag:'wx'});
   fs.writeFileSync(path.join(lock,'created_at'),String(Math.floor(Date.now()/1000)),{flag:'wx'});
   const operation = path.join('/Applications/.aglit-deploys/controller-maintenance', id);
-  const staged = path.join(operation,'candidate.app'), previous = path.join(operation,'previous.app');
+  const staged = path.join(operation,'Aglit AI.app'), previous = path.join(operation,'previous.app');
   let installed = false, adoptionStarted = false, attemptFile;
   try {
     const fresh = await check();
     if (runtimeIdentity(fresh.inventory) !== runtimeIdentity(before.inventory)) throw Error('Runtime changed before installation');
     if (input.mode === 'resume') {
       const stat = fs.lstatSync(operation);
-      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077 || fs.realpathSync(operation) !== operation || fs.existsSync(staged) || fs.existsSync(path.join(operation,'maintenance-receipt.json'))) throw Error('Original uncompleted maintenance custody required');
+      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077 || fs.realpathSync(operation) !== operation || fs.existsSync(staged) || fs.existsSync(path.join(operation,'candidate.app')) || fs.existsSync(path.join(operation,'maintenance-receipt.json'))) throw Error('Original uncompleted maintenance custody required');
       const leaves = fs.readdirSync(operation);
       if (!leaves.includes('previous.app') || leaves.some(name=>name!=='previous.app'&&!/^adoption-attempt-[a-f0-9-]{36}\.json$/.test(name))) throw Error('Unknown original maintenance evidence preserved');
       const priorStat = fs.lstatSync(previous);
@@ -160,7 +160,10 @@ async function maintain(input) {
       if (fs.lstatSync(canonical).isSymbolicLink() || digestPath(canonical) !== artifact.receipt.digest) throw Error('Original installed candidate changed; preserve quarantine');
     } else {
       fs.mkdirSync(operation,{recursive:true,mode:0o700});
-      execFileSync('/usr/bin/ditto',[artifact.app,staged],{stdio:'pipe',timeout:90000});
+      // Use the same qualified native clone boundary as controller assembly.
+      // Darwin CLONE_FORCE cannot silently allocate a full private app copy.
+      const cloned = JSON.parse(execFileSync('/usr/bin/python3',[path.join(__dirname,'clone-controller-app.py'),artifact.app,staged],{encoding:'utf8',timeout:150000,maxBuffer:65536}));
+      if (cloned.version !== 1 || cloned.method !== 'native-copyfile-clone-force') throw Error('Native maintenance staging clone was not verified');
       if (digestPath(staged) !== artifact.receipt.digest) throw Error('Staged artifact mismatch');
       execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',staged],{stdio:'pipe',timeout:30000});
     }

@@ -35,13 +35,13 @@ async function admitWindowsFiles(rows,{privateFiles=true,configurationPath=null}
  const raw=await boundedChild(process.execPath,['-e',program],{input:JSON.stringify(request),env,timeout:privateFiles?(configurationIndex>=0&&rows.length>1?260000:130000):rows.length*30000+10000,maximum:4096});
  const values=JSON.parse(raw);if(!Array.isArray(values)||values.length!==rows.length||values.some((v,i)=>v!==rows[i].digest))throw Error('Native Windows bytes differ from held originals');for(const row of rows)row.assert();
 }
-function boundedChild(executable,args,{input,env,timeout=15000,maximum=8192}){return new Promise((resolve,reject)=>{
+function boundedChild(executable,args,{input,env,timeout=15000,maximum=8192,busyExitCode=undefined}){return new Promise((resolve,reject)=>{
  const child=spawn(executable,args,{env,windowsHide:true,stdio:['pipe','pipe','pipe']});let output='',size=0,failed=false,cancelled=false,killTimer;
  const cancel=()=>{if(cancelled)return;cancelled=true;failed=true;try{child.kill('SIGTERM');}catch{}killTimer=setTimeout(()=>{try{child.kill('SIGKILL');}catch{}},2000);};const timer=setTimeout(cancel,timeout);
  child.stdin.on('error',()=>{});child.stderr.resume();child.stdout.on('data',b=>{size+=b.length;if(size>maximum)cancel();else output+=b.toString('utf8');});
  // A post-spawn error (including failed kill) is not process closure. Keep the
  // escalation and settle exclusively on close; spawn failures also emit close.
- child.once('error',()=>{failed=true;if(child.pid)cancel();});child.once('close',code=>{clearTimeout(timer);clearTimeout(killTimer);if(failed||code!==0)reject(Error('Owned native Windows probe failed or timed out'));else resolve(output);});child.stdin.end(input);
+ child.once('error',()=>{failed=true;if(child.pid)cancel();});child.once('close',code=>{clearTimeout(timer);clearTimeout(killTimer);if(!failed&&busyExitCode===75&&code===75)reject(Object.assign(Error('Original Windows listener still has native children'),{code:'AGLIT_WINDOWS_CHILD_BUSY'}));else if(failed||code!==0)reject(Error('Owned native Windows probe failed or timed out'));else resolve(output);});child.stdin.end(input);
  });}
 async function admitWindowsExecutable(file,expected){
  nativeOnly();windowsPath(file);if(typeof expected!=='string'||!/^[a-f0-9]{64}$/.test(expected))throw Error('Frozen Windows executable required');

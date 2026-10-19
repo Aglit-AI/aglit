@@ -3,6 +3,7 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { R2Bucket, R2ObjectBody } from '@cloudflare/workers-types';
 import { validCustomerInstaller as validCustomerInstallerManifest } from '../../../../scripts/deploy/github-package-contract.cjs';
 import { fetchGitHubCustomerRelease, usesGitHubCustomerReleases } from './customer-github-release';
+import { createCustomerFactoryDownloadWorker } from './customer-factory-download';
 import {
   verifyThirdPartyDeviceRequest,
   type ThirdPartyDeviceAuthEnv,
@@ -990,6 +991,7 @@ export const createDesktopReleaseWorker = (
 /** Public exception exposes only publisher-admitted customer downloads, never fleet/user data. */
 export const createPublicCustomerDownloadWorker = (): Hono<{ Bindings: DesktopReleaseWorkerEnv }> => {
   const app = new Hono<{ Bindings: DesktopReleaseWorkerEnv }>();
+  app.route('/', createCustomerFactoryDownloadWorker());
   for (const target of ['mac', 'win'] as const) {
   const windows = target === 'win';
   const base = '/api/downloads/customer/' + (windows ? 'windows' : 'mac');

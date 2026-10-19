@@ -53,6 +53,7 @@ import {
   useWebRtcLiveStreamInteractions,
 } from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
+import type { WebRtcInputSessionBinding } from './useWebRtcLiveStreamViewerHelpers';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import { selectFilteredVisualFrames } from './visualFrameFilter';
 import {
@@ -554,6 +555,19 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
   const automaticRepairAttemptRef = useRef(0);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
+  const [webRtcInputSessionBinding, setWebRtcInputSessionBinding] =
+    useState<WebRtcInputSessionBinding | null>(null);
+  // Native presentation IDs are not the server-owned chat lease used for input.
+  // A changed target or peer must wait for its own resolved binding.
+  const inputSessionId =
+    webRtcInputSessionBinding?.viewerStateKey === webRtcStateKey &&
+    webRtcInputSessionBinding?.webrtcSessionId === webRtcSessionId &&
+    webRtcInputSessionBinding?.webrtcSessionId === webRtcSessionIdRef.current
+      ? webRtcInputSessionBinding.chatSessionId
+      : isCustomerHostGuestView()
+        ? null
+        : sessionId;
+
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
     connectedEmails: [],
@@ -749,9 +763,9 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     isPreview,
     // Media readiness makes the surface interactive. The input handshake only
     // selects DataChannel vs authenticated HTTP fallback; it must not disable input.
-    isInteractive: isRtcInteractive && Boolean(webRtcSignalingSessionId),
+    isInteractive: isRtcInteractive && Boolean(inputSessionId),
     remotePlatform: event.desktopPlatform ?? null,
-    sessionId,
+    sessionId: inputSessionId,
     streamId: webrtcStreamId,
     // Every input packet must bind to the live peer lease, including the
     // primary desktop. The chat session identifies the conversation only.
@@ -826,6 +840,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
     setWebRtcBootstrapping,
     setWebRtcConnected,
     setWebRtcInputReady,
+    onInputSessionBinding: setWebRtcInputSessionBinding,
     setDesktopInputControl,
     takeDesktopInputControlRef,
     onHostDisplayBounds: handleHostDisplayBounds,

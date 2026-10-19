@@ -87,3 +87,55 @@ calls fell from three to one, and hidden-tab calls from three to zero. An event
 overlapping an older independent fetch still caused the required trailing read
 (two total loader calls after the change). These are isolated request-count
 measurements, not a production cost or latency forecast.
+
+Large failed-build retention candidate pages batch their pin lookup in the same
+selection transaction. Four bounded groups cover release references, baseline
+references, active jobs at the same SHA and jobs with build metadata at that SHA.
+Each group retains its row count and sole owner so a candidate's self-reference
+does not protect itself. The result contains at most four groups per candidate,
+with a hard 100-candidate input bound. Pages with four or fewer eligible records
+retain their original early-exit queries; recent, leased, invalid or built jobs
+are filtered before batching. No indexes or heartbeat writes are added.
+
+Final `retention-authorize` still rereads the exact current job and repeats the
+original individual pin query. Batch selection is not deletion authorization.
+Age, state, artifact, host scope, lease, cursor and filesystem ownership guards
+remain in force; no retention policy or cleanup cadence changes.
+
+```mermaid
+flowchart LR
+  A[Authorized bounded failed-build page] --> B[Existing eligibility guards]
+  B --> C{More than four eligible candidates?}
+  C -->|Yes| D[One bounded grouped pin query]
+  C -->|No| E[Original individual pin lookups]
+  D --> F[Candidate IDs and unchanged revision]
+  E --> F
+  F --> G[Separate final authorization: fresh exact-job read and original pin query]
+```
+
+Pipeline SQL cost diagnostics use request-scoped AsyncLocalStorage for HTTP,
+WebSocket runner frames and alarms. Native SQL cursors are returned unchanged;
+row counters are read after the operation consumes them. Operations reading at
+least 2,000 rows always emit `[PipelineSqlCost]`; smaller operations are sampled
+at 1/128. Each event includes the operation/action from closed allowlists, total
+SQL rows read/written, call count and the top three static SQL fingerprints.
+It excludes bindings, result data, job/device IDs, source revisions and credentials.
+The collector holds at most 512 cursor references per operation and reports an
+omitted count if that bound is exceeded. Its diagnostic failures cannot replace
+a runner result or lease outcome. It adds no database queries or writes.
+
+This identifies expensive production operations before changing their cadence,
+ownership or release guards. A SQL fingerprint is the eight-digit unsigned
+FNV-1a hash of the exact statement text (UTF-16 code units); map it against source
+or a bounded native replay. Cloudflare account totals remain the authority for
+overall usage, and log sampling is not a substitute for those totals.
+
+The Pipeline dashboard batches host-history selection across configured devices.
+One indexed build cursor preserves early exit once every device has its latest
+build and latest successful build. Three SQL window queries select each device's
+latest deployment, latest non-cancelled deployment and latest successful receipt.
+The receipt query retains SQLite's original checkedAt/createdAt ordering, including
+null and legacy scalar values. The returned display projection contains at most
+five candidates per device; final job-ID deduplication and lease redaction remain
+unchanged. This is a read-path change: no indexes, projection tables, triggers,
+heartbeat writes, ownership gates or retention policies are added.

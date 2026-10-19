@@ -683,3 +683,41 @@ authenticated pipe events before evaluating the latest frame. Keep immediate
 low-space and identity failures. Qualify with the real original-host stream,
 including exact owned-transport closure and stale/low-space negative probes;
 never raise the guard threshold or waive unavailable host evidence.
+
+
+## Windows Pipeline stdin framing
+
+Joe's original physical host retained 448 identical Pipeline PowerShell control
+wrappers using 24.6 GB private memory. Their decoded program exactly matched the
+Hyper-V bootstrap; the original wrapper waited for stdin EOF before parsing its
+single JSON input line. Native qualification showed that the newline-framed
+wrapper completed while stdin remained open, while the original required EOF;
+both owned qualification children then closed normally. Preserve the 128,000
+character ingress bound and fixed public error classification. A merged source
+fix does not update existing listeners or close old shells. Recover only a frozen
+original host/SID/birth/command/logon/child cohort through held native process
+handles; a live or unknown SSH ancestor protects the entire group.
+
+Measure both the original physical host and its guest. Mike had about 0.13 GB
+physical free space while its guest had 50.8 GB; Iris and Joe instead had low
+physical-host Windows commit headroom despite substantial disk space. Mac
+os.freemem() alone is not native memory pressure. Preserve VM identities, active
+backups, factory qualification profiles and release owners during resource recovery.
+
+An archived plain source export can fall through to an unrelated home Git index.
+Do not adopt that index as provenance. The exact original-handoff mode in
+share-tracked-review-media.py shared 5,120 original tracked images on Agle; a
+complete native census reduced that pool's private allocation from 2.81 GB to
+29.7 MB with all original media receipts paired. Remaining non-media records were
+preserved. Record actual filesystem free bytes separately from shared allocation.
+
+Mac restart recovery is another app-copy writer. The controller preparation and
+three rollback/marker repairs previously used `cp -cR` or `shutil.copytree`;
+`cp -c` can fall back to full copying. Route all four through the same native
+`COPYFILE_CLONE_FORCE` implementation. Ship its exact reviewed helper with the
+committed deploy support and embedded retention source, including the scheduled
+collector after its source checkout retires. Native qualification of the direct
+and bundled collector cloned the original signed 1.87 GB app with zero private
+payload bytes, complete native accounting and valid deep strict signing.
+Preserve no-replace publication and all source, signature, marker and health
+checks. This proof does not establish adoption by installed fleet collectors.

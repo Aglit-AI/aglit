@@ -214,7 +214,9 @@ async function deviceInventory(id,job){
   let hostScript='& { '+probe+' } -VmName '+"'"+device.connection.vmName+"' -GuestUser $pipelineScope.guestUser "+(assigned?"-GuestPassword $pipelineScope.guestPassword":"-ManagedInstallConfigPath (Join-Path $env:USERPROFILE 'managed-install-config.json')")+" -ExpectedDeviceId '"+id+"' -PipelineControlBase64 '"+transportEncoded+"'";
   // Carry trusted code on encrypted SSH stdin. Putting the growing native
   // control service in argv exceeded Windows' shell limit before execution.
-  const bootstrap="& { try { $pipelineScope=[Console]::In.ReadToEnd()|ConvertFrom-Json; & ([scriptblock]::Create($pipelineScope.script)) } catch { $reason=[string]$_.Exception.Message; if(@('windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable') -contains $reason){[Console]::Error.Write($reason)}else{[Console]::Error.Write('Registered Windows guest control failed')}; exit 1 } }";
+  // The sender supplies one JSON line. Windows OpenSSH can retain stdin after
+  // its original client closes; waiting for EOF leaks remote control shells.
+  const bootstrap="& { try { $pipelineLine=[Console]::In.ReadLine();if($null -eq $pipelineLine -or $pipelineLine.Length -gt 128000){throw 'Bounded Windows control frame required'};$pipelineScope=$pipelineLine|ConvertFrom-Json; & ([scriptblock]::Create($pipelineScope.script)) } catch { $reason=[string]$_.Exception.Message; if(@('windows-vm-not-running','windows-vm-integration-unavailable','windows-vm-preflight-unavailable') -contains $reason){[Console]::Error.Write($reason)}else{[Console]::Error.Write('Registered Windows guest control failed')}; exit 1 } }";
   command='powershell.exe -NoProfile -NonInteractive -EncodedCommand '+Buffer.from(bootstrap,'utf16le').toString('base64');
   if(input.action==='managed-runtime'){
    // The existing PowerShell Direct adapter carries private artifact bytes on
@@ -983,9 +985,11 @@ async function execute(job,supervision=null){
    const kind=listeningBuilds?'build':'commands';
    if(process.platform==='win32'){
     const handoff=require('./pipeline-windows-listener-handoff.cjs');
-    await handoff.acknowledgeWindowsListenerStartup();
-    // The native operator persists the verified wrappers after the real ready
-    // receipts. Neither successor may claim work while its pair is incomplete.
+    const verified=await handoff.acknowledgeWindowsListenerStartup();
+    // Persist only this process's completed native/backend acknowledgement;
+    // the pair gate must never depend on an operator reconstructing its result.
+    if(verified)atomicPrivateJson(process.env.AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF,verified);
+    // Neither successor may claim work while its pair is incomplete.
     while(!stopping&&process.env.AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF&&!handoff.windowsHandoffPairReady())await pause(500);
    }else{
     const handoff=require('./pipeline-listener-update.cjs');

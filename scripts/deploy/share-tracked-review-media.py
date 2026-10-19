@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import sys
 import time
 import uuid
 
+sys.dont_write_bytecode = True
 PREFIX = 'docs/remote-access/screenshots/'
 ENV = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_NO_REPLACE_OBJECTS': '1',
        'GIT_OPTIONAL_LOCKS': '0', 'GIT_TERMINAL_PROMPT': '0'}
@@ -82,7 +84,61 @@ def fresh_process_references(roots):
             'Native process reference appeared before replacement')
 
 
-def repository(root, head):
+ARCHIVE_COMMIT = 'd317c55242a88a1b081865623183edbc5d103f6d'
+ARCHIVE_PROOF_SHA256 = 'ec59f69e3254167c5c85649e59f569b940c7c05d491f98ad8c96021b18bb65c2'
+_archive_guard = None
+_archive_binding = None
+
+
+def archive_source_unpinned(root):
+    global _archive_guard
+    require(os.path.lexists(Path.home() / '.aglit-ai/pipeline/config.json'),
+            'Original Pipeline configuration inventory unavailable')
+    if _archive_guard is None:
+        spec = importlib.util.spec_from_file_location(
+            'review_archive_pins', Path(__file__).with_name('prune-merged-worktrees.py'))
+        _archive_guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_archive_guard)
+    require(_archive_guard.configured_source_disposition(root) is None,
+            'Archived source configuration pin or unavailable inventory')
+
+
+def archived_review(root, head):
+    # One original producer-bound snapshot, never arbitrary directories whose
+    # Git discovery silently falls back to the home repository.
+    parent = Path('/Users/admin/Documents/Codex/2026-10-03/task-23')
+    proof = parent / 'evidence/mike-pr111-managed-artifact-handoff.json'
+    require(Path.home() == Path('/Users/admin') and os.getuid() == 501
+            and root == parent / 'source' and head == ARCHIVE_COMMIT
+            and root.resolve() == root and not os.path.lexists(root / '.git'),
+            'Exact original archived review required')
+    metadata = root.lstat()
+    require(stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == os.getuid()
+            and not metadata.st_mode & 0o022, 'Archived source ownership changed')
+    before = stamp(proof)
+    require(before[2] <= 32768, 'Bounded original archive proof required')
+    raw = proof.read_bytes()
+    require(hashlib.sha256(raw).hexdigest() == ARCHIVE_PROOF_SHA256
+            and stamp(proof) == before
+            and json.loads(raw)['reviewedInput']['sourceCommit'] == head,
+            'Original archived review provenance changed')
+    if _archive_binding is not None:
+        require(_archive_binding == [(metadata.st_dev, metadata.st_ino, metadata.st_uid, metadata.st_mode),
+                                     stamp(root / 'package.json'), stamp(root / 'pnpm-lock.yaml')],
+                'Archived source package custody changed')
+    archive_source_unpinned(root)
+    return proof
+
+
+def review_head(root, head, archived=False):
+    if archived:
+        archived_review(root, head)
+        return head
+    return git(root, 'rev-parse', 'HEAD')
+
+
+def repository(root, head, archived=False):
+    global _archive_binding
     parent = Path.home() / 'Documents/Codex'
     relative = root.relative_to(parent)
     require(len(relative.parts) >= 3 and re.fullmatch(r'\d{4}-\d{2}-\d{2}', relative.parts[0])
@@ -90,39 +146,63 @@ def repository(root, head):
             'Exact original review repository required')
     require(root.stat().st_uid == os.getuid() and not root.stat().st_mode & 0o022,
             'Original owned review directory required')
-    require(re.fullmatch('[a-f0-9]{40}', head) and git(root, 'rev-parse', 'HEAD') == head
-            and git(root, 'rev-parse', '--show-toplevel') == str(root)
-            and git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir') == str(root / '.git')
-            and (root / '.git').is_dir() and not (root / '.git').is_symlink(),
-            'Original independent repository identity required')
-    registry = git(root, 'worktree', 'list', '--porcelain', '-z').split('\0')
-    require([x for x in registry if x.startswith('worktree ')] == ['worktree ' + str(root)],
-            'Other registered worktree custody is protected')
-    entries = {}
-    for row in git(root, 'ls-files', '--stage', '-z', '--', PREFIX).split('\0'):
-        if not row:
-            continue
-        metadata, name = row.split('\t', 1)
-        mode, blob, stage = metadata.split()
-        if mode == '100644' and stage == '0' and name.startswith(PREFIX):
-            entries[name] = blob
+    if archived:
+        index = archived_review(root, head)
+        repo = Path('/Users/admin/Projects/aglit-ai')
+        require(git(repo, 'rev-parse', '--show-toplevel') == str(repo)
+                and git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir') == str(repo / '.git')
+                and git(repo, 'cat-file', '-t', head) == 'commit',
+                'Original archive recovery repository unavailable')
+        # Original package inputs bind this plain export to its retained revision.
+        # No home Git index is substituted for a missing checkout index.
+        package_stamps = [stamp(root / name) for name in ('package.json', 'pnpm-lock.yaml')]
+        for name in ('package.json', 'pnpm-lock.yaml'):
+            require(raw_blob(root / name) == git(repo, 'rev-parse', head + ':' + name),
+                    'Archived source package inputs changed')
+        require(package_stamps == [stamp(root / name) for name in ('package.json', 'pnpm-lock.yaml')],
+                'Archived package inputs changed during qualification')
+        metadata = root.lstat()
+        _archive_binding = [(metadata.st_dev, metadata.st_ino, metadata.st_uid, metadata.st_mode),
+                            stamp(root / 'package.json'), stamp(root / 'pnpm-lock.yaml')]
+        entries = None
+    else:
+        repo = root
+        require(re.fullmatch('[a-f0-9]{40}', head) and git(root, 'rev-parse', 'HEAD') == head
+                and git(root, 'rev-parse', '--show-toplevel') == str(root)
+                and git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir') == str(root / '.git')
+                and (root / '.git').is_dir() and not (root / '.git').is_symlink(),
+                'Original independent repository identity required')
+        registry = git(root, 'worktree', 'list', '--porcelain', '-z').split('\0')
+        require([x for x in registry if x.startswith('worktree ')] == ['worktree ' + str(root)],
+                'Other registered worktree custody is protected')
+        entries = {}
+        for row in git(root, 'ls-files', '--stage', '-z', '--', PREFIX).split('\0'):
+            if not row:
+                continue
+            metadata, name = row.split('\t', 1)
+            mode, blob, stage = metadata.split()
+            if mode == '100644' and stage == '0' and name.startswith(PREFIX):
+                entries[name] = blob
     tree = {}
-    for row in git(root, 'ls-tree', '-r', '-z', head, '--', PREFIX).split('\0'):
+    for row in git(repo, 'ls-tree', '-r', '-z', head, '--', PREFIX).split('\0'):
         if row:
             metadata, name = row.split('\t', 1)
             mode, kind, blob = metadata.split()
             if mode == '100644' and kind == 'blob':
                 tree[name] = blob
+    if archived:
+        entries = tree.copy()
     require(len(entries) <= 10000 and len(tree) <= 10000, 'Bounded media inventory exceeded')
     selected = {name: blob for name, blob in entries.items() if tree.get(name) == blob
                 and re.fullmatch(r'[A-Za-z0-9_./ -]+', name)
                 and Path(name).suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.webm', '.mov')}
     ids = sorted(set(selected.values()))
     if ids:
-        objects = git(root, 'cat-file', '--batch-check=%(objectname) %(objecttype)',
+        objects = git(repo, 'cat-file', '--batch-check=%(objectname) %(objecttype)',
                       data=('\n'.join(ids) + '\n').encode()).splitlines()
         require(objects == [oid + ' blob' for oid in ids], 'Local committed recovery objects unavailable')
-    index = Path(git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
+    if not archived:
+        index = Path(git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
     return selected, index, stamp(index)
 
 
@@ -173,6 +253,8 @@ def main():
     p.add_argument('--ledger', required=True)
     p.add_argument('--max-files', type=int, default=128)
     p.add_argument('--apply', action='store_true')
+    p.add_argument('--archived-target', action='store_true',
+                   help='Exact producer-bound task-23 snapshot; target-head is its original revision')
     a = p.parse_args()
     require(1 <= a.max_files <= 6000, 'Invalid bounded media count')
     donor, target, ledger = Path(a.donor), Path(a.target), Path(a.ledger)
@@ -186,17 +268,27 @@ def main():
             and not s.st_mode & 0o077 and s.st_size <= 16 * 1024**2, 'Unsafe media ledger')
     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with os.fdopen(fd, 'r+', encoding='utf8') as log:
-        done = {}
+        done, pending = {}, {}
         for line in log:
             row = json.loads(line)
-            if row.get('action') == 'shared-apfs-media' and row.get('targetRoot') == str(target):
-                done[row['relative']] = row
+            require(row.get('targetRoot') == str(target) and row.get('donorRoot') == str(donor),
+                    'Original media ledger belongs to another source pair')
+            name = row.get('relative')
+            if row.get('action') == 'sharing-media-intent':
+                require(name not in pending, 'Incomplete original media intent protected')
+                pending[name] = row
+            elif row.get('action') == 'shared-apfs-media':
+                original = pending.pop(name, None)
+                require(original is not None and original.get('blob') == row.get('blob'),
+                        'Original media completion has no matching intent')
+                done[name] = row
+        require(not pending, 'Incomplete original media intent protected')
         def record(row):
             row.update(version=1, at=time.time(), targetRoot=str(target), donorRoot=str(donor))
             log.write(json.dumps(row) + '\n'); log.flush(); os.fsync(log.fileno())
             print(json.dumps(row), flush=True)
         donor_entries, donor_index, donor_index_stamp = repository(donor, a.donor_head)
-        target_entries, target_index, target_index_stamp = repository(target, a.target_head)
+        target_entries, target_index, target_index_stamp = repository(target, a.target_head, a.archived_target)
         native_references(donor); native_references(target)
         clone = ctypes.CDLL(None, use_errno=True).clonefile
         clone.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
@@ -215,7 +307,7 @@ def main():
             if count % 128 == 0:
                 native_references(donor); native_references(target)
                 require(git(donor, 'rev-parse', 'HEAD') == a.donor_head
-                        and git(target, 'rev-parse', 'HEAD') == a.target_head
+                        and review_head(target, a.target_head, a.archived_target) == a.target_head
                         and stamp(donor_index) == donor_index_stamp and stamp(target_index) == target_index_stamp,
                         'Review source/index changed')
             try:
@@ -245,6 +337,8 @@ def main():
                             and stamp(donor_index) == donor_index_stamp and stamp(target_index) == target_index_stamp,
                             'Original media/index changed before replacement')
                     fresh_process_references((donor, target))
+                    if a.archived_target:
+                        archive_source_unpinned(target)
                     require(stamp(source) == source_stamp and stamp(file) == original,
                             'Original media changed during native admission')
                     with temporary.open('rb') as f: os.fsync(f.fileno())
@@ -263,7 +357,7 @@ def main():
                 if count >= a.max_files: break
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 record({'relative': name, 'action': 'preserved-media', 'reason': str(error)[:200]})
-        require(git(donor, 'rev-parse', 'HEAD') == a.donor_head and git(target, 'rev-parse', 'HEAD') == a.target_head
+        require(git(donor, 'rev-parse', 'HEAD') == a.donor_head and review_head(target, a.target_head, a.archived_target) == a.target_head
                 and stamp(donor_index) == donor_index_stamp and stamp(target_index) == target_index_stamp,
                 'Final source/index custody changed')
 

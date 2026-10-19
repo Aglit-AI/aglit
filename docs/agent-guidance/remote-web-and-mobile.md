@@ -454,3 +454,14 @@ do not treat publishing the homepage as proof of installer acceptance.
 A viewer that is disconnected when returning from background must enter the bounded foreground reconnect path, including a real blur/focus return without a document visibility transition. Keep connected peers intact and preserve the remote capture stream and session; an ordinary already-visible focus event must not be treated as a background return. Verify advancing video and visible input after reconnect, separately from runtime/capture readiness.
 
 Desktop WebRTC cleanup must report a confirmed closed peer to its generation supervisor even after removing it from the renderer's current-host map. Do not release a retained pin when close fails, state is nonterminal, or a replacement owns the same session. Signaling-session absence alone does not establish renderer closure or authorize retiring an old generation.
+
+
+### Mobile keyboard dismissal
+
+The new-chat composer may retry initial focus while its authenticated WebView lays out. Once the user closes the keyboard with native Done/Back or blurs the composer, pending retries and page-resume handlers must respect that dismissal. Only an explicit tap on the composer or a new navigation into the chat page should request the keyboard again. Detect both editor blur and the keyboard viewport expanding while DOM focus remains. Never use a document-wide click listener to reopen the keyboard after toolbar actions.
+
+Verify dismissal stays closed past the initial 20-second focus window, text survives dismissal, and tapping the composer opens it again. Responsive browser captures validate layout only; the native keyboard behavior requires a physical phone.
+
+- Timeline tool preview thumbnails use one primary action to focus the saved target or open the larger preview. Keep the compact preview free of an extra Audit overlay; execution records remain available through the normal tool detail surface.
+
+The new-chat desktop frame clips hidden drawers without creating a scroll container. Focus must not move the whole frame sideways: a retained horizontal scroll offset can hide both the live stream and composer at phone widths.

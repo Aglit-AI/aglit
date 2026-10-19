@@ -1,6 +1,10 @@
 import type {CustomerHostDiagnosticBinding} from '../../host-setup-shared/src/contracts/customer-host-diagnostic-binding';
 import type { CustomerHostRequest, CustomerHostStreamEvent, CustomerHostVoiceQuery, CustomerHostVoiceFrame, CustomerHostVoiceEvent } from '../../host-setup-shared/src/contracts/customer-host-sdk';
 import { contextBridge, ipcRenderer } from 'electron';
+// Only the host binary with overlaid native controls opts into their safe areas.
+window.addEventListener('DOMContentLoaded', () => {
+  document.documentElement.classList.add('aglit-native-host-window', `aglit-native-host-${process.platform}`);
+}, { once: true });
 const request = (action: string, input?: unknown) => ipcRenderer.invoke('customer-first-party-setup',
   input === undefined ? { action } : { action, input });
 // Only the fixed first-party setup API. There is no generic API/auth/inference IPC.

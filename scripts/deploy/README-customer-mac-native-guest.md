@@ -58,10 +58,13 @@ After strict Developer ID/hardened-runtime signing and final native sealing, inv
 reviewed immutable GitHub release URL, source commit, final App, public
 enrollment and a fresh output UUID. It verifies the final native source/key/feed,
 actual runtime/UI hashes, Node/Codex/SQLite/Gemini/capture/Chrome/Git closure and
-fresh App namespace. It creates a new streamed-hash ZIP and derives
+fresh App namespace. It creates a new streamed-hash ZIP, runs the shared recursive privacy scanner
+against its actual bytes and source binding, then derives
 `customer-guest-baseline.json` from the actual final App's build-info fingerprint
 and final archive bytes. Failed partials stay unqualified; no publication or VM
-activation occurs here.
+activation occurs here. A privacy failure retains the private ZIP but emits no
+baseline descriptor. `privacy-receipt.json` binds the passing scan to that exact
+archive hash and source; it grants no native or publication authority.
 
 The existing customer guest installer verifies the exact downloaded ZIP SHA and
 strict Developer ID App signature before launching its supervisor through the
@@ -76,8 +79,8 @@ launch/setup, imported-account inference and real browser control remain separat
 acceptance gates. This tooling does not mark any of them ready from source alone.
 
 Artifact inputs distinguish the actual signed App's `sourceCommit` from the clean
-packaging checkout's `toolingSourceCommit`. Only the three native packaging source
-files and this guide may differ between them. Any application, dependency, API schema
+packaging checkout's `toolingSourceCommit`. Only the native packaging source, this guide and the explicitly enumerated
+shared privacy/provenance tooling may differ between them. Any application, dependency, API schema
 or other source change rejects reuse. The descriptor retains the App's actual
 source; the private archive receipt records both revisions. This permits a
 reviewed validator correction to inspect an unchanged signed App without relabeling
@@ -198,3 +201,14 @@ longer keeps initial setup loading after native state is available, and a
 cancelled load cannot publish its stale state into a retry. This proves focused
 TSX syntax and full host compilation, not an installed UI, native cold launch,
 VM creation, account import or browser acceptance.
+
+
+October 19 counts-only inspection confirmed that the retained candidate above
+contains a private registry inside ASAR. It remains rejected for public delivery.
+Do not reuse or modify its signed App/ZIP. Build a fresh baseline from reviewed
+source containing both the pre-ASAR exclusions and the desktop worker catalog
+fix, then obtain a passing full recursive privacy receipt. The desktop API build
+resolves the three internal JSON imports into virtual runtime-loader modules
+before filesystem reads; the old filter used the stale `pipeline/data` path.
+Its team catalog uses only identity-bound runtime workspace data, and rejects a
+compile closure containing private workspace sources or unredirected data.

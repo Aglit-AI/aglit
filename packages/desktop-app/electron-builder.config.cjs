@@ -40,6 +40,23 @@ const config = {
   },
 };
 
+const unsignedGithubWindows = process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY === 'unsigned-user-accepted';
+if (process.env.AGLIT_GITHUB_WINDOWS_SIGNING_POLICY) {
+  const signerNames = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_KEY_PASSWORD',
+    'GCP_KMS_KEY_URI', 'GCP_SIGNING_CERT_PATH', 'WIN_CERT_SUBJECT', 'WIN_CERT_SHA1',
+    'WIN_CERTIFICATE_SUBJECT', 'WIN_CERTIFICATE_SHA1', 'AGLIT_WIN_CERT_SUBJECT', 'AGLIT_WIN_CERT_SHA1',
+    'AGLIT_CUSTOMER_WINDOWS_PUBLISHER_SUBJECT', 'AGLIT_CUSTOMER_WINDOWS_CERTIFICATE_THUMBPRINT'];
+  if (!unsignedGithubWindows || process.platform !== 'win32' || process.arch !== 'x64' ||
+      process.env.AGLIT_GITHUB_RELEASE !== '1' || process.env.AGLIT_GITHUB_RELEASE_PACKAGE !== 'desktop-app' ||
+      process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false' || process.env.SKIP_CODE_SIGNING !== '1' ||
+      process.env.AGLIT_FORCE_WIN_SIGN !== '0' || signerNames.some(name => Boolean(process.env[name]))) {
+    throw new Error('Explicit isolated unsigned Windows desktop release required');
+  }
+  config.forceCodeSigning = false;
+  config.win.signAndEditExecutable = false;
+  config.win.signtoolOptions = {};
+}
+
 // The dedicated desktop GitHub target signs both the app and installer. The
 // guest runtime does not require a notarization round-trip for distribution.
 if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE_PACKAGE === 'desktop-app') {
@@ -50,6 +67,26 @@ if (process.env.AGLIT_GITHUB_RELEASE === '1' && process.env.AGLIT_GITHUB_RELEASE
 // Factory qualification has a separate signed build entry. Keep its source and
 // compiled directory out of ordinary customer/managed application file graphs.
 if (!Array.isArray(config.files)) config.files = [];
+// Workspace dependencies can retain Pipeline data beside their compiled code.
+// Runtime identity-bound configuration is installed separately into the profile;
+// no normal desktop/customer-guest package may copy these build-machine inputs.
+for (const pattern of [
+  '!**/managed-device-data.json',
+  '!**/managed-device-registry.json',
+  '!**/generated-enterprise-workspaces.json',
+  '!**/registered-device-catalog.json',
+  '!**/managed-vm-images.json',
+  '!**/enterprise-workspaces{,/**}',
+  '!**/workspaces/enterprise{,/**}',
+  '!**/company-assets{,/**}',
+  '!**/workspace-config{,s}.json',
+  '!**/workspace-settings.json',
+  '!**/team-config{,s}.json',
+  '!**/team-settings.json',
+  '!**/company-config{,s}.json',
+]) {
+  if (!config.files.includes(pattern)) config.files.push(pattern);
+}
 const qualificationExclusion = '!**/customer-factory-qualification/**';
 if (!config.files.includes(qualificationExclusion)) config.files.push(qualificationExclusion);
 if ((config.extraResources || []).some(resource => resource?.to === 'customer-mac-factory-qualification.json')) {
