@@ -251,3 +251,62 @@ records actual `hostUuid` above and passed native Scope/Token checks. Its separa
 DPAPI failure is not replayed or generalized. This source still rechecks actual
 hardware/token before admitting a handoff; a historical receipt alone cannot
 qualify a live listener.
+
+## Canonical original-owner update driver
+
+The original Windows owner can run the following committed phases from the same
+clean, owner-admitted source revision selected by an explicitly queued Windows
+listener job. The earlier `pipeline-runner.cjs update-listeners` entry remains
+Mac-only. These phases never create credentials, change an ACL, grant access,
+reconstruct a verified wrapper or acknowledge a successor on its behalf.
+
+1. Under the existing original **Limited Interactive** shiki token, run
+   `node scripts/deploy/pipeline-windows-listener-plan.cjs JOB_ID SOURCE_SHA PREDECESSOR_JOB_ID`.
+   The predecessor must be the retained successful original pair operation. Its
+   protected per-kind receipts and verified wrappers supply the original source,
+   PID, birth and task XML; actual native reads must match. The plan freezes both
+   old/next XML, the exact existing task DACL and engine PID, config, source and
+   publisher. It writes a new private operation directory only after both native
+   idle checks succeed. Record the returned plan SHA256. Busy/unknown children
+   remain a hard failure; repeating this command is not a drain mechanism.
+2. From that same standard token and immutable source, run
+   `node scripts/deploy/pipeline-windows-listener-owner.cjs --execute JOB_ID SOURCE_SHA PLAN_SHA256`.
+   The owner admits the source/profile and private plan, claims only the exact
+   queued job and keeps its real lease alive. It persists the actual prepared
+   wrapper before one attempt and the attempted wrapper before asking for task
+   replacement. The private `native-owner-status.json` and hash-only stdout mark
+   `awaiting-build-task-replacement`, then the corresponding commands stage.
+   A null claim remains unclaimed; identical original task checkpoints may be
+   reread on another admission attempt, but lease/attempt/verified files are never
+   replayed or overwritten as a recovery shortcut.
+3. Only while the matching stage is awaiting replacement, the existing elevated
+   original Windows owner runs `pipeline-windows-listener-task-control.ps1` from
+   that same revision. Supply one bounded stdin JSON object with exactly
+   `jobId`, `source`, `planSha256`, `kind` (`build` or `commands`), and
+   `authorizerSha256` (the reviewed SHA256 of sibling
+   `pipeline-windows-listener-task-control.cjs`). It holds that exact source,
+   re-admits the actual lease/stage/profile, clean source, native original
+   task/PID/birth/image and idleness before control. It stops only the original
+   registered task, holds both old process occurrences until proven closed,
+   archives only the exact stopped singleton, then registers the frozen next XML
+   with the original DACL and `DONT_ADD_PRINCIPAL_ACE`. Limited Interactive and
+   every other frozen task setting remain unchanged. A changed selector, reused
+   PID, active child, unknown lock or uncertain operation fails closed. There is
+   no automatic retry, rollback, task alias or general lock clearing.
+4. The canonical successor completes its own native/backend acknowledgement and
+   atomically writes its own returned verified wrapper. The standard owner only
+   observes that same wrapper and actual backend PID/birth before proceeding to
+   commands. It writes the final listener-only resource receipt and sends normal
+   completion after both actual successor receipts. A registered/running task is
+   never a readiness receipt. Verify both live authenticated socket proofs
+   separately before describing the pair as desktop-CD qualified.
+
+The elevated task controller writes no lease, handoff, credential, configuration
+or verified receipt. Its only file mutation is the guarded rename of the exact
+stopped original PID lock into the private operation directory; an original
+process that removed its own lock during shutdown is recorded as absent. The
+standard owner creates and admits private atomic files under its unchanged
+original SID/SYSTEM namespace. After any uncertain outcome, retain all files and
+original records and inspect; do not reconstruct a phase or rerun an attempt.
+The current strict native idle contract still needs a genuinely child-free
+original listener; these commands do not ignore background verification probes.
