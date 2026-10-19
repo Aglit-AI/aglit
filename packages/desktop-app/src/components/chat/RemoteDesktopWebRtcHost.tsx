@@ -1,3 +1,4 @@
+import { DesktopCaptureRegistry, withOwnedDesktopCaptureTimeout, type SharedDesktopCapture } from './remoteDesktopCaptureOwnership';
 import { requireDirectWebRtcMedia } from '../../../shared/remote-media-transport-policy';
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -171,6 +172,7 @@ type ActiveWebRtcHostConnection = {
   peer: RTCPeerConnection;
   mediaStream: MediaStream;
   mediaCleanup: (() => void) | null;
+  retainedAudioCaptureCleanup: (() => void) | null;
   viewerAudioElement: HTMLAudioElement | null;
   pollTimer: number | null;
   perfStatsTimer: number | null;
@@ -207,13 +209,7 @@ type ActiveWebRtcHostConnection = {
   moveInputPerfBucket: HostWebRtcInputPerfBucket;
 };
 
-type SharedWebRtcCapture = {
-  key: string;
-  mediaStream: MediaStream;
-  cleanup: (() => void) | null;
-  refCount: number;
-  createdAt: number;
-};
+type SharedWebRtcCapture = SharedDesktopCapture;
 
 type CloudflareWhipPublisher = {
   peer: RTCPeerConnection;
@@ -1561,7 +1557,8 @@ export function RemoteDesktopWebRtcHostProvider({
 }) {
   const sessionIdRef = useRef<string | null>(sessionId);
   const activeHostsRef = useRef<Map<string, ActiveWebRtcHostConnection>>(new Map());
-  const sharedCapturesRef = useRef<Map<string, SharedWebRtcCapture>>(new Map());
+  const captureRegistryRef = useRef(new DesktopCaptureRegistry());
+  const sharedCapturesRef = useRef(captureRegistryRef.current.entries);
   const sharedCaptureIdleTimersRef = useRef<Map<string, number>>(new Map());
   const cloudflareWhipPublishersRef = useRef<Map<string, CloudflareWhipPublisher>>(new Map());
   const hostTokenRef = useRef(0);
@@ -1648,6 +1645,12 @@ export function RemoteDesktopWebRtcHostProvider({
       // ignore cleanup races
     }
     try {
+      connection.retainedAudioCaptureCleanup?.();
+    } catch {
+      // Release the exact native capture retained by an unchanged audio sender.
+    }
+    connection.retainedAudioCaptureCleanup = null;
+    try {
       connection.peer.close();
       // Removal above makes the normal state handler ignore this peer. Report
       // confirmed closure explicitly, without releasing a replacement's pin.
@@ -1728,16 +1731,11 @@ export function RemoteDesktopWebRtcHostProvider({
     if (publisher.resourceUrl) {
       void fetch(publisher.resourceUrl, { method: 'DELETE' }).catch(() => {});
     }
-    try {
-      publisher.cleanup?.();
-    } catch {
-      // ignore cleanup races
-    }
-    for (const track of publisher.mediaStream.getTracks()) {
-      try {
-        track.stop();
-      } catch {
-        // ignore cleanup races
+    if (publisher.cleanup) {
+      try { publisher.cleanup(); } catch { /* Preserve other owners and finish teardown. */ }
+    } else {
+      for (const track of publisher.mediaStream.getTracks()) {
+        try { track.stop(); } catch { /* Close every unshared track. */ }
       }
     }
   }, []);
@@ -1768,6 +1766,9 @@ export function RemoteDesktopWebRtcHostProvider({
         existing.peer.connectionState !== 'closed'
       ) {
         existing.lastUsedAt = Date.now();
+        // This request borrowed its own lease; the existing publisher already
+        // retains its original one and does not adopt another acquisition.
+        cleanup?.();
         reapIdleCloudflareWhipPublishers();
         return true;
       }
@@ -1812,115 +1813,40 @@ export function RemoteDesktopWebRtcHostProvider({
     [reapIdleCloudflareWhipPublishers, stopCloudflareWhipPublisher]
   );
 
-  const teardownSharedCapture = useCallback((captureKey: string) => {
-    const idleTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
+  const teardownSharedCapture = useCallback((capture: SharedWebRtcCapture) => {
+    if (sharedCapturesRef.current.get(capture.key) !== capture || capture.refCount > 0) return;
+    const idleTimer = sharedCaptureIdleTimersRef.current.get(capture.key);
     if (idleTimer != null) {
       window.clearTimeout(idleTimer);
-      sharedCaptureIdleTimersRef.current.delete(captureKey);
+      sharedCaptureIdleTimersRef.current.delete(capture.key);
     }
-    const sharedCapture = sharedCapturesRef.current.get(captureKey);
-    if (!sharedCapture || sharedCapture.refCount > 0) {
-      return;
-    }
-    sharedCapturesRef.current.delete(captureKey);
-    try {
-      sharedCapture.cleanup?.();
-    } catch {
-      // ignore cleanup races
-    }
-    for (const track of sharedCapture.mediaStream.getTracks()) {
-      try {
-        track.stop();
-      } catch {
-        // ignore cleanup races
-      }
-    }
+    captureRegistryRef.current.teardown(capture);
     logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Released shared capture', {
-      captureKey,
-      lifetimeMs: Date.now() - sharedCapture.createdAt,
+      captureKey: capture.key,
+      lifetimeMs: Date.now() - capture.createdAt,
     });
   }, []);
 
-  const releaseSharedCapture = useCallback(
-    (captureKey: string) => {
-      const sharedCapture = sharedCapturesRef.current.get(captureKey);
-      if (!sharedCapture) {
-        return;
-      }
-      sharedCapture.refCount = Math.max(0, sharedCapture.refCount - 1);
-      if (sharedCapture.refCount > 0) {
-        return;
-      }
-      const existingTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
-      if (existingTimer != null) {
-        window.clearTimeout(existingTimer);
-      }
-      // Phone USB capture can stay warm across laptop <-> iPhone switches.
-      // Desktop ScreenCaptureKit must be released immediately: holding it
-      // blocks the next getDisplayMedia on every other Mac.
-      if (!captureKey.includes('registered-device')) {
-        teardownSharedCapture(captureKey);
-        return;
-      }
-      sharedCaptureIdleTimersRef.current.set(
-        captureKey,
-        window.setTimeout(() => {
-          sharedCaptureIdleTimersRef.current.delete(captureKey);
-          teardownSharedCapture(captureKey);
-        }, 60_000)
-      );
-    },
-    [teardownSharedCapture]
-  );
+  const releaseSharedCapture = useCallback((capture: SharedWebRtcCapture) => {
+    if (sharedCapturesRef.current.get(capture.key) !== capture || capture.refCount > 0) return;
+    const previousTimer = sharedCaptureIdleTimersRef.current.get(capture.key);
+    if (previousTimer != null) window.clearTimeout(previousTimer);
+    // Preserve the existing phone warm interval. Desktop capture closes as soon
+    // as the exact acquisition's last viewer lease has been released.
+    if (!capture.key.includes('registered-device')) {
+      teardownSharedCapture(capture);
+      return;
+    }
+    sharedCaptureIdleTimersRef.current.set(capture.key, window.setTimeout(() => {
+      if (sharedCapturesRef.current.get(capture.key) !== capture) return;
+      sharedCaptureIdleTimersRef.current.delete(capture.key);
+      teardownSharedCapture(capture);
+    }, 60_000));
+  }, [teardownSharedCapture]);
 
-  const acquireExistingSharedCapture = useCallback(
-    (captureKey: string): { mediaStream: MediaStream; release: () => void } | null => {
-      const sharedCapture = sharedCapturesRef.current.get(captureKey);
-      if (!sharedCapture) {
-        return null;
-      }
-      if (!isMediaStreamActive(sharedCapture.mediaStream)) {
-        sharedCapture.refCount = 0;
-        teardownSharedCapture(captureKey);
-        return null;
-      }
-      const idleTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
-      if (idleTimer != null) {
-        window.clearTimeout(idleTimer);
-        sharedCaptureIdleTimersRef.current.delete(captureKey);
-      }
-      sharedCapture.refCount += 1;
-      logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Reusing shared capture', {
-        captureKey,
-        refCount: sharedCapture.refCount,
-      });
-      return {
-        mediaStream: sharedCapture.mediaStream,
-        release: () => releaseSharedCapture(captureKey),
-      };
-    },
-    [releaseSharedCapture, teardownSharedCapture]
-  );
-
-  const registerSharedCapture = useCallback(
-    (captureKey: string, mediaStream: MediaStream, cleanup: (() => void) | null): (() => void) => {
-      const idleTimer = sharedCaptureIdleTimersRef.current.get(captureKey);
-      if (idleTimer != null) {
-        window.clearTimeout(idleTimer);
-        sharedCaptureIdleTimersRef.current.delete(captureKey);
-      }
-      sharedCapturesRef.current.set(captureKey, {
-        key: captureKey,
-        mediaStream,
-        cleanup,
-        refCount: 1,
-        createdAt: Date.now(),
-      });
-      logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Registered shared capture', { captureKey });
-      return () => releaseSharedCapture(captureKey);
-    },
-    [releaseSharedCapture]
-  );
+  const registerSharedCapture = useCallback((captureKey: string, mediaStream: MediaStream, cleanup: (() => void) | null) =>
+    captureRegistryRef.current.adopt(captureKey, {mediaStream, cleanup}, releaseSharedCapture),
+  [releaseSharedCapture]);
 
   useEffect(() => {
     if (!canRunLocalWebRtcHost()) {
@@ -1980,11 +1906,12 @@ export function RemoteDesktopWebRtcHostProvider({
         return;
       }
       if (existing) {
-        releaseSharedCapture(captureKey);
+        teardownSharedCapture(existing);
       }
 
       starting = true;
       let displayStream: MediaStream | null = null;
+      let releaseCapture: (() => void) | null = null;
       const startedAt = Date.now();
       const sourceLookupPayload = {
         streamId: warmRequest.streamId,
@@ -2056,7 +1983,8 @@ export function RemoteDesktopWebRtcHostProvider({
           });
         }
 
-        const [videoTrack] = displayStream.getVideoTracks();
+        if (disposed) { stopMediaStreamTracks(displayStream); return; }
+        let [videoTrack] = displayStream.getVideoTracks();
         if (!videoTrack) {
           throw new Error('Warm desktop capture produced no video track');
         }
@@ -2071,18 +1999,25 @@ export function RemoteDesktopWebRtcHostProvider({
           }
         }
 
-        const release = registerSharedCapture(captureKey, displayStream, null);
-        warmDesktopCaptureReleaseRef.current = () => {
-          warmDesktopCaptureReleaseRef.current = null;
-          release();
+        if (disposed) { stopMediaStreamTracks(displayStream); return; }
+        const lease = await registerSharedCapture(captureKey, displayStream, null);
+        releaseCapture = () => {
+          if (warmDesktopCaptureReleaseRef.current === releaseCapture) {
+            warmDesktopCaptureReleaseRef.current = null;
+          }
+          lease.release();
         };
+        if (disposed) { releaseCapture(); return; }
+        displayStream = lease.mediaStream;
+        videoTrack = displayStream.getVideoTracks()[0];
+        warmDesktopCaptureReleaseRef.current = releaseCapture;
         videoTrack.addEventListener(
           'ended',
           () => {
             console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture track ended', {
               captureKey,
             });
-            warmDesktopCaptureReleaseRef.current?.();
+            releaseCapture?.();
             scheduleRetry();
           },
           { once: true }
@@ -2100,7 +2035,8 @@ export function RemoteDesktopWebRtcHostProvider({
             typeof videoTrack.getSettings === 'function' ? videoTrack.getSettings() : null,
         });
       } catch (error) {
-        stopMediaStreamTracks(displayStream);
+        if (releaseCapture) releaseCapture();
+        else stopMediaStreamTracks(displayStream);
         const nativeErrorMessage = error instanceof Error ? error.message : String(error);
         console.warn('[RemoteDesktopWebRtcHost] Warm desktop capture failed', {
           captureKey,
@@ -2118,7 +2054,7 @@ export function RemoteDesktopWebRtcHostProvider({
       clearRetryTimer();
       warmDesktopCaptureReleaseRef.current?.();
     };
-  }, [registerSharedCapture, releaseSharedCapture]);
+  }, [registerSharedCapture, teardownSharedCapture]);
 
   const enqueueReliableInput = useCallback(
     (
@@ -2689,12 +2625,8 @@ export function RemoteDesktopWebRtcHostProvider({
         });
 
         const captureKey = buildWebRtcCaptureTargetKey(normalizedRequest);
-        const sharedCapture = acquireExistingSharedCapture(captureKey);
-        if (sharedCapture) {
-          displayStream = sharedCapture.mediaStream;
-          mediaCleanup = sharedCapture.release;
-        }
-
+        const captureLease = await captureRegistryRef.current.acquire(captureKey, async () => {
+        try {
         if (
           !displayStream &&
           normalizedRequest.registeredDeviceId &&
@@ -2709,7 +2641,7 @@ export function RemoteDesktopWebRtcHostProvider({
               webrtcSessionId: normalizedRequest.webrtcSessionId,
             });
             displayStream = capture.mediaStream;
-            mediaCleanup = registerSharedCapture(captureKey, capture.mediaStream, capture.cleanup);
+            mediaCleanup = capture.cleanup;
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             await reportHostError({
@@ -2760,7 +2692,7 @@ export function RemoteDesktopWebRtcHostProvider({
               }
               const getDisplayMediaStartedAt = Date.now();
               resolutionHint = getCaptureResolutionHintFromSource(targetResult);
-              displayStream = await withHostOperationTimeout(
+              displayStream = await withOwnedDesktopCaptureTimeout(
                 navigator.mediaDevices.getDisplayMedia(
                   buildDisplayMediaCaptureConstraints(
                     request.captureSpeakerAudio === true,
@@ -2895,7 +2827,7 @@ export function RemoteDesktopWebRtcHostProvider({
             const resolutionHint = getCaptureResolutionHintFromSource(sourceResult);
             try {
               const getUserMediaStartedAt = Date.now();
-              displayStream = await withHostOperationTimeout(
+              displayStream = await withOwnedDesktopCaptureTimeout(
                 navigator.mediaDevices.getUserMedia(
                   buildDesktopCaptureConstraints(
                     sourceResult.sourceId,
@@ -3078,6 +3010,26 @@ export function RemoteDesktopWebRtcHostProvider({
         if (!displayStream) {
           throw new Error('No native WebRTC capture path available');
         }
+        const ownedCapture = {mediaStream: displayStream, cleanup: mediaCleanup};
+        // Transfer ownership once. A disposed pending acquisition closes these
+        // exact resources itself, rather than another viewer's current entry.
+        displayStream = null;
+        mediaCleanup = null;
+        return ownedCapture;
+        } catch (error) {
+          // Only this creator owns a not-yet-transferred stream. Other waiters
+          // must never clean it up through their unrelated outer state.
+          const failedStream = displayStream;
+          const failedCleanup = mediaCleanup;
+          displayStream = null;
+          mediaCleanup = null;
+          try { failedCleanup?.(); } catch { /* Still close every owned track. */ }
+          stopMediaStreamTracks(failedStream);
+          throw error;
+        }
+        }, releaseSharedCapture);
+        displayStream = captureLease.mediaStream;
+        mediaCleanup = captureLease.release;
         if (normalizedRequest.fanoutOnly === true) {
           const published = await ensureCloudflareWhipPublisher(
             captureKey,
@@ -3103,9 +3055,6 @@ export function RemoteDesktopWebRtcHostProvider({
           });
           return true;
         }
-        if (!sharedCapture) {
-          mediaCleanup = registerSharedCapture(captureKey, displayStream, mediaCleanup);
-        }
 
         const iceServers = normalizeWebRtcIceServers(request.iceServers);
         logWebRtcHostDebug('[RemoteDesktopWebRtcHost] Creating host peer connection', {
@@ -3121,6 +3070,7 @@ export function RemoteDesktopWebRtcHostProvider({
           peer,
           mediaStream: displayStream,
           mediaCleanup,
+          retainedAudioCaptureCleanup: null,
           viewerAudioElement: null,
           pollTimer: null,
           perfStatsTimer: null,
@@ -3227,7 +3177,8 @@ export function RemoteDesktopWebRtcHostProvider({
             'ended',
             () => {
               const currentHost = activeHostsRef.current.get(request.webrtcSessionId);
-              if (currentHost?.token !== hostToken || currentHost.peer !== peer) {
+              if (currentHost?.token !== hostToken || currentHost.peer !== peer ||
+                  !currentHost.mediaStream.getVideoTracks().includes(track)) {
                 return;
               }
               console.warn('[RemoteDesktopWebRtcHost] Capture track ended', {
@@ -3271,35 +3222,59 @@ export function RemoteDesktopWebRtcHostProvider({
           if (!isCurrentHost()) {
             return { ok: false, error: 'Host connection is no longer current' };
           }
+          let closeFallback: (() => void) | null = null;
           try {
+            const previousStream = connection.mediaStream;
+            const previousCleanup = connection.mediaCleanup;
             const fallbackCapture = await createIpcFrameWebRtcMediaStream(normalizedRequest, {
               width: resolutionHint?.width,
               height: resolutionHint?.height,
               fps: DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS,
             });
+            let fallbackClosed = false;
+            closeFallback = () => {
+              if (fallbackClosed) return;
+              fallbackClosed = true;
+              try { fallbackCapture.cleanup(); } catch { /* Still close owned tracks. */ }
+              stopMediaStreamTracks(fallbackCapture.mediaStream);
+            };
+            if (!isCurrentHost() || connection.mediaStream !== previousStream) {
+              return { ok: false, error: 'Host capture changed before fallback replacement' };
+            }
             const [fallbackVideoTrack] = fallbackCapture.mediaStream.getVideoTracks();
             if (!fallbackVideoTrack) {
-              fallbackCapture.cleanup();
               return { ok: false, error: 'IPC frame fallback returned no video track' };
             }
             fallbackVideoTrack.contentHint = 'detail';
             const videoSenders = peer.getSenders().filter(sender => sender.track?.kind === 'video');
             if (videoSenders.length === 0) {
-              fallbackCapture.cleanup();
               return { ok: false, error: 'No video sender was available for fallback replacement' };
             }
-            await Promise.all(videoSenders.map(sender => sender.replaceTrack(fallbackVideoTrack)));
-            const previousStream = displayStream;
-            const previousCleanup = mediaCleanup;
+            // Wait for every replacement, including a partial failure, before
+            // disposing the candidate that an in-flight sender could still use.
+            const replacements = await Promise.allSettled(
+              videoSenders.map(sender => sender.replaceTrack(fallbackVideoTrack))
+            );
+            const failed = replacements.find(result => result.status === 'rejected');
+            if (failed?.status === 'rejected') throw failed.reason;
+            if (!isCurrentHost() || connection.mediaStream !== previousStream) {
+              return { ok: false, error: 'Host capture changed during fallback replacement' };
+            }
+            const audioUsesPreviousCapture = peer.getSenders().some(sender =>
+              sender.track?.kind === 'audio' && previousStream.getAudioTracks().includes(sender.track)
+            );
             displayStream = fallbackCapture.mediaStream;
-            mediaCleanup = () => {
-              fallbackCapture.cleanup();
+            mediaCleanup = closeFallback;
+            connection.mediaStream = displayStream;
+            connection.mediaCleanup = mediaCleanup;
+            closeFallback = null; // Ownership has moved to this exact connection.
+            if (audioUsesPreviousCapture) {
+              // Its unchanged audio sender still needs the original lease. Keep
+              // it separately so later video replacements close only their own
+              // fallback rather than chaining obsolete video captures forever.
+              connection.retainedAudioCaptureCleanup = previousCleanup;
+            } else {
               previousCleanup?.();
-            };
-            for (const oldTrack of previousStream?.getVideoTracks() ?? []) {
-              if (oldTrack !== fallbackVideoTrack) {
-                oldTrack.stop();
-              }
             }
             logWebRtcHostInfo('Recovered stalled native capture with IPC frame fallback', {
               sessionId: currentSessionId,
@@ -3323,6 +3298,8 @@ export function RemoteDesktopWebRtcHostProvider({
               }
             );
             return { ok: false, error: message };
+          } finally {
+            closeFallback?.();
           }
         };
         const markDisconnectedGraceStarted = () => {
@@ -3380,6 +3357,7 @@ export function RemoteDesktopWebRtcHostProvider({
             window.setTimeout(() => {
               if (
                 !isCurrentHost() ||
+                !connection.mediaStream.getVideoTracks().includes(track) ||
                 track.readyState !== 'live' ||
                 track.muted !== true ||
                 connection.recoveringStalledCapture
@@ -4184,7 +4162,6 @@ export function RemoteDesktopWebRtcHostProvider({
       }
     },
     [
-      acquireExistingSharedCapture,
       cleanupHostConnection,
       enqueueReliableInput,
       flushPendingBufferedInput,
@@ -4194,7 +4171,7 @@ export function RemoteDesktopWebRtcHostProvider({
       markHostSessionClosed,
       recordFanoutHostConnectionPressure,
       ensureCloudflareWhipPublisher,
-      registerSharedCapture,
+      releaseSharedCapture,
       scheduleMoveDispatch,
       scheduleScrollInputFlush,
       scheduleTypeInputFlush,
@@ -4544,6 +4521,9 @@ export function RemoteDesktopWebRtcHostProvider({
         stopCloudflareWhipPublisher(captureKey);
       }
       stopPendingSessionPolling();
+      for (const timer of sharedCaptureIdleTimersRef.current.values()) window.clearTimeout(timer);
+      sharedCaptureIdleTimersRef.current.clear();
+      captureRegistryRef.current.dispose();
     };
   }, [cleanupPeer, stopCloudflareWhipPublisher, stopPendingSessionPolling]);
 
