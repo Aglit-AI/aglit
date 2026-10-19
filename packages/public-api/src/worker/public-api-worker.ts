@@ -244,6 +244,7 @@ const PARENT_PUBLIC_API_ROUTES = [
   ...USER_WORKER_PUBLIC_ROUTES,
   // Publisher-admitted installer bytes and public release information only.
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac$/),
+  buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac\/factories\/[a-f0-9]{64}\.tvm$/),
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/mac\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-mac-arm64\.dmg)$/),
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/windows$/),
   buildRouteMatcher('GET', /^\/api\/downloads\/customer\/windows\/versions\/v[0-9]+\.[0-9]+\.[0-9]+\/assets\/(?:customer-installer-windows\.json|Aglit\.Customer-[0-9]+\.[0-9]+\.[0-9]+-windows-x64\.exe)$/),

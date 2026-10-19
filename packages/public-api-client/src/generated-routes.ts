@@ -114,6 +114,12 @@ export interface GeneratedPublicApiRoutes {
     input: {};
     output: components['schemas']['PublicCustomerDownload'];
   };
+  '/downloads/customer/mac/factories/:archiveName': {
+    input: {
+  "archiveName": string;
+};
+    output: unknown;
+  };
   '/downloads/customer/mac/versions/:version/assets/:assetName': {
     input: {
   "version": string;
@@ -835,6 +841,14 @@ export const GENERATED_PUBLIC_API_ROUTE_SPECS = {
     methods: ["GET"],
     target: 'api',
     responseKind: 'json',
+    requestBodyKeys: null,
+  },
+  '/downloads/customer/mac/factories/:archiveName': {
+    pathTemplate: '/downloads/customer/mac/factories/:archiveName',
+    method: 'GET',
+    methods: ["GET"],
+    target: 'api',
+    responseKind: 'arrayBuffer',
     requestBodyKeys: null,
   },
   '/downloads/customer/mac/versions/:version/assets/:assetName': {
