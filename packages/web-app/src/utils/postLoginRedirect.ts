@@ -1,4 +1,11 @@
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
+// Match the closed page paths in public-api's canonicalPipelinePagePath.
+// Return through the existing management session bridge, never an arbitrary path.
+const PIPELINE_CLEAN_PAGE_PATHS = new Set([
+  '/mobile-app', '/public-api', '/pipeline-app', '/team-app',
+  '/web-app', '/desktop-app', '/host-app', '/model-proxy-service',
+  '/mobile', '/web', '/desktop', '/model-proxy',
+]);
 
 const unwrapNestedLoginRedirect = (parsed: URL): URL | null => {
   let current = parsed;
@@ -57,7 +64,9 @@ const normalizeRedirectUrl = (
   }
   if (normalized === 'pipeline.aglit.ai') {
     return parsed.protocol === 'https:' && parsed.port === '' &&
-      parsed.pathname === '/pipeline' && parsed.search === ''
+      (parsed.pathname === '/' || parsed.pathname === '/pipeline' ||
+        PIPELINE_CLEAN_PAGE_PATHS.has(parsed.pathname.replace(/\/$/, ''))) &&
+      parsed.search === ''
       ? 'https://pipeline.aglit.ai/pipeline'
       : null;
   }
