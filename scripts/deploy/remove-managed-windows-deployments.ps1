@@ -302,7 +302,7 @@ namespace Aglit {
 
 
 function Invoke-ManagedNativeInspection {
-  param([string]$Path)
+  param([string]$Path, [switch]$ProgramArchiveOnly)
   $source = $NativeInspectionScript
   if ([string]::IsNullOrWhiteSpace($source)) {
     if (-not $PSScriptRoot) { throw 'Missing shipped native inspection helper.' }
@@ -331,6 +331,7 @@ function Invoke-ManagedNativeInspection {
   $probe = $null; $exited = $false
   try {
     $arguments = @('-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',('"'+$helper+'"'),'-Candidate',('"'+$Path+'"'))
+    if ($ProgramArchiveOnly) { $arguments += '-ProgramArchiveOnly' }
     $probe = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $arguments -PassThru -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     $handle = $probe.Handle
     $birth = $probe.StartTime.ToUniversalTime()
@@ -350,7 +351,9 @@ function Invoke-ManagedNativeInspection {
     if ((Get-Item -LiteralPath $stdout).Length -gt 8192 -or (Get-Item -LiteralPath $stderr).Length -ne 0) { throw 'Invalid native inspection output.' }
     $answer = [IO.File]::ReadAllText($stdout) | ConvertFrom-Json
     $exitCode = [Aglit.DeploymentTreeRemovalV8]::ExitCode($handle)
-    if ($exitCode -ne 0 -or $answer.complete -ne $true) {
+    if ($exitCode -ne 0 -or $answer.complete -ne $true -or
+        ($ProgramArchiveOnly -and $answer.scope -cne 'program-archive') -or
+        (-not $ProgramArchiveOnly -and $answer.scope -eq 'program-archive')) {
       $reason = [string]$answer.reason
       if ($reason.Length -gt 2048) { $reason = 'Native inspection failed.' }
       throw ('Native inspection deferred: exit=' + $exitCode + '; complete=' + $answer.complete + '; ' + $reason)
@@ -400,8 +403,7 @@ function Compress-ManagedRetainedProgram {
   }
   # Inspect only this program component. Provider homes remain at their original
   # paths, and this mode never enters the bundle-removal branch below.
-  Invoke-ManagedNativeInspection -Path $resources
-  [Aglit.DeploymentTreeRemovalV8]::Validate($resources)
+  Invoke-ManagedNativeInspection -Path $program -ProgramArchiveOnly
   $stream = [IO.File]::Open($program, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
   $stream.Dispose()
   $beforeHash = (Get-FileHash -LiteralPath $program -Algorithm SHA256).Hash

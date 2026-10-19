@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Candidate)
+param([Parameter(Mandatory=$true)][string]$Candidate, [switch]$ProgramArchiveOnly)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 try {
@@ -108,11 +108,27 @@ namespace Aglit {
       ValidateDirectory(root, files, clock);
       AssertNoMappedOwners(files, clock);
     }
+    public static void ValidateProgramArchive(string path) {
+      AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+      AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
+      var file = new FileInfo(@"\\?\" + Path.GetFullPath(path));
+      if (!file.Name.Equals("app.asar", StringComparison.OrdinalIgnoreCase) ||
+          file.Directory == null || !file.Directory.Name.Equals("resources", StringComparison.OrdinalIgnoreCase) ||
+          (file.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.Encrypted)) != 0 ||
+          file.Length < 33554432 || file.Length > 1073741824)
+        throw new IOException("Ordinary bounded program archive required.");
+      // Only this file's storage representation changes. Do not reinterpret a
+      // component probe as permission to remove the surrounding bundle/data.
+      AssertDeletable(file.Directory);
+      AssertDeletable(file);
+      AssertNoMappedOwners(new List<string> { LongPath(file.FullName.Substring(4)) }, Stopwatch.StartNew());
+    }
   }
 }
 '@
-  [Aglit.ManagedDeploymentNativeProbeV1]::Validate($Candidate)
-  [ordered]@{complete=$true} | ConvertTo-Json -Compress
+  if ($ProgramArchiveOnly) { [Aglit.ManagedDeploymentNativeProbeV1]::ValidateProgramArchive($Candidate) }
+  else { [Aglit.ManagedDeploymentNativeProbeV1]::Validate($Candidate) }
+  [ordered]@{complete=$true;scope=$(if($ProgramArchiveOnly){'program-archive'}else{'bundle'})} | ConvertTo-Json -Compress
 } catch {
   # Fixed native failures contain only code-owned descriptions and scoped paths.
   $message = [string]$_.Exception.Message
