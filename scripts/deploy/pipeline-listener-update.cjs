@@ -231,12 +231,16 @@ function verifyDeviceServiceProfile({root,config,configPath}){
  if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned service transport unavailable');
  return source;
 }
-function verifyUpdaterProfile({root,config,configPath}){
+function verifyUpdaterInstallation({root,config,configPath}){
  if(JSON.stringify(JSON.parse(regular(configPath).bytes))!==JSON.stringify(config)||process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath)throw Error('Original updater profile unavailable');
  privateDirectory(config.stateDirectory);assertOriginalDevice(root,config);credentialFiles(config);
  const source=native('git',['-C',root,'rev-parse','HEAD']);sourceIdentity(config,root,source);
  const dependencyRequire=createRequire(path.join(config.runnerDependencyRoot||config.repo,'package.json'));
  if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned listener dependencies unavailable');
+ return source;
+}
+function verifyUpdaterProfile({root,config,configPath}){
+ const source=verifyUpdaterInstallation({root,config,configPath});
  for(const kind of ['build','commands']){
   const d=definition(kind),selector=path.join(os.homedir(),'Library/LaunchAgents',d.label+'.plist'),old=selectorState(selector,kind);
   if(old.pid===process.pid||old.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath||fs.realpathSync(old.plist.ProgramArguments[0])!==fs.realpathSync(process.execPath)||regular(path.join(config.stateDirectory,d.lock),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original listener owner changed');
@@ -404,4 +408,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyDeviceServiceProfile,inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={verifyUpdaterInstallation,verifyDeviceServiceProfile,inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
