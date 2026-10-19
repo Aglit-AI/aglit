@@ -700,7 +700,7 @@ app.all('/remote-access/api/notification-assets/*', async c => {
 app.route('/', teamManagementApp);
 app.route('/', pipelineApp);
 app.use('*', async (c,next) => {
-  if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(new URL(c.req.url).hostname) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
+  if (['pipeline.aglit.ai', 'team.aglit.ai'].includes(new URL(c.req.url).hostname) && !isStandaloneEmailLoginRequest(new URL(c.req.url),c.req.method) && !(c.req.path === '/remote-access/api/session/sync' && c.req.method === 'POST')) return c.json({error:'Not found'},404);
   return next();
 });
 
