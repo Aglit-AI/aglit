@@ -314,3 +314,17 @@ original records and inspect; do not reconstruct a phase or rerun an attempt.
 The strict native idle contract still needs a genuinely child-free original
 listener. Background verification probes are allowed to finish within the
 bounded wait; their presence is never treated as an idle proof or ignored.
+
+### Live singleton lifetime
+
+A running original listener keeps a WRITE-access singleton descriptor open. Its
+PID file is observed through a dedicated bounded live-read phase after the
+controller holds and rechecks the exact original process occurrences, task XML,
+source, profile and admitted attempt. This observation supplies only the original
+file identity/stamps and matching PID bytes; it does not prove immutable custody
+or authorize task control. After the real task/process closure, archival still
+requires the unchanged native immutable-file owner/DACL/no-writer check and the
+same file identity/stamps/hash. Code, credentials, configuration and private
+handoff custody keep their existing strict readers throughout. No generic
+file-sharing guard is relaxed, and an unknown post-closure writer still blocks
+archival and successor startup.
