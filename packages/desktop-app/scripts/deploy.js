@@ -3884,7 +3884,7 @@ function buildApp() {
   run('pnpm run clean:dist');
 
   // Build desktop app
-  run('pnpm run build');
+  run('pnpm run build:app');
 
   // Validate DI container to catch circular dependency issues
   log('Validating DI container...');
