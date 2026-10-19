@@ -44,6 +44,8 @@ Its closed schema is:
 }
 ```
 
+New enrollments additionally pin `vmConfigCanonicalSha256`, the SHA-256 of the native `plutil -convert xml1` representation. Tart may reorder or reformat JSON at boot; the canonical pin preserves every configuration value while permitting those representation changes. Legacy records continue to require their original exact bytes. Install the updated host controller without launching it, add this field, then launch it normally; changing enrollment invalidates an already open viewer. `prepare-managed-mac-enrollment.mjs --upgrade-config-pin --install` permits only an additive upgrade of an unchanged legacy record, after the existing physical-host, guest identity and SDK checks. The root write compares the original record and configuration again before atomic replacement. A changed identity, VM setting or existing canonical pin requires separate reviewed enrollment and is preserved.
+
 Values above are placeholders, not deployable enrollment. SSH trust uses the
 fixed alias `aglit-guest-<vmId>` and strict host-key checking; enroll the existing
 verified key through the administrative rollout rather than scanning and trusting
@@ -163,3 +165,5 @@ Console sign-in follows the ordinary Aglit login page in the same host window,
 with its return URL pinned to the Console origin. Pipeline login preserves that
 origin and its code-owned flow fragment. The sign-in page has no native guest
 IPC authority; the bridge still requires the original Console main frame.
+
+The native Console first reads the single employee from the authorized guest SDK, loads that employee’s metadata, and only then mounts the product. The new-chat identity and VM stream use that native employee instead of a persisted cloud selection or `root-agent` fallback; this is a presentation hint and does not grant access. A failed identity read leaves recovery visible and retries through the native bridge. The native Console keeps its connected mini-computer view visible. There is no header switch that can hide the VM display.

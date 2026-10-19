@@ -76,7 +76,16 @@ if [ -e "$enrollment" ]; then
  vmConfig="$vmDirectory/config.json"
  [ -f "$vmConfig" ] && [ ! -L "$vmConfig" ] || fail 'Original VM configuration unavailable'
  vmHash=$(hash "$vmConfig")
- [ "$vmHash" = "$(/usr/bin/plutil -extract vmConfigSha256 raw -o - "$enrollment")" ] || fail 'Original VM changed; update stopped'
+ if /usr/bin/plutil -extract vmConfigCanonicalSha256 raw -o - "$enrollment" >/dev/null 2>&1; then
+  canonicalPin=$(/usr/bin/plutil -extract vmConfigCanonicalSha256 raw -o - "$enrollment")
+  printf '%s' "$canonicalPin" | /usr/bin/grep -Eq '^[a-f0-9]{64}$' || fail 'Original canonical VM pin invalid'
+  canonicalFile=$(/usr/bin/mktemp -t aglit-original-vm-config)
+  /usr/bin/plutil -convert xml1 -o "$canonicalFile" "$vmConfig" || { /bin/rm -f "$canonicalFile"; fail 'Original VM configuration invalid'; }
+  canonicalHash=$(hash "$canonicalFile"); /bin/rm -f "$canonicalFile"
+  [ "$canonicalHash" = "$canonicalPin" ] || fail 'Original VM changed; update stopped'
+ else
+  [ "$vmHash" = "$(/usr/bin/plutil -extract vmConfigSha256 raw -o - "$enrollment")" ] || fail 'Original VM changed; update stopped'
+ fi
 fi
 stage=$(/usr/bin/mktemp -d "$parent/.aglit-host-install.XXXXXXXX")
 /bin/chmod 700 "$stage"

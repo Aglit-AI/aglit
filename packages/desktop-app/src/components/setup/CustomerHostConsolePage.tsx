@@ -1,13 +1,15 @@
 import {useAgentConfigStore} from '../../stores/agentConfigStore';
 import {AgentMemoryDialog} from '../chat/dialog/AgentMemoryDialog';
-import {VmDisplayVisibilityContext} from '../chat/live-stream/VmDisplayVisibilityContext';
 import {CustomerHostConnectionRecovery} from '../../../../host-setup-shared/src/ui/CustomerHostConnectionRecovery';
 import type {CustomerHostConnectionState} from '../../../../host-setup-shared/src/contracts/customer-host-sdk';
 import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
-import {useCallback,useEffect,useMemo,useRef,useState,Suspense,lazy} from 'react';
+import {useEffect,useState,Suspense,lazy} from 'react';
 import {CustomerSetupEntry} from '../../../../host-setup-shared/src/ui/CustomerSetupEntry';
 import {getCustomerLocalSetupBridge} from '../../../../host-setup-shared/src/ui/customerSetupBridge';
-import {customerHostBridge,readCustomerHostConnectionState,leaveCustomerHostGuestView} from '../../api/customer-host-transport';
+import {customerHostBridge,readCustomerHostConnectionState,leaveCustomerHostGuestView,customerHostConfiguredAgent} from '../../api/customer-host-transport';
+import {CustomerHostAgentContext} from './CustomerHostAgentContext';
+import {runtimeAPI} from '../../api/runtime-api';
+import type {ApiAgent} from '../../types/api';
 import {clearRemoteRuntimeWindowState} from '../../config/remote-runtime';
 
 const Product=lazy(()=>import('../../App'));
@@ -18,23 +20,27 @@ export function CustomerHostConsolePage(){
  const agentSettingsOpen=useAgentConfigStore(state=>state.isOpen);
  const agentSettingsTarget=useAgentConfigStore(state=>state.target);
  const closeAgentSettings=useAgentConfigStore(state=>state.close);
- const [showVmDisplay,setShowVmDisplay]=useState(false);
- const displayVisible=useRef(false);
- const isDisplayVisible=useCallback(()=>displayVisible.current,[]);
- const changeDisplay=useCallback((visible:boolean)=>{displayVisible.current=visible;setShowVmDisplay(visible);},[]);
- const display=useMemo(()=>({visible:showVmDisplay,isVisible:isDisplayVisible,setVisible:changeDisplay}),[showVmDisplay,isDisplayVisible,changeDisplay]);
  const [queryClient]=useState(()=>{
   const root=window as unknown as {__reactQueryClient?:QueryClient};
   const client=root.__reactQueryClient??new QueryClient({defaultOptions:{queries:{retry:1,staleTime:300000}}});
   root.__reactQueryClient=client;return client;
  });
+ const [nativeAgent,setNativeAgent]=useState<ApiAgent|null>(null);
  const [connectionState,setConnectionState]=useState<CustomerHostConnectionState['state']>('unavailable');
  useEffect(()=>{
   let cancelled=false,wasReady=false,timer:ReturnType<typeof setTimeout>|undefined;
   async function poll(){
    try{const state=host?await readCustomerHostConnectionState():'unavailable';if(cancelled){leaveCustomerHostGuestView();return;}
-    if(state==='ready'&&!wasReady)clearRemoteRuntimeWindowState();wasReady=state==='ready';setConnectionState(state);
-   }catch{if(!cancelled){wasReady=false;leaveCustomerHostGuestView();setConnectionState('unavailable');}}
+    if(state==='ready'&&!wasReady){
+     clearRemoteRuntimeWindowState();
+     const agentId=await customerHostConfiguredAgent();
+     const agent=await runtimeAPI.getAgent(agentId);
+     if(cancelled)return;
+     if(!agent||agent.id!==agentId)throw Error('Original mini computer employee unavailable');
+     setNativeAgent(agent);
+    }else if(state!=='ready')setNativeAgent(null);
+    wasReady=state==='ready';setConnectionState(state);
+   }catch{if(!cancelled){wasReady=false;leaveCustomerHostGuestView();setNativeAgent(null);setConnectionState('unavailable');}}
    if(!cancelled)timer=setTimeout(()=>void poll(),2000);
   }
   if(host)void poll();
@@ -53,10 +59,8 @@ export function CustomerHostConsolePage(){
    agentId={agentSettingsTarget.agentId} agentName={agentSettingsTarget.agentName??undefined}/>
  </QueryClientProvider>;
  if(connectionState==='setup'&&setup)return <CustomerSetupEntry/>;
- if(connectionState!=='ready')return <CustomerHostConnectionRecovery/>;
- return <QueryClientProvider client={queryClient}>
-  <VmDisplayVisibilityContext.Provider value={display}>
+ if(connectionState!=='ready'||!nativeAgent)return <CustomerHostConnectionRecovery/>;
+ return <QueryClientProvider client={queryClient}><CustomerHostAgentContext.Provider value={nativeAgent}>
    <Suspense fallback={<div role="status" className="flex min-h-screen items-center justify-center bg-white text-neutral-950">Opening your mini computer…</div>}><Product initialView="new-chat"/></Suspense>
-  </VmDisplayVisibilityContext.Provider>
- </QueryClientProvider>;
+ </CustomerHostAgentContext.Provider></QueryClientProvider>;
 }

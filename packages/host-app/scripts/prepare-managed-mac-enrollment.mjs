@@ -9,9 +9,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const args = new Map();
 for (let i = 2; i < process.argv.length; i++) {
   const key = process.argv[i];
-  if (!['--device-id','--host-user','--guest-user','--guest-identity-file','--guest-known-hosts-file','--remote-python','--output','--install'].includes(key) || args.has(key))
+  if (!['--device-id','--host-user','--guest-user','--guest-identity-file','--guest-known-hosts-file','--remote-python','--output','--install','--upgrade-config-pin'].includes(key) || args.has(key))
     throw new Error('Closed managed enrollment command required');
-  if (key === '--install') args.set(key, true);
+  if (key === '--install' || key === '--upgrade-config-pin') args.set(key, true);
   else { const value = process.argv[++i]; if (!value || value.startsWith('--')) throw new Error('Missing enrollment option'); args.set(key,value); }
 }
 for (const key of ['--device-id','--host-user','--guest-user','--guest-identity-file','--guest-known-hosts-file','--remote-python','--output'])
@@ -41,7 +41,7 @@ const quote = value => "'"+value.replace(/'/g,"'\\''")+"'";
 const command = quote(python) + ' -c ' + quote(worker);
 const request = {deviceId:device.deviceId,devicePublicKey:identity.publicKey,guestIdentityFile:args.get('--guest-identity-file'),
   guestKnownHostsFile:args.get('--guest-known-hosts-file'),guestUser:args.get('--guest-user'),hostDns:host,
-  install:args.has('--install'),vmName:device.vmName};
+  install:args.has('--install'),upgradeConfigPin:args.has('--upgrade-config-pin'),vmName:device.vmName};
 // Public selected registry metadata only. Existing SSH handles authentication;
 // no passwords, OAuth, private device key or private SSH bytes are read/transferred.
 const child = spawnSync('/usr/bin/ssh',['-T','-o','BatchMode=yes','-o','ForwardAgent=no','-o','StrictHostKeyChecking=yes',
