@@ -47,3 +47,22 @@ unchanged. Record native process births and held task identities before and
 after activation. A successful service receipt does not complete host migration:
 the normal host installer, Console bridge, screen/input, terminal and reconnect
 acceptance still follow separately.
+
+For an interrupted or refused handoff after candidate installation, inspect the
+actual owner, process births, native inventory and original operation directory
+before any new action. The `resume` mode adds exactly one required input,
+`operationId`, naming that original directory. It requires the private unchanged
+operation with its original signed `previous.app`, no staged candidate or final
+receipt, an installed canonical bundle matching the original sealed service,
+and the same eligible immutable owner. The retained original manifest and actual
+runtime files must match the loaded baseline. It acquires the same canonical
+machine/device leases, then submits one native preserving handoff without any
+bundle copy, rename, rollback or process restart. Native standby, layout and
+mutation guards remain authoritative. No automatic retry loop is added.
+
+Every new SDK handoff attempt records its phase and bounded native error details
+in a private operation file. A refused or timed-out request stays unconfirmed;
+its installed candidate and original bundle remain quarantined. Only fresh
+successful native return plus owner/runtime/publisher/tunnel/work-pin continuity
+writes the final maintenance receipt. A resume receipt identifies the original
+operation and does not rewrite the earlier failed outcome.
