@@ -170,7 +170,8 @@ function copiedResources(resources, admitted, site) {
       packageGate(`qualification-${site}-resource-size`, () => c.need(item.size === row.size));
       packageGate(`qualification-${site}-resource-digest`, () => c.need(custody.hash(item) === row.sha256));
       if (row.name !== names[0]) packageGate(`qualification-${site}-resource-helper-signature`, () => row.name === 'customer-tart-lifetime'
-        ? c.signedCurrentLifetimeHelper(item.file) : c.signedHelper(item.file));
+        ? c.signedCurrentLifetimeHelper(item.file) : row.name === 'customer-tart-channel'
+          ? c.signedCurrentArchiveCloneHelper(item.file) : c.signedHelper(item.file));
     }
     packageGate(`qualification-${site}-resource-stable`, () => custody.stable());
   } finally { packageGate(`qualification-${site}-resource-close`, () => custody.close()); }
@@ -232,7 +233,13 @@ async function main(argv, worker = false) {
     const admitted = names.map((name, index) => {
       const item = index === 0 ? sourceInput : custody.file(path.join(sourceDirectory, name), 1048576);
       c.need(custody.hash(item) === digests[index]);
-      if (index) { if (name === 'customer-tart-lifetime') c.signedCurrentLifetimeHelper(item.file); else c.signedHelper(item.file); }
+      if (index) {
+        if (name === 'customer-tart-lifetime') c.signedCurrentLifetimeHelper(item.file);
+        else if (name === 'customer-tart-channel') {
+          c.signedCurrentArchiveCloneHelper(item.file);
+          c.need(digests[index] === material.transportHelperSha256);
+        } else c.signedHelper(item.file);
+      }
       if (index === 3) c.need(item.size === material.desktopPayload.observerBytes);
       if (name === 'customer-tart-lifetime') c.need(item.size === material.lifetimeHelper.bytes);
       return { ...item, name, sha256: digests[index] };
