@@ -1,3 +1,5 @@
+import { isCustomerHostGuestView } from '../../../api/customer-host-transport';
+
 type PersistedSpeaker = {
   kind: 'agent' | 'user';
   id: string;
@@ -74,6 +76,15 @@ export const resolveMessageSenderLabel = ({
   requesterEmail?: string | null;
 }): string => {
   const speaker = getPersistedMessageSpeaker(message);
+  const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
+  // The local SDK records the host operator as an agent principal. On its own
+  // native chat surface, these persisted human input rows still belong to You.
+  if (!isAssistantMessage && isCustomerHostGuestView() &&
+      speaker?.kind === 'agent' && speaker.id === 'local-sdk-operator' &&
+      speaker.role === 'operator' &&
+      (source === 'queued_user_message' || source === 'aide-chat-request')) {
+    return 'You';
+  }
   if (speaker?.displayName) {
     return speaker.displayName;
   }
@@ -81,7 +92,6 @@ export const resolveMessageSenderLabel = ({
     const name = agentName?.trim();
     return name || 'Assistant';
   }
-  const source = typeof message.metadata?.source === 'string' ? message.metadata.source : '';
   if (source === 'task_preview') return 'Task preview';
   if (source === 'chat_preview') return 'Chat preview';
   // The backend marks scheduler dispatches separately from authenticated authors.
