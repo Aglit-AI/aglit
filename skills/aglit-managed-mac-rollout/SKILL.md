@@ -5,6 +5,34 @@ description: Use when deploying, starting, inspecting, debugging, or validating 
 
 # Aglit Managed Mac Rollout
 
+## Independent original listener work
+
+A quarantined Windows listener handoff retains its native process, stage tickets,
+profile and uncertain history while the separately qualified original Mac pair
+can update. Ownership requires the canonical version, source, original device and
+physical host; Windows also requires its frozen native publisher profile. Missing,
+legacy, mixed or malformed ownership remains a global fence. The paired build and
+command stages stay one owner, with the same policy, lease and childless guards.
+
+Only an authenticated original Mac **build socket** with its current admitted
+PID/birth/source/plan qualification can claim an independent artifact across that
+fence: a frozen managed-existing-VM Mac host admission, or the exact persisted
+Mac guest managed-shell build command. HTTP fallback, implicit/legacy recipes,
+runtime deltas, publication, installs, device commands and feature work retain the
+global fence. This permits artifacts, not guest activation or host acceptance.
+An explicit Mac guest managed-shell request queues for this existing qualified
+native producer instead of a GitHub/HTTP one-shot; the same artifact predicate
+governs its automatic and exact-ID claims.
+
+```mermaid
+flowchart LR
+  Socket[Authenticated native build socket] --> Pair[Original pair and ticket qualification]
+  Pair --> Recipe[Frozen Mac artifact recipe]
+  Recipe --> Fence[Check every held original listener owner]
+  Fence -->|known independent Windows pair| Artifact[Normal artifact claim]
+  Fence -->|same or unknown owner| Hold[Preserve quarantine]
+```
+
 Use the shared release archive path for internal Mac desktop deploys. The native
 physical-host controller owns local UI and guest transport; the desktop/agent
 runtime and employee task execution run inside the originally assigned Tart VM.

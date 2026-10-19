@@ -56,8 +56,9 @@ export class PipelineRunnerSockets {
     return proofs.some(a => a.channel === 'builds' && proofs.some(b => b.channel === 'commands' &&
       matchingNativeDesktopPair(a.proof,b.proof) && (platform!=='mac'||Boolean(this.qualifiedMacBuild=a.proof))));
   }
-  matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>): boolean {
-    const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof]));
+  matchesQualifiedMacBuild(proof: Pick<Qualification,'jobId'|'source'|'pid'|'birthDigest'|'planDigest'>&Partial<Pick<Qualification,'configurationDigest'>>): boolean {
+    const actual=this.qualifiedMacBuild;return Boolean(actual&&['jobId','source','pid','birthDigest','planDigest'].every(key=>actual[key as keyof Qualification]===proof[key as keyof typeof proof])&&
+      (proof.configurationDigest===undefined||proof.configurationDigest===actual.configurationDigest));
   }
   async hasBuildRunner(): Promise<boolean> {
     for (const socket of this.ctx.getWebSockets('build-runner')) if (await this.current(socket)) return true;
@@ -72,7 +73,7 @@ export class PipelineRunnerSockets {
     }
   }
   async message(socket: WorkerWebSocket, raw: string | ArrayBuffer,
-    run: (operation: PipelineRunnerScope, body: unknown) => Promise<Response>): Promise<void> {
+    run: (operation: PipelineRunnerScope, body: unknown, nativeBuild?:Qualification) => Promise<Response>): Promise<void> {
     if (typeof raw !== 'string' || new TextEncoder().encode(raw).length > 128000) { socket.close(1008, 'Invalid runner frame'); return; }
     const attachment = await this.current(socket); if (!attachment) return;
     let id: string | undefined;
@@ -99,7 +100,12 @@ export class PipelineRunnerSockets {
       strictObject(frame, ['type','id','body']);
       if (frame.type !== 'request' || typeof frame.id !== 'string' || !/^[a-f0-9-]{36}$/.test(frame.id)) throw Error('Invalid runner request');
       id = frame.id;
-      const result = await run(attachment.scope, frame.body);
+      // Keep the authenticated socket's native occurrence outside client input.
+      // Legacy HTTP and unqualified/expired sockets retain global fencing.
+      const proof=attachment.qualification;
+      const nativeBuild=attachment.scope==='build-runner'&&attachment.channel==='builds'&&proof&&
+        Date.now()>=proof.checkedAt&&Date.now()-proof.checkedAt<150000&&this.qualifies(proof,'builds')?proof:undefined;
+      const result = await run(attachment.scope, frame.body, nativeBuild);
       const body = await result.json();
       socket.send(JSON.stringify({ type: 'response', id, status: result.status, body, serverCheckedAt: Date.now() }));
     } catch {
