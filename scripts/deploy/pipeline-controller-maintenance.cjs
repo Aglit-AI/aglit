@@ -47,6 +47,21 @@ function validate(input) {
 function runtimeIdentity(inventory) {
   return JSON.stringify(inventory.generations.map(g => ({id:g.id,pid:g.pid,live:g.live,status:g.status,gitCommit:g.gitCommit})).sort((a,b)=>a.id.localeCompare(b.id)));
 }
+function preservedRuntime(before, after, startedAt) {
+  if (before.inventory.generations.length !== after.inventory.generations.length) return false;
+  return before.inventory.generations.every(prior => {
+    const current = after.inventory.generations.find(g => g.id === prior.id);
+    if (!current) return false;
+    if (runtimeIdentity({generations:[prior]}) === runtimeIdentity({generations:[current]})) return true;
+    const retired = after.status.generations?.[prior.id];
+    // Only the ordinary supervisor's completed retirement may change a retained
+    // draining owner. A missing process, failed cleanup or new generation is not proof.
+    return prior.id !== before.inventory.activeGenerationId && prior.status === 'draining' && prior.live === true &&
+      current.status === 'stopped' && current.live === false && current.pid === null &&
+      (current.gitCommit === prior.gitCommit || current.gitCommit === null) && retired?.retirementPending === false &&
+      Number.isSafeInteger(retired.retirementVerifiedAt) && retired.retirementVerifiedAt >= startedAt;
+  });
+}
 async function maintain(input) {
   const artifact = validate(input); // All inputs and signatures checked before any side effect.
   const userData = path.join(os.homedir(), 'Library/Application Support/Aglit AI');
@@ -60,21 +75,26 @@ async function maintain(input) {
     if (!response.ok) throw Error('Native '+action+' refused: '+response.status);
     return response.json();
   };
-  const check = async (adopted = false) => {
+  const check = async () => {
     const inventory = await call('inventory'), status = (await call('status')).supervisor;
-    const acceptedFingerprints = adopted ? [input.loadedFingerprint,artifact.receipt.fingerprint] : [input.loadedFingerprint];
-    if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 || inventory.operationState === 'active' || inventory.generations.some(g=>['starting','draining'].includes(g.status)) || status?.process?.pid !== input.ownerPid || !acceptedFingerprints.includes(status.process.buildInfo?.fingerprint) || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
+    const retainedDraining = inventory.generations.some(g => g.status === 'draining' && g.live === true);
+    // Generic inventory calls retained draining work "active". Native handoff
+    // still checks the actual mutation/recovery/reaper flags twice and the exact
+    // instance layout; admitting this observation does not certify global idle.
+    if (inventory.deviceId !== input.deviceId || inventory.supervisorPid !== input.ownerPid || inventory.activeGenerationId !== input.activeGenerationId || inventory.untrackedRuntimeCount !== 0 ||
+      !['idle','active'].includes(inventory.operationState) || inventory.operationState === 'active' && !retainedDraining || inventory.generations.some(g=>g.status === 'starting') ||
+      status?.process?.pid !== input.ownerPid || status.process.buildInfo?.fingerprint !== input.loadedFingerprint || status.capabilities?.controllerServiceAdoptionVersion !== 1) throw Error('Owner is not eligible for preserving adoption');
     if (!Number.isSafeInteger(status.persistentPublisher?.pid) || status.persistentPublisher.pid <= 0 || status.persistentPublisher.alive !== true || !Number.isSafeInteger(status.cloudflareTunnel?.pid) || status.cloudflareTunnel.pid <= 0 || status.cloudflareTunnel.processAlive !== true) throw Error('Positive publisher/tunnel identity required');
     if (!status.process.appPath?.startsWith('/Applications/.aglit-deploys/controllers/')) throw Error('Immutable controller owner required');
     const loaded = manifest(status.process.appPath);
     const retained = loaded.info.files.filter(record=>record.path!==service);
-    if (JSON.stringify(retained) !== JSON.stringify(artifact.receipt.retainedArtifacts)) throw Error('Loaded artifacts differ from sealed baseline');
+    if (loaded.info.fingerprint !== input.loadedFingerprint || JSON.stringify(retained) !== JSON.stringify(artifact.receipt.retainedArtifacts)) throw Error('Loaded artifacts differ from sealed baseline');
     const health = await call('canary/'+encodeURIComponent(input.activeGenerationId)+'/health');
     if (health.success !== true || health.activeGenerationId !== input.activeGenerationId) throw Error('Serving health unavailable');
     return {inventory,status};
   };
-  const before = await check();
-  if (input.mode === 'inspect') return {success:true,mode:'inspect',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision};
+  let before = await check();
+  if (input.mode === 'inspect') return {success:true,mode:'inspect',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,operationState:before.inventory.operationState};
   const deployRoot = path.join(os.homedir(), '.aglit-ai/deploy/aglit-ai');
   const lease = JSON.parse(fs.readFileSync(path.join(deployRoot, '.deploy-locks/build.lease/owner.json')));
   if (lease.pid !== Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)) throw Error('Canonical heavy deploy lease required');
@@ -98,16 +118,25 @@ async function maintain(input) {
     execFileSync('/usr/bin/ditto',[artifact.app,staged],{stdio:'pipe',timeout:90000});
     if (digestPath(staged) !== artifact.receipt.digest) throw Error('Staged artifact mismatch');
     execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',staged],{stdio:'pipe',timeout:30000});
+    const ready = await check();
+    if (runtimeIdentity(ready.inventory) !== runtimeIdentity(before.inventory) || ready.status.process.appPath !== before.status.process.appPath ||
+      ready.status.persistentPublisher.pid !== before.status.persistentPublisher.pid || ready.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid ||
+      Object.entries(before.status.sessionPins || {}).some(([key,value])=>JSON.stringify(ready.status.sessionPins?.[key]) !== JSON.stringify(value))) throw Error('Runtime or work pins changed during staging');
+    before = ready; // Preserve every current pin, including ones added during staging.
     if (fs.lstatSync(canonical).isSymbolicLink()) throw Error('Canonical app must not be a symlink');
     fs.renameSync(canonical,previous);
     try {fs.renameSync(staged,canonical);installed=true;} catch(error) {fs.renameSync(previous,canonical);throw error;}
+    if (digestPath(canonical) !== artifact.receipt.digest) throw Error('Canonical controller artifact changed');
+    const adoptionStartedAt = Date.now();
     adoptionStarted = true;
     const adopted = await call('restart-supervisor',{});
-    const after = await check(true);
-    const expectedSupervisorFingerprint = after.status.process.buildInfo.fingerprint === artifact.receipt.fingerprint ? artifact.receipt.supervisorFingerprint : before.status.process.buildInfo.supervisorFingerprint;
+    if (digestPath(canonical) !== artifact.receipt.digest) throw Error('Adopted controller artifact changed; quarantine preserved');
+    const after = await check();
     const pinsPreserved = Object.entries(before.status.sessionPins || {}).every(([key,value])=>JSON.stringify(after.status.sessionPins?.[key]) === JSON.stringify(value));
-    if (adopted.success !== true || after.inventory.operationState !== 'idle' || runtimeIdentity(after.inventory) !== runtimeIdentity(before.inventory) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== expectedSupervisorFingerprint || !pinsPreserved || after.status.persistentPublisher.pid !== before.status.persistentPublisher.pid || after.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid) throw Error('Adoption continuity not verified; quarantine preserved');
-    const result = {success:true,mode:'install',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,operationState:'idle',runtimeContinuity:true,completedAt:new Date().toISOString()};
+    if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== before.status.process.buildInfo.supervisorFingerprint || !pinsPreserved || after.status.persistentPublisher.pid !== before.status.persistentPublisher.pid || after.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid) throw Error('Adoption continuity not verified; quarantine preserved');
+    // The immutable Electron owner/buildInfo remains the baseline. The successful
+    // native handoff loaded the separately sealed canonical service artifact.
+    const result = {success:true,mode:'install',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,controllerServiceSha256:artifact.receipt.service.sha256,ownerFingerprint:input.loadedFingerprint,operationState:after.inventory.operationState,runtimeContinuity:true,completedAt:new Date().toISOString()};
     fs.writeFileSync(path.join(operation,'maintenance-receipt.json'),JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
     return result;
   } catch(error) {
