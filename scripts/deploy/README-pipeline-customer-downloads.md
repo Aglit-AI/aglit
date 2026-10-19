@@ -64,8 +64,11 @@ nativeBuild authority; the parent supplies it only at authenticated completion.
 
 Timeouts retain the original lifecycle, candidate, byte inspection and write
 intent. Read-only inspection requires actual original native closure and checks
-the exact owned remote keys. No-write absence can fail only a stopped empty or
-source-only preflight. Draft, partial and mismatched states remain quarantined.
+the exact owned remote keys. No-write evidence can fail a stopped empty or
+source-only preflight, or closed retained preparation whose original intent
+proves zero write operations. Present preparation retains its original intent
+digest and state; no missing intent is invented. Draft, partial and mismatched
+states remain quarantined.
 A published-but-unacknowledged release can settle only with the original retained
 completion bytes, exact fresh R2/public readback and real native acceptance.
 Inspection never creates a missing original receipt or changes old intent files.
