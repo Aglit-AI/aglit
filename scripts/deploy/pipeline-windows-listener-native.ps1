@@ -57,7 +57,7 @@ try{
      $a=[AglitListenerProcess]::Args($node.CommandLine)
      # Node switches may precede the script. Every matching runner occurrence
      # must be positively classified; an unknown/default mode is not absence.
-     for($i=1;$i -lt $a.Count;$i++){if($a[$i] -match '\\scripts\\deploy\\pipeline-runner\.cjs$'){Need ($i+1 -lt $a.Count -and @('listen-builds','execute-build','watch','inspect','build','update-listeners') -ccontains $a[$i+1])}}
+     for($i=1;$i -lt $a.Count;$i++){if($a[$i] -match '\\scripts\\deploy\\pipeline-runner\.cjs$'){Need ($i+1 -lt $a.Count -and @('listen-builds','execute-build','watch','inspect','inspect-listeners','build','update-listeners') -ccontains $a[$i+1])}}
     };$candidate.Assert()
    }finally{$candidate.Dispose()}
   }

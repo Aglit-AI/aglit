@@ -566,7 +566,9 @@ async function execute(job,supervision=null){
   await authorize();
   closeJobTooling=require('./pipeline-tooling-retention.cjs').registerTooling(config,undefined,job.id);
   if(job.listenerInspectionOnly===true){
-   const listenerHandoffInspection=await require('./pipeline-listener-update.cjs').inspectUnmutatedListenerHandoff({config,configPath,job,authorize});
+   const listenerHandoffInspection=await (process.platform==='win32'
+     ?require('./pipeline-windows-listener-handoff.cjs').inspectUnmutatedWindowsListenerHandoff({config,configPath,job,authorize})
+     :require('./pipeline-listener-update.cjs').inspectUnmutatedListenerHandoff({config,configPath,job,authorize}));
    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],listenerHandoffInspection});return;
   }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'){
@@ -918,9 +920,11 @@ async function execute(job,supervision=null){
  // with `update-listeners <exact UI job UUID>` after separately authorized native
  // execution. This mode creates no daemon, credentials, config or build lane.
  if(inspectingListeners){
-   const jobId=process.argv[3];if(process.argv.length!==4||buildPlatform!=='mac'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||''))throw Error('Exact original listener inspection job required');
-   let inspectorSource;await require('./pipeline-listener-update.cjs').stableListenerIdle(()=>{inspectorSource=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:path.resolve(__dirname,'../..'),config,configPath});});
-   const {job}=await api({action:'claim-build',jobId,platform:'mac',listenerCapability:'guarded-listeners-v2',listenerSource:inspectorSource});
+   const jobId=process.argv[3];if(process.argv.length!==4||!['mac','win'].includes(buildPlatform)||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(jobId||''))throw Error('Exact original listener inspection job required');
+   let inspectorSource;
+   if(buildPlatform==='win')inspectorSource=await require('./pipeline-windows-listener-handoff.cjs').verifyWindowsInspectorProfile({root:path.resolve(__dirname,'../..'),config,configPath});
+   else await require('./pipeline-listener-update.cjs').stableListenerIdle(()=>{inspectorSource=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root:path.resolve(__dirname,'../..'),config,configPath});});
+   const {job}=await api({action:'claim-build',jobId,platform:buildPlatform,listenerCapability:buildPlatform==='win'?'guarded-windows-listeners-v1':'guarded-listeners-v2',listenerSource:inspectorSource});
    if(!job||job.id!==jobId||job.sha!==inspectorSource||job.listenerInspectionOnly!==true||job.action!=='reconcile')throw Error('Original read-only listener inspection admission unconfirmed');
    await execute(job);return;
  }

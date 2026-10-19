@@ -1,13 +1,25 @@
 import type { components } from '@aglit-ai/types/generated/public-api-types';
 import { strictObject, idPattern, type PipelineJob } from './pipeline-contract';
+import { parseWindowsDesktopProfile, windowsDesktopDevice, windowsDesktopHost } from './pipeline-desktop-qualification';
 export type ListenerInspection = components['schemas']['PipelineListenerHandoffInspection'];
+function originalWindowsTarget(job: PipelineJob | undefined): boolean {
+  const u=job?.listenerUpdate;
+  if(job?.listenerPlatform!=='win'||job.deviceIds.length!==0||u?.version!==3||
+    u.deviceId!==windowsDesktopDevice||u.physicalHost!==windowsDesktopHost||!Number.isSafeInteger(job.leaseExpiresAt))return false;
+  try {
+    const profile=parseWindowsDesktopProfile(u.profile);
+    return profile.physicalHardwareId==='89a8789a-a446-7914-ad3d-d843ae4e4089'&&
+      profile.runtimeSid==='S-1-5-21-1778931381-4266543411-850914771-1001';
+  } catch { return false; }
+}
 /** Only an expired, uncontinued BUILD attempt with no successor is inspectable. */
 export function unmutatedListenerTarget(job: PipelineJob | undefined, expectedUpdatedAt: number): job is PipelineJob {
   const u=job?.listenerUpdate;
+  const mac=job?.listenerPlatform===undefined&&u?.version===2&&
+    u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net';
   return Boolean(job&&job.action==='resource-release'&&job.resourceId==='public-worker'&&job.flowId==='public-api'&&job.channel==='production'&&
-    job.listenerUpdateOnly===true&&job.listenerPlatform===undefined&&!job.listenerContinuation&&!job.listenerHandoffInspection&&
-    job.state==='uncertain'&&job.updatedAt===expectedUpdatedAt&&(job.leaseExpiresAt??0)<Date.now()&&u?.version===2&&
-    u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net'&&u.source===job.sha&&
+    job.listenerUpdateOnly===true&&(mac||originalWindowsTarget(job))&&!job.listenerContinuation&&!job.listenerHandoffInspection&&
+    job.state==='uncertain'&&job.updatedAt===expectedUpdatedAt&&(job.leaseExpiresAt??0)<Date.now()&&u?.source===job.sha&&
     u.state==='handoff-build'&&u.revision===2&&Number.isSafeInteger(u.buildOldPid)&&Number(u.buildOldPid)>1&&
     u.buildNewPid===null&&u.buildBirthDigest===null&&u.oldPid===null&&u.newPid===null&&u.newBirthDigest===null);
 }
