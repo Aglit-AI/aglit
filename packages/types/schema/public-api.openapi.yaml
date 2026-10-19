@@ -4463,7 +4463,8 @@ components:
           properties:
             source: { type: string, pattern: '^[a-f0-9]{40}$' }
             manifestSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
-            outputPlanSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+            outputPlanSha256: { type: [string, 'null'], pattern: '^[a-f0-9]{64}$', description: Null only for an original Windows failure before its producer output plan existed. }
+            preOutputFailure: { type: boolean, const: true, description: Native Windows inspection verified a finished failed manifest without an output plan, closed children and absent job outputs. }
             ownerPid: { type: integer, minimum: 1 }
             manifestFinished: { type: boolean, const: true }
             childrenClosed: { type: boolean, const: true }

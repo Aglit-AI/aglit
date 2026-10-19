@@ -166,6 +166,10 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     const selected=cleanPaths?pageRoutes.find(page=>page.path===location.pathname)?.name||'':location.hash.slice(1),flows=data.flows||[];
     const packages=flows.flatMap(flow=>(flow.packages??[{packageName:flow.name,deploymentTarget:undefined}]).map(pkg=>({...flow,package:pkg,name:pkg.packageName.slice(pkg.packageName.lastIndexOf('/')+1)})));
     const selectedFlow=packages.find(flow=>flow.name===selected)||packages.find(flow=>flow.id===selected);
+    const automaticFlow=(flow:typeof packages[number])=>['canary','production'].every(channel=>{
+      const policy=data.policies?.find(policy=>policy.flowId===flow.id&&policy.channel===channel);
+      return policy?.deployEnabled===true&&policy.autoDeployEnabled===true&&policy.steps.length===0;
+    });
     const hostPage=selectedFlow?.package.deploymentTarget==='host-controller';
     const deploymentTarget=selectedFlow?.package.deploymentTarget??'guest-desktop';
     const desktopJobs=(hostPage?hostJobs:observedJobs).filter(j=>!j.flowId&&(j.deploymentTarget??'guest-desktop')===deploymentTarget&&!['resource-release','reconcile','cancel'].includes(j.action)&&!j.workflowForDeploy);
@@ -184,8 +188,14 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     (document.querySelector('#history') as HTMLElement).hidden=!selectedFlow;
     document.querySelector('#pipeline-title')!.textContent=selectedFlow?.name||'Pipelines';
     const cdBadge=document.querySelector<HTMLElement>('#cd-badge')!;
-    cdBadge.hidden=data.cd?.full!==true;
-    cdBadge.title=data.cd?.full?'All connected deployment paths automatically release changed packages with verified receipts':'';
+    const automaticCount=packages.filter(automaticFlow).length;
+    const cdEnabled=selectedFlow?automaticFlow(selectedFlow):automaticCount>0;
+    cdBadge.hidden=false;
+    cdBadge.className='status'+(cdEnabled?' good':'');
+    cdBadge.textContent=cdEnabled?'Continuous Deployment':'Continuous Deployment paused';
+    cdBadge.title=(selectedFlow?(cdEnabled?'Automatic deployment is enabled for this pipeline.':'Automatic deployment is disabled or has manual gates for this pipeline.'):
+      'Automatic deployment is enabled for '+automaticCount+' of '+packages.length+' pipelines.')+
+      (data.cd?.full?' All latest releases are verified.':' Release progress and blockers are shown below.');
     const cdProgress=document.querySelector<HTMLElement>('#cd-progress')!;
     cdProgress.textContent=data.cd?.full?'':data.cd?.reasons?.[0]||'CD status unavailable';
     const cdDetails=document.querySelector<HTMLElement>('#cd-details')!;
@@ -196,7 +206,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       sourceRoot.setAttribute('hidden','');
       (document.querySelector('#history') as HTMLElement).hidden=true;
       const list=element('nav',undefined,'pipeline-list');list.setAttribute('aria-label','Pipelines');
-      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');append(link,element('strong',flow.name),arrow);append(list,link);}
+      for(const flow of packages){const link=element('a',undefined,'list-row');link.href=cleanPaths?(pageRoutes.find(page=>page.name===flow.name)?.path||'/'):'/pipeline#'+flow.name;const arrow=element('span','→','list-arrow');arrow.setAttribute('aria-hidden','true');const enabled=automaticFlow(flow),badge=statusBadge(enabled?'Continuous Deployment':'CD paused','status cd-badge'+(enabled?' good':''));badge.title=enabled?'Automatic deployment is enabled; release results and blockers remain separate.':'Automatic deployment is disabled or has manual gates.';append(link,element('strong',flow.name),badge,arrow);append(list,link);}
       append(root,list);
       finishRender();return;
     }
@@ -551,7 +561,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
         append(execution,inspect,element('p','Read-only: checks the original selector, live process and preserved handoff. Releases ownership only when no replacement occurred.'));
       }
       if(job.listenerHandoffInspection)append(execution,element('p','Listener inspection: original selector unchanged; original PID '+job.listenerHandoffInspection.oldPid+' remained live. No successor started.','gates'));
-      if(!job.listenerUpdateOnly&&(job.deploymentTarget!=='host-controller'||['build','canary','promote'].includes(job.action)&&job.deviceIds.length>0&&job.deviceIds.every(id=>data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id)?.platform==='mac'))&&(job.state==='uncertain'||job.state==='failed'&&job.reconciliation?.resource?.preparationState==='unsigned')&&(['build','canary','promote','rollback','permission-reset'].includes(job.action)||job.action==='resource-release'&&['testflight','google-play','public-worker','website','web-app'].includes(job.resourceId??''))){
+      if(!job.listenerUpdateOnly&&(job.deploymentTarget!=='host-controller'||['build','canary','promote'].includes(job.action)&&job.deviceIds.length>0&&(job.deviceIds.every(id=>data.teams.flatMap(t=>t.devices).find(d=>d.deviceId===id)?.platform==='mac')||job.action==='build'&&job.deviceIds.length===1&&job.deviceIds[0]==='ecc0ab8810cb1ebf'))&&(job.state==='uncertain'||job.state==='failed'&&job.reconciliation?.resource?.preparationState==='unsigned')&&(['build','canary','promote','rollback','permission-reset'].includes(job.action)||job.action==='resource-release'&&['testflight','google-play','public-worker','website','web-app'].includes(job.resourceId??''))){
         const reconcile=button(job.deploymentTarget==='host-controller'?(job.action==='build'?'Reconcile stopped host build':'Verify installed host receipt'):job.action==='resource-release'?(['public-worker','website','web-app'].includes(job.resourceId??'')?'Reconcile stopped web release':job.resourceId==='google-play'?'Check stopped Android preparation':'Check failed TestFlight preparation'):'Reconcile device outcomes',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt});});
         if(job.deploymentTarget!=='host-controller'&&job.action!=='build'&&job.action!=='resource-release'&&job.deviceIds.every(id=>devicesInChannel('canary').some(d=>d.deviceId===id))){const verify=button('Verify legacy Squad controllers',async()=>{await command({action:'reconcile',targetJobId:job.id,expectedUpdatedAt:job.updatedAt,verifyLegacyController:true});});verify.disabled=!data.policies?.find(p=>p.flowId==='desktop'&&p.channel==='canary')?.deployEnabled;append(execution,verify,element('p','Guarded controller adoption checks manifests, live generation health and idle ownership. Keeps the serving runtime, publisher and sessions; refuses incompatible or busy controllers.'));}
         reconcile.disabled=observedJobs.some(j=>j.action==='reconcile'&&j.targetJobId===job.id&&['queued','running'].includes(j.state));append(execution,reconcile,element('p',job.action==='build'&&job.deploymentTarget==='host-controller'?'Read-only: verifies the original finished native build has no active children, compiler outputs or sealed installer. The original stays failed; no installer is replayed.':job.action==='resource-release'?(['public-worker','website','web-app'].includes(job.resourceId??'')?'Read-only: checks the exact job paths and active runner. Prior publication remains unverified.':job.resourceId==='google-play'?'Read-only: checks the stopped original attempt, frozen source and empty outputs. Any retained or uncertain upload remains protected.':'Read-only: checks the exact source, retained preparation, active runner and Apple build. Retained or uncertain uploads stay protected.'):'Read-only checks. Ownership stays quarantined while any operation or device outcome is unknown.'));
