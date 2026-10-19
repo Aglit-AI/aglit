@@ -4,6 +4,7 @@ import http2, { type ClientHttp2Session, type ClientHttp2Stream } from 'node:htt
 import { Duplex, Writable, type Readable } from 'node:stream';
 import protobuf from 'protobufjs';
 import transport from './customer-tart-bootstrap-transport.schema.json';
+import diagnosticSchema from './customer-tart-bootstrap-diagnostic.schema.json';
 import { parseFactoryJson, validateCustomerMacFactoryRequest } from './customer-mac-factory-contract';
 
 // Interoperability field facts from the pinned public protocol, not a general Exec adapter.
@@ -21,7 +22,11 @@ const root = protobuf.Root.fromJSON({ nested: {
       standardError: { type: 'IOChunk', id: 3 }, started: { type: 'Started', id: 4 } } },
 } });
 const requests = root.lookupType('ExecRequest'); const responses = root.lookupType('ExecResponse');
-const failed = () => new Error('Private native mini computer bootstrap did not complete');
+const failed = (diagnostic?: Readonly<CustomerTartBootstrapDiagnostic>) => {
+  const error = new Error('Private native mini computer bootstrap did not complete');
+  if (diagnostic) Object.defineProperty(error, 'nativeBootstrapDiagnostic', { value: diagnostic });
+  return error;
+};
 function frame(value: object): Buffer {
   const encoded = requests.encode(value).finish();
   if (encoded.length > wire.maximumFrameBytes) throw failed();
@@ -46,6 +51,13 @@ export type CustomerTartBootstrapPhase = 'helper-launch' | 'helper-error' | 'nat
   'startup-reconnect' | 'http2-startup' | 'http2-ready' | 'http2-error' | 'http2-close' | 'http2-goaway' |
   'relay-error' | 'relay-eof' | 'relay-close' | 'request-error' | 'request-aborted' | 'request-close' |
   'grpc-request' | 'grpc-headers' | 'grpc-trailers' | 'worker-started' | 'worker-output' | 'worker-exit';
+export interface CustomerTartBootstrapDiagnostic {
+  kind: 'aglit-customer-tart-bootstrap-diagnostic-v1';
+  /** Last progress observation, not an assertion that a payload was/was not sent. */
+  phase: CustomerTartBootstrapPhase;
+  terminal: CustomerTartBootstrapPhase | 'deadline' | 'closed-guard';
+  nativeExitCode: number | null;
+}
 export interface CustomerTartBootstrapOptions {
   /** All paths/PIDs are derived by original native custody; never renderer fields. */
   helper: string; cloneDirectory: string; vmChild: ChildProcess; tartPid: number; input: Buffer;
@@ -62,19 +74,39 @@ class StartupRelayClosed extends Error {}
  * No RPC/payload replay, arbitrary command/env, PTY or request file. */
 export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOptions): Promise<string> {
   validateCustomerMacFactoryRequest(options.input.toString('utf8'));
-  const original = { ...options };
+  // Capture the existing fixed observations even when an ordinary caller has
+  // no logger. Preserve its callback, deadline, native admission and replay
+  // boundary exactly; this failure metadata never selects an operation.
+  const notify = options.onPhase;
+  let progress: CustomerTartBootstrapPhase = 'helper-launch';
+  let terminal: CustomerTartBootstrapPhase | undefined; let nativeExitCode: number | null = null;
+  const terminalPhases = new Set<string>(diagnosticSchema.properties.terminal.enum);
+  const original = { ...options, onPhase(phase: CustomerTartBootstrapPhase, code?: number) {
+    if (phase === 'helper-launch') { progress = phase; terminal = undefined; nativeExitCode = null; }
+    if (phase === 'native-exit' || phase === 'native-close') {
+      nativeExitCode = typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 255 ? code : null;
+      if (code !== 0) terminal ??= phase;
+    } else if (terminalPhases.has(phase)) terminal ??= phase;
+    else progress = phase;
+    notify?.call(original, phase, code);
+  } };
+  const failure = () => {
+    const diagnostic: CustomerTartBootstrapDiagnostic = { kind: 'aglit-customer-tart-bootstrap-diagnostic-v1',
+      phase: progress, terminal: performance.now() >= original.deadline ? 'deadline' : terminal ?? 'closed-guard', nativeExitCode };
+    return failed(Object.freeze(diagnostic));
+  };
   for (;;) {
     try { return await runConnection(original); }
     catch (error) {
-      if (!(error instanceof StartupRelayClosed) || original.signal.aborted || performance.now() >= original.deadline) throw failed();
+      if (!(error instanceof StartupRelayClosed) || original.signal.aborted || performance.now() >= original.deadline) throw failure();
       // runConnection's finally has destroyed the old relay and joined its real
       // child close. Re-admit native ownership before waiting and before spawn.
       await original.assertLive();
       if (original.signal.aborted || original.vmChild.exitCode !== null || original.vmChild.signalCode !== null ||
-          original.deadline - performance.now() <= 1000) throw failed();
+          original.deadline - performance.now() <= 1000) throw failure();
       original.onPhase?.('startup-reconnect');
       await new Promise<void>((resolve, reject) => {
-        const cancelled = () => { clearTimeout(timer); reject(failed()); };
+        const cancelled = () => { clearTimeout(timer); reject(failure()); };
         const timer = setTimeout(() => { original.signal.removeEventListener('abort', cancelled); resolve(); }, 1000);
         original.signal.addEventListener('abort', cancelled, { once: true });
         if (original.signal.aborted) cancelled();

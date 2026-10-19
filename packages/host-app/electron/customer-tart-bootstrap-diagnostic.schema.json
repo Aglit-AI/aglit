@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Failure-only native transport observation. No payload, identity, path, authority, readiness or retry capability.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["kind", "phase", "terminal", "nativeExitCode"],
+  "properties": {
+    "kind": { "const": "aglit-customer-tart-bootstrap-diagnostic-v1" },
+    "phase": { "enum": ["helper-launch", "helper-error", "native-admission", "native-exit", "native-close", "startup-reconnect", "http2-startup", "http2-ready", "http2-error", "http2-close", "http2-goaway", "relay-error", "relay-eof", "relay-close", "request-error", "request-aborted", "request-close", "grpc-request", "grpc-headers", "grpc-trailers", "worker-started", "worker-output", "worker-exit"] },
+    "terminal": { "enum": ["deadline", "closed-guard", "helper-error", "native-exit", "native-close", "http2-error", "http2-close", "http2-goaway", "relay-error", "relay-eof", "relay-close", "request-error", "request-aborted", "request-close"] },
+    "nativeExitCode": { "anyOf": [{ "type": "null" }, { "type": "integer", "minimum": 0, "maximum": 255 }] }
+  }
+}
