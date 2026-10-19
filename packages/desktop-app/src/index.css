@@ -2760,7 +2760,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     min-height: 0;
     flex-direction: column;
     gap: 12px;
-    overflow: hidden !important;
+    overflow: clip !important;
     border-radius: 24px;
   }
 
@@ -2916,7 +2916,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     display: flex;
     min-height: 0;
     flex-direction: column;
-    overflow: hidden !important;
+    overflow: clip !important;
     border-radius: 12px !important;
   }
 
