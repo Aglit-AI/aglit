@@ -34,6 +34,13 @@ hold the Build control unless the admitted native-host independence rule applies
 This does not release the deployment's device ownership: another deployment
 continues to require ordinary reconciliation and activation admission.
 
+An expired listener preparation at its original `waiting-idle` revision may be
+followed by a fresh listener attempt only when the backend finds neither native
+handoff ticket kind and no predecessor/successor PID was recorded. Its original
+uncertain record is retained. Running preparations and any prepared, attempted
+or unknown handoff continue to block; the UI availability hint grants no native
+selector authority and does not replace those backend checks.
+
 The existing one-shot `pipeline-runner.cjs build` entry requires both
 `PIPELINE_JOB_ID` and `PIPELINE_SOURCE_SHA` for one already accepted Pipeline
 build/resource job. It claims through the ordinary authenticated native build

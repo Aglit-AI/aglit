@@ -484,7 +484,17 @@ export class PipelineState {
           // Keep both outcomes exclusive within their own operation without
           // releasing or reinterpreting the original publication quarantine.
           if(Boolean(j.listenerUpdateOnly)!==Boolean(command.listenerUpdateOnly))return false;
-          if(command.listenerUpdateOnly&&(j.listenerUpdate?.state==='verified'||this.continuedListenerVerified(j.id)))return false;
+          if(command.listenerUpdateOnly){
+            if(j.listenerUpdate?.state==='verified'||this.continuedListenerVerified(j.id))return false;
+            // An expired preparation with no native ticket never obtained
+            // selector authority. Keep its failed/unknown history, as the
+            // listener fence already does, without blocking a fresh attempt.
+            const update=j.listenerUpdate;
+            if(j.state==='uncertain'&&Number.isSafeInteger(j.leaseExpiresAt)&&j.leaseExpiresAt!<Date.now()&&
+              update?.state==='waiting-idle'&&update.revision===0&&
+              [update.oldPid,update.newPid,update.buildOldPid,update.buildNewPid].every(pid=>pid===null)&&
+              ![...this.ctx.storage.sql.exec('SELECT 1 FROM listener_handoffs WHERE job_id=? UNION ALL SELECT 1 FROM listener_stage_handoffs WHERE job_id=? LIMIT 1',j.id,j.id)].length)return false;
+          }
           if(command.resourceId==='public-worker'&&!command.listenerUpdateOnly){
             const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",j.id)][0];
             return !priorWebPublicationIsQuarantined(j,command.sha,row&&JSON.parse(row.data) as PipelineJob);
