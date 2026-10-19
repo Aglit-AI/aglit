@@ -3911,7 +3911,7 @@ components:
               then: { required: [listenerInspectionOnly] }
           properties:
             action: { type: string, const: reconcile }
-            listenerInspectionOnly: { type: boolean, const: true, description: Read-only inspection of an attempted original Mac listener handoff whose selector may be unchanged. }
+            listenerInspectionOnly: { type: boolean, const: true, description: Read-only inspection of an attempted original Mac v2 or original Windows v3 build-listener handoff whose selector may be unchanged. }
             sha: { type: string, pattern: '^[a-f0-9]{40}$', description: Required only for listenerInspectionOnly; reviewed inspector source. }
             verifyLegacyController: { type: boolean, default: false }
             requestId: { type: string, pattern: '^[A-Za-z0-9._-]{1,128}$' }
@@ -4918,7 +4918,7 @@ components:
         ticketSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         oldPid: { type: integer, minimum: 2 }
         oldBirthDigest: { type: string, pattern: '^[a-f0-9]{64}$' }
-        selectorSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        selectorSha256: { type: string, pattern: '^[a-f0-9]{64}$', description: Original selector content digest; the complete registered native task XML digest for Windows. }
         configurationSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         newScriptSha256: { type: string, pattern: '^[a-f0-9]{64}$' }
         originalSelectorUnchanged: { type: boolean, const: true }

@@ -540,7 +540,7 @@ export class PipelineState {
           const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];
           if(!master||master.head_sha!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||command.sha===target.sha)throw new Conflict('Refresh the reviewed current inspector source');
           if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
-          const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:[],reconciliationTargetAction:'resource-release',flowId:'public-api',resourceId:'public-worker',channel:'production',createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
+          const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:[],...(target.listenerPlatform?{listenerPlatform:target.listenerPlatform}:{}),reconciliationTargetAction:'resource-release',flowId:'public-api',resourceId:'public-worker',channel:'production',createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
           this.save(job);return {job,created:true};
         }
         if(target.listenerUpdateOnly)throw new Conflict('Listener attempts require their explicit read-only inspection');
@@ -1306,7 +1306,7 @@ export class PipelineState {
         const matchesCommandPlatform=(candidate:PipelineJob)=>nativeCommandScopeMatches(candidate.deviceIds,body.platform,commandTargets)&&(body.platform!=='win'||nativeLocalWindowsCommandSupported(candidate));
         const isResourceReconciliation=(candidate:PipelineJob)=>candidate.action==='reconcile'&&(candidate.reconciliationTargetAction==='resource-release'||candidate.reconciliationTargetAction==='build'&&candidate.deploymentTarget==='host-controller');
         const isBuildJob=(candidate:PipelineJob)=>['build','resource-release'].includes(candidate.action)||isResourceReconciliation(candidate);
-        const matchesPlatform=(candidate:PipelineJob)=>candidate.listenerUpdateOnly?nativePlatform===(candidate.listenerPlatform??'mac'):candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
+        const matchesPlatform=(candidate:PipelineJob)=>candidate.listenerUpdateOnly||candidate.listenerInspectionOnly?nativePlatform===(candidate.listenerPlatform??'mac'):candidate.action==='resource-release'||isResourceReconciliation(candidate)?nativePlatform==='mac':candidate.deviceIds.length>0&&candidate.deviceIds.every(id=>pipelineTargets().flatMap(team=>team.devices).find(device=>device.deviceId===id)?.platform===nativePlatform);
         // Lease expiry requires reconciliation; never automatically replay ambiguous deployment.
         this.expireRunnerLeases();
         let job: PipelineJob | undefined;
@@ -1318,7 +1318,7 @@ export class PipelineState {
             if (!job || !isBuildJob(job) || !['queued','dispatching'].includes(job.state)) throw new Conflict('Build job is not claimable');
             if(!matchesPlatform(job))throw new Conflict('Build requires a different native platform');
             const hostCdBlocked=this.cdBlocking(job);if(hostCdBlocked)throw new Conflict(hostCdBlocked);
-            if(Boolean(job.listenerUpdateOnly||job.listenerInspectionOnly)!==listenerClaim||listenerClaim&&(job.sha!==body.listenerSource||(job.listenerInspectionOnly?windowsListenerClaim:job.listenerUpdate?.version!==(windowsListenerClaim?3:2))))throw new Conflict('Original one-shot listener updater required');
+            if(Boolean(job.listenerUpdateOnly||job.listenerInspectionOnly)!==listenerClaim||listenerClaim&&(job.sha!==body.listenerSource||(job.listenerInspectionOnly?windowsListenerClaim!==(job.listenerPlatform==='win'):job.listenerUpdate?.version!==(windowsListenerClaim?3:2))))throw new Conflict('Original one-shot listener updater required');
           }else{
             // One fresh queued snapshot for this synchronous selection. Retained
             // publications and running leases cannot be claim candidates.
@@ -1364,6 +1364,7 @@ export class PipelineState {
         const ticketSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original.ticket)))).map(v=>v.toString(16).padStart(2,'0')).join('');
         return this.ctx.storage.transactionSync(()=>{
           const current=this.read(job.id),fresh=this.read(job.targetJobId!),stage=this.listenerInspectionStage(fresh,job.expectedUpdatedAt!);
+          if(fresh!.listenerUpdate!.version===3&&proof.configurationSha256!==fresh!.listenerUpdate!.profile!.configurationDigest)throw new Conflict('Original Windows listener configuration changed');
           if(current?.state!=='running'||current.lease!==job.lease||(current.leaseExpiresAt??0)<Date.now()||stage.ticket!==original.ticket||stage.plan_digest!==original.plan_digest||proof.ticketSha256!==ticketSha256||proof.planDigest!==stage.plan_digest||proof.targetJobId!==fresh!.id||proof.targetUpdatedAt!==fresh!.updatedAt||proof.source!==fresh!.sha||proof.oldPid!==fresh!.listenerUpdate!.buildOldPid||proof.checkedAt<job.createdAt||Date.now()-proof.checkedAt>120000)throw new Conflict('Original listener inspection ownership changed');
           const retired:PipelineJob={...fresh!,state:'failed',listenerHandoffInspection:proof,error:'Reconciled: original selector and listener remain unchanged; no successor was started. Preserved attempt and ticket are retired.'};this.save(retired);
           const inspected:PipelineJob={...job,state:'succeeded',listenerHandoffInspection:proof,results:{}};this.save(inspected);
