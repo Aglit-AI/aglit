@@ -346,3 +346,12 @@ New owners persist each next-task XML only when entering that actual stage. In
 particular, command next-task metadata is written after the real build successor
 acknowledgement, before preparing its own command handoff. No task operation or
 startup acknowledgement is performed by inspection.
+
+The original-pair inspector finishes all asynchronous source, ancestry, publisher
+profile and authorization checks before its final native paired observation.
+That read-only observation holds both original listener and engine occurrences,
+rechecks exact task XML/DACL/action ancestry and executable/source hashes, rejects
+proposed successors, and queries both original child trees together. Any child
+returns busy and may close naturally within the bounded wait; none is ignored or
+stopped. The receipt uses this final native checkedAt, with no later source or
+authorization await and no timestamp refresh over sequential snapshots.
