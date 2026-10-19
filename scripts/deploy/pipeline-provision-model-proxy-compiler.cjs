@@ -13,9 +13,9 @@ const ROOT=path.resolve(__dirname,'../..'),mode=process.argv[2];
 need(process.argv.length===3&&['--prepare','--activate'].includes(mode),'Select prepare or activate');
 need(process.platform==='darwin'&&process.arch==='arm64'&&process.versions.node.split('.')[0]==='26'&&require('node:os').homedir()===HOME&&process.getuid()===501,'Original Agle native compiler required');
 const stamp=s=>[s.dev,s.ino,s.size,s.uid,s.mode,s.nlink,s.mtimeNs,s.ctimeNs].join(':');
-function privateBytes(file){
+function privateBytes(file,forbiddenMode=0o077n){
  const before=fs.lstatSync(file,{bigint:true});
- need(before.isFile()&&!before.isSymbolicLink()&&before.uid===501n&&before.nlink===1n&&!(before.mode&0o077n)&&before.size>0n&&before.size<=262144n&&fs.realpathSync(file)===file,'Private original compiler evidence required');
+ need(before.isFile()&&!before.isSymbolicLink()&&before.uid===501n&&before.nlink===1n&&!(before.mode&forbiddenMode)&&before.size>0n&&before.size<=262144n&&fs.realpathSync(file)===file,'Original compiler evidence custody required: '+path.basename(file));
  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
  try{const bytes=fs.readFileSync(fd);need(BigInt(bytes.length)===before.size&&stamp(before)===stamp(fs.fstatSync(fd,{bigint:true}))&&stamp(before)===stamp(fs.lstatSync(file,{bigint:true})),'Compiler evidence changed');return bytes;}finally{fs.closeSync(fd);}
 }
@@ -27,7 +27,9 @@ function writeNew(file,bytes){const fd=fs.openSync(file,fs.constants.O_WRONLY|fs
 const json=value=>JSON.stringify(value)+'\n';
 function git(root,args,input){return execFileSync('/usr/bin/git',['--no-optional-locks','-C',root,'-c','core.hooksPath=/dev/null','-c','core.fsmonitor=false',...args],{env:{...process.env,GIT_NO_LAZY_FETCH:'1',GIT_TERMINAL_PROMPT:'0'},input,encoding:'utf8',timeout:15000,maxBuffer:1048576,stdio:['pipe','pipe','pipe']}).trim();}
 function lease(){
- const file=HOME+'/.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json',owner=JSON.parse(privateBytes(file));
+ // The canonical lease writer uses ordinary read permissions inside its owned
+ // lease directory. Config, source and provision receipts remain owner-private.
+ const file=HOME+'/.aglit-ai/deploy/aglit-ai/.deploy-locks/build.lease/owner.json';directory(path.dirname(file));const owner=JSON.parse(privateBytes(file,0o022n));
  const parent=execFileSync('/bin/ps',['-p',String(process.ppid),'-o','args='],{encoding:'utf8',timeout:5000,maxBuffer:32768});
  need(owner.family==='build'&&owner.pid===process.ppid&&Number(process.env.AGLIT_HEAVY_DEPLOY_LEASE_OWNER_PID)===process.ppid&&parent.includes(path.join(__dirname,'with-heavy-deploy-lease.js')),'Original machine-heavy lease child required');
 }
