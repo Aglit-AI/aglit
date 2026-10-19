@@ -593,3 +593,11 @@ heavy-lease entry point described in the storage lifecycle guide. Preserve
 current v2 caches, signed artifacts and unknown/owned entries; namespace age
 alone never grants deletion. Native eligibility and merged code are separate
 from actual cleanup and installed next-pass adoption.
+
+When Pipeline updates stop after many merges, inspect the actual source observer
+failure rather than treating a current GitHub head as a fresh package-change
+report. Agle reached the 256-record immutable host-admission limit; this small
+metadata pool blocked CD before reporting changes. Preserve admission history
+and policy high-water checks through the sharded catalog migration in the
+storage lifecycle guide. Do not delete old admissions or bypass disabled release
+gates to make the source report appear current.
