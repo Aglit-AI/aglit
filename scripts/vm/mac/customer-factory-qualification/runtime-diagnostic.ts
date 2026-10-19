@@ -20,7 +20,7 @@ export const qualificationDiagnosticFunctions = [
   'checkDesktopContract', 'safeStorage',
 ] as const;
 export const qualificationDiagnosticErrorClasses = [
-  'none', 'guard', 'native-failure', 'cancelled', 'ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EEXIST', 'ENOSPC', 'other', 'cleanup',
+  'none', 'guard', 'native-failure', 'native-timeout', 'cancelled', 'ENOENT', 'EACCES', 'EPERM', 'ENOTDIR', 'EEXIST', 'ENOSPC', 'other', 'cleanup',
 ] as const;
 type Phase = typeof qualificationDiagnosticPhases[number];
 type SourceFunction = typeof qualificationDiagnosticFunctions[number];

@@ -29,7 +29,7 @@ function parse(input:unknown):CustomerHostRequest {
   customerHostOperation(value.operationId,value.pathParams as Record<string,string>);
   return value as CustomerHostRequest;
 }
-export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';currentConnection:()=>CustomerHostProductConnection|null;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
+export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:()=>Promise<void>;connection:()=>Promise<CustomerHostProductConnection|null>;state:()=> 'setup'|'ready'|'unavailable';currentConnection:()=>CustomerHostProductConnection|null;recover?:()=>Promise<void>;identity?:(connection:object)=>Promise<CustomerHostBridgeIdentity>;audit?:ReturnType<typeof createCustomerHostBridgeAudit>}) {
   let closed=false;
   const ownsFrame=(event:{sender:Electron.WebContents;senderFrame:Electron.WebFrameMain|null})=>{
     const window=deps.window();
@@ -98,6 +98,7 @@ export function mountCustomerHostSdk(deps:{window:()=>BrowserWindow;assertOwner:
       voice.close(action.id);return;
     }
     if(action.action==='state'&&Object.keys(action).length===(action.diagnosticBinding===undefined?1:2)){
+      if(action.diagnosticBinding===undefined&&deps.recover){await deps.recover();await assertSender(event);}
       if(action.diagnosticBinding!==undefined){const binding=parseCustomerHostDiagnosticBinding(action.diagnosticBinding),connection=await deps.connection();if(!connection||!deps.audit)throw Error('Original managed connection unavailable');await deps.audit.inspect(binding,connection);await assertSender(event);if(await deps.connection()!==connection)throw Error('Original connection changed');}
       return{version:1,state:deps.state(),...(action.diagnosticBinding!==undefined&&deps.audit?{capabilities:{diagnosticBinding:1,controlTransportEpoch:1}}:{}),...(action.diagnosticBinding!==undefined?{diagnosticTargetReady:true}:{})};
     }

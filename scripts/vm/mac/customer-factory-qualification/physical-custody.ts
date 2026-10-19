@@ -105,13 +105,14 @@ export class PhysicalCustody {
 
 /** Public native checks only; bounded output is discarded on every failure. No private stdin. */
 export async function publicNative(executable: string, args: string[], signal: AbortSignal,
-  rejected: (kind?: 'cancelled' | 'native-failure') => Error, options: { timeoutMs?: number; stdoutOnly?: boolean;
+  rejected: (kind?: 'cancelled' | 'native-failure' | 'native-timeout') => Error, options: { timeoutMs?: number; stdoutOnly?: boolean;
     onOwnedChild?(child: ChildProcess): void; onExit?(code: number | null): void } = {}): Promise<string> {
   if (signal.aborted) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
   const child = spawn(executable, args, { cwd: '/', stdio: ['ignore', 'pipe', 'pipe'],
     env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: os.homedir(), USER: os.userInfo().username,
       LOGNAME: os.userInfo().username, LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' } });
-  const output: Buffer[] = []; let bytes = 0; let failed = false; let closed = false;
+  const output: Buffer[] = []; let bytes = 0; let failed = false; let closed = false; let timedOut = false;
+  const failure = () => rejected(signal.aborted ? 'cancelled' : timedOut ? 'native-timeout' : 'native-failure');
   let escalation: ReturnType<typeof setTimeout> | undefined;
   const abort = () => { failed = true; if (!closed) child.kill('SIGTERM'); escalation ??= setTimeout(() => { if (!closed) child.kill('SIGKILL'); }, 1000); };
   const completed = new Promise<number | null>(resolve => { child.once('close', code => { closed = true; resolve(code); }); });
@@ -120,18 +121,18 @@ export async function publicNative(executable: string, args: string[], signal: A
     bytes += chunk.length; if (bytes > 65536 || failed) { chunk.fill(0); abort(); } else output.push(chunk);
   });
   const limit = Math.min(30000, options.timeoutMs ?? 30000);
-  const timer = setTimeout(abort, limit); signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
+  const timer = setTimeout(() => { timedOut = true; abort(); }, limit); signal.addEventListener('abort', abort, { once: true }); if (signal.aborted) abort();
   let bound: ReturnType<typeof setTimeout> | undefined;
   try {
     options.onOwnedChild?.(child);
-    const code = await Promise.race([completed, new Promise<never>((_resolve, reject) => { bound = setTimeout(() => { abort(); reject(rejected(signal.aborted ? 'cancelled' : 'native-failure')); }, limit + 5000); })]);
+    const code = await Promise.race([completed, new Promise<never>((_resolve, reject) => { bound = setTimeout(() => { timedOut = true; abort(); reject(failure()); }, limit + 5000); })]);
     options.onExit?.(code);
-    if (failed || code !== 0 || signal.aborted) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
+    if (failed || code !== 0 || signal.aborted) throw failure();
     const result = Buffer.concat(output); try { return result.toString('utf8').trim(); } finally { result.fill(0); }
   } finally {
     clearTimeout(timer); clearTimeout(bound); signal.removeEventListener('abort', abort);
     if (!closed) { abort(); await Promise.race([completed, new Promise(resolve => setTimeout(resolve, 1500))]); }
     clearTimeout(escalation); child.stdout.destroy(); child.stderr.destroy(); for (const chunk of output) chunk.fill(0);
-    if (!closed) throw rejected(signal.aborted ? 'cancelled' : 'native-failure');
+    if (!closed) throw failure();
   }
 }

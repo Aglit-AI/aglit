@@ -71,6 +71,7 @@
         "none",
         "guard",
         "native-failure",
+        "native-timeout",
         "cancelled",
         "ENOENT",
         "EACCES",
