@@ -1788,7 +1788,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (!isDefaultWorkspace(selectedWorkspace) ? selectedWorkspace.id : null)
     );
   }, [isRemoteScopedPage, remoteHeaderWorkspaces, selectedWorkspace, selectedWorkspaceTaskScopeId]);
-  const effectiveRemoteDeviceId = resolveSelectedRemoteDesktopDeviceId({
+  const effectiveRemoteDeviceId = nativeAgent ? null : resolveSelectedRemoteDesktopDeviceId({
     headerDeviceId: remoteHeaderSelectedDeviceId,
     routeDeviceId,
     scopeDeviceId: remoteScopeDeviceId,
@@ -2414,6 +2414,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const selectedAgentRecordDescription =
     selectedAgentRecord?.shortDescription?.trim() || selectedAgentRecord?.description?.trim();
   const agentDisplayName =
+    nativeAgent ? nativeAgent.name?.trim() || 'Your mini computer' :
     (agentId === primaryAssistantId
       ? stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
         stripTrailingWorkspaceSuffix(remotePrimaryAssistant?.name?.trim()) ||
@@ -2425,6 +2426,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     'Assistant';
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const agentDescription = React.useMemo(() => {
+    if (nativeAgent) return nativeAgent.shortDescription?.trim() || nativeAgent.description?.trim() || '';
     const workspaceDescription =
       agentId === primaryAssistantId
         ? selectedWorkspace.primaryAssistantShortDescription?.trim()
@@ -2447,6 +2449,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ''
     );
   }, [
+    nativeAgent,
     agentId,
     primaryAssistantId,
     referencePrimaryAgent?.description,
@@ -2491,7 +2494,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       : undefined;
   const agentExamplePhrases = React.useMemo(
     () =>
-      collectConfiguredExamplePhraseStrings(
+      nativeAgent ? collectConfiguredExamplePhraseStrings(nativeAgent.examplePhrases) : collectConfiguredExamplePhraseStrings(
         selectedAssistant?.examplePhrases,
         selectedAgentRecord?.examplePhrases,
         remoteResolvedContext?.resolvedAgentExamplePhrases,
@@ -2501,6 +2504,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         fallbackPrimaryAssistantAgentExamplePhrases
       ),
     [
+      nativeAgent,
       fallbackWorkspaceExamplePhrases,
       fallbackPrimaryAssistantAgentExamplePhrases,
       referencePrimaryAgent?.examplePhrases,
@@ -3648,20 +3652,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agentId, remoteHeaderSelectedDeviceId, remoteScopeDeviceId, routeDeviceId]
   );
   const headerSelectorDevices = React.useMemo<RemoteHeaderDeviceOption[]>(() => {
-    if (remoteHeaderDevices.length > 0) {
+    if (!nativeAgent && remoteHeaderDevices.length > 0) {
       return [...remoteHeaderDevices];
     }
     return [
       {
         deviceId: fallbackHeaderDeviceId,
         deviceName: agentDisplayName,
-        platform: 'mac',
+        platform: nativeAgent && window.electronAPI?.platform === 'win32' ? 'win' : nativeAgent && window.electronAPI?.platform === 'linux' ? 'linux' : 'mac',
         enabled: true,
         isHealthy: true,
         registrationType: 'managed',
+        ...(nativeAgent ? {agentEmailBoxes: [{agentId: nativeAgent.id}]} : {}),
       },
     ];
-  }, [agentDisplayName, fallbackHeaderDeviceId, remoteHeaderDevices]);
+  }, [nativeAgent, agentDisplayName, fallbackHeaderDeviceId, remoteHeaderDevices]);
   const requestedHeaderRouteDeviceRefreshRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     const normalizedRouteDeviceId = routeDeviceId?.trim() || null;
@@ -3752,6 +3757,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [emailTriggerMailboxes, selectedWorkspace.id]
   );
   const headerSelectorSelectedDeviceId =
+    nativeAgent ? fallbackHeaderDeviceId :
     routeDeviceId?.trim() ||
     remoteHeaderSelectedDeviceId?.trim() ||
     remoteScopeDeviceId?.trim() ||
