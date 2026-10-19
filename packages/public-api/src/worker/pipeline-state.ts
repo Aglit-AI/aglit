@@ -532,14 +532,16 @@ export class PipelineState {
         this.save(job);return {job,created:true};
       }
       if(command.action==='reconcile'){
-        if(this.active().length>=20)throw new Conflict('Command queue is full');
+        // Read-only listener inspection must remain available to settle the
+        // quarantines that fill this queue. Ordinary work retains its limit.
+        if(!command.listenerInspectionOnly&&this.active().length>=20)throw new Conflict('Command queue is full');
         const target=this.read(command.targetJobId);
         if(!target||!(target.state==='uncertain'||target.state==='failed'&&target.reconciliation?.resource?.preparationState==='unsigned')||target.updatedAt!==command.expectedUpdatedAt||(target.leaseExpiresAt??0)>=Date.now()||!['build','canary','promote','rollback','permission-reset','resource-release'].includes(target.action))throw new Conflict('Refresh the exact expired device command before reconciling');
         if(command.listenerInspectionOnly){
           this.listenerInspectionStage(target,command.expectedUpdatedAt);
           const master=[...this.ctx.storage.sql.exec<{head_sha:string;checked_at:number}>('SELECT head_sha,checked_at FROM host_producer_master WHERE id=1')][0];
           if(!master||master.head_sha!==command.sha||Date.now()<master.checked_at||Date.now()-master.checked_at>120000||command.sha===target.sha)throw new Conflict('Refresh the reviewed current inspector source');
-          if(this.active().some(j=>j.action==='reconcile'&&j.targetJobId===target.id))throw new Conflict('Reconciliation already owns this command');
+          if([...this.ctx.storage.sql.exec("SELECT 1 FROM jobs WHERE state IN ('queued','running','dispatching','uncertain') AND json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? LIMIT 1",target.id)].length)throw new Conflict('Reconciliation already owns this command');
           const job:PipelineJob & {command:PipelineCommand}={...command,command,id:crypto.randomUUID(),actor,deviceIds:[],...(target.listenerPlatform?{listenerPlatform:target.listenerPlatform}:{}),reconciliationTargetAction:'resource-release',flowId:'public-api',resourceId:'public-worker',channel:'production',createdAt:Date.now(),updatedAt:Date.now(),state:'queued'};
           this.save(job);return {job,created:true};
         }

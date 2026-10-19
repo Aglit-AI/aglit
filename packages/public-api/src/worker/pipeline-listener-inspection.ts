@@ -15,6 +15,7 @@ function originalWindowsTarget(job: PipelineJob | undefined): boolean {
 /** Only an expired, uncontinued BUILD attempt with no successor is inspectable. */
 export function unmutatedListenerTarget(job: PipelineJob | undefined, expectedUpdatedAt: number): job is PipelineJob {
   const u=job?.listenerUpdate;
+  if(!u)return false;
   const mac=job?.listenerPlatform===undefined&&u?.version===2&&
     u.deviceId==='6274c588cc041450'&&u.physicalHost==='allens-macbook-pro.tailnet.ts.net';
   return Boolean(job&&job.action==='resource-release'&&job.resourceId==='public-worker'&&job.flowId==='public-api'&&job.channel==='production'&&
