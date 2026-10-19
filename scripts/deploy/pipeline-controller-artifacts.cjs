@@ -49,7 +49,7 @@ function verifyRuntimeArtifacts(app,records){
  const hashArchive=()=>{const hash=crypto.createHash('sha256'),buffer=Buffer.alloc(65536);let offset=0,count;while((count=fs.readSync(fd,buffer,0,buffer.length,offset))>0){hash.update(buffer.subarray(0,count));offset+=count;}if(offset!==held.size)throw Error('Controller ASAR size changed');return hash.digest('hex');};
  try{
   for(const record of records){
-   if(!record||typeof record.path!=='string'||record.path.length>512||/[\\:\x00-\x1f\x7f]/.test(record.path)||path.isAbsolute(record.path)||record.path.split('/').some(p=>!p||p==='.'||p==='..')||!Number.isSafeInteger(record.bytes)||record.bytes<1||record.bytes>134217728||!/^[a-f0-9]{64}$/.test(record.sha256))throw Error('Invalid controller artifact record');
+   if(!record||typeof record.path!=='string'||record.path.length>512||/[\\:\x00-\x1f\x7f]/.test(record.path)||path.isAbsolute(record.path)||record.path.split('/').some(p=>!p||p==='.'||p==='..')||!Number.isSafeInteger(record.bytes)||record.bytes<0||record.bytes>134217728||!/^[a-f0-9]{64}$/.test(record.sha256))throw Error('Invalid controller artifact record');
    let bytes;
    try{bytes=fs.readFileSync(path.join(root,record.path));}
    catch(error){
