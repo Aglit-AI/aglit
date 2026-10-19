@@ -367,6 +367,7 @@ tmp-*
 
 # Deploy assets and generated bundles (build output, not source of truth)
 # Canonical public Worker remote UI build outputs.
+/packages/public-api/remote-access-dist/
 packages/desktop-app/dist-remote-access/
 packages/public-api/remote-access-dist/.well-known/
 packages/public-api/remote-access-dist/_headers
