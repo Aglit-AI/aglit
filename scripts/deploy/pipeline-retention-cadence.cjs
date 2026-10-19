@@ -34,13 +34,23 @@ function publish(file,value,expected){
  if(expected? !prior||!prior.bytes.equals(expected):prior!==null)throw Error('Original retention cadence changed');
  const temp=file+'.'+crypto.randomUUID()+'.tmp',bytes=Buffer.from(JSON.stringify(value)+'\n');
  const fd=fs.openSync(temp,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
- try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
- // The original machine-heavy lease serializes writers. Never use a marker
- // PID to clear a lock or infer cleanup authority, including after a reboot.
- fs.renameSync(temp,file);
- const dir=fs.openSync(path.dirname(file),fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
- try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
- return bytes;
+ let held,published=false;
+ try{
+  try{held=fs.fstatSync(fd);fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+  // The original machine-heavy lease serializes writers. Never use a marker
+  // PID to clear a lock or infer cleanup authority, including after a reboot.
+  fs.renameSync(temp,file);published=true;
+  const dir=fs.openSync(path.dirname(file),fs.constants.O_RDONLY|fs.constants.O_DIRECTORY|fs.constants.O_NOFOLLOW);
+  try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}
+  return bytes;
+ }finally{
+  // Repeated publication failures must not accumulate another metadata pool.
+  // Remove only this exact exclusive temporary inode; preserve unknown changes.
+  if(!published&&held)try{
+   const s=fs.lstatSync(temp);
+   if(s.isFile()&&!s.isSymbolicLink()&&s.dev===held.dev&&s.ino===held.ino&&s.uid===process.getuid()&&s.nlink===1)fs.unlinkSync(temp);
+  }catch(error){if(error.code!=='ENOENT')throw error;}
+ }
 }
 function beginRoutineRetention(stateDirectory,sourceRoot,ownerPid){
  const file=location(stateDirectory),prior=read(file),now=Date.now();
