@@ -48,7 +48,7 @@ run_worker_first = ["/*", "!/assets/*", "!/favicon.png", "!/remote-access/assets
 # Environment variables for main API worker
 [vars]
 # Enabled only with the stored-namespace rename after this wrapper is live.
-PIPELINE_DEVICE_SERVICE_READY = "0"
+PIPELINE_DEVICE_SERVICE_READY = "1"
 MUSIC_WORKER_OWNER_ID = "google_100000000000000000001"
 MUSIC_ENABLED_DEVICE_ID = "ac89116073c26299"
 ENVIRONMENT = "production"
@@ -231,8 +231,13 @@ new_sqlite_classes = ["MusicJobState"]
 # Allen-only release control. Secrets: PIPELINE_GITHUB_TOKEN, PIPELINE_RUNNER_TOKEN, PIPELINE_BUILD_TOKEN.
 [[durable_objects.bindings]]
 name = "PIPELINE_STATE"
-class_name = "PipelineState"
+class_name = "PipelineDeviceState"
 
 [[migrations]]
 tag = "pipeline-state-v1"
 new_sqlite_classes = ["PipelineState"]
+
+# Preserve the original namespace while fencing pre-wrapper rollback versions.
+[[migrations]]
+tag = "pipeline-device-wrapper-v1"
+renamed_classes = [{ from = "PipelineState", to = "PipelineDeviceState" }]
