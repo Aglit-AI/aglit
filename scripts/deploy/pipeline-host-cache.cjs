@@ -145,7 +145,7 @@ async function load({workspace,identity:expected,producer,job,source}) {
 async function store({workspace,identity:expected,producer,job,binding,source,controller}) {
  const host=require('./pipeline-host-controller-update.cjs');const admitted=await host.admitHostControllerInstaller(binding,producer.platform,false);nativeAdmission(admitted,producer);
  const cache=root(workspace),entry=path.join(cache,expected.sha256);if(fs.existsSync(entry))return load({workspace,identity:expected,producer,job,source});
- const inventory=fs.readdirSync(cache,{withFileTypes:true});if(inventory.length>=8)throw Error('Signed host cache is full; retain provenance and run supported inactive collection');
+ const inventory=fs.readdirSync(cache,{withFileTypes:true});if(inventory.length>=256)throw Error('Signed host cache inventory bound reached; preserve existing entries');
  let total=0;for(const dir of inventory){if(!dir.isDirectory()||!/^[a-f0-9]{64}$/.test(dir.name))throw Error('Unknown host cache entry; preserve');const value=parse(JSON.parse(bytes(path.join(cache,dir.name,'receipt.json'))));total+=JSON.parse(bytes(value.installer.manifestPath,16384)).size;}
  if(total+admitted.manifest.size>64*1024**3)throw Error('Signed host cache byte budget reached; preserve active releases');
  const available=fs.statfsSync(cache);if(available.bavail*available.bsize<admitted.manifest.size+2*1024**3)throw Error('Disk headroom required before immutable host cache copy');
