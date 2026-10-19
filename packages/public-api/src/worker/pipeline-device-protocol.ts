@@ -71,7 +71,7 @@ export function parseDeviceServerFrame(text: string): DeviceServerFrame {
       strictObject(value,['type','location','epoch','transferId']);if (!['cloud','moving','device'].includes(String(value.location)) || value.epoch !== null && !uuid(value.epoch) || value.transferId !== undefined && !uuid(value.transferId)) throw Error('Invalid Pipeline authority');break;
     case 'request':
       strictObject(value,['type','id','operation','body','actor']);
-      if (!uuid(value.id) || !['snapshot','source','command','control','runner','build-runner','recovery-capabilities','service-prepare','store-review-note'].includes(String(value.operation)) || !object(value.body) || value.actor !== undefined && (typeof value.actor !== 'string' || value.actor.length > 320)) throw Error('Invalid device operation');break;
+      if (!uuid(value.id) || (typeof value.operation!=='string'||value.operation.length<1||value.operation.length>64) || !object(value.body) || value.actor !== undefined && (typeof value.actor !== 'string' || value.actor.length > 320)) throw Error('Invalid device operation');break;
     case 'device-response':
       strictObject(value,['type','id','status','body']);if (!uuid(value.id) || !status(value.status) || !object(value.body)) throw Error('Invalid authority response');break;
     case 'transfer': strictObject(value,['type','transferId']);if (!uuid(value.transferId)) throw Error('Invalid transfer');break;

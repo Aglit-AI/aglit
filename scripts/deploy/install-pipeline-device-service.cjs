@@ -9,6 +9,11 @@ async function main(){
  if(process.argv.length!==2)throw Error('No service installation overrides supported');
  const root=path.resolve(__dirname,'../..'),configPath=process.env.AGLIT_PIPELINE_RUNNER_CONFIG,config=JSON.parse(regular(configPath));
  const source=require('./pipeline-listener-update.cjs').verifyUpdaterProfile({root,config,configPath});
+ const proxyFile=path.join(os.homedir(),'Library/LaunchAgents/ai.aglit.pipeline.proxy.plist'),proxy=JSON.parse(execFileSync('/usr/bin/plutil',['-convert','json','-o','-','-'],{input:regular(proxyFile,128000,false),encoding:'utf8',timeout:5000,maxBuffer:128000}));
+ const proxyScript=path.join(root,'scripts/deploy/pipeline-private-proxy.cjs');
+ if(proxy.Label!=='ai.aglit.pipeline.proxy'||proxy.ProgramArguments?.length!==2||proxy.ProgramArguments[1]!==proxyScript||fs.realpathSync(proxy.ProgramArguments[0])!==fs.realpathSync(process.execPath)||proxy.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath||proxy.EnvironmentVariables?.AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE!==root)throw Error('Install the matching original private bridge through its supported source-only workflow first');
+ const selected=execFileSync('/bin/launchctl',['print','gui/'+process.getuid()+'/ai.aglit.pipeline.proxy'],{encoding:'utf8',timeout:5000,maxBuffer:128000}),proxyPid=Number(selected.match(/^\s*pid = (\d+)\s*$/m)?.[1]);
+ if(!Number.isSafeInteger(proxyPid)||proxyPid<2||!execFileSync('/bin/ps',['-p',String(proxyPid),'-o','command='],{encoding:'utf8',timeout:5000,maxBuffer:32768}).includes(proxyScript)||!execFileSync('/usr/sbin/lsof',['-nP','-a','-p',String(proxyPid),'-iTCP:18766','-sTCP:LISTEN','-Fn'],{encoding:'utf8',timeout:5000,maxBuffer:32768}).split('\n').includes('n127.0.0.1:18766'))throw Error('Original private bridge readiness is unconfirmed');
  const label='ai.aglit.pipeline.service',selector=path.join(os.homedir(),'Library/LaunchAgents',label+'.plist');
  if(fs.existsSync(selector))throw Error('Existing original device service is protected; inspect its current owner');
  const leaseRoot=path.join(os.homedir(),'.aglit-ai/deploy/aglit-ai/.deploy-locks'),owner=JSON.parse(regular(path.join(leaseRoot,'build.lease/owner.json'),32768,false));

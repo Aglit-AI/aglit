@@ -4782,7 +4782,7 @@ components:
           properties:
             type: { type: string, const: request }
             id: { type: string, format: uuid }
-            operation: { type: string, enum: [snapshot, source, command, control, runner, build-runner, recovery-capabilities, service-prepare, store-review-note] }
+            operation: { type: string, minLength: 1, maxLength: 64, description: Engine operation selected by the authenticated public API; the shared engine owns authorization and unknown-operation rejection. }
             body: { type: object, additionalProperties: true }
             actor: { type: string, format: email }
         - type: object

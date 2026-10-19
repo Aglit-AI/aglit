@@ -1219,6 +1219,9 @@ export class PipelineState {
         if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
         return Response.json({ job });
       }
+      // Future API operations travel through the device bridge unchanged.
+      // An unrecognized operation must never inherit a runner action's scope.
+      if(operation!=='runner'&&operation!=='build-runner')throw Error('Unknown Pipeline operation');
       if(operation==='build-runner'&&(body as {action?:string}).action==='cd-cursor'){
         strictObject(body,['action']);return Response.json({version:1,platformHostSourceObservationSupported:true,headSha:this.cdCursor()?.head_sha??null,mobileSourceShas:[...new Set(this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha))]});
       }
