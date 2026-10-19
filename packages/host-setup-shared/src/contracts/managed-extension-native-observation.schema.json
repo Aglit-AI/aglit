@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aglit.ai/schemas/managed-extension-native-observation-v1.json",
+  "description": "Private native observation, admitted only through the existing original-generation SDK authority. The Chrome native-messaging origin identifies an extension, not an OS profile. No credential or FIDO lease is granted.",
+  "type": "object", "additionalProperties": false,
+  "required": ["kind","checkedAt","deviceId","generationId","sourceCommit","runtimePid","runtimeBirthDigest","package","live","profileAuthority"],
+  "properties": {
+    "kind": {"const":"aglit-managed-extension-native-observation-v1"},
+    "checkedAt": {"type":"integer","minimum":1},
+    "deviceId": {"type":"string","pattern":"^[0-9a-f]{16}$"},
+    "generationId": {"type":"string","pattern":"^[A-Za-z0-9._-]{1,128}$"},
+    "sourceCommit": {"type":"string","pattern":"^[0-9a-f]{40}$"},
+    "runtimePid": {"type":"integer","minimum":1},
+    "runtimeBirthDigest": {"type":"string","pattern":"^[0-9a-f]{64}$"},
+    "profileAuthority": {"const":"unproven"},
+    "package": {"type":"object","additionalProperties":false,
+      "required":["packagedSourceCommit","extensionTreeOid","version","packagingReceiptSha256","managedSourceSha256","extensionId"],
+      "properties":{
+        "packagedSourceCommit":{"type":"string","pattern":"^[0-9a-f]{40}$"},
+        "extensionTreeOid":{"type":"string","pattern":"^[0-9a-f]{40}$"},
+        "version":{"type":"string","pattern":"^\\d+(\\.\\d+){3}$"},
+        "packagingReceiptSha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "managedSourceSha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+        "extensionId":{"type":"string","pattern":"^[a-p]{32}$"}
+      }},
+    "live":{"type":"object","additionalProperties":false,
+      "required":["checkedAt","socketId","nonce","extensionId","extensionVersion","fileAccess","userScriptsAvailable"],
+      "properties":{
+        "checkedAt":{"type":"integer","minimum":1},
+        "socketId":{"type":"string","pattern":"^[0-9a-f-]{36}$"},
+        "nonce":{"type":"string","pattern":"^[0-9a-f-]{36}$"},
+        "extensionId":{"type":"string","pattern":"^[a-p]{32}$"},
+        "extensionVersion":{"type":"string","pattern":"^\\d+(\\.\\d+){2,3}$"},
+        "fileAccess":{"type":"boolean"},"userScriptsAvailable":{"type":"boolean"}
+      }}
+  }
+}

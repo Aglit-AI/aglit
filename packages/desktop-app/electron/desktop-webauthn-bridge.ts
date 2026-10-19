@@ -21,6 +21,10 @@ export type DesktopWebAuthnCommand = {
 };
 type Command = DesktopWebAuthnCommand;
 export type DesktopWebAuthnResult = { success: boolean; error?: string; requests?: Request[]; cancelledRequestIds?: number[] };
+export type ManagedExtensionLiveObservation = {
+  checkedAt: number; socketId: string; nonce: string; extensionId: string;
+  extensionVersion: string; fileAccess: boolean; userScriptsAvailable: boolean;
+};
 type Result = DesktopWebAuthnResult;
 const record = (value: unknown): value is RecordValue =>
   value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -74,6 +78,11 @@ export class DesktopWebAuthnBridge {
   private readonly configPath: string;
   private extensionId = DEVELOPMENT_EXTENSION_ID;
   private expectedVersion = '1.2.67';
+  private socketId: string | null = null;
+  private socketObservations = false;
+  private observing = false;
+  private observation: { nonce: string; resolve: (value: ManagedExtensionLiveObservation) => void;
+    reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   private socketDirectory: string | null = null;
   private lease: { id: string; expiresAt: number; isUvpaa: boolean } | null = null;
   private watchdog: ReturnType<typeof setInterval> | null = null;
@@ -88,6 +97,40 @@ export class DesktopWebAuthnBridge {
 
   constructor(private readonly userDataPath: string) {
     this.configPath = path.join(userDataPath, 'ipc', 'desktop-webauthn.json');
+  }
+
+  /** Native main-process metadata observation; this grants no FIDO lease. */
+  async observeManagedExtension(): Promise<ManagedExtensionLiveObservation> {
+    if (this.disposed || this.observing) throw new Error('Managed extension observation unavailable.');
+    this.observing = true;
+    try {
+      if (this.closing) await this.closing;
+      if (!this.init) this.init = this.start().catch(async error => {
+        this.server?.close(); this.server = null; await this.cleanup(); this.init = null; throw error;
+      });
+      await this.init;
+      const deadline = Date.now() + 5000;
+      while (!this.socket && Date.now() < deadline && !this.disposed) await new Promise(resolve => setTimeout(resolve, 100));
+      if (!this.socket || !this.socketId || !this.socketObservations || this.disposed) throw new Error('Managed extension observation protocol is unavailable.');
+      const nonce = crypto.randomUUID();
+      return await new Promise<ManagedExtensionLiveObservation>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.observation = null;
+          reject(new Error('Managed extension observation timed out.'));
+        }, 2500);
+        timer.unref();
+        this.observation = { nonce, resolve, reject, timer };
+        try { this.write({ type: 'observe', nonce }); }
+        catch (error) { clearTimeout(timer); this.observation = null; reject(error); }
+      });
+    } finally { this.observing = false; }
+  }
+
+  private rejectObservation(): void {
+    if (!this.observation) return;
+    clearTimeout(this.observation.timer);
+    this.observation.reject(new Error('Managed extension connection changed.'));
+    this.observation = null;
   }
 
   handle(input: unknown): Promise<Result> {
@@ -261,7 +304,7 @@ export class DesktopWebAuthnBridge {
       this.expireLease();
       // Retained chat runtimes must not pin the global browser transport after
       // the viewer disables authentication. Never interrupt a lease or command.
-      if (!this.lease && this.queuedOperations === 0 && this.commands.size === 0 && !this.closing) {
+      if (!this.lease && !this.observing && this.queuedOperations === 0 && this.commands.size === 0 && !this.closing) {
         this.closing = this.closeIdleTransport().catch(() => undefined)
           .finally(() => { this.closing = null; });
       }
@@ -289,17 +332,20 @@ export class DesktopWebAuthnBridge {
         try { message = JSON.parse(frame.toString('utf8')); }
         catch { socket.destroy(); return; }
         if (!authenticated) {
-          if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'extensionVersion', 'secret', 'supported']) ||
+          if (!record(message) || !keys(message, ['type', 'version', 'extensionId', 'extensionVersion', 'secret', 'supported', 'observationProtocol']) ||
               message.type !== 'hello' || message.version !== 1 || message.supported !== true ||
               message.extensionId !== this.extensionId || typeof message.extensionVersion !== 'string' ||
               !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || typeof message.secret !== 'string' ||
               !/^[0-9a-f]{64}$/.test(message.secret) ||
-              !crypto.timingSafeEqual(Buffer.from(message.secret), Buffer.from(this.secret)) || this.socket) {
+              !crypto.timingSafeEqual(Buffer.from(message.secret), Buffer.from(this.secret)) || this.socket ||
+              message.observationProtocol !== undefined && message.observationProtocol !== 1) {
             socket.destroy(); return;
           }
           authenticated = true;
           clearTimeout(timer);
           this.socket = socket;
+          this.socketId = crypto.randomUUID();
+          this.socketObservations = message.observationProtocol === 1;
           this.write({ type: 'ready', expectedVersion: this.expectedVersion });
         } else if (!this.receive(message)) { socket.destroy(); return; }
       }
@@ -310,6 +356,9 @@ export class DesktopWebAuthnBridge {
       this.sockets.delete(socket);
       if (this.socket !== socket) return;
       this.socket = null;
+      this.socketId = null;
+      this.socketObservations = false;
+      this.rejectObservation();
       this.releaseLease();
       for (const command of this.commands.values()) {
         clearTimeout(command.timer);
@@ -321,6 +370,20 @@ export class DesktopWebAuthnBridge {
 
   private receive(message: unknown): boolean {
     if (!record(message)) return false;
+    if (message.type === 'observation') {
+      if (Object.keys(message).length !== 6 || !keys(message, ['type', 'nonce', 'extensionId', 'extensionVersion', 'fileAccess', 'userScriptsAvailable']) ||
+          typeof message.nonce !== 'string' || !/^[0-9a-f-]{36}$/.test(message.nonce) ||
+          message.extensionId !== this.extensionId || typeof message.extensionVersion !== 'string' ||
+          !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || typeof message.fileAccess !== 'boolean' ||
+          typeof message.userScriptsAvailable !== 'boolean') return false;
+      const pending = this.observation;
+      if (!pending || pending.nonce !== message.nonce || !this.socketId) return true;
+      clearTimeout(pending.timer); this.observation = null;
+      pending.resolve({ checkedAt: Date.now(), socketId: this.socketId, nonce: pending.nonce,
+        extensionId: message.extensionId as string, extensionVersion: message.extensionVersion,
+        fileAccess: message.fileAccess, userScriptsAvailable: message.userScriptsAvailable });
+      return true;
+    }
     if (message.type === 'ack') {
       if (!keys(message, ['type', 'commandId', 'success', 'error']) ||
           typeof message.commandId !== 'string' || typeof message.success !== 'boolean' ||
@@ -427,6 +490,9 @@ export class DesktopWebAuthnBridge {
     this.watchdog = null;
     this.init = null;
     this.socket = null;
+    this.socketId = null;
+    this.socketObservations = false;
+    this.rejectObservation();
     for (const socket of this.sockets) socket.destroy();
     this.server?.close();
     this.server = null;
@@ -436,6 +502,7 @@ export class DesktopWebAuthnBridge {
 
   dispose(): void {
     this.disposed = true;
+    this.rejectObservation();
     this.releaseLease();
     if (this.watchdog) clearInterval(this.watchdog);
     for (const socket of this.sockets) socket.destroy();

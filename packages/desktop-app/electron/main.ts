@@ -10,6 +10,7 @@ import { readCustomerGuestModelEnvironment } from './customer-guest-model-config
 import { protectConsoleOutput } from '../shared/console-output';
 import { createDesktopCaptureSourceQuery } from './desktop-capture-source-query';
 import { registerDesktopWebAuthnIpc } from './desktop-webauthn-ipc';
+import { startManagedExtensionObservation } from './managed-extension-observation';
 import {
   CUSTOMER_HOST_PROFILE_NAME,
   assertFreshCustomerProfileEnvironment,
@@ -4347,7 +4348,8 @@ let remoteDesktopHostWindow: any = null;
 let remoteDesktopHostDocumentUrl: string | null = null;
 let managedDesktopHostWindow: any = null;
 let managedDesktopHostDocumentUrl: string | null = null;
-let disposeDesktopWebAuthn: (() => void) | null = null;
+let disposeDesktopWebAuthn: ReturnType<typeof registerDesktopWebAuthnIpc> | null = null;
+let disposeManagedExtensionObservation: (() => void) | null = null;
 const collectRemoteDesktopHostWindows = (): any[] => {
   const windows: any[] = [];
   const consider = (win: any) => {
@@ -7489,7 +7491,32 @@ function installManagedChromeExtensionResources(): void {
   const result = spawnSync(node, [installer, '--user-data', PathManager.getUserDataPath(),
     '--browser', 'chrome', '--node', node, '--managed', '1', '--update', '1'], { timeout: 10_000, stdio: 'ignore' });
   if (result.status !== 0) console.warn('[ChromeExtension] Native host registration failed.');
-  else console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
+  else {
+    console.log('[ChromeExtension] Managed scripts and FIDO2 resources registered.');
+    if (disposeManagedExtensionObservation || !isSupervisedRuntimeGeneration) return;
+    disposeManagedExtensionObservation = startManagedExtensionObservation({
+      resourcesPath: process.resourcesPath, userDataPath: PathManager.getUserDataPath(),
+      observe: () => {
+        if (!disposeDesktopWebAuthn) return Promise.reject(new Error('Native bridge is not initialized'));
+        return disposeDesktopWebAuthn.observeManagedExtension();
+      },
+      activeRuntime: async () => {
+        const generationId=process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+        const host=process.env.AGLIT_RUNTIME_SUPERVISOR_HOST || '127.0.0.1';
+        const port=Number(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT);
+        if (!generationId || !['127.0.0.1','localhost','[::1]'].includes(host) || !Number.isInteger(port) || port<1 || port>65535) return null;
+        const response=await fetch(`http://${host}:${port}/__aglit/deploy/inventory`, {
+          headers:{Accept:'application/json',...getLocalSdkAuthorizationHeaders()}, signal:AbortSignal.timeout(3000),
+        });
+        if (!response.ok) return null;
+        const inventory=await response.json() as {deviceId?:string;activeGenerationId?:string;generations?:{id?:string;pid?:number;live?:boolean;gitCommit?:string}[]};
+        const active=inventory.generations?.find(g=>g.id===generationId && g.live && g.pid===process.pid);
+        if (inventory.activeGenerationId!==generationId || !/^[0-9a-f]{16}$/.test(inventory.deviceId || '') || !/^[0-9a-f]{40}$/.test(active?.gitCommit || '')) return null;
+        return {deviceId:inventory.deviceId!,generationId,sourceCommit:active!.gitCommit!,pid:process.pid};
+      },
+    });
+    app.once('before-quit', () => { disposeManagedExtensionObservation?.();disposeManagedExtensionObservation=null; });
+  }
 }
 if (isElectronContext && app?.isPackaged) {
   console.log('[Startup] Single-instance policy', {

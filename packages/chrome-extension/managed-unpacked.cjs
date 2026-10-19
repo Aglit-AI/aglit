@@ -82,4 +82,113 @@ function prepare(resources, userData, managed) {
     return { extensionId, version: manifest.version, path: target };
   } finally { fs.rmSync(stage, { recursive: true, force: true }); fs.closeSync(fd); fs.unlinkSync(lock); }
 }
-module.exports = { prepare };
+// Self-contained so the authenticated Pipeline guest collector can serialize the
+// exact source-owned reader. Caller paths select only the already-admitted native
+// resource/userData roots; this function grants no authority on its own.
+function inspectManagedExtensionNative(options) {
+  const fs = require('node:fs'), path = require('node:path'), crypto = require('node:crypto');
+  const deny = () => { throw new Error('Managed extension native evidence unavailable'); };
+  const closed = (v, names) => v && typeof v === 'object' && !Array.isArray(v) &&
+    Object.keys(v).length === names.length && names.every(k => Object.hasOwn(v, k));
+  if (!closed(options, options?.mode === 'package' ? ['mode','resourcesPath','userDataPath'] :
+      ['mode','resourcesPath','userDataPath','runtime','expectedTree']) ||
+      !['package','observation'].includes(options.mode) ||
+      ![options.resourcesPath,options.userDataPath].every(p => typeof p === 'string' && path.isAbsolute(p) && !/[\r\n\0]/.test(p))) deny();
+  const same = (a,b) => ['dev','ino','size','mtimeMs','ctimeMs','nlink','mode','uid'].every(k => a[k] === b[k]);
+  const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+  const directory = p => { const s = fs.lstatSync(p); if (!s.isDirectory() || s.isSymbolicLink() || fs.realpathSync(p) !== p) deny(); };
+  const read = (p, max, privateFile = false) => {
+    const s = fs.lstatSync(p);
+    if (!s.isFile() || s.isSymbolicLink() || s.nlink !== 1 || s.size < 1 || s.size > max || fs.realpathSync(p) !== p ||
+        privateFile && process.platform !== 'win32' && (s.uid !== process.getuid() || (s.mode & 0o077))) deny();
+    const fd = fs.openSync(p, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0) | (fs.constants.O_NONBLOCK || 0));
+    try {
+      if (!same(s, fs.fstatSync(fd))) deny();
+      const bytes = Buffer.alloc(s.size + 1), n = fs.readSync(fd, bytes, 0, bytes.length, 0);
+      if (n !== s.size || !same(s, fs.fstatSync(fd)) || !same(s, fs.lstatSync(p))) deny();
+      return bytes.subarray(0,n);
+    } finally { fs.closeSync(fd); }
+  };
+  const resource = path.join(options.resourcesPath,'chrome-extension'); directory(resource);
+  const names = ['README.md','background.js','icons/icon-128x128.png','icons/icon-16x16.png','icons/icon-32x32.png','icons/icon-48x48.png','install.cjs','managed-unpacked.cjs','managed-update.html','managed-update.js','manifest.json','native-host.cjs','popup.html','popup.js','scripts.html','scripts.js','user-scripts.js'];
+  const closure = (root, expected) => {
+    directory(root); const before = fs.lstatSync(root), entries = fs.readdirSync(root);
+    if (entries.length !== expected.length || entries.some(n => !expected.includes(n)) || !same(before,fs.lstatSync(root))) deny();
+  };
+  const checkClosure = () => {
+    closure(resource,[...new Set(names.map(n=>n.split('/')[0])),'packaging-receipt.json']);
+    closure(path.join(resource,'icons'),names.filter(n=>n.startsWith('icons/')).map(n=>n.slice(6)));
+  };
+  checkClosure();
+  const receiptBytes = read(path.join(resource,'packaging-receipt.json'),16384), receipt = JSON.parse(receiptBytes);
+  if (!closed(receipt,['kind','sourceCommit','extensionTreeOid','revisionCount','version','files']) ||
+      receipt.kind !== 'aglit-shared-packaged-chrome-extension-v1' || typeof receipt.sourceCommit !== 'string' || !/^[0-9a-f]{40}$/.test(receipt.sourceCommit) ||
+      typeof receipt.extensionTreeOid !== 'string' || !/^[0-9a-f]{40}$/.test(receipt.extensionTreeOid) || !Number.isSafeInteger(receipt.revisionCount) ||
+      receipt.revisionCount < 1 || receipt.revisionCount > 65535 || typeof receipt.version !== 'string' || !/^\d+(\.\d+){3}$/.test(receipt.version) ||
+      !Array.isArray(receipt.files) || receipt.files.length !== 17 || new Set(receipt.files.map(r=>r.path)).size !== 17) deny();
+  const versionParts=receipt.version.split('.');
+  if (versionParts.some(p=>!/^(0|[1-9][0-9]*)$/.test(p)||Number(p)>65535) || versionParts[3]!==String(receipt.revisionCount)) deny();
+  const blobs = new Map();
+  for (const [index,row] of receipt.files.entries()) {
+    if (!closed(row,['path','bytes','sha256']) || names[index]!==row.path || !Number.isSafeInteger(row.bytes) ||
+        row.bytes < 1 || row.bytes > 16777216 || typeof row.sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(row.sha256)) deny();
+    const b = read(path.join(resource,row.path),16777216);
+    if (b.length !== row.bytes || sha(b) !== row.sha256) deny();
+    blobs.set(row.path,b);
+  }
+  const manifest = JSON.parse(blobs.get('manifest.json'));
+  if (manifest.manifest_version !== 3 || manifest.version !== receipt.version) deny();
+  const root = path.join(options.userDataPath,'deploy','chrome-extension-managed'); directory(root);
+  const metadataBytes = read(path.join(root,'metadata.json'),4096,true), metadata = JSON.parse(metadataBytes);
+  const key = read(path.join(root,'managed-extension.pem'),16384,true);
+  const publicKey = crypto.createPublicKey(crypto.createPrivateKey(key)).export({type:'spki',format:'der'});
+  const id = [...crypto.createHash('sha256').update(publicKey).digest().subarray(0,16)].map(b=>String.fromCharCode(97+(b>>4),97+(b&15))).join('');
+  if (!closed(metadata,['extensionId','version','sourceHash','generatedAt']) || metadata.extensionId !== id ||
+      metadata.version !== receipt.version || typeof metadata.sourceHash !== 'string' || !/^[0-9a-f]{64}$/.test(metadata.sourceHash) ||
+      typeof metadata.generatedAt !== 'string' || !Number.isFinite(Date.parse(metadata.generatedAt))) deny();
+  const unpacked = path.join(root,'unpacked'); directory(unpacked);
+  const browserFiles = ['background.js','user-scripts.js','popup.html','popup.js','scripts.html','scripts.js','managed-update.html','managed-update.js'];
+  closure(unpacked,[...browserFiles,'icons','manifest.json']);
+  const icons = ['icons/icon-128x128.png','icons/icon-16x16.png','icons/icon-32x32.png','icons/icon-48x48.png'];
+  closure(path.join(unpacked,'icons'),icons.map(n=>n.slice(6)));
+  const hash = crypto.createHash('sha256');
+  for (const name of browserFiles) { const b = read(path.join(unpacked,name),16777216); if (!b.equals(blobs.get(name))) deny(); hash.update(name).update(b); }
+  if (!manifest.icons || Object.values(manifest.icons).length !== 4 || new Set(Object.values(manifest.icons)).size !== 4 || Object.values(manifest.icons).some(n=>!icons.includes(n))) deny();
+  for (const name of Object.values(manifest.icons)) { const b = read(path.join(unpacked,name),16777216); if (!b.equals(blobs.get(name))) deny(); hash.update(name).update(b); }
+  const prepared = {...manifest,key:publicKey.toString('base64')}; delete prepared.update_url;
+  const preparedBytes = Buffer.from(JSON.stringify(prepared,null,2)+'\n');
+  if (!read(path.join(unpacked,'manifest.json'),16384).equals(preparedBytes)) deny();
+  hash.update(preparedBytes);
+  if (hash.digest('hex') !== metadata.sourceHash || !read(path.join(options.userDataPath,'webauthn-proxy','native-host.cjs'),16777216).equals(blobs.get('native-host.cjs'))) deny();
+  checkClosure();
+  if (!read(path.join(root,'metadata.json'),4096,true).equals(metadataBytes) || !read(path.join(resource,'packaging-receipt.json'),16384).equals(receiptBytes)) deny();
+  const packaged = {packagedSourceCommit:receipt.sourceCommit,extensionTreeOid:receipt.extensionTreeOid,version:receipt.version,
+    packagingReceiptSha256:sha(receiptBytes),managedSourceSha256:metadata.sourceHash,extensionId:id};
+  if (options.mode === 'package') return packaged;
+  const runtime = options.runtime;
+  if (!closed(runtime,['deviceId','generationId','sourceCommit','pid']) || typeof runtime.deviceId !== 'string' || !/^[0-9a-f]{16}$/.test(runtime.deviceId) ||
+      typeof runtime.generationId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(runtime.generationId) || typeof runtime.sourceCommit !== 'string' || !/^[0-9a-f]{40}$/.test(runtime.sourceCommit) ||
+      !Number.isSafeInteger(runtime.pid) || runtime.pid < 1 || typeof options.expectedTree !== 'string' || !/^[0-9a-f]{40}$/.test(options.expectedTree) || packaged.extensionTreeOid !== options.expectedTree) deny();
+  const file = path.join(options.userDataPath,'ipc','managed-extension-observation.json'), bytes = read(file,16384,true), evidence = JSON.parse(bytes);
+  if (process.platform === 'win32') {
+    const script = "$ErrorActionPreference='Stop';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value;$a=Get-Acl -LiteralPath $env:AGLIT_EXTENSION_RECEIPT;if(([Security.Principal.NTAccount]$a.Owner).Translate([Security.Principal.SecurityIdentifier]).Value -ne $sid){exit 1};foreach($r in $a.Access){if($r.AccessControlType -eq 'Allow' -and $r.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value -notin @($sid,'S-1-5-18','S-1-5-32-544')){exit 1}};[Console]::Out.Write('private')";
+    if (require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_EXTENSION_RECEIPT:file},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true}) !== 'private') deny();
+  }
+  if (!closed(evidence,['kind','checkedAt','deviceId','generationId','sourceCommit','runtimePid','runtimeBirthDigest','package','live','profileAuthority']) ||
+      evidence.kind !== 'aglit-managed-extension-native-observation-v1' || evidence.profileAuthority !== 'unproven' ||
+      evidence.deviceId !== runtime.deviceId || evidence.generationId !== runtime.generationId || evidence.sourceCommit !== runtime.sourceCommit || evidence.runtimePid !== runtime.pid ||
+      !Number.isSafeInteger(evidence.checkedAt) || Date.now()-evidence.checkedAt > 90000 || evidence.checkedAt > Date.now()+5000 ||
+      !closed(evidence.package,Object.keys(packaged)) || Object.keys(packaged).some(k=>packaged[k]!==evidence.package[k])) deny();
+  const live = evidence.live;
+  if (!closed(live,['checkedAt','socketId','nonce','extensionId','extensionVersion','fileAccess','userScriptsAvailable']) ||
+      !Number.isSafeInteger(live.checkedAt) || live.checkedAt > evidence.checkedAt || evidence.checkedAt-live.checkedAt > 10000 ||
+      typeof live.socketId !== 'string' || !/^[0-9a-f-]{36}$/.test(live.socketId) || typeof live.nonce !== 'string' || !/^[0-9a-f-]{36}$/.test(live.nonce) ||
+      live.extensionId !== packaged.extensionId || live.extensionVersion !== packaged.version || typeof live.fileAccess !== 'boolean' || typeof live.userScriptsAvailable !== 'boolean') deny();
+  const cp = require('node:child_process');
+  const birth = process.platform === 'win32'
+    ? cp.execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoProfile','-NonInteractive','-Command',"$ErrorActionPreference='Stop';$p=Get-CimInstance Win32_Process -Filter ('ProcessId='+$env:AGLIT_EXTENSION_PID);if(!$p){exit 1};[Console]::Out.Write($p.CreationDate.ToUniversalTime().ToString('o'))"],{env:{...process.env,AGLIT_EXTENSION_PID:String(runtime.pid)},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true}).trim()
+    : cp.execFileSync('/bin/ps',['-p',String(runtime.pid),'-o','lstart='],{env:{...process.env,LC_ALL:'C'},encoding:'utf8',timeout:5000,maxBuffer:4096}).trim();
+  if (!birth || evidence.runtimeBirthDigest !== sha(birth) || !read(file,16384,true).equals(bytes)) deny();
+  return {...evidence,receiptSha256:sha(bytes)};
+}
+module.exports = { prepare, inspectManagedExtensionNative };
