@@ -55,3 +55,35 @@ Preview lifecycle changes with `node scripts/deploy/cloudflare-nonce-retention.c
 Remote login/status responses may repeat the same runtime session token. Routing mappings read shared KV state and skip unchanged writes for 24 hours, renewing their seven-day expiry daily. Token rotation, device reassignment, expired and invalid timestamps write immediately. These mappings remain routing hints; do not bypass session validation or device authorization. Ready publisher replicas populate the active discovery index during their initial session write instead of repeating the session and scope writes afterward. Half-started publishers still preserve the prior ready source.
 
 Cloudflare's Durable Object aggregate `errors` includes `clientDisconnected` outcomes. Report invocation status alongside the count and distinguish canceled SSE readers from exceptions, overload and resource limits. Do not call disconnects notification-delivery failures or suppress genuine failures. Compare KV operations by namespace and API request volume: `USER_SESSIONS` also stores desktop realtime records and routing hints, so namespace writes are not necessarily authentication-session writes.
+
+Task lists and task-title consumers share one live refresh owner per QueryClient,
+authenticated identity, device and exact query key. Sharing only the SSE transport
+is insufficient: independent view timers can join the same in-flight request and
+each schedule an unnecessary trailing fetch. Reference counting the refresh owner
+coalesces those timers while retaining a trailing refresh when an event overlaps
+an independent older fetch. The last consumer releases its timer and stream claim.
+
+All live task-query consumers pause when document/mobile visibility becomes
+inactive, including task titles in chat headers. Task-title queries retain cached
+data while inactive and become enabled again on return. The existing authenticated
+task stream publishes an initial invalidation after subscribing, so reconnects
+reconcile missed changes through the ordinary authorized query. Explicit browser
+automation activity continues to use the shared visibility lease. Backend tasks
+continue running while presentation reads are paused.
+
+```mermaid
+flowchart LR
+  A[Visible task list or title consumers] --> B[One reference-counted owner per scoped query]
+  B --> C[Shared authenticated device stream]
+  C --> D[Coalesced query refresh and one trailing refresh if needed]
+  D --> A
+  A -->|Last consumer hides or unmounts| E[Release timer and stream claim; retain snapshot]
+  E -->|Visible again| B
+```
+
+A bounded replay using the actual hook and repository-pinned TanStack Query core
+5.100.9 measured three title consumers receiving one synthetic change: loader
+calls fell from three to one, and hidden-tab calls from three to zero. An event
+overlapping an older independent fetch still caused the required trailing read
+(two total loader calls after the change). These are isolated request-count
+measurements, not a production cost or latency forecast.

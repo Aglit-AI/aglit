@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLiveTaskChanges } from './internal/useLiveTaskChanges';
 import { useTaskQueryIdentity } from './useTaskQueryIdentity';
+import { useDocumentVisibility } from './useDocumentVisibility';
 
 import {
   isMissingTaskPresentation,
@@ -32,6 +33,7 @@ const usePersistedTaskPresentationQuery = ({
   const normalizedAgentId = agentId?.trim() || '';
   const normalizedDeviceId = deviceId?.trim() || '';
   const identity = useTaskQueryIdentity();
+  const isVisible = useDocumentVisibility();
   const queryClient = useQueryClient();
   const queryKey = [
     'tasks', 'display-title', lookupId, normalizedDeviceId, normalizedAgentId, identity.key,
@@ -45,7 +47,7 @@ const usePersistedTaskPresentationQuery = ({
 
   return useQuery({
     queryKey,
-    enabled: Boolean(lookupId) && identity.ready,
+    enabled: Boolean(lookupId) && identity.ready && isVisible,
     staleTime: 30_000,
     refetchInterval: false,
     refetchIntervalInBackground: false,
