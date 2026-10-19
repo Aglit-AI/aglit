@@ -20,6 +20,9 @@ $expectedSid='S-1-5-21-1778931381-4266543411-850914771-1001'
 Need ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -ceq $expectedSid)
 $actualSelf=Get-CimInstance -ClassName Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5
 Need ($actualSelf.ParentProcessId -eq $r.requesterPid)
+# A busy result is never an idle proof. Let the owner wait asynchronously for
+# existing children to close, without compiling probes or stopping any child.
+if($r.requireIdle -and $null -ne $r.targetPid){$busyChildren=@(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId='+$r.targetPid) -OperationTimeoutSec 5);if($busyChildren.Count -gt 0){exit 75}}
 Add-Type -TypeDefinition @'
 using System;using System.IO;using System.Text;using System.ComponentModel;using System.Runtime.InteropServices;using System.Security.Principal;using Microsoft.Win32.SafeHandles;
 public sealed class AglitListenerProcess:IDisposable {
@@ -124,7 +127,7 @@ try{
   if($engineIds -contains $cursor){$matched=$true;break};$cursor=[int]$ancestor.ParentProcessId
  }
  Need ($matched -and $actionMatched)
- if($r.requireIdle){$children=@(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId='+$r.targetPid) -OperationTimeoutSec 5);Need ($children.Count -eq 0)}
+ if($r.requireIdle){$children=@(Get-CimInstance -ClassName Win32_Process -Filter ('ParentProcessId='+$r.targetPid) -OperationTimeoutSec 5);if($children.Count -gt 0){exit 75}}
  $target.Assert()
  Need ((Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml))) -ceq $r.taskXmlSha256)
  $hwAfter=Get-CimInstance -ClassName Win32_ComputerSystemProduct -OperationTimeoutSec 5
