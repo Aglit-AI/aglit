@@ -11,6 +11,9 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   const sourceRoot=document.querySelector('#source')!;
   const { element, append, actionButton, dialogFrame, dialogActions, statusBadge } = management();
   let activeActions=0,actionRevision=0;
+  let pageActive=true;
+  const pageReads=new Set<AbortController>();
+  const stopPageReads=()=>{for(const controller of pageReads)controller.abort();pageReads.clear();};
   const button = (label: string, run: () => Promise<void>) => actionButton(label, async()=>{
     activeActions++;actionRevision++;try{await run();}finally{activeActions--;}
   }, {
@@ -38,11 +41,12 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
   async function api(name:string,body?:unknown){
     const csrf=document.cookie.split(';').map(x=>x.trim()).find(x=>x.startsWith('aglit_csrf_token='));
     const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);
+    if(!body)pageReads.add(controller);
     try{
       const response=await fetch(routes[name],{method:body?'POST':'GET',credentials:'same-origin',signal:controller.signal,headers:body?{'Content-Type':'application/json','X-AGLIT-CSRF':csrf?decodeURIComponent(csrf.split('=').slice(1).join('=')):''}:{},body:body?JSON.stringify(body):undefined});
       if(response.status===401||response.status===403)throw Error('Your Pipeline session needs attention. Reload to sign in again.');
       const data=await response.json() as {error?:string};if(!response.ok)throw Error(data.error||'Request failed');return data;
-    }catch(error){if(controller.signal.aborted)throw Error('Pipeline request timed out. Your last view is still shown; retry Refresh.');throw error;}finally{clearTimeout(timeout);}
+    }catch(error){if(controller.signal.aborted)throw Error('Pipeline request timed out. Your last view is still shown; retry Refresh.');throw error;}finally{clearTimeout(timeout);pageReads.delete(controller);}
   }
   async function command(body:Record<string,unknown>){await api('command',{...body,requestId:crypto.randomUUID()});await refresh();}
   type Snapshot=components['schemas']['PipelineSnapshot'];
@@ -97,6 +101,7 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
       resource.publicationState==='unknown'&&['present','unknown'].includes(resource.preparationState);
   };
   async function refreshOnce(forceCommits:boolean){
+    if(!pageActive||document.visibilityState!=='visible')return;
     const startedRevision=actionRevision;
     syncState.textContent='Updating…';syncState.dataset.state='loading';
     let data:Snapshot;let source:Source|null;
@@ -627,19 +632,22 @@ export function pipelineBrowser(cleanupCompleted: PipelineCleanupCompleted, inde
     dialog.showModal();
   }
   const showError=(error:unknown)=>{refreshError=error instanceof Error?error.message:'Request failed';message.textContent=refreshError;};
+  // Load on entry, return to this tab, navigation, or an explicit action.
+  // A parked dashboard must never keep scanning historical deployment jobs.
   const refreshVisible=()=>{
-    if(document.visibilityState!=='visible'||activeActions||refreshPending||document.querySelector('dialog[open]'))return;
+    if(!pageActive||document.visibilityState!=='visible'||activeActions||refreshPending||document.querySelector('dialog[open]'))return;
     void refresh().catch(showError);
   };
-  let refreshTimer:number|undefined;
-  const startRefresh=()=>{if(refreshTimer===undefined)refreshTimer=window.setInterval(refreshVisible,5000);refreshVisible();};
-  document.addEventListener('visibilitychange',refreshVisible);
-  window.addEventListener('pageshow',startRefresh);
-  window.addEventListener('pagehide',()=>{window.clearInterval(refreshTimer);refreshTimer=undefined;});
+  const resumePage=()=>{
+    // A restored page may arrive before its aborted read has settled.
+    if(refreshPending)void refreshPending.catch(()=>{}).then(refreshVisible);else refreshVisible();
+  };
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')resumePage();else stopPageReads();});
+  window.addEventListener('pageshow',event=>{pageActive=true;if(event.persisted)resumePage();else refreshVisible();});
+  window.addEventListener('pagehide',()=>{pageActive=false;refreshAgain=false;stopPageReads();});
   const navigate=()=>{canonicalize();void refresh().catch(showError);};
   window.addEventListener('hashchange',navigate);window.addEventListener('popstate',navigate);
   document.addEventListener('click',event=>{if(!cleanPaths||event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;const link=event.target instanceof Element?event.target.closest('a'):null;if(!link||link.target||link.hasAttribute('download'))return;const url=new URL(link.href,location.href);if(url.origin!==location.origin||url.hash||url.pathname!=='/'&&!pageRoutes.some(page=>page.path===url.pathname))return;event.preventDefault();history.pushState(null,'',url.pathname+url.search);navigate();});
   append(document.querySelector('#refresh')!,button('Refresh',()=>refresh(true)));
-  void refresh().catch(showError);
-  startRefresh();
+  refreshVisible();
 }
