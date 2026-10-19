@@ -11,7 +11,7 @@ const deviceId='6274c588cc041450',host='allens-macbook-pro.tailnet.ts.net';
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 // Process-local only: a retained verified file cannot qualify a restarted PID.
 let acknowledgedListenerOccurrence;
-const native=(exe,args,input)=>execFileSync(exe,args,{input,encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['pipe','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
+const native=(exe,args,input)=>execFileSync(exe,args,{input,encoding:'utf8',timeout:exe==='git'&&args.includes('status')?15000:5000,maxBuffer:2*1024*1024,stdio:['pipe','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
 function validate(value,rule=schema){
  if(Object.hasOwn(rule,'const')&&value!==rule.const||rule.enum&&!rule.enum.includes(value))throw Error('Invalid private listener constant');
  const type=value===null?'null':Array.isArray(value)?'array':Number.isSafeInteger(value)?'integer':typeof value;
@@ -128,8 +128,9 @@ function childless(pid,oldScript,kind){
 }
 // Two fresh idle proofs, boundedly waiting only for legitimate owned work to
 // settle. Identity/custody failures never become retryable and no child is stopped.
-async function stableListenerIdle(assertIdle){
- const deadline=performance.now()+15000;let settled=0;
+async function stableListenerIdle(assertIdle,budgetMs=15000){
+ if(![15000,45000].includes(budgetMs))throw Error('Unsupported original listener proof budget');
+ const deadline=performance.now()+budgetMs;let settled=0;
  while(true){
   if(performance.now()>=deadline)throw Error('Original listener still owns native work');
   try{assertIdle();if(performance.now()>=deadline)throw Error('Original listener idle proof exceeded its budget');if(++settled===2)return;}

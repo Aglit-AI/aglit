@@ -78,13 +78,13 @@ function createNativeRecovery({config,configPath,root}){
   try{
    if(!body||Object.keys(body).sort().join(',')!=='jobId,source'||typeof body.jobId!=='string')throw Error('Closed native child authorization required');
    let active,job;
-   // Reuse the original two-proof idle budget: a measured source-observer child
-   // outlives five seconds. Every proof rechecks the exact publisher occurrence.
+   // Two complete custody proofs include cold immutable-source Git status reads.
+   // This native-only budget preserves both proofs and every current owner check.
    await require('./pipeline-listener-update.cjs').stableListenerIdle(()=>{
     phase='active-occurrence';active=live.get(body.jobId);job=store.get(body.jobId);
     if(!active||!job||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
     phase='verify-profile';verifyJob(job);
-   });
+   },45000);
    phase='authority';const fresh=await authority(active.headers);
    phase='operator';if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');
    phase='policy';policy(fresh.snapshot,job);phase='continuation';verifyPublicationContinuation(job,fresh);
