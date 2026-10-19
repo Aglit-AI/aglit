@@ -17,8 +17,10 @@ function manifest(app) {
 }
 function validate(input) {
   const keys = ['mode','artifactDirectory','receiptSha256','deviceId','guestDns','physicalHost','identityFingerprint','ownerPid','activeGenerationId','loadedFingerprint','baselineRevision','controllerRevision','vmSlug'];
+  if (input?.mode === 'resume') keys.push('operationId');
   if (!input || Object.keys(input).length !== keys.length || Object.keys(input).some(key => !keys.includes(key))) throw Error('Unknown or missing maintenance input');
-  if (!['inspect','install'].includes(input.mode) || process.platform !== 'darwin') throw Error('Unsupported maintenance mode/platform');
+  if (!['inspect','install','resume'].includes(input.mode) || process.platform !== 'darwin') throw Error('Unsupported maintenance mode/platform');
+  if (input.mode === 'resume' && !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(input.operationId)) throw Error('Exact existing maintenance operation required');
   for (const key of ['receiptSha256','identityFingerprint','loadedFingerprint']) if (!/^[a-f0-9]{64}$/.test(input[key])) throw Error('Invalid identity digest');
   for (const key of ['baselineRevision','controllerRevision']) if (!/^[a-f0-9]{40}$/.test(input[key])) throw Error('Exact revision required');
   if (!/^[a-f0-9]{16}$/.test(input.deviceId) || !Number.isSafeInteger(input.ownerPid) || input.ownerPid <= 0 || !/^[a-zA-Z0-9_-]+$/.test(input.activeGenerationId) || !/^[a-zA-Z0-9_-]+$/.test(input.vmSlug)) throw Error('Invalid target identity');
@@ -94,7 +96,13 @@ async function maintain(input) {
   if (origin.protocol !== 'http:' || !['localhost','127.0.0.1','[::1]'].includes(origin.hostname) || !sdk.token) throw Error('Authenticated loopback required');
   const call = async (action, body) => {
     const response = await fetch(new URL('/__aglit/deploy/'+action, origin), {method:body?'POST':'GET',headers:{'x-aglit-sdk-authorization':sdk.token,'Content-Type':'application/json','Connection':'close'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(body?90000:15000)});
-    if (!response.ok) throw Error('Native '+action+' refused: '+response.status);
+    if (!response.ok) {
+      let detail = '';
+      try { const value = await response.json(); const message = value?.message || value?.error; if (typeof message === 'string') detail = message.slice(0,1600); } catch {}
+      const error = Error('Native '+action+' refused: '+response.status+(detail?' ('+detail+')':''));
+      error.native = {action,status:response.status,message:detail};
+      throw error;
+    }
     return response.json();
   };
   const check = async () => {
@@ -128,42 +136,65 @@ async function maintain(input) {
     ancestor = Number(execFileSync('/bin/ps',['-o','ppid=','-p',String(ancestor)],{encoding:'utf8',timeout:5000}).trim());
   }
   if (ancestor !== lease.pid) throw Error('Maintenance must run inside its lease owner');
-  const id = crypto.randomUUID(), lock = path.join(deployRoot, '.guest-deploy-lock-'+input.vmSlug);
+  const id = input.mode === 'resume' ? input.operationId : crypto.randomUUID(), lock = path.join(deployRoot, '.guest-deploy-lock-'+input.vmSlug);
   fs.mkdirSync(lock); // Never reclaim unknown or expired device locks here.
   fs.writeFileSync(path.join(lock,'deploy_id'),id,{flag:'wx'});
   fs.writeFileSync(path.join(lock,'created_at'),String(Math.floor(Date.now()/1000)),{flag:'wx'});
   const operation = path.join('/Applications/.aglit-deploys/controller-maintenance', id);
   const staged = path.join(operation,'candidate.app'), previous = path.join(operation,'previous.app');
-  let installed = false, adoptionStarted = false;
+  let installed = false, adoptionStarted = false, attemptFile;
   try {
     const fresh = await check();
     if (runtimeIdentity(fresh.inventory) !== runtimeIdentity(before.inventory)) throw Error('Runtime changed before installation');
-    fs.mkdirSync(operation,{recursive:true,mode:0o700});
-    execFileSync('/usr/bin/ditto',[artifact.app,staged],{stdio:'pipe',timeout:90000});
-    if (digestPath(staged) !== artifact.receipt.digest) throw Error('Staged artifact mismatch');
-    execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',staged],{stdio:'pipe',timeout:30000});
+    if (input.mode === 'resume') {
+      const stat = fs.lstatSync(operation);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || stat.uid !== process.getuid() || stat.mode & 0o077 || fs.realpathSync(operation) !== operation || fs.existsSync(staged) || fs.existsSync(path.join(operation,'maintenance-receipt.json'))) throw Error('Original uncompleted maintenance custody required');
+      const leaves = fs.readdirSync(operation);
+      if (!leaves.includes('previous.app') || leaves.some(name=>name!=='previous.app'&&!/^adoption-attempt-[a-f0-9-]{36}\.json$/.test(name))) throw Error('Unknown original maintenance evidence preserved');
+      const priorStat = fs.lstatSync(previous);
+      if (!priorStat.isDirectory() || priorStat.isSymbolicLink() || priorStat.uid !== process.getuid() || fs.realpathSync(previous) !== previous) throw Error('Original retained bundle custody changed');
+      const prior = manifest(previous), loaded = manifest(before.status.process.appPath);
+      if (prior.info.fingerprint !== input.loadedFingerprint || prior.info.gitCommit !== input.baselineRevision || JSON.stringify(prior.info.files) !== JSON.stringify(loaded.info.files)) throw Error('Retained original baseline differs from loaded owner');
+      execFileSync('/usr/bin/codesign',['--verify','--deep','--strict','--test-requirement','=anchor apple generic and certificate leaf[subject.OU] = "8DVJD3J343"',previous],{stdio:'pipe',timeout:30000});
+      verifyRuntimeArtifacts(previous,prior.info.files);
+      if (fs.lstatSync(canonical).isSymbolicLink() || digestPath(canonical) !== artifact.receipt.digest) throw Error('Original installed candidate changed; preserve quarantine');
+    } else {
+      fs.mkdirSync(operation,{recursive:true,mode:0o700});
+      execFileSync('/usr/bin/ditto',[artifact.app,staged],{stdio:'pipe',timeout:90000});
+      if (digestPath(staged) !== artifact.receipt.digest) throw Error('Staged artifact mismatch');
+      execFileSync('/usr/bin/codesign',['--verify','--deep','--strict',staged],{stdio:'pipe',timeout:30000});
+    }
     const ready = await check();
     if (runtimeIdentity(ready.inventory) !== runtimeIdentity(before.inventory) || ready.status.process.appPath !== before.status.process.appPath ||
       publisherIdentity(ready.status) !== publisherIdentity(before.status) || ready.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid ||
       Object.entries(before.status.sessionPins || {}).some(([key,value])=>JSON.stringify(ready.status.sessionPins?.[key]) !== JSON.stringify(value))) throw Error('Runtime or work pins changed during staging');
     before = ready; // Preserve every current pin, including ones added during staging.
-    if (fs.lstatSync(canonical).isSymbolicLink()) throw Error('Canonical app must not be a symlink');
-    fs.renameSync(canonical,previous);
-    try {fs.renameSync(staged,canonical);installed=true;} catch(error) {fs.renameSync(previous,canonical);throw error;}
+    if (input.mode !== 'resume') {
+      if (fs.lstatSync(canonical).isSymbolicLink()) throw Error('Canonical app must not be a symlink');
+      fs.renameSync(canonical,previous);
+      try {fs.renameSync(staged,canonical);installed=true;} catch(error) {fs.renameSync(previous,canonical);throw error;}
+    }
     if (digestPath(canonical) !== artifact.receipt.digest) throw Error('Canonical controller artifact changed');
     const adoptionStartedAt = Date.now();
+    attemptFile = path.join(operation,'adoption-attempt-'+crypto.randomUUID()+'.json');
+    const attempt = {operationId:id,mode:input.mode,deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,receiptSha256:input.receiptSha256,startedAt:adoptionStartedAt,state:'requesting'};
+    fs.writeFileSync(attemptFile,JSON.stringify(attempt,null,2),{flag:'wx',mode:0o600});
     adoptionStarted = true;
     const adopted = await call('restart-supervisor',{});
+    fs.writeFileSync(attemptFile,JSON.stringify({...attempt,state:'native-returned',success:adopted.success===true,returnedAt:Date.now()},null,2),{mode:0o600});
     if (digestPath(canonical) !== artifact.receipt.digest) throw Error('Adopted controller artifact changed; quarantine preserved');
     const after = await check();
     const pinsPreserved = Object.entries(before.status.sessionPins || {}).every(([key,value])=>JSON.stringify(after.status.sessionPins?.[key]) === JSON.stringify(value));
     if (adopted.success !== true || !preservedRuntime(before,after,adoptionStartedAt) || after.status.process.appPath !== before.status.process.appPath || after.status.process.buildInfo.supervisorFingerprint !== before.status.process.buildInfo.supervisorFingerprint || !pinsPreserved || publisherIdentity(after.status) !== publisherIdentity(before.status) || after.status.cloudflareTunnel.pid !== before.status.cloudflareTunnel.pid) throw Error('Adoption continuity not verified; quarantine preserved');
     // The immutable Electron owner/buildInfo remains the baseline. The successful
     // native handoff loaded the separately sealed canonical service artifact.
-    const result = {success:true,mode:'install',deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,controllerServiceSha256:artifact.receipt.service.sha256,ownerFingerprint:input.loadedFingerprint,operationState:after.inventory.operationState,runtimeContinuity:true,completedAt:new Date().toISOString()};
+    const result = {success:true,mode:input.mode,operationId:id,deviceId:input.deviceId,ownerPid:input.ownerPid,activeGenerationId:input.activeGenerationId,controllerRevision:input.controllerRevision,receiptSha256:input.receiptSha256,controllerServiceSha256:artifact.receipt.service.sha256,ownerFingerprint:input.loadedFingerprint,operationState:after.inventory.operationState,runtimeContinuity:true,completedAt:new Date().toISOString()};
     fs.writeFileSync(path.join(operation,'maintenance-receipt.json'),JSON.stringify(result,null,2),{flag:'wx',mode:0o600});
     return result;
   } catch(error) {
+    if (attemptFile) {
+      try { const attempt = JSON.parse(fs.readFileSync(attemptFile)); fs.writeFileSync(attemptFile,JSON.stringify({...attempt,state:'unconfirmed',failedAt:Date.now(),error:String(error.message).slice(0,2000),...(error.native?{native:error.native}:{})},null,2),{mode:0o600}); } catch {}
+    }
     // A POST timeout may mean adoption completed. Never overwrite its candidate blindly.
     if (installed && !adoptionStarted) {fs.renameSync(canonical,staged);fs.renameSync(previous,canonical);}
     throw error;
