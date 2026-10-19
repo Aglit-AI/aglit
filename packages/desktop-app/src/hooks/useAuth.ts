@@ -1,3 +1,4 @@
+import { customerHostBridge } from '../api/customer-host-transport';
 import { setRemoteUserEmail } from '../config/api';
 import { useCallback, useEffect } from 'react';
 
@@ -175,7 +176,7 @@ const buildBrowserHostedLoginUrl = (
   const isLocalBrowserShell = isLocalDevHostname(hostname);
   const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getProductionAppOrigin();
   const loginUrl = new URL('/', loginBaseUrl);
-  if (isRemoteBrowserContext()) {
+  if (isRemoteBrowserContext() || customerHostBridge()) {
     loginUrl.searchParams.set(
       'redirectTo',
       normalizeUserFacingRemoteRedirectTarget(window.location.href)
@@ -212,9 +213,10 @@ export function useAuth(): UseAuthResult {
 
   const callAuthApi = useCallback(
     async <T>(request: { method: 'GET' | 'POST'; path: string; body?: unknown }): Promise<T> => {
-      if (isBrowserHostedAppContext() || isRemoteBrowserContext()) {
+      if (isBrowserHostedAppContext() || isRemoteBrowserContext() || customerHostBridge()) {
         if (request.path === '/oauth/user') {
-          // Remote device authentication depends on this public principal too.
+          // Remote and native-host account views use the same public principal.
+          // Guest SDK authorization never authenticates a cloud account.
           // Returning null here clears the account while its handshake is running.
           const remotePublicAuthHeaders = getRemotePublicApiAuthHeaders();
           const response = (await browserPublicApiClient.invoke(
@@ -305,7 +307,7 @@ export function useAuth(): UseAuthResult {
       try {
         setIsSigningIn(true);
 
-        if (isBrowserHostedAppContext()) {
+        if (isBrowserHostedAppContext() || customerHostBridge()) {
           const delegatedProvider =
             path === '/oauth/google/auth-url'
               ? 'google'
