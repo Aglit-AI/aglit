@@ -77,22 +77,18 @@ function createNativeRecovery({config,configPath,root}){
   let phase='active-occurrence';
   try{
    if(!body||Object.keys(body).sort().join(',')!=='jobId,source'||typeof body.jobId!=='string')throw Error('Closed native child authorization required');
-   const deadline=Date.now()+5000;
-   for(;;){
-    phase='active-occurrence';const active=live.get(body.jobId),job=store.get(body.jobId);
-    if(!active||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
-    try{
-     phase='verify-profile';verifyJob(job);phase='authority';const fresh=await authority(active.headers);
-     phase='operator';if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');
-     phase='policy';policy(fresh.snapshot,job);phase='continuation';verifyPublicationContinuation(job,fresh);
-     return{authorized:true,kind:'native-pipeline-recovery',jobId:job.id,sourceSha:job.source};
-    }catch(error){
-     // A brief listener-owned housekeeping child can settle while this publisher
-     // holds the heavy lease. Retry proof only; never replay publication or claim.
-     if(!String(error.message).includes('still owns native work')||Date.now()>=deadline)throw error;
-     await new Promise(resolve=>setTimeout(resolve,250));
-    }
-   }
+   let active,job;
+   // Reuse the original two-proof idle budget: a measured source-observer child
+   // outlives five seconds. Every proof rechecks the exact publisher occurrence.
+   await require('./pipeline-listener-update.cjs').stableListenerIdle(()=>{
+    phase='active-occurrence';active=live.get(body.jobId);job=store.get(body.jobId);
+    if(!active||!job||job.state!=='worker-running'||body.source!==job.source||!secretEqual(job.lease,secret)||active.pid!==job.workerExecution?.pid||birth(active.pid)!==job.workerExecution.birthDigest)throw Error('Original native child is not admitted');
+    phase='verify-profile';verifyJob(job);
+   });
+   phase='authority';const fresh=await authority(active.headers);
+   phase='operator';if(fresh.actor.userId!==job.actor.userId)throw Error('Original operator account changed');
+   phase='policy';policy(fresh.snapshot,job);phase='continuation';verifyPublicationContinuation(job,fresh);
+   return{authorized:true,kind:'native-pipeline-recovery',jobId:job.id,sourceSha:job.source};
   }catch(error){recordAuthorizationDenial(body?.jobId,phase,error);throw error;}
  }
  function executeWorker(job,headers){
