@@ -72,7 +72,11 @@ The producer never compiles or launches the App. It verifies the original native
 builder, actual queue ancestors, clean source, source-contained App, complete
 case-distinct file inventory, native SID/DACL/open-handle hashes, real x64 PEs,
 build-info runtime/UI bytes, packaged version, Chrome source receipt and public
-fleet projection. Gemini is the compiled customer worker; the generic package
+fleet projection. It shares the managed full-bundle read-only native closure
+check, including required Electron resources, the SQLite native addon and
+cloudflared x64 PE bytes. These checks do not load SQLite or prove its runtime
+ABI; the native release owner must still verify an in-memory database operation.
+Gemini is the compiled customer worker; the generic package
 intentionally excludes the standalone Gemini CLI. Any optional portable Git
 payload must match its actual manifest; v2 still has `fastGitUpdates: false` and
 does not manufacture a Git feed. The exact tracked host consumer contract admits

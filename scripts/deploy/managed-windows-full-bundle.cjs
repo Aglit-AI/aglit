@@ -46,6 +46,27 @@ function assertX64Pe(filename) {
   } finally { fs.closeSync(fd); }
 }
 
+// Shared read-only native dependency admission. Callers retain their own
+// inventory/custody, compiled identity, privacy and activation boundaries.
+function assertManagedWindowsNativeClosure(root, paths) {
+  for (const required of requiredFiles) {
+    if (!paths.has(required)) throw new Error(`Full Windows artifact is incomplete: ${required}`);
+  }
+  const sqliteCandidates = [
+    'resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node',
+    'resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-x64.node',
+  ];
+  const sqliteNative = sqliteCandidates.find(candidate => paths.has(candidate));
+  if (!sqliteNative) throw new Error('Full Windows bundle is missing its x64 SQLite native addon');
+  for (const native of [
+    'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe',
+    sqliteNative,
+    'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe',
+    'Aglit AI.exe',
+    'resources/app.asar.unpacked/dist-electron/runtime/node.exe',
+  ]) assertX64Pe(path.join(root, native));
+}
+
 function inventory(root) {
   const files = [];
   const seen = new Set();
@@ -93,9 +114,7 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
     throw new Error('Full Windows artifact must be a clean native build of the exact requested commit');
   }
   const files = inventory(root), paths = new Set(files.filter(file => file.size > 0).map(file => file.path));
-  for (const required of requiredFiles) {
-    if (!paths.has(required)) throw new Error(`Full Windows artifact is incomplete: ${required}`);
-  }
+  assertManagedWindowsNativeClosure(root, paths);
   const byPath = new Map(files.map(file => [file.path, file]));
   const compiledPaths = new Set();
   if (!Array.isArray(build.files) || !build.files.length || build.files.length > 50000) {
@@ -120,17 +139,6 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
       build.buildId !== fingerprint.slice(0, 12)) {
     throw new Error('Full Windows artifact build fingerprint is inconsistent');
   }
-  assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/desktop-app/native/WindowsInputHelper.exe'));
-  const sqliteCandidates = [
-    'resources/app.asar.unpacked/node_modules/better-sqlite3/build/Release/better_sqlite3.node',
-    'resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-x64.node',
-  ];
-  const sqliteNative = sqliteCandidates.find(candidate => paths.has(candidate));
-  if (!sqliteNative) throw new Error('Full Windows bundle is missing its x64 SQLite native addon');
-  assertX64Pe(path.join(root, sqliteNative));
-  assertX64Pe(path.join(root, 'resources/app.asar.unpacked/node_modules/cloudflared/bin/cloudflared.exe'));
-  assertX64Pe(path.join(root, 'Aglit AI.exe'));
-  assertX64Pe(path.join(root, 'resources/app.asar.unpacked/dist-electron/runtime/node.exe'));
   const receipt = {
     version: 1, platform: 'win32', arch: 'x64', executable: 'Aglit AI.exe',
     gitCommit: build.gitCommit, fingerprint: build.fingerprint, buildId: build.buildId, files,
@@ -153,7 +161,7 @@ function prepareManagedWindowsFullBundle(root, expectedCommit, options = {}) {
   return { sourceApp: root, mode: 'full', patchMode: 'full-app-bundle', extraArgs };
 }
 
-module.exports = { prepareManagedWindowsFullBundle, requiredFiles, receiptName };
+module.exports = { prepareManagedWindowsFullBundle, assertManagedWindowsNativeClosure, requiredFiles, receiptName };
 
 if (require.main === module) {
   const [root, commit, ...args] = process.argv.slice(2);
