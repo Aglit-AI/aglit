@@ -149,6 +149,40 @@ async function main() {
     const inputSha256 = await custody.hash(input, 65536);
     qualificationPhase('app-physical-asar-digest', 'Custody.hash');
     const asarSha256 = await custody.hash(asar, 1024 ** 3);
+    const nativePublisherAdmission = async () => {
+      assertRuntime(); await custody.stable();
+      if (cancellation.signal.aborted) throw rejected();
+      qualificationPhase('publisher-asar', 'Custody.hash');
+      if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
+      qualificationPhase('publisher-signature', 'native');
+      await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', publisher, bundle], cancellation.signal);
+      qualificationPhase('publisher-gatekeeper-status', 'native');
+      if (await native('/usr/sbin/spctl', ['--status'], cancellation.signal) !== 'assessments enabled') throw rejected();
+      qualificationPhase('publisher-gatekeeper-assessment', 'native');
+      await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle], cancellation.signal);
+      qualificationPhase('publisher-code-flags', 'native');
+      const signed = await native('/usr/bin/codesign', ['-dv', '--verbose=4', process.execPath], cancellation.signal);
+      const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
+      qualificationPhase('publisher-bundle-id', 'native');
+      if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
+      await custody.stable(); if (cancellation.signal.aborted) throw rejected();
+    };
+    // Admit the actual native publisher before creating even the private profile.
+    // First-launch initialization precedes the one immutable publisher-tree seal.
+    await nativePublisherAdmission();
+    // A fresh exclusive namespace: existing qualification profiles are never adopted or reset.
+    qualificationPhase('profile-create', 'main');
+    const profile = path.join(candidate, 'native-profile'); await physicalFs.promises.mkdir(profile, { mode: 0o700 });
+    qualificationPhase('profile-custody', 'Custody.directory');
+    await custody.directory(profile, true); await custody.sync(candidate);
+    qualificationPhase('electron-ready', 'main');
+    app.setPath('userData', profile); app.setPath('sessionData', profile); await app.whenReady();
+    qualificationPhase('protected-storage', 'safeStorage');
+    if (!safeStorage.isEncryptionAvailable()) throw rejected();
+    qualificationPhase('native-owner', 'nativeOwner');
+    const owner = createCustomerLocalOsOwner(profile, assertRuntime); const initialOwner = await owner();
+    const nativeOwner = async () => { await custody.stable(); const current = parseCustomerLocalOsPrincipal(await owner()); if (!sameLocalOsSession(current, initialOwner)) throw rejected(); return current; };
+    await nativePublisherAdmission();
     qualificationPhase('publisher-bundle-seal', 'PublisherBundle.seal');
     const publisherBundle = await sealCustomerMacPublisherBundle(physicalFs, bundle, rejected);
     let publisherAdmitted = false; let publisherCheck: Promise<void> | undefined;
@@ -162,19 +196,7 @@ async function main() {
           // qualification evidence. Lease renewal proves the same sealed code
           // without waiting on an unrelated global Gatekeeper assessment.
           const checking = publisherCheck ??= (async () => {
-            qualificationPhase('publisher-asar', 'Custody.hash');
-            if (await custody.hash(asar, 1024 ** 3) !== asarSha256) throw rejected();
-            qualificationPhase('publisher-signature', 'native');
-            await native('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--all-architectures', '-R', publisher, bundle], cancellation.signal);
-            qualificationPhase('publisher-gatekeeper-status', 'native');
-            if (await native('/usr/sbin/spctl', ['--status'], cancellation.signal) !== 'assessments enabled') throw rejected();
-            qualificationPhase('publisher-gatekeeper-assessment', 'native');
-            await native('/usr/sbin/spctl', ['--assess', '--type', 'execute', bundle], cancellation.signal);
-            qualificationPhase('publisher-code-flags', 'native');
-            const signed = await native('/usr/bin/codesign', ['-dv', '--verbose=4', process.execPath], cancellation.signal);
-            const flags = /\bflags=0x([0-9a-f]+)\b/i.exec(signed)?.[1]; if (!flags || !(parseInt(flags, 16) & 0x10000)) throw rejected();
-            qualificationPhase('publisher-bundle-id', 'native');
-            if (await native('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleIdentifier', path.join(bundle, 'Contents/Info.plist')], cancellation.signal) !== 'ai.aglit.desktop') throw rejected();
+            await nativePublisherAdmission();
             await custody.stable(); await publisherBundle.stable();
             if (cancellation.signal.aborted) throw rejected(); publisherAdmitted = true;
           })();
@@ -225,18 +247,6 @@ async function main() {
     };
     qualificationPhase('tart-verify', 'verifyTart');
     await verifyTart();
-    // A fresh exclusive namespace: existing qualification profiles are never adopted or reset.
-    qualificationPhase('profile-create', 'main');
-    const profile = path.join(candidate, 'native-profile'); await physicalFs.promises.mkdir(profile, { mode: 0o700 });
-    qualificationPhase('profile-custody', 'Custody.directory');
-    await custody.directory(profile, true); await custody.sync(candidate);
-    qualificationPhase('electron-ready', 'main');
-    app.setPath('userData', profile); app.setPath('sessionData', profile); await app.whenReady();
-    qualificationPhase('protected-storage', 'safeStorage');
-    if (!safeStorage.isEncryptionAvailable()) throw rejected();
-    qualificationPhase('native-owner', 'nativeOwner');
-    const owner = createCustomerLocalOsOwner(profile, assertRuntime); const initialOwner = await owner();
-    const nativeOwner = async () => { await custody.stable(); const current = parseCustomerLocalOsPrincipal(await owner()); if (!sameLocalOsSession(current, initialOwner)) throw rejected(); return current; };
     consumer = new NativeQualificationConsumer({ storage: privateCurrentStorage(profile, custody), profile, appBundle: bundle,
       localPrincipal: nativeOwner, verifyPublisher, protectedStorage: safeStorage,
       tartExecutable: async (_vmId, live, signal) => { if (signal.aborted) throw rejected(); await live(); const result = await verifyTart(); await live(); return result; },
