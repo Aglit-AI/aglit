@@ -412,3 +412,9 @@ performs retirement after a successful preview. Both resolve the original
 authenticated host-intermediates candidate list and hold the existing store
 lease with idle lane checks; apply repeats fresh canonical authorization before
 each output. A preview creates no retirement intent or deletion authority.
+
+The canonical host-retention cursor pages four historical failures before
+filtering protected owners; an empty result can therefore be an interior page.
+Exact manual selections search at most 32 canonical pages, retaining candidate
+bindings and reauthorizing them at apply. Missing or changed selections defer;
+never treat an empty filtered page as completed cleanup or invent authority.

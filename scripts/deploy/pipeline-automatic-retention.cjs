@@ -83,10 +83,19 @@ async function api(body){
   const policy=require('./pipeline-package-store.cjs'),close=await policy.acquireStore({store,jobId:'idle-selected-failed-host-retention',wait:false});
   try{
    const assertIdle=()=>{assertRecoveryLease();policy.assertIdleLanes(pipelineRoot(config));};assertIdle();
-   const {jobs}=await api({action:'retention-candidates',scope:'host-intermediates'});
-   if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid failed host candidates');
-   const selected=jobs.filter(job=>failedHostIds.includes(job.jobId));
-   if(selected.length!==failedHostIds.length||new Set(selected.map(job=>job.jobId)).size!==selected.length)throw Error('Original failed host selection unavailable');
+   // The canonical host cursor returns four failed records per page and may
+   // filter an entire protected page to zero. Empty is not end-of-inventory.
+   const found=new Map();
+   for(let page=0;page<32&&found.size<failedHostIds.length;page++){
+    assertIdle();const {jobs}=await api({action:'retention-candidates',scope:'host-intermediates'});
+    if(!Array.isArray(jobs)||jobs.length>100)throw Error('Invalid failed host candidates');
+    for(const job of jobs)if(failedHostIds.includes(job.jobId)){
+     if(found.has(job.jobId)&&JSON.stringify(found.get(job.jobId))!==JSON.stringify(job))throw Error('Failed host candidate changed during selection');
+     found.set(job.jobId,job);
+    }
+   }
+   const selected=failedHostIds.map(id=>found.get(id));
+   if(selected.some(job=>!job))throw Error('Original failed host selection unavailable within bounded canonical pages');
    const rows=[];
    for(const job of selected){
     if(!/^[a-f0-9]{40}$/.test(job.sha)||!Number.isSafeInteger(job.updatedAt))throw Error('Invalid failed host owner');
