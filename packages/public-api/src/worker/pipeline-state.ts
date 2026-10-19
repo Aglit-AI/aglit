@@ -25,7 +25,7 @@ import type { DurableObjectState } from '@cloudflare/workers-types';
 import { pipelineTargets } from './pipeline-targets';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
-import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
+import { sdkReadinessUnknown, parseHostControllerReceipt, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, retainedWorkOnly, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
@@ -1421,15 +1421,15 @@ export class PipelineState {
           }else if(hostInstallTarget&&receipt.outcome==='succeeded'&&receipt.hostInstallations){
             target={...target,state:'succeeded',error:undefined,reconciliation:receipt,hostControllerReceipts:Object.fromEntries(receipt.hostInstallations.receipts.map(r=>[r.deviceId,r]))};this.save(target);
           }else if(['canary','promote','rollback'].includes(target.action)){
-            const released=receipt.runnerState==='idle'?receipt.devices.filter(d=>d.operationState==='idle'&&results.some(r=>r.deviceId===d.deviceId&&r.untrackedRuntimeCount===0)).map(d=>d.deviceId):[];
+            const released=receipt.runnerState==='idle'?receipt.devices.filter(d=>results.some(r=>r.deviceId===d.deviceId&&r.untrackedRuntimeCount===0&&(d.operationState==='idle'||d.reason==='retained-work-only'&&retainedWorkOnly(r)))).map(d=>d.deviceId):[];
             if(released.length){
               target={...target,reconciledDeviceIds:[...new Set([...(target.reconciledDeviceIds||[]),...released])]};
               target.results={...target.results,...job.results};target.reconciliation=receipt;
               if(target.deviceIds.every(id=>target.reconciledDeviceIds!.includes(id))){
                 const allResults=target.deviceIds.map(id=>target.results![id]);
                 const completeTarget={...target,state:'uncertain' as const,reconciledDeviceIds:[]};
-                const outcome=reconciliationOutcome(completeTarget,{...receipt,devices:target.deviceIds.map(deviceId=>({deviceId,operationState:'idle' as const,reason:'verified' as const}))},allResults);
-                target.state=outcome==='succeeded'?'succeeded':'failed';target.error=outcome==='succeeded'?undefined:'Reconciled: quiescent devices did not all serve the requested outcome';
+                const outcome=reconciliationOutcome(completeTarget,{...receipt,devices:target.deviceIds.map(deviceId=>retainedWorkOnly(target.results![deviceId])?({deviceId,operationState:'active' as const,reason:'retained-work-only' as const}):({deviceId,operationState:'idle' as const,reason:'verified' as const}))},allResults);
+                target.state=outcome==='succeeded'?'succeeded':'failed';target.error=outcome==='succeeded'?undefined:'Reconciled: ended deployment did not serve the requested outcome on every device';
               }
               this.save(target);
             }

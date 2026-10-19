@@ -4526,7 +4526,7 @@ components:
             properties:
               deviceId: { type: string, pattern: '^[a-f0-9]{16}$' }
               operationState: { type: string, enum: [idle, active, unknown] }
-              reason: { type: string, enum: [verified, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable, controller-guard-rejected] }
+              reason: { type: string, enum: [verified, retained-work-only, active-operation, operation-telemetry-missing, inventory-stale, inventory-unavailable, controller-guard-rejected] }
         outcome: { type: string, readOnly: true, enum: [succeeded, failed, partial, unknown, active] }
     PipelineRunnerSocketRequest:
       type: object
@@ -4788,6 +4788,10 @@ components:
         legacyControllerVerification: { type: string, enum: [accepted, rejected, ineligible] }
         operationEvidence: { type: string, enum: [supervisor-counter, guarded-controller-adoption] }
         operationState: { type: string, enum: [idle, active] }
+        deploymentOperationState:
+          type: string
+          enum: [idle, active]
+          description: Authenticated supervisor mutation/candidate/recovery activity, separate from retained draining work. Absence never establishes an ended deployment.
         deviceId:
           type: string
           pattern: ^[a-f0-9]{16}$
