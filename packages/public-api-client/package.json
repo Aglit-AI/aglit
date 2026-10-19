@@ -19,6 +19,9 @@
       ],
       "browser-native-bootstrap": [
         "dist/browser-native-bootstrap.d.ts"
+      ],
+      "generated-routes": [
+        "dist/generated-routes.d.ts"
       ]
     }
   },

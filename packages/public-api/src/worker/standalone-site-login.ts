@@ -15,7 +15,7 @@ export function renderStandaloneSignIn(c: Context, title: string, returnPath: st
   c.header('Cache-Control','private, no-store');
   c.header('Content-Security-Policy',`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);
   const route=(key:'/auth/email/request-code'|'/auth/email/verify-code')=>{
-    const spec=GENERATED_PUBLIC_API_ROUTE_SPECS[key];return (spec.target==='api'?'/api':'')+spec.pathTemplate;
+    const spec=GENERATED_PUBLIC_API_ROUTE_SPECS[key];return spec.pathTemplate;
   };
   return c.html(managementSignInDocument(nonce,{title,returnPath:target.pathname,
     requestCodePath:route('/auth/email/request-code'),verifyCodePath:route('/auth/email/verify-code')}),200);
