@@ -60,7 +60,7 @@ async function main() {
     const built = JSON.parse(fs.readFileSync(state, 'utf8'));
     if (built.source !== source || built.version !== version || built.platform !== platform || !path.isAbsolute(built.artifact) || await digest(built.artifact) !== built.sha256) throw Error('Mobile source/version/artifact changed; run pnpm run build again.');
     if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
-    if (platform === 'ios') run('ios', ['--upload-only', '--skip-version-bump', '--skip-git', '--output-dir', built.directory, ...(action === 'production' ? ['--submit-for-review'] : ['--no-submit-for-review']), '--testflight']);
+    if (platform === 'ios') run('ios', ['--upload-only', '--skip-git', '--output-dir', built.directory, ...(action === 'production' ? ['--submit-for-review'] : ['--no-submit-for-review']), '--testflight']);
     else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--send-for-review'] : [])]);
   }
 }
