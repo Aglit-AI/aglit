@@ -1,6 +1,6 @@
 import { hasWarmChatRead, revokeWarmChatRead } from './warmChatRead';
 import type { getRuntimeAPI } from '../api/runtime-api';
-import { customerHostChatDeviceMatches } from '../api/customer-host-transport';
+import { customerHostChatDeviceMatches, isCustomerHostGuestView } from '../api/customer-host-transport';
 import type { ChatRouteScope } from './chatRouteTarget';
 import type { SessionConversation } from '@aglit-ai/types';
 import {
@@ -54,7 +54,10 @@ export async function readChatRouteSession(
     )
       cached = null;
     let includeHistory = Boolean(history && !cached);
-    const read = (agentId: string | null = scope.agentId, timeoutMs = 8_000) =>
+    // Native guest reads share the bridge's bounded 30s request budget. The dock
+    // disables transient retries, so an 8s deadline discarded healthy late history.
+    const readTimeoutMs = isCustomerHostGuestView() ? 30_000 : 8_000;
+    const read = (agentId: string | null = scope.agentId, timeoutMs = readTimeoutMs) =>
       api.getChat(
         sessionId,
         agentId,

@@ -477,3 +477,17 @@ Recent chats uses ApprovalOversightLauncher for its request inventory; keep its 
 The responsive chat-open and narrow/short mobile-stream frame overrides must also use overflow: clip; overflow: hidden there overrides the base rule and reintroduces focus-driven horizontal scrolling. Fullscreen viewer clipping remains independent.
 
 Below the desktop breakpoint, the task action row spans the content width. Keep search, filters, and approvals on the left, with the Board/List/Timeline group pushed to the right edge; an expanded search field occupies the next row.
+
+
+## Native host chat history
+
+Native host chat history reads use the same finite 30-second budget as the native
+request bridge. A dock that disables transient retries must not impose a shorter
+8-second deadline on that transport.
+
+Protected chat receipts remain bound to the original enrolled physical device.
+A fresh response must name that exact device before recording a presentation
+hint. When native route state uses the configured agent's presentation alias,
+map only the hint's route key through the existing native device comparison.
+Keep the receipt's physical identity, account, agent, session, workspace,
+connection epoch and invalidation checks; the alias never grants API access.
