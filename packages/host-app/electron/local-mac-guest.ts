@@ -583,7 +583,8 @@ export class LocalMacGuestController {
     return { status: this.getStatus(), url: `http://127.0.0.1:${port}/`, token };
   }
 
-  /** Update-only detach; never adopts fresh factory VM lifetime semantics. */
+  /** Managed viewer detach and exact SSH closure, shared by update and recovery;
+   * never adopts fresh factory VM lifetime semantics. */
   async detachManagedForUpdate(): Promise<void> {
     if (this.activation && !isManagedMacGuestActivation(this.activation))
       throw new Error('Fresh mini computer cannot detach for a host update');
