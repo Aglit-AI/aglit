@@ -138,7 +138,12 @@ async function publish(options) {
     if(options.mode==='plan')return{kind:'aglit-customer-mac-factory-publication-plan-v1',state:'native-qualified-inputs-admitted',archiveSha256:material.archive.sha256,archiveBytes:archive.size,catalogSha256,checkpointSha256,parts:parts.length,published:false};
     const manifestRaw=Buffer.from(JSON.stringify(manifest)+'\n');
     output=path.join(base,'customer-factory-publication-'+randomUUID());fs.mkdirSync(output,{mode:0o700});custody.directory(output,true);
-    const write=(leaf,bytes,mode=0o600)=>{const fd=fs.openSync(path.join(output,leaf),fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,mode);try{fs.writeFileSync(fd,bytes);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}};
+    const write=(leaf,bytes,mode=0o600)=>{
+      const file=path.join(output,leaf),content=Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes);
+      const fd=fs.openSync(file,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,mode);
+      try{fs.writeFileSync(fd,content);fs.fsyncSync(fd);}finally{fs.closeSync(fd);}
+      need(custody.hash(custody.file(file,content.length))===c.sha(content));
+    };
     write('customer-mac-factory.json',catalogRaw);
     const bundle={kind:'aglit-customer-mac-factory-bundle-v1',sourceCommit:source,catalogSha256,catalogBytes:catalogRaw.length};
     for(const [index,prefix]of ['transportHelper','vncHelper','observer','lifetimeHelper'].entries()){
