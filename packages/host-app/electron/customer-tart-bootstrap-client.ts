@@ -5,7 +5,7 @@ import { Duplex, Writable, type Readable } from 'node:stream';
 import protobuf from 'protobufjs';
 import transport from './customer-tart-bootstrap-transport.schema.json';
 import diagnosticSchema from './customer-tart-bootstrap-diagnostic.schema.json';
-import { parseFactoryJson, validateCustomerMacFactoryRequest } from './customer-mac-factory-contract';
+import { parseFactoryJson, validateCustomerMacFactoryRequest, validateCustomerMacFactorySourceValue } from './customer-mac-factory-contract';
 
 // Interoperability field facts from the pinned public protocol, not a general Exec adapter.
 // Existing desktop dependency protobufjs7.5.6 is reused; no new runtime dependency.
@@ -47,7 +47,7 @@ function closedResponse(bytes: Buffer): protobuf.Message & { type?: string; exit
   }
   return responses.decode(bytes) as ReturnType<typeof closedResponse>;
 }
-export type CustomerTartBootstrapPhase = 'helper-launch' | 'helper-error' | 'native-admission' | 'native-exit' | 'native-close' |
+export type CustomerTartBootstrapPhase = 'native-preflight' | 'helper-launch' | 'helper-error' | 'native-admission' | 'native-exit' | 'native-close' |
   'startup-reconnect' | 'http2-startup' | 'http2-ready' | 'http2-error' | 'http2-close' | 'http2-goaway' |
   'relay-error' | 'relay-eof' | 'relay-close' | 'request-error' | 'request-aborted' | 'request-close' |
   'grpc-request' | 'grpc-headers' | 'grpc-trailers' | 'worker-started' | 'worker-output' | 'worker-exit';
@@ -78,7 +78,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   // no logger. Preserve its callback, deadline, native admission and replay
   // boundary exactly; this failure metadata never selects an operation.
   const notify = options.onPhase;
-  let progress: CustomerTartBootstrapPhase = 'helper-launch';
+  let progress: CustomerTartBootstrapPhase = 'native-preflight';
   let terminal: CustomerTartBootstrapPhase | undefined; let nativeExitCode: number | null = null;
   const terminalPhases = new Set<string>(diagnosticSchema.properties.terminal.enum);
   const original = { ...options, onPhase(phase: CustomerTartBootstrapPhase, code?: number) {
@@ -93,6 +93,13 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   const failure = () => {
     const diagnostic: CustomerTartBootstrapDiagnostic = { kind: 'aglit-customer-tart-bootstrap-diagnostic-v1',
       phase: progress, terminal: performance.now() >= original.deadline ? 'deadline' : terminal ?? 'closed-guard', nativeExitCode };
+    // An effect-free identify call may retry after this bootstrap call fails. Preserve each
+    // existing closed observation before a later preflight/deadline can replace
+    // it. Never log native traffic, the request, errors or arbitrary values.
+    try {
+      validateCustomerMacFactorySourceValue(diagnostic, diagnosticSchema);
+      process.stderr.write(JSON.stringify(diagnostic) + '\n');
+    } catch { /* Diagnostics never replace the original closed failure. */ }
     return failed(Object.freeze(diagnostic));
   };
   for (;;) {
@@ -118,6 +125,7 @@ export async function runCustomerTartBootstrap(options: CustomerTartBootstrapOpt
   }
 }
 async function runConnection(options: CustomerTartBootstrapOptions): Promise<string> {
+  options.onPhase?.('native-preflight');
   await options.assertLive();
   const peerPid = options.tartPid; const guardianPid = options.vmChild.pid; const uid = process.getuid?.();
   let budget = Math.floor(Math.min(180000, options.deadline - performance.now()));
