@@ -20,6 +20,9 @@ fence: a frozen managed-existing-VM Mac host admission, or the exact persisted
 Mac guest managed-shell build command. HTTP fallback, implicit/legacy recipes,
 runtime deltas, publication, installs, device commands and feature work retain the
 global fence. This permits artifacts, not guest activation or host acceptance.
+An explicit Mac guest managed-shell request queues for this existing qualified
+native producer instead of a GitHub/HTTP one-shot; the same artifact predicate
+governs its automatic and exact-ID claims.
 
 ```mermaid
 flowchart LR
