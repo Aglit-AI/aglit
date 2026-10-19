@@ -1399,7 +1399,7 @@ const VisibleWebRTCLiveStreamWindow = memo(function VisibleWebRTCLiveStreamWindo
           : 'rounded-xl'
       } flex h-full min-h-0 flex-col ${borderless ? 'overflow-hidden' : 'overflow-visible'}`;
 
-  const nativeConnectionDetails = isCustomerHostGuestView() && (!webRtcConnected || !webRtcVideoRef.current?.videoWidth) ? (
+  const nativeConnectionDetails = import.meta.env.DEV && import.meta.env.VITE_SHOW_WEBRTC_CONNECTION_DETAILS === '1' && isCustomerHostGuestView() && (!webRtcConnected || !webRtcVideoRef.current?.videoWidth) ? (
         <details className="absolute left-3 top-3 z-50 max-h-80 max-w-sm overflow-auto rounded bg-neutral-950 p-2 text-xs text-neutral-100 shadow">
           <summary className="cursor-pointer">Connection details</summary>
           <pre className="whitespace-pre-wrap">{JSON.stringify({
