@@ -34,6 +34,12 @@ export const scheduleWebRtcViewerStart = (
   };
 };
 
+export type WebRtcInputSessionBinding = {
+  viewerStateKey: string | null;
+  webrtcSessionId: string;
+  chatSessionId: string;
+};
+
 export type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   appId?: string | null;
@@ -55,6 +61,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setWebRtcBootstrapping: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcInputReady: React.Dispatch<React.SetStateAction<boolean>>;
+  onInputSessionBinding?: (binding: WebRtcInputSessionBinding | null) => void;
   setDesktopInputControl?: React.Dispatch<React.SetStateAction<RemoteDesktopInputControlUiState>>;
   takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
