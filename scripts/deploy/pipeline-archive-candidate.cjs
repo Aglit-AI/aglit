@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const MAX_ARCHIVE_BYTES = 8 * 1024 ** 3;
 
 function hashArchive(filename) {
@@ -54,9 +55,14 @@ function writeArchiveCandidate(directory, source, archives) {
     for (const [platform, archive] of Object.entries(archives)) {
       if (!path.isAbsolute(archive) || !archive.toLowerCase().endsWith('.zip') || fs.lstatSync(archive).isSymbolicLink()) throw Error('Expected a standard installer ZIP');
       const sha256 = hashArchive(archive);
-      fs.mkdirSync(path.join(stage, platform));
+      fs.mkdirSync(path.join(stage, platform), { mode: 0o700 });
       const target = path.join(stage, platform, 'release.zip');
-      fs.copyFileSync(archive, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+      if (process.platform === 'darwin') {
+        execFileSync('/usr/bin/python3', [path.join(__dirname, 'clone-pipeline-archive.py'), archive, target],
+          { timeout: 60000, maxBuffer: 32768, stdio: ['ignore', 'pipe', 'pipe'] });
+      } else {
+        fs.copyFileSync(archive, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE);
+      }
       if (hashArchive(target) !== sha256) throw Error('Copied candidate ZIP checksum mismatch');
       fs.chmodSync(target, 0o444);
       payloads[platform] = { mode: 'full', archive: platform + '/release.zip', sha256 };

@@ -441,3 +441,24 @@ reader stall. With queued-frame draining, the same original-host stream stayed
 healthy; pausing only its exact owned SSH transport still tripped stale evidence,
 and a process-local high-floor probe still tripped low space. Every owned stream
 closed. No host reassignment, credentials, trust policy or freshness budget changed.
+
+
+### Native candidate copy qualification on Agle
+
+The standard ZIP candidate writer also used Node's ineffective FICLONE path,
+and the legacy signed-app candidate writer requested a full copy. On macOS,
+archive sealing now invokes `clone-pipeline-archive.py` with native CLONE_FORCE;
+app sealing reuses the qualified `clone-controller-app.py`. Both require a
+private same-volume destination and refuse a full-copy fallback. Existing
+candidate hashes, app digests, signing checks, receipt formats and retention
+remain in force. Other native platforms retain their existing copy path.
+The fresh bootstrap copy list includes both required Python helpers; existing
+profiles still update through their original listener handoff.
+
+Native qualification exercised both actual candidate writers: a 33,554,572-byte
+standard ZIP retained its hash and shared clone ID with zero private bytes; a
+1.87 GB complete app candidate passed readback and deep strict codesign. Complete
+native accounting found only the 4 KiB receipt private, with no unknown files.
+These are new-output checks, not authority to alter retained candidate custody.
+The helpers must be present in the selected build source; a merge alone does
+not establish writer adoption in a subsequent build.
