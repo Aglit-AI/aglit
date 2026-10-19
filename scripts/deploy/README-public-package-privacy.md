@@ -22,7 +22,10 @@ not admit new nonzero bytes, and the complete signature region remains subject
 to the private-data scan.
 The exact ICU locale-data file is also pinned to the same public Electron
 archive. Its unchanged public data does not authorize modified vendor resources
-or any application configuration.
+or any application configuration. ReactiveObjC, Squirrel, ShipIt and Mantle
+use executable-prefix pins from that same archive, with the existing native
+load-command and signature-shape validation. Their actual signing regions are
+still scanned.
 
 The desktop API's private-managed-data build plugin redirects its three internal
 Pipeline JSON imports to the existing identity-bound runtime loader. With no

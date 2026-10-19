@@ -38,6 +38,62 @@
       ],
       "originalBytes": 10876560,
       "originalSha256": "bd8c145abdf3f8383276ce01dfa4ae48709bef9fef1c0711eb7c3fab4f6eb7c2"
+    },
+    {
+      "format": "macho",
+      "sourcePath": "Electron.app/Contents/Frameworks/ReactiveObjC.framework/Versions/A/ReactiveObjC",
+      "paths": [
+        "Aglit AI.app/Contents/Frameworks/ReactiveObjC.framework/Versions/A/ReactiveObjC"
+      ],
+      "cpu": 16777228,
+      "subtype": 0,
+      "machoKind": 6,
+      "originalBytes": 352864,
+      "originalSha256": "24ee582e27a436244cad6ea9751fcd3c7f58e6723e25750ae80f2ef344b7463c",
+      "codePrefixSha256": "c3f6ab78e1c7d960e748a8737cb7682be95b6cd9e9e230c385799c52a97c42d9",
+      "codePrefixBytes": 349984
+    },
+    {
+      "format": "macho",
+      "sourcePath": "Electron.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt",
+      "paths": [
+        "Aglit AI.app/Contents/Frameworks/Squirrel.framework/Versions/A/Resources/ShipIt"
+      ],
+      "cpu": 16777228,
+      "subtype": 0,
+      "machoKind": 2,
+      "originalBytes": 125696,
+      "originalSha256": "901faa860d51e10cc23c25a337b7c77ffeed6609a09f6c1587a41485fdd7e96c",
+      "codePrefixSha256": "d463979c08534f8dd6074c23422d93a5c3826988f1109ac0d7c8c7560b24670a",
+      "codePrefixBytes": 124576
+    },
+    {
+      "format": "macho",
+      "sourcePath": "Electron.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel",
+      "paths": [
+        "Aglit AI.app/Contents/Frameworks/Squirrel.framework/Versions/A/Squirrel"
+      ],
+      "cpu": 16777228,
+      "subtype": 0,
+      "machoKind": 6,
+      "originalBytes": 145408,
+      "originalSha256": "d13883b9287550e233dce66546151f1442f53762aeb5f889db31ccfaeb9a7eb6",
+      "codePrefixSha256": "17dd3786e35a64e8348bff6810c41d60e80a0999422ea5c3bc02e40b2d9c8888",
+      "codePrefixBytes": 144128
+    },
+    {
+      "format": "macho",
+      "sourcePath": "Electron.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle",
+      "paths": [
+        "Aglit AI.app/Contents/Frameworks/Mantle.framework/Versions/A/Mantle"
+      ],
+      "cpu": 16777228,
+      "subtype": 0,
+      "machoKind": 6,
+      "originalBytes": 126544,
+      "originalSha256": "fe0ea4f3adf65381464789bbf5db6981555aa06fd7235763720232e3cc78b648",
+      "codePrefixSha256": "99de3847df46e1653b069f7d55070046c53bd7e50a295a125fc9724ebb1ee566",
+      "codePrefixBytes": 125424
     }
   ]
 }
