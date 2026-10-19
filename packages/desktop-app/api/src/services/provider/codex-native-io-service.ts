@@ -1,4 +1,4 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'child_process';
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -25,11 +25,16 @@ export interface NativeExecOptions {
 }
 export interface NativeExecResult { exitCode: number; stdout: string; stderr: string; outputTruncated?: boolean; outputDeliveryFailed?: boolean }
 export interface NativeTerminal {
+  isAlive(): boolean;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
   onData(handler: (data: string) => void): { dispose(): void };
   onExit(handler: (event: { exitCode: number; signal: number }) => void): void;
+}
+export interface NativeIdleTerminalReleaseGuard {
+  /** Rechecks the exact retained handle after the asynchronous native inventory. */
+  canRelease(terminal: NativeTerminal): boolean;
 }
 /** Replaceable execution boundary. Registry authorization and Aglit's stream/proof
  * projection stay outside the implementation; callers never supply raw sandboxes. */
@@ -43,11 +48,12 @@ export interface NativeIoBackend {
   createDirectory(directory: string): Promise<void>;
   executePatch(patch: string, cwd: string, writableRoots: string[], policyGrant?: NativeIoPolicyGrant): Promise<NativeExecResult>;
   execRipgrep(args: string[], options: NativeExecOptions): Promise<NativeExecResult>;
+  getIdleTerminalReleaseGuard(): Promise<NativeIdleTerminalReleaseGuard | null>;
   stop(): void;
   shutdown(): Promise<void>;
 }
 type Pending = { method: string; resolve: (value: any) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-type Output = { stdout: StringDecoder; stderr: StringDecoder; capReached: boolean; deliveryFailed: boolean; callback: NonNullable<NativeExecOptions['onOutput']> };
+type Output = { stdout: StringDecoder; stderr: StringDecoder; capReached: boolean; deliveryFailed: boolean; terminalCommand?: string; callback: NonNullable<NativeExecOptions['onOutput']> };
 
 /** Credential-free local executor. Registry/path authorization belongs to the caller;
  * this service owns the native sandbox, process receipts and isolated runtime. */
@@ -60,6 +66,8 @@ export class CodexNativeIoService implements NativeIoBackend {
   private wireDecoder = new StringDecoder('utf8');
   private readonly pending = new Map<number, Pending>();
   private readonly outputs = new Map<string, Output>();
+  private readonly terminalHandles = new WeakMap<NativeTerminal, string>();
+  private activityRevision = 0;
   private active = 0;
   private idle?: NodeJS.Timeout;
   private nativeCommand?: string;
@@ -141,6 +149,9 @@ export class CodexNativeIoService implements NativeIoBackend {
     }
   }
   private request(method: string, params: unknown, timeoutMs = 15000): Promise<any> {
+    // Closing an already inspected handle cannot start new work. Every other
+    // native operation invalidates any outstanding idle-release snapshot.
+    if (method !== 'command/exec/terminate') this.activityRevision++;
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pending.delete(id); reject(Object.assign(new Error(`Native ${method} request timed out`), { indeterminate: true })); }, timeoutMs);
@@ -182,6 +193,63 @@ export class CodexNativeIoService implements NativeIoBackend {
     this.active--;
     if (this.active === 0) { this.idle = setTimeout(() => this.stop(), 30000); this.idle.unref(); }
   }
+  async getIdleTerminalReleaseGuard(): Promise<NativeIdleTerminalReleaseGuard | null> {
+    if (process.platform === 'win32') return null;
+    const child = this.child;
+    const command = this.nativeCommand;
+    const revision = this.activityRevision;
+    const available = () => this.child === child && Boolean(child?.pid) && !child!.killed &&
+      child!.exitCode === null && child!.signalCode === null && !this.closing &&
+      this.activityRevision === revision && this.outputs.size > 0 && this.active === this.outputs.size &&
+      [...this.outputs.values()].every(output => Boolean(output.terminalCommand)) &&
+      [...this.pending.values()].every(pending => pending.method === 'command/exec');
+    if (!child?.pid || !command || !available()) return null;
+    try {
+      // command/exec's processId is opaque and is not an OS PID. Inspect the
+      // backend's actual ChildProcess receipt instead. Requiring the entire
+      // helper cohort to contain only childless known shells is conservative:
+      // any other native job holds every candidate, never someone else's job.
+      const stdout = await new Promise<string>((resolve, reject) => {
+        execFile('/bin/ps', ['-ww', '-axo', 'pid=,ppid=,uid=,comm='],
+          { timeout: 2000, maxBuffer: 1024 * 1024, encoding: 'utf8' },
+          (error, output) => error ? reject(error) : resolve(output));
+      });
+      if (!available()) return null;
+      const rows = stdout.trim().split('\n').map(line => {
+        const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.+)$/.exec(line);
+        if (!match) throw new Error('Native process inventory is incomplete');
+        return { pid: Number(match[1]), parent: Number(match[2]), uid: Number(match[3]), command: match[4].trim() };
+      });
+      const owner = rows.find(row => row.pid === child.pid);
+      const uid = process.getuid?.();
+      if (!owner || uid === undefined || owner.uid !== uid || owner.parent !== process.pid ||
+          fs.realpathSync(owner.command) !== fs.realpathSync(command)) return null;
+      const shells = rows.filter(row => row.parent === child.pid);
+      if (shells.length !== this.outputs.size) return null;
+      const knownShells = new Map<string, number>();
+      for (const output of this.outputs.values()) {
+        const shell = output.terminalCommand!;
+        if (!['bash', 'zsh', 'sh', 'fish', 'dash', 'ksh', 'csh', 'tcsh'].includes(path.basename(shell))) return null;
+        const executable = fs.realpathSync(shell);
+        knownShells.set(executable, (knownShells.get(executable) ?? 0) + 1);
+      }
+      const parents = new Set(rows.map(row => row.parent));
+      for (const shell of shells) {
+        const executable = fs.realpathSync(shell.command);
+        const remaining = knownShells.get(executable) ?? 0;
+        if (shell.uid !== uid || remaining === 0 || parents.has(shell.pid)) return null;
+        knownShells.set(executable, remaining - 1);
+      }
+      if (!available() || [...knownShells.values()].some(count => count !== 0)) return null;
+      return { canRelease: terminal => {
+        const processId = this.terminalHandles.get(terminal);
+        return available() && Boolean(processId && this.outputs.has(processId)) && terminal.isAlive();
+      } };
+    } catch {
+      // A failed or unknown native inventory is never evidence of an idle shell.
+      return null;
+    }
+  }
   private policy(options: NativeExecOptions, command: string[]): object {
     if (!path.isAbsolute(options.cwd)) throw new Error('Native execution requires an absolute authorized cwd');
     if (options.policyGrant !== undefined) {
@@ -205,7 +273,7 @@ export class CodexNativeIoService implements NativeIoBackend {
       if (this.closing) throw new Error('Native I/O backend is shutting down');
       policy = this.policy(options, command);
       if (options.abortSignal?.aborted) throw new Error('Command aborted');
-      this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), capReached: false, deliveryFailed: false, callback: (text, stream) => { if (!tty) { if (stream === 'stdout') stdout += text; else stderr += text; } options.onOutput?.(text, stream); } });
+      this.outputs.set(processId, { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8'), capReached: false, deliveryFailed: false, ...(tty ? { terminalCommand: command[0] } : {}), callback: (text, stream) => { if (!tty) { if (stream === 'stdout') stdout += text; else stderr += text; } options.onOutput?.(text, stream); } });
       abort = () => { void this.request('command/exec/terminate', { processId }).catch(() => {}); };
       options.abortSignal?.addEventListener('abort', abort, { once: true });
       const env: Record<string, string | null> = {};
@@ -255,6 +323,7 @@ export class CodexNativeIoService implements NativeIoBackend {
     const ready = new Promise<void>((resolve, reject) => { dispatched = resolve; dispatchFailed = reject; });
     ready.catch(() => {});
     const enqueue = (method: string, params: object) => {
+      this.activityRevision++;
       queue = queue.catch(() => {}).then(() => ready).then(() => this.request(method, { processId, ...params })).then(() => {});
       queue.catch(error => { notifyData(`\r\nNative terminal control failed: ${error.message}\r\n`); });
     };
@@ -265,7 +334,8 @@ export class CodexNativeIoService implements NativeIoBackend {
         notifyData(`\r\nNative terminal startup failed: ${error.message}\r\n`);
         complete(1);
       });
-    return {
+    const terminal: NativeTerminal = {
+      isAlive: () => !finished && !killed && this.outputs.has(processId),
       write: data => { if (killed) throw new Error('Native terminal closed'); enqueue('command/exec/write', { deltaBase64: Buffer.from(data).toString('base64') }); },
       resize: (cols, rows) => {
         if (killed) throw new Error('Native terminal closed');
@@ -280,6 +350,8 @@ export class CodexNativeIoService implements NativeIoBackend {
       onData: handler => { handlers.add(handler); return { dispose: () => handlers.delete(handler) }; },
       onExit: handler => { exits.add(handler); if (finished) handler(finished); },
     };
+    this.terminalHandles.set(terminal, processId);
+    return terminal;
   }
   private async fileRequest(method: string, params: object): Promise<any> {
     this.active++;

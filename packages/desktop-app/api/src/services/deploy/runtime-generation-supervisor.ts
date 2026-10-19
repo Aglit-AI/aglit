@@ -800,7 +800,7 @@ const buildManagedGenerationLaunchCommand = (
 };
 
 const readProcessList = async (): Promise<
-  Array<{ pid: number; ppid: number; command: string; createdAt?: string; executablePath?: string }>
+  Array<{ pid: number; ppid: number; command: string; commandLine?: string; createdAt?: string; executablePath?: string }>
 > => {
   if (process.platform === 'win32') {
     // Ownership queries must not block the stable SDK's HTTP event loop.
@@ -834,7 +834,7 @@ public static class AglitDeploymentOwnershipPaths {
   $value=$argument.Value.Trim('"')
   if($value -match '^(?:[A-Za-z]:\\|\\\\)'){$references+=[AglitDeploymentOwnershipPaths]::LongPath($value)}
  }
- [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString();ExecutablePath=$_.ExecutablePath}
+ [pscustomobject]@{ProcessId=$_.ProcessId;ParentProcessId=$_.ParentProcessId;CommandLine=($references -join ' ');NativeCommandLine=[string]$_.CommandLine;CreatedAt=$_.CreationDate.ToUniversalTime().ToFileTimeUtc().ToString();ExecutablePath=$_.ExecutablePath}
 })|ConvertTo-Json -Compress
 `,
         ],
@@ -861,6 +861,7 @@ public static class AglitDeploymentOwnershipPaths {
       pid: Number(record.ProcessId),
       ppid: Number(record.ParentProcessId),
       command: String(record.CommandLine || ''),
+      commandLine: typeof record.NativeCommandLine === 'string' ? record.NativeCommandLine : undefined,
       createdAt: typeof record.CreatedAt === 'string' ? record.CreatedAt : undefined,
       executablePath: typeof record.ExecutablePath === 'string' ? record.ExecutablePath : undefined,
     }));
@@ -1086,14 +1087,19 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
     invocationRecords = await readProviderInvocationRegistry(invocationDir);
   } catch (error) {
     // An unreadable registry is not proof that the old owner is idle.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
-    return options.unreadableRegistryIsActive === false ? 0 : 1;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+      return sessionIds !== undefined && options.unreadableRegistryIsActive === false ? 0 : 1;
+    invocationRecords = [];
   }
   // A released record is durable history, not a claim on a later process that
   // reuses its PID. Keep unknown and releasing lifecycle states conservative.
   invocationRecords = invocationRecords.filter(({ record }) =>
     !['released', 'stopped', 'ended'].includes(String(record.status)));
-  if (invocationRecords.length === 0) return 0;
+  // The shared native I/O executor is not a conversation invocation. It must
+  // fence retirement even with an empty registry, but must never select a
+  // conversation's MCP owner (including when an empty session scope is supplied).
+  const inspectNativeIo = sessionIds === undefined;
+  if (invocationRecords.length === 0 && !inspectNativeIo) return 0;
   const requestedIds = sessionIds?.length
     ? new Set(sessionIds.map(value => value.trim()).filter(Boolean))
     : null;
@@ -1102,7 +1108,28 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   const nativeProcesses = new Map(processList.map(entry => [entry.pid, entry]));
   const providerPids = [...new Set(invocationRecords.map(({ record }) => Number(record.pid))
     .filter(pid => Number.isSafeInteger(pid) && pid > 0 && nativeProcesses.has(pid)))];
-  const before = await readProviderProcessOccurrences(providerPids, processList);
+  const before = await readProviderProcessOccurrences(
+    inspectNativeIo ? [...new Set([...providerPids, ...ownerPids])] : providerPids, processList);
+  const nativeIoPids: number[] = [];
+  const isNativeIoLaunch = (occurrence: ProviderProcessOccurrence, commandLine: string): boolean => {
+    const executable = occurrence.executablePath.replace(/\\/g, '/');
+    if (!/\/node_modules\/@openai\/codex(?:-[a-z0-9-]+)?\/vendor\/[^/]+\/bin\/codex(?:\.exe)?$/i.test(executable))
+      return false;
+    return [occurrence.executablePath, `"${occurrence.executablePath}"`]
+      .some(program => commandLine.trim() === `${program} app-server --stdio`);
+  };
+  if (inspectNativeIo) for (const pid of ownerPids) {
+    const native = nativeProcesses.get(pid), occurrence = before.get(pid);
+    if (!native || !occurrence) continue;
+    const commandLine = native.commandLine ?? native.command;
+    if (/^codex(?:\.exe)?$/i.test(path.posix.basename(occurrence.executablePath.replace(/\\/g, '/'))) &&
+        !commandLine.trim())
+      throw new Error('Native I/O launch is unavailable; preserving its generation');
+    if (!/\bapp-server\b/.test(commandLine)) continue;
+    if (!isNativeIoLaunch(occurrence, commandLine))
+      throw new Error('Native I/O ownership is ambiguous; preserving its generation');
+    nativeIoPids.push(pid);
+  }
   const matchedStreams = new Map<string, number>();
   let nativeOwnershipUnknown = false;
   for (const { filename, record } of invocationRecords) {
@@ -1137,8 +1164,32 @@ export const countLiveProviderSessionsOwnedByGeneration = async (
   }
   if (nativeOwnershipUnknown)
     throw new Error('Provider native ownership is ambiguous; preserving its owner');
-  const after = await readProviderProcessOccurrences([...new Set(matchedStreams.values())]);
-  return [...matchedStreams.values()].filter(pid => {
+  const afterProcesses = inspectNativeIo ? await parseProcessList() : undefined;
+  const afterOwnerPids = inspectNativeIo
+    ? new Set(await listProcessTreePids(generation.pid, afterProcesses)) : null;
+  if (afterOwnerPids && [...afterOwnerPids].some(pid => !ownerPids.has(pid)))
+    throw new Error('Generation native ownership changed; preserving its owner');
+  if (afterProcesses?.some(native => afterOwnerPids?.has(native.pid) &&
+      /\bapp-server\b/.test(native.commandLine ?? native.command) && !nativeIoPids.includes(native.pid)))
+    throw new Error('Native I/O launch changed; preserving its generation');
+  const after = await readProviderProcessOccurrences([...new Set([
+    ...matchedStreams.values(), ...nativeIoPids, ...(inspectNativeIo ? [generation.pid] : []),
+  ])], afterProcesses);
+  let liveNativeIo = 0;
+  for (const pid of nativeIoPids) {
+    const original = before.get(pid), current = after.get(pid);
+    if (!current) continue; // Normal handle closure and the thirty-second idle stop completed.
+    const ownerBefore = before.get(generation.pid), ownerAfter = after.get(generation.pid);
+    const native = afterProcesses?.find(entry => entry.pid === pid);
+    if (!original || original.createdAt !== current.createdAt ||
+        original.executablePath !== current.executablePath || !afterOwnerPids?.has(pid) ||
+        !ownerBefore || !ownerAfter || ownerBefore.createdAt !== ownerAfter.createdAt ||
+        ownerBefore.executablePath !== ownerAfter.executablePath || !native ||
+        !isNativeIoLaunch(current, native.commandLine ?? native.command))
+      throw new Error('Native I/O occurrence changed; preserving its generation');
+    liveNativeIo++;
+  }
+  return liveNativeIo + [...matchedStreams.values()].filter(pid => {
     const original = before.get(pid), current = after.get(pid);
     if (!current) return false; // The observed provider actually closed.
     if (!original || original.createdAt !== current.createdAt ||

@@ -11,6 +11,25 @@ runtime and employee task execution run inside the originally assigned Tart VM.
 Host-controller installation and guest-runtime promotion are separate releases;
 verify each installed source and its actual behavior.
 
+An old generation's `aglit-codex-io-*` native `codex app-server --stdio` child is
+the shared terminal/file executor, not a conversation provider. Its opaque
+`command/exec` handle is not an OS PID. Native terminals must use the backend's
+explicit liveness and idle-release capability; requiring a nonexistent PTY PID
+silently disables the thirty-minute cleanup. Preserve recent activity/views,
+pending commands, alternate screens, subscribers and every shell with jobs.
+Unknown native inventory holds cleanup. For existing old runtimes, bind exact
+native shell occurrences to their source-defined agent/session/bootstrap tags,
+verify canonical task/run state, and use normal authenticated `p1_terminal`
+list plus audited exact-handle close. Never reap the shared executor merely
+because provider records are released. Mike's October 19 recovery closed 82
+completed-task shells this way while preserving 11 active, paused or unresolved
+shells and all three original held runs.
+The unscoped retirement check must retain a generation while its own verified
+native I/O app-server occurrence remains alive, independently of that registry.
+Wait for normal handle closure and the backend's thirty-second idle shutdown.
+Never apply this shared-helper hold to a session-scoped MCP routing lookup:
+the helper does not identify which conversation owns a request.
+
 For a SecurityAgent keychain dialog during app updates, follow
 [the VM-password procedure](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates)
 and verify the failed operation succeeds before reporting recovery.
