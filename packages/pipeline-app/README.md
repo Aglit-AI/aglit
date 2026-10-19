@@ -34,3 +34,24 @@ The public API imports `@aglit-ai/pipeline-app/ui` after its existing authentica
 and operator checks. Backend policy helpers and generated API route metadata stay
 authoritative. The package rename preserves `/pipeline`, hosted URLs, flow IDs,
 runtime state, device identities and historical release artifact directories.
+
+
+## Dashboard reads
+
+The operator page loads its snapshot on entry, navigation, return to a visible tab,
+and after an operator action or explicit Refresh. It does not periodically reload
+the full dashboard. Leaving or hiding the page cancels outstanding read requests;
+command requests keep their existing execution and authorization semantics.
+A page left open needs Refresh to show subsequent background changes.
+
+Runner GitHub source observations and job coordination have independent lifecycles;
+opening the dashboard does not start them, and closing it does not stop authorized
+builds, lease heartbeats, or deployment safety checks. Source observation continues
+at its existing one-minute cadence. Automatic read-only publication inspection
+is idempotent per source head and original publication version; an expired proof
+does not continuously append jobs. An operator can still request fresh inspection
+explicitly, and existing freshness/ownership gates continue to hold publication.
+
+Host history lookups use the partial `jobs_host_action_created` index, installed
+before snapshot handling, so device and receipt filtering cannot scan unrelated
+guest job history. Historical records and receipt selection semantics are retained.

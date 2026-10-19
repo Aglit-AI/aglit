@@ -842,7 +842,11 @@ export class PipelineState {
         const row=[...this.ctx.storage.sql.exec<{data:string}>("SELECT data FROM jobs WHERE json_extract(data, '$.action')='reconcile' AND json_extract(data, '$.targetJobId')=? ORDER BY created_at DESC LIMIT 1",prior.id)][0];
         const check=row?JSON.parse(row.data) as PipelineJob:undefined;
         if(!priorWebPublicationInspectionMatches(prior,sha,check)||priorWebPublicationIsQuarantined(prior,sha,check))continue;
-        try{this.command({action:'reconcile',targetJobId:prior.id,expectedUpdatedAt:prior.updatedAt,verifyLegacyController:false,requestId:'cd-web-inspection-'+sha+'-'+check!.id},'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
+        // A fresh GitHub observation must not append another inspection just
+        // because the previous read-only proof aged out. Retry only for a new
+        // source head or changed original publication; manual inspection remains available.
+        const requestId='cd-web-inspection-'+sha+'-'+prior.id+'-'+prior.updatedAt;
+        try{this.command({action:'reconcile',targetJobId:prior.id,expectedUpdatedAt:prior.updatedAt,verifyLegacyController:false,requestId},'pipeline-cd');}catch(error){if(!(error instanceof Conflict))throw error;}
       }
       // Canonical atomic admission still requires fresh quarantine proof and
       // every release-window, ownership and workflow gate.
@@ -922,12 +926,14 @@ export class PipelineState {
               if(baseline?.action==='build'&&baseline.deploymentTarget!=='host-controller')visible.set(baseline.id,baseline);
             }
           }
+          // Keep these device/receipt lookups within host jobs, even when a
+          // general state/order index would otherwise scan the entire history.
           const target="json_extract(data,'$.deploymentTarget')='host-controller' AND EXISTS(SELECT 1 FROM json_each(json_extract(jobs.data,'$.deviceIds')) WHERE value=?)";
           for(const filter of ["json_extract(data,'$.action')='build'", "json_extract(data,'$.action')='build' AND state='succeeded'", "json_extract(data,'$.action') IN ('canary','promote')", "json_extract(data,'$.action') IN ('canary','promote') AND state!='cancelled'", "json_extract(data,'$.action') IN ('canary','promote') AND state='succeeded' AND json_type(data,?)='object'"]){
             const receiptPath='$.hostControllerReceipts."'+device.deviceId+'"',hasReceipt=filter.includes('json_type');
             const args=hasReceipt?[device.deviceId,receiptPath,receiptPath+'.checkedAt']:[device.deviceId];
             const order=hasReceipt?'json_extract(data,?) DESC, created_at DESC':'created_at DESC';
-            const rows=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs WHERE '+target+' AND '+filter+' ORDER BY '+order+' LIMIT 1',...args)];
+            const rows=[...this.ctx.storage.sql.exec<{data:string}>('SELECT data FROM jobs INDEXED BY jobs_host_action_created WHERE '+target+' AND '+filter+' ORDER BY '+order+' LIMIT 1',...args)];
             for(const row of rows){const job=JSON.parse(row.data) as PipelineJob;hostVisible.set(job.id,job);if(job.releaseId){const release=this.read(job.releaseId);if(release?.deploymentTarget==='host-controller')hostVisible.set(release.id,release);}}
           }
         }
