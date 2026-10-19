@@ -25,12 +25,13 @@ export function unmutatedListenerTarget(job: PipelineJob | undefined, expectedUp
     u.buildNewPid===null&&u.buildBirthDigest===null&&u.oldPid===null&&u.newPid===null&&u.newBirthDigest===null);
 }
 export function parseListenerInspection(value: unknown): ListenerInspection {
+  const stopped=typeof value==='object'&&value!==null&&'kind' in value&&value.kind==='aglit-windows-listener-handoff-stopped-v1';
   strictObject(value,['kind','targetJobId','targetUpdatedAt','source','listenerKind','planDigest','ticketSha256','oldPid','oldBirthDigest',
-    'selectorSha256','configurationSha256','newScriptSha256','originalSelectorUnchanged','originalListenerLive','noSuccessor','ownedWorkIdle','checkedAt']);
-  if(value.kind!=='aglit-listener-handoff-unmutated-v1'||value.listenerKind!=='build'||typeof value.targetJobId!=='string'||!idPattern.test(value.targetJobId)||
+    'selectorSha256','configurationSha256','newScriptSha256','originalSelectorUnchanged','originalListenerLive','noSuccessor','ownedWorkIdle','checkedAt',...(stopped?['originalListenerClosed','originalTaskStopped','originalEngineClosed','oldEnginePid']:[])]);
+  if((stopped?value.originalListenerLive!==false||value.originalListenerClosed!==true||value.originalTaskStopped!==true||value.originalEngineClosed!==true||!Number.isSafeInteger(value.oldEnginePid)||Number(value.oldEnginePid)<2||value.oldEnginePid===value.oldPid:value.kind!=='aglit-listener-handoff-unmutated-v1'||value.originalListenerLive!==true)||value.listenerKind!=='build'||typeof value.targetJobId!=='string'||!idPattern.test(value.targetJobId)||
     typeof value.source!=='string'||!/^[a-f0-9]{40}$/.test(value.source)||!Number.isSafeInteger(value.targetUpdatedAt)||Number(value.targetUpdatedAt)<1||
     !Number.isSafeInteger(value.oldPid)||Number(value.oldPid)<2||!Number.isSafeInteger(value.checkedAt)||Number(value.checkedAt)>Date.now()||Date.now()-Number(value.checkedAt)>120000||
     ['planDigest','ticketSha256','oldBirthDigest','selectorSha256','configurationSha256','newScriptSha256'].some(k=>typeof value[k]!=='string'||!/^[a-f0-9]{64}$/.test(value[k] as string))||
-    ['originalSelectorUnchanged','originalListenerLive','noSuccessor','ownedWorkIdle'].some(k=>value[k]!==true))throw Error('Unchanged original listener proof required');
+    ['originalSelectorUnchanged','noSuccessor','ownedWorkIdle'].some(k=>value[k]!==true))throw Error('Closed original listener inspection proof required');
   return value as ListenerInspection;
 }
