@@ -88,14 +88,16 @@ for(const message of candidateReplies){
  for(const tool of chat.toolExecutions||[]){
   if(tool.toolName!=='p1_system'||tool.arguments?.action!=='respond_to_user'||tool.isError!==false||tool.toolExecutionContext?.status!=='completed'||tool.metadata?.isExecuting!==false||tool.approvalStatus==='pending'||tool.approvalStatus==='rejected'||tool.requiresApproval===true&&tool.approvalStatus!=='approved')continue;
   const name=tool.metadata?.toolUseFileName;
-  need(typeof tool.id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(tool.id)&&typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+tool.id+'.json'));
+  need(tool.metadata?.agentId===agentId&&tool.metadata?.provider==='mcp'&&typeof tool.id==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(tool.id)&&typeof name==='string'&&/^[A-Za-z0-9_.-]{1,384}\.json$/.test(name)&&name.endsWith('_'+tool.id+'.json'));
   const relative='agents/'+agentId+'/sessions/'+sessionId+'/tool-use/'+name;
   const raw=bytes(relative,2097152);let artifact,artifactSha256;try{artifact=JSON.parse(raw.toString('utf8'));artifactSha256=digest(raw)}finally{raw.fill(0)};
   const a=artifact,response=a.response,meta=response?._meta,ledger=tool.fullToolData;
   if(meta?.finalMessage!==message.content.trim())continue;
   const time=Date.parse(a.timestamp),completed=Date.parse(a.metadata?.completedAt),began=Date.parse(tool.timestamp);
   const success=r=>r&&r.isError===false&&!r.error&&r.status!=='pending_approval'&&r.status!=='pending_execution'&&r.approvalRequired!==true&&Array.isArray(r.content)&&r.content.length===1&&r.content[0]?.type==='text'&&r.content[0]?.text==='Response delivered to the user.'&&r._meta?.toolName==='p1_system'&&r._meta?.action==='respond_to_user';
-  need(a.request?.toolName==='p1_system'&&a.request.arguments?.action==='respond_to_user'&&canonical(a.request.arguments)===canonical(tool.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.toolUseFileName===name&&a.metadata?.status==='completed'&&a.metadata?.isExecuting===false&&a.metadata?.approvalStatus!=='pending'&&a.metadata?.approvalStatus!=='rejected'&&(a.approvalRequired!==true||a.metadata?.approvalStatus==='approved')&&success(response)&&ledger&&success(ledger.response));
+  // The SDK row owns the canonical filename selector. Completion metadata in
+  // the actual private artifact does not redundantly store that filename.
+  need(a.request?.toolName==='p1_system'&&a.request.arguments?.action==='respond_to_user'&&canonical(a.request.arguments)===canonical(tool.arguments)&&a.isError===false&&a.metadata?.agentId===agentId&&a.metadata?.provider==='mcp'&&a.metadata?.status==='completed'&&a.metadata?.isExecuting===false&&a.metadata?.approvalStatus!=='pending'&&a.metadata?.approvalStatus!=='rejected'&&(a.approvalRequired!==true||a.metadata?.approvalStatus==='approved')&&success(response)&&ledger&&success(ledger.response));
   // SDK history deliberately retains the original start timestamp when merging
   // the completion row. The private artifact's completedAt is the terminal
   // observation; the delivered message must lie inside that real execution.
