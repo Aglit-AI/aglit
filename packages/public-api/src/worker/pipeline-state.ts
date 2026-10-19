@@ -1432,9 +1432,10 @@ export class PipelineState {
         const ticketSha256=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(original.ticket)))).map(v=>v.toString(16).padStart(2,'0')).join('');
         return this.ctx.storage.transactionSync(()=>{
           const current=this.read(job.id),fresh=this.read(job.targetJobId!),stage=this.listenerInspectionStage(fresh,job.expectedUpdatedAt!);
+          if(proof.kind==='aglit-windows-listener-handoff-stopped-v1'&&!(fresh?.listenerPlatform==='win'&&fresh.listenerUpdate?.version===3))throw new Conflict('Stopped original listener proof requires the Windows versioned owner');
           if(fresh!.listenerUpdate!.version===3&&proof.configurationSha256!==fresh!.listenerUpdate!.profile!.configurationDigest)throw new Conflict('Original Windows listener configuration changed');
           if(current?.state!=='running'||current.lease!==job.lease||(current.leaseExpiresAt??0)<Date.now()||stage.ticket!==original.ticket||stage.plan_digest!==original.plan_digest||proof.ticketSha256!==ticketSha256||proof.planDigest!==stage.plan_digest||proof.targetJobId!==fresh!.id||proof.targetUpdatedAt!==fresh!.updatedAt||proof.source!==fresh!.sha||proof.oldPid!==fresh!.listenerUpdate!.buildOldPid||proof.checkedAt<job.createdAt||Date.now()-proof.checkedAt>120000)throw new Conflict('Original listener inspection ownership changed');
-          const retired:PipelineJob={...fresh!,state:'failed',listenerHandoffInspection:proof,error:'Reconciled: original selector and listener remain unchanged; no successor was started. Preserved attempt and ticket are retired.'};this.save(retired);
+          const retired:PipelineJob={...fresh!,state:'failed',listenerHandoffInspection:proof,error:proof.kind==='aglit-windows-listener-handoff-stopped-v1'?'Reconciled: original selector remains unchanged; original listener and task engine are closed; no successor was started. Preserved attempt and ticket are retired.':'Reconciled: original selector and listener remain unchanged; no successor was started. Preserved attempt and ticket are retired.'};this.save(retired);
           const inspected:PipelineJob={...job,state:'succeeded',listenerHandoffInspection:proof,results:{}};this.save(inspected);
           return Response.json({job:inspected,listenerHandoffInspection:proof,ownershipRetained:false});
         });
