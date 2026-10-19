@@ -62,7 +62,19 @@ server.requestTimeout=30000;server.headersTimeout=10000;server.listen(18766,'127
 let operatorServer;
 if(recovery){
  const socketPath=require('node:path').join(config.stateDirectory,'native-recovery.sock');
- if(fs.existsSync(socketPath))throw Error('Original local operator socket already exists; inspect its owner');
+ if(fs.existsSync(socketPath)){
+  const previous=fs.lstatSync(socketPath);
+  if(!previous.isSocket()||previous.uid!==process.getuid()||previous.nlink!==1||(previous.mode&0o777)!==0o600)throw Error('Original local operator socket custody changed');
+  let unowned=false;
+  try{require('node:child_process').execFileSync('/usr/sbin/lsof',['-nP','-t','--',socketPath],{timeout:5000,stdio:['ignore','pipe','pipe']});}
+  catch(error){unowned=error.status===1&&!error.stdout?.length&&!error.stderr?.length;}
+  if(!unowned)throw Error('Original local operator socket still has an owner');
+  const current=fs.lstatSync(socketPath);
+  if(['dev','ino','uid','mode','nlink','mtimeMs','ctimeMs'].some(key=>current[key]!==previous[key]))throw Error('Original local operator socket changed during observation');
+  // Retain the exact closed inode after a reboot/crash; never unlink a live
+  // endpoint or any user file to make a replacement appear available.
+  fs.renameSync(socketPath,socketPath+'.retired-'+require('node:crypto').randomUUID());
+ }
  operatorServer=http.createServer(async(req,res)=>{
   res.setHeader('Cache-Control','private, no-store');res.setHeader('Content-Type','application/json');
   if(req.url!=='/api/pipeline/native-recovery'||req.headers.host!==origin.host||!['GET','POST'].includes(req.method)){res.writeHead(404);res.end();return;}
