@@ -116,6 +116,9 @@ const normalizeIceServerUrls = (urls: unknown): string | string[] | null => {
 };
 
 export const normalizeWebRtcIceServers = (value: unknown): RTCIceServer[] => {
+  // The authenticated local bridge explicitly disables public STUN/TURN.
+  // Missing or malformed legacy configuration retains the remote default.
+  if (Array.isArray(value) && value.length === 0) return [];
   if (!Array.isArray(value)) {
     return DEFAULT_WEBRTC_ICE_SERVERS.map(server => ({ ...server }));
   }

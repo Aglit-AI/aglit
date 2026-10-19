@@ -10,7 +10,7 @@ export function pipelineShell(nonce: string, cleanupCompleted: PipelineCleanupCo
   const specs = GENERATED_PUBLIC_API_ROUTE_SPECS;
   const external = (key: keyof typeof specs) => (specs[key].target === 'api' ? '/api' : '') + specs[key].pathTemplate;
   const routes = { snapshot: external('/pipeline'), commits: external('/pipeline/commits'),
-    command: external('/pipeline/commands'), control: external('/pipeline/controls'), serviceStatus:external('/pipeline/service-status'), serviceControl:external('/pipeline/service-controls') };
+    command: external('/pipeline/commands'), control: external('/pipeline/controls'), storeReviewNote: external('/pipeline/store-review-note'), serviceStatus:external('/pipeline/service-status'), serviceControl:external('/pipeline/service-controls') };
   return managementDocument(nonce, {
     title: 'Aglit Pipelines', eyebrow: 'Aglit / Release operations',
     headingHtml: '<span id="pipeline-title">Pipelines</span> <span id="cd-badge" class="status cd-badge" hidden></span>',

@@ -3,7 +3,7 @@
     "name": "Aglit AI",
     "slug": "aglit-mobile-app",
     "owner": "aglit-ai",
-    "version": "1.0.277",
+    "version": "1.0.278",
     "orientation": "default",
     "scheme": "aglit-ai",
     "userInterfaceStyle": "automatic",
@@ -26,7 +26,6 @@
       "googleServicesFile": "./ios/AglitAI/GoogleService-Info.plist",
       "usesAppleSignIn": true,
       "infoPlist": {
-        "UISupportedExternalAccessoryProtocols": ["com.yubico.ylp"],
         "AglitAPNsEnvironment": "$(APS_ENVIRONMENT)",
         "CFBundleURLTypes": [
           {
@@ -70,7 +69,7 @@
       "associatedDomains": [
         "applinks:console.aglit.ai"
       ],
-      "buildNumber": "391",
+      "buildNumber": "392",
       "entitlements": {
         "com.apple.developer.nfc.readersession.formats": [
           "TAG"

@@ -47,6 +47,8 @@ run_worker_first = ["/*", "!/assets/*", "!/favicon.png", "!/remote-access/assets
 
 # Environment variables for main API worker
 [vars]
+# Enabled only with the stored-namespace rename after this wrapper is live.
+PIPELINE_DEVICE_SERVICE_READY = "0"
 MUSIC_WORKER_OWNER_ID = "google_100000000000000000001"
 MUSIC_ENABLED_DEVICE_ID = "ac89116073c26299"
 ENVIRONMENT = "production"

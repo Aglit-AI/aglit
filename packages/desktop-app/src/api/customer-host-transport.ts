@@ -4,6 +4,7 @@ import type {CustomerHostChatReadScope,CustomerHostChatReadReceipt} from '../../
 import type {CustomerHostRequest as NativeRequest,CustomerHostResponse as NativeResponse,CustomerHostStreamEvent as StreamEvent,CustomerHostVoiceQuery,CustomerHostVoiceEvent,CustomerHostVoiceFrame,CustomerHostConnectionState} from '../../../host-setup-shared/src/contracts/customer-host-sdk';
 type HostBridge={supportsChatRead?():boolean;chatReadScope?():CustomerHostChatReadScope|null;onChatReadInvalidated?(listener:()=>void):()=>void;openVoice?(query:CustomerHostVoiceQuery,listener:(event:CustomerHostVoiceEvent)=>void):Promise<{send(frame:CustomerHostVoiceFrame):Promise<void>;close():void}>;getConnectionState():Promise<{version:1;state:'setup'|'ready'|'unavailable'}>;request(input:NativeRequest):Promise<NativeResponse>;openStream(input:NativeRequest,listener:(event:StreamEvent)=>void):Promise<()=>void>};
 let localView=false;
+let configuredLocalAgent:string|null=null;
 let observedBridge:HostBridge|null=null;
 let unsubscribeChat:(()=>void)|undefined;
 const chatResponses=new WeakMap<Response,CustomerHostChatReadReceipt>();
@@ -26,9 +27,14 @@ let transportGeneration=0;
 const transportListeners=new Set<()=>void>();
 export const customerHostTransportGeneration=()=>transportGeneration;
 export const subscribeCustomerHostTransport=(listener:()=>void)=>{transportListeners.add(listener);return()=>{transportListeners.delete(listener);};};
-const setLocalView=(next:boolean)=>{if(next===localView)return;localView=next;transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* Presentation observers cannot interrupt transport selection. */}}};
+const setLocalView=(next:boolean)=>{if(!next)configuredLocalAgent=null;if(next===localView)return;localView=next;transportGeneration++;for(const listener of transportListeners){try{listener();}catch{/* Presentation observers cannot interrupt transport selection. */}}};
 /** Presentation/transport selection only. Native main and guest SDK authenticate every operation. */
 export const isCustomerHostGuestView=()=>localView&&Boolean(customerHostBridge());
+/** Compare native presentation scope only after the original guest authenticated the read. */
+export function customerHostChatDeviceMatches(expected:string|null|undefined,observed:string|null|undefined,agentId:string|null|undefined):boolean{
+ if(!observed||observed===expected)return true;
+ return isCustomerHostGuestView()&&configuredLocalAgent!==null&&agentId===configuredLocalAgent&&expected===`agent:${configuredLocalAgent}`&&/^[a-f0-9]{16}$/.test(observed);
+}
 export function customerHostBridge():HostBridge|null {
  const bridge=typeof window!=='undefined'?(window as unknown as {electronAPI?:{customerHost?:HostBridge}}).electronAPI?.customerHost:null;
  return bridge&&['getConnectionState','request','openStream'].every(key=>typeof bridge[key as keyof HostBridge]==='function')?bridge:null;
@@ -46,6 +52,9 @@ function operation(method:string,path:string,body:unknown):NativeRequest {
  const pathname=target.pathname.startsWith('/api/')?target.pathname.slice(4):target.pathname;
  const matched=matchRoute(method.toUpperCase(),pathname);
  if(!matched||!(RUNTIME_API_ROUTE_DEFS[matched.operationId].localSdkAlternative===true||RUNTIME_API_ROUTE_DEFS[matched.operationId].security.includes('localSdk')))throw Error('Native SDK operation unavailable');
+ // The employee selector uses a presentation-only ID for this original guest.
+ // Keep real/foreign device selectors and duplicate queries for native scope validation.
+ if(configuredLocalAgent&&target.searchParams.getAll('deviceId').length===1&&target.searchParams.get('deviceId')===`agent:${configuredLocalAgent}`)target.searchParams.delete('deviceId');
  const query:Record<string,string|string[]>={};for(const key of new Set(target.searchParams.keys())){const values=target.searchParams.getAll(key);query[key]=values.length===1?values[0]:values;}
  return{version:1,operationId:matched.operationId,pathParams:matched.params,query,...(body===undefined?{}:{body})};
 }
@@ -114,5 +123,6 @@ export async function customerHostConfiguredAgent():Promise<string>{
  if(!response.ok)throw Error('Mini computer agent is unavailable');
  const data=await response.json() as {agents?:Array<{id?:unknown}>};
  if(!Array.isArray(data.agents)||data.agents.length!==1||typeof data.agents[0]?.id!=='string'||!data.agents[0].id||data.agents[0].id.length>256)throw Error('One original mini computer agent is required');
- return data.agents[0].id;
+ configuredLocalAgent=data.agents[0].id;
+ return configuredLocalAgent;
 }

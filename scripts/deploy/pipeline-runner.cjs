@@ -985,9 +985,11 @@ async function execute(job,supervision=null){
    const kind=listeningBuilds?'build':'commands';
    if(process.platform==='win32'){
     const handoff=require('./pipeline-windows-listener-handoff.cjs');
-    await handoff.acknowledgeWindowsListenerStartup();
-    // The native operator persists the verified wrappers after the real ready
-    // receipts. Neither successor may claim work while its pair is incomplete.
+    const verified=await handoff.acknowledgeWindowsListenerStartup();
+    // Persist only this process's completed native/backend acknowledgement;
+    // the pair gate must never depend on an operator reconstructing its result.
+    if(verified)atomicPrivateJson(process.env.AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF,verified);
+    // Neither successor may claim work while its pair is incomplete.
     while(!stopping&&process.env.AGLIT_PIPELINE_WINDOWS_LISTENER_HANDOFF&&!handoff.windowsHandoffPairReady())await pause(500);
    }else{
     const handoff=require('./pipeline-listener-update.cjs');

@@ -17,7 +17,7 @@ if(recoverySource){
  if(!require('node:path').isAbsolute(recoverySource)||fs.realpathSync(recoverySource)!==recoverySource)throw Error('Original native recovery source unavailable');
  recovery=require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-native-recovery.cjs')).createNativeRecovery({config,configPath:process.env.AGLIT_PIPELINE_RUNNER_CONFIG,root:recoverySource});
 }
-const allowed=new Set(['/','/pipeline','/pipeline/login','/api/pipeline','/api/pipeline/commits','/api/pipeline/commands','/api/pipeline/controls','/api/pipeline/service-status','/api/pipeline/service-controls','/auth/email/request-code','/auth/email/verify-code']);
+const allowed=new Set(['/','/pipeline','/pipeline/login','/api/pipeline','/api/pipeline/commits','/api/pipeline/commands','/api/pipeline/controls','/api/pipeline/service-status','/api/pipeline/service-controls','/api/pipeline/store-review-note','/auth/email/request-code','/auth/email/verify-code']);
 const server=http.createServer(async(req,res)=>{
  try{
   res.setHeader('Cache-Control','private, no-store');

@@ -710,3 +710,14 @@ share-tracked-review-media.py shared 5,120 original tracked images on Agle; a
 complete native census reduced that pool's private allocation from 2.81 GB to
 29.7 MB with all original media receipts paired. Remaining non-media records were
 preserved. Record actual filesystem free bytes separately from shared allocation.
+
+Mac restart recovery is another app-copy writer. The controller preparation and
+three rollback/marker repairs previously used `cp -cR` or `shutil.copytree`;
+`cp -c` can fall back to full copying. Route all four through the same native
+`COPYFILE_CLONE_FORCE` implementation. Ship its exact reviewed helper with the
+committed deploy support and embedded retention source, including the scheduled
+collector after its source checkout retires. Native qualification of the direct
+and bundled collector cloned the original signed 1.87 GB app with zero private
+payload bytes, complete native accounting and valid deep strict signing.
+Preserve no-replace publication and all source, signature, marker and health
+checks. This proof does not establish adoption by installed fleet collectors.

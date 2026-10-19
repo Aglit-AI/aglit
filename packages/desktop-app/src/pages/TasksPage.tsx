@@ -3584,11 +3584,11 @@ export const TasksPage = React.memo(function TasksPage() {
                 work.
               </p>
             </div>
-            <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-1.5 lg:gap-2">
+            <div className="aglit-tasks-actions relative flex min-w-0 flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition lg:hidden ${
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition sm:h-10 sm:w-10 lg:hidden ${
                   mobileTaskSearchOpen || taskSearch
                     ? 'border-neutral-950 bg-neutral-950 text-white'
                     : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
@@ -3625,6 +3625,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 <Filter className="h-4 w-4" aria-hidden="true" />
               </button>
               <PendingApprovalsButton
+                variant="toolbar"
                 identity={JSON.stringify([
                   currentUserEmail,
                   teamConfigurationId,
