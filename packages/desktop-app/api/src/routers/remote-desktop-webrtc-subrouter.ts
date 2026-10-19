@@ -6,6 +6,7 @@ import { RegisteredDeviceVideoMetadata } from '../services/devices/registered-de
 import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
 import { container } from 'tsyringe';
 import { registeredDeviceScopeMiddleware, type RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { customerGuestConsoleReceipt } from '../middleware/customer-guest-console-authorization';
 import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,
@@ -98,6 +99,17 @@ const readWorkerIceServersHeader = (req: RemoteAccessRequest): unknown => {
     console.warn('[RemoteDesktopWebRtcSubrouter] Ignoring invalid worker ICE header:', error);
     return null;
   }
+};
+
+const resolveRequestIceServers = async (req: RemoteAccessRequest) => {
+  const localGuest = customerGuestConsoleReceipt(req);
+  if (localGuest) {
+    // Only the enrolled, private SDK boundary can issue this receipt. A body,
+    // query parameter or worker header cannot select local transport authority.
+    await localGuest.assertCurrent();
+    return [];
+  }
+  return resolveRemoteDesktopWebRtcIceServersAsync(readWorkerIceServersHeader(req));
 };
 
 const decryptRemoteAccessBodyIfNeeded = (
@@ -704,9 +716,7 @@ export function addRemoteDesktopWebRtcRoutes(
         ) {
           return;
         }
-        const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
-          readWorkerIceServersHeader(req)
-        );
+        const iceServers = await resolveRequestIceServers(req);
         const webrtc = getRemoteDesktopWebRtcService();
         const fanout = getCloudflareStreamFanout(requestedTarget);
         const hostTarget = fanout
@@ -864,9 +874,7 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!streamId) {
           return res.status(400).json({ success: false, error: 'streamId is required' });
         }
-        const iceServers = await resolveRemoteDesktopWebRtcIceServersAsync(
-          readWorkerIceServersHeader(req)
-        );
+        const iceServers = await resolveRequestIceServers(req);
         console.log(`📡 [${logPrefix}] WebRTC session create:start`, {
           chatSessionId,
           agentId: requestAgentId,

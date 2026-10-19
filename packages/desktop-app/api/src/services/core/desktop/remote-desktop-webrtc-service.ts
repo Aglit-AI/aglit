@@ -1267,7 +1267,9 @@ export class RemoteDesktopWebRtcService {
       agentId: normalizedAgentId,
       streamId,
       target,
-      ...(Array.isArray(iceServers) && iceServers.length > 0
+      // An explicit empty list is the authenticated local guest's host-only
+      // policy. Persist it so discovery and reconnect never restore public ICE.
+      ...(Array.isArray(iceServers)
         ? { iceServers: cloneIceServers(iceServers) }
         : {}),
       createdAt: now,
