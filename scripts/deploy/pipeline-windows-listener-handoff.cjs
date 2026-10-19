@@ -100,7 +100,7 @@ async function operation(op,p){
   return heldPrivate([config[role],config.ingressCredentialPath],async credentials=>{
    const expectedRole=role==='commandCredentialPath'?'commands':'build';for(const[entry,expected]of [[credentials[0],p.credentials.find(c=>c.role===expectedRole)],[credentials[1],p.credentials.find(c=>c.role==='ingress')]])if(!expected||entry.file!==expected.file||entry.digest!==expected.sha256)throw Error('Frozen Windows operation credential changed');
    const token=credentials[0].bytes.toString('utf8').trim(),ingress=credentials[1].bytes.toString('utf8').trim();if(!/^[\x21-\x7e]{16,8192}$/.test(token)||!/^[\x21-\x7e]{16,8192}$/.test(ingress))throw Error('Original Windows listener role credentials unavailable');
-   let response;try{response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({...op,...(!ready?{lease}:{})}),redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('Windows listener operation uncertain; inspect status, never replay');}
+   let response;try{response=await fetch(require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config),{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({...op,...(!ready?{lease}:{})}),redirect:'error',signal:AbortSignal.timeout(20000)});}catch{throw Error('Windows listener operation uncertain; inspect status, never replay');}
    if(!response.ok)throw Error('Windows listener operation denied or uncertain');const text=await boundedResponse(response,32768);return JSON.parse(text);
   });
  },configurationPath);

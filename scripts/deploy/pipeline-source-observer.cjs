@@ -131,6 +131,10 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
    if(publish)await api({action:'source',source:enriched});
    // Source changes have their own exact GitHub proof, independent of native host admissions.
    if(buildPlatform==='mac')await reportChanges(source,cursor,verifiedCommits[0]);
+   // The original installed listener may advance its local engine only after
+   // the existing handoff job is verified. A deferred update cannot publish or
+   // replay a native release and never performs a cloud status read.
+   if(buildPlatform==='mac')try{await require('./pipeline-device-upgrade.cjs').updateDeviceEngine(config);}catch{}
    return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:observed.iosReviewSubmissionSupported===true&&selected.review,iosAutomaticPublicationObserved:observed.iosAutomaticPublicationSupported===true&&selected.automaticPublication,iosCompileOnlyObserved:observed.iosCompileOnlySupported===true&&selected.compileOnly};
   };
  return reportSource;
@@ -149,7 +153,7 @@ if(require.main===module){
   const [token,ingress]=credentials.map(bytes=>bytes.toString('utf8').trim());
   if(!token||!ingress)throw Error('Existing native source credentials required');
   const api=async body=>{
-   const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+   const response=await fetch(require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config),{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error('Source observation denied');return response.json();
   };
   const observed=await createSourceObserver({config,buildPlatform:platform,api,mobileSourceSha:args[0]==='--verify-mobile-source'?args[1]:undefined,sourceMetadataOnly:args[0]==='--source-metadata-only'})();

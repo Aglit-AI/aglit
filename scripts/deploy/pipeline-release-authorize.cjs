@@ -15,7 +15,7 @@ async function authorizePipelineRelease(listenerPreparationOnly=false){
  // A transport failure cannot authorize a side effect. Retry the same lease
  // boundedly; explicit denial, changed ownership and invalid responses stop.
  for(let attempt=0;attempt<3;attempt++){
-  try{response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({action:'authorize',jobId:value.jobId,lease:value.lease}),signal:AbortSignal.timeout(20000)});break;}
+  try{response=await fetch(require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config),{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify({action:'authorize',jobId:value.jobId,lease:value.lease}),signal:AbortSignal.timeout(20000)});break;}
   catch(error){if(attempt===2||!(error instanceof TypeError||['TimeoutError','AbortError'].includes(error?.name)))throw Error('Pipeline release authorization transport unavailable; retained outputs remain protected');await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));}
  }
  if(!response.ok)throw Error('Pipeline release authorization denied; no upload started');
@@ -31,7 +31,7 @@ async function pipelineListenerOperation(operation){
  if(Object.keys(value).some(k=>!['jobId','lease','configPath'].includes(k))||value.jobId!==process.env.AGLIT_PIPELINE_RESOURCE_JOB_ID||typeof value.lease!=='string'||!value.lease||typeof value.configPath!=='string')throw Error('Original listener authorization changed');
  const config=JSON.parse(fs.readFileSync(value.configPath,'utf8'));
  if(!['listener-prepare','listener-attempt','listener-status'].includes(operation.action)||Object.keys(operation).some(k=>!['action','planDigest','oldPid','ticket','listenerKind'].includes(k)))throw Error('Unknown listener operation');
- const response=await fetch('https://pipeline.aglit.ai/api/pipeline/runner',{method:'POST',headers:{Authorization:'Bearer '+fs.readFileSync(config.buildCredentialPath,'utf8').trim(),'x-aglit-pipeline-ingress':fs.readFileSync(config.ingressCredentialPath,'utf8').trim(),'Content-Type':'application/json'},body:JSON.stringify({...operation,jobId:value.jobId,lease:value.lease}),redirect:'error',signal:AbortSignal.timeout(20000)});
+ const response=await fetch(require('./pipeline-runner-endpoint.cjs').pipelineRunnerEndpoint(config),{method:'POST',headers:{Authorization:'Bearer '+fs.readFileSync(config.buildCredentialPath,'utf8').trim(),'x-aglit-pipeline-ingress':fs.readFileSync(config.ingressCredentialPath,'utf8').trim(),'Content-Type':'application/json'},body:JSON.stringify({...operation,jobId:value.jobId,lease:value.lease}),redirect:'error',signal:AbortSignal.timeout(20000)});
  if(!response.ok)throw Error('Original listener operation denied or uncertain');return response.json();
 }
 async function authorizeNativeRecovery(){

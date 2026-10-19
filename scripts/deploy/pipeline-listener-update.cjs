@@ -214,10 +214,22 @@ async function prepareListenerSource({config,source,jobId,run}){
  // Only this fresh preparation may create lifecycle custody. Historical
  // snapshots without a receipt remain protected rather than being adopted.
  const closeTooling=fresh?require('./pipeline-tooling-retention.cjs').registerTooling(config,sourceRoot,jobId):()=>{};
+ // Prepare the device-owned engine inside the existing guarded listener job.
+ // The live service only loads this hash-checked bundle after handoff verifies.
+ const serviceDirectory=path.join(config.stateDirectory,'device-service');
+ if(fs.existsSync(path.join(serviceDirectory,'installation.json')))await require(path.join(sourceRoot,'scripts/deploy/pipeline-device-build.cjs')).buildDeviceEngine({root:sourceRoot,config,source,directory:serviceDirectory});
  return{sourceRoot,closeTooling};
 }
 function readHandoff(file){const data=JSON.parse(regular(file).bytes);validate(data);if(hash(JSON.stringify(data.plan))!==data.planDigest)throw Error('Original listener plan digest changed');return data;}
 function writeHandoff(file,value,exclusive=false){validate(value);if(exclusive){fs.writeFileSync(file,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});return;}const old=readHandoff(file);if(old.planDigest!==value.planDigest||old.ticket!==value.ticket)throw Error('Original listener plan owner changed');const temp=file+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
+function verifyDeviceServiceProfile({root,config,configPath}){
+ if(JSON.stringify(JSON.parse(regular(configPath).bytes))!==JSON.stringify(config)||process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath)throw Error('Original device service profile unavailable');
+ privateDirectory(config.stateDirectory);assertOriginalDevice(root,config);credentialFiles(config);
+ const source=native('git',['-C',root,'rev-parse','HEAD']);sourceIdentity(config,root,source);
+ const dependencyRequire=createRequire(path.join(config.runnerDependencyRoot||config.repo,'package.json'));
+ if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned service transport unavailable');
+ return source;
+}
 function verifyUpdaterProfile({root,config,configPath}){
  if(JSON.stringify(JSON.parse(regular(configPath).bytes))!==JSON.stringify(config)||process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath)throw Error('Original updater profile unavailable');
  privateDirectory(config.stateDirectory);assertOriginalDevice(root,config);credentialFiles(config);
@@ -391,4 +403,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={verifyDeviceServiceProfile,inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};

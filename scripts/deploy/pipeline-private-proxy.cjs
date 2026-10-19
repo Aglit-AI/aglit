@@ -8,6 +8,7 @@ if(origin.protocol!=='https:'||origin.hostname!=='agle.tailnet.ts.net'||origin.p
 const token=fs.readFileSync(config.ingressCredentialPath,'utf8').trim();
 if(!/^[a-f0-9]{64}$/.test(token))throw Error('Private ingress credential unavailable');
 const upstream='https://pipeline.aglit.ai';
+const deviceRunner=require('./pipeline-device-runner-proxy.cjs').createDeviceRunnerProxy(config);
 let recovery;
 const recoverySource=process.env.AGLIT_PIPELINE_NATIVE_RECOVERY_SOURCE;
 if(recoverySource){
@@ -16,12 +17,13 @@ if(recoverySource){
  if(!require('node:path').isAbsolute(recoverySource)||fs.realpathSync(recoverySource)!==recoverySource)throw Error('Original native recovery source unavailable');
  recovery=require(require('node:path').join(recoverySource,'scripts/deploy/pipeline-native-recovery.cjs')).createNativeRecovery({config,configPath:process.env.AGLIT_PIPELINE_RUNNER_CONFIG,root:recoverySource});
 }
-const allowed=new Set(['/','/pipeline','/pipeline/login','/api/pipeline','/api/pipeline/commits','/api/pipeline/commands','/api/pipeline/controls','/auth/email/request-code','/auth/email/verify-code']);
+const allowed=new Set(['/','/pipeline','/pipeline/login','/api/pipeline','/api/pipeline/commits','/api/pipeline/commands','/api/pipeline/controls','/api/pipeline/service-status','/api/pipeline/service-controls','/api/pipeline/store-review-note','/auth/email/request-code','/auth/email/verify-code']);
 const server=http.createServer(async(req,res)=>{
  try{
   res.setHeader('Cache-Control','private, no-store');
   if(req.headers.host!==origin.host||!req.url?.startsWith('/')||req.url.startsWith('//')){res.writeHead(404);res.end();return;}
   const url=new URL(req.url,origin);
+  if(await deviceRunner.handle(req,res))return;
   if(url.pathname==='/pipeline/login'&&req.method==='GET'){
    const nonce=require('node:crypto').randomUUID();res.setHeader('Content-Type','text/html');
    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
@@ -56,6 +58,7 @@ const server=http.createServer(async(req,res)=>{
   res.writeHead(response.status);res.end(Buffer.from(await response.arrayBuffer()));
  }catch{if(!res.headersSent)res.writeHead(502);res.end();}
 });
+server.on('upgrade',(req,socket,head)=>deviceRunner.upgrade(req,socket,head));
 server.requestTimeout=30000;server.headersTimeout=10000;server.listen(18766,'127.0.0.1');
 // Local operator access uses the original private state directory, never a URL
 // served by Tailscale. Its existing human/session/policy checks remain mandatory.
@@ -88,4 +91,4 @@ if(recovery){
  operatorServer.requestTimeout=30000;operatorServer.headersTimeout=10000;
  operatorServer.listen(socketPath,()=>fs.chmodSync(socketPath,0o600));
 }
-for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{server.close();operatorServer?.close();});
+for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>{deviceRunner.close();server.close();operatorServer?.close();});

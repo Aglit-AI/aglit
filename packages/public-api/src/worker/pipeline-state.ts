@@ -31,6 +31,7 @@ import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 import { sdkReadinessUnknown, parseHostControllerReceipt, parsePipelineCommand, parseInventory, parseObservation, parseMaintenanceRequest, parseMaintenanceCapacity, parseMaintenanceCompletion, pipelineCleanupCompleted, pipelineIndependentNativeHostBuild, strictObject, idPattern, pipelineOwnedDeviceIds, retainedWorkOnly, type PipelineCommand, type PipelineInventory, type PipelineObservation, type PipelineJob } from './pipeline-contract';
 export type PipelineEnv = {
+  PIPELINE_DEVICE_SERVICE_READY?: string;
   PIPELINE_STATE?: import('@cloudflare/workers-types').DurableObjectNamespace;
   PIPELINE_INGRESS_TOKEN?: string; PIPELINE_GITHUB_TOKEN?: string; PIPELINE_RUNNER_TOKEN?: string; PIPELINE_BUILD_TOKEN?: string;
 };
@@ -778,6 +779,9 @@ export class PipelineState {
       if (current.state === 'dispatching') { current.state = 'uncertain'; current.error = 'GitHub dispatch was not confirmed; reconcile workflow runs before creating another build'; this.save(current); }
     }
   }
+  async acceptRunnerSocket(request: Request, socket: import('@cloudflare/workers-types').WebSocket): Promise<Response | undefined> {
+    return this.runnerSockets.accept(request,socket);
+  }
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket')
       return this.runnerSockets.connect(request);
@@ -1215,6 +1219,9 @@ export class PipelineState {
         if (created && job.action === 'build' && job.state === 'dispatching') this.ctx.waitUntil(this.dispatchBuild(job));
         return Response.json({ job });
       }
+      // Future API operations travel through the device bridge unchanged.
+      // An unrecognized operation must never inherit a runner action's scope.
+      if(operation!=='runner'&&operation!=='build-runner')throw Error('Unknown Pipeline operation');
       if(operation==='build-runner'&&(body as {action?:string}).action==='cd-cursor'){
         strictObject(body,['action']);return Response.json({version:1,platformHostSourceObservationSupported:true,headSha:this.cdCursor()?.head_sha??null,mobileSourceShas:[...new Set(this.cdTargets().filter(t=>isMobileCdResource(t.resource_id)).map(t=>t.desired_sha))]});
       }
