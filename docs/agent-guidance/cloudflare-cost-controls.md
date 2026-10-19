@@ -112,3 +112,20 @@ flowchart LR
   E --> F
   F --> G[Separate final authorization: fresh exact-job read and original pin query]
 ```
+
+Pipeline SQL cost diagnostics use request-scoped AsyncLocalStorage for HTTP,
+WebSocket runner frames and alarms. Native SQL cursors are returned unchanged;
+row counters are read after the operation consumes them. Operations reading at
+least 2,000 rows always emit `[PipelineSqlCost]`; smaller operations are sampled
+at 1/128. Each event includes the operation/action from closed allowlists, total
+SQL rows read/written, call count and the top three static SQL fingerprints.
+It excludes bindings, result data, job/device IDs, source revisions and credentials.
+The collector holds at most 512 cursor references per operation and reports an
+omitted count if that bound is exceeded. Its diagnostic failures cannot replace
+a runner result or lease outcome. It adds no database queries or writes.
+
+This identifies expensive production operations before changing their cadence,
+ownership or release guards. A SQL fingerprint is the eight-digit unsigned
+FNV-1a hash of the exact statement text (UTF-16 code units); map it against source
+or a bounded native replay. Cloudflare account totals remain the authority for
+overall usage, and log sampling is not a substitute for those totals.

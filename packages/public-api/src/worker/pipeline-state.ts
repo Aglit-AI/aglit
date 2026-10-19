@@ -1,3 +1,4 @@
+import { pipelineSqlCost } from './pipeline-sql-cost';
 import {unmutatedListenerTarget,parseListenerInspection} from './pipeline-listener-inspection';
 import {nativeCommandDeviceIds,nativeLocalWindowsCommandSupported,nativePendingQuery} from './pipeline-native-command-routing';
 import {parseWindowsDesktopProfile,sameWindowsDesktopProfile,nativeDesktopAdmissionMatches,originalNativeListenerPlatform,validNativeListenerPredecessor,recordNativeListenerPredecessor,nativeCommandScopeMatches,windowsDesktopDevice,windowsDesktopHost,type NativeDesktopQualification} from './pipeline-desktop-qualification';
@@ -78,6 +79,7 @@ function priorWebPublicationIsQuarantined(job: PipelineJob, nextSha: string, che
   return priorWebPublicationInspectionMatches(job,nextSha,check)&&Date.now()-check!.reconciliation!.checkedAt<120000;
 }
 export class PipelineState {
+  private sqlCost: ReturnType<typeof pipelineSqlCost>;
   private policies:PipelinePolicies;
   private hostCd:PipelineHostCd;
   private desktopCd:PipelineDesktopCd;
@@ -92,6 +94,8 @@ export class PipelineState {
     return this.nativeWindowsDesktopQualified&&target.deviceIds.length===1&&target.deviceIds[0]===windowsDesktopDevice?'win':null;
   }
   constructor(private ctx: DurableObjectState, private env: PipelineEnv) {
+    this.sqlCost=pipelineSqlCost(ctx);
+    this.ctx=ctx=this.sqlCost.ctx;
     this.policies=new PipelinePolicies(ctx);
     this.runnerSockets=new PipelineRunnerSockets(ctx, env, (proof,channel,ticket)=>{
       const job=this.read(proof.jobId),build=channel==='builds';
@@ -777,7 +781,10 @@ export class PipelineState {
       return this.runnerSockets.connect(request);
     return this.dispatchPayload(await request.json().catch(() => null));
   }
-  private async dispatchPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
+  private dispatchPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
+    return this.sqlCost.run(value,()=>this.dispatchMeasuredPayload(value,nativeBuild));
+  }
+  private async dispatchMeasuredPayload(value: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     this.nativeMacDesktopQualified=await this.runnerSockets.nativeMacQualified();
     this.nativeWindowsDesktopQualified=await this.runnerSockets.nativeWindowsQualified();
     const payload = value as {operation?:string;body?:{action?:string;results?:{deviceId:string}[];observations?:{deviceId:string}[]}} | null;
@@ -893,7 +900,7 @@ export class PipelineState {
     });
     return {full:reasons.length===0,headSha:cursor?.head_sha??null,reasons,targets:projected};
   }
-  async alarm(): Promise<void> { this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake(); }
+  async alarm(): Promise<void> { return this.sqlCost.run({operation:'alarm'},async()=>{this.expireRunnerLeases(); await this.scheduleCd(); await this.notifyQueuedRunners(); await this.scheduleRunnerWake();}); }
   private async handleRequest(payload: unknown,nativeBuild?:NativeDesktopQualification): Promise<Response> {
     try {
       const { operation, body, actor } = payload as { operation: string; body: unknown; actor?: string };
