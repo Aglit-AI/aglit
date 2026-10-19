@@ -101,3 +101,24 @@ versioned worker/schema blobs match the current admitted checkout byte for byte
 and retain their pinned hashes. Changed sources, unrelated revisions or changed
 compiler receipts reject before disk effects. Tooling receipts identify the
 actual tooling revision; signed worker receipts are never rewritten.
+
+## Standalone enrollment worker admission
+
+The signed compilation bundle retains its main executable for provenance only.
+That executable seals the bundle Info.plist and resources and must never be
+extracted into the guest's flat executable layout. The producer signs a new copy
+of the same observed compiler output outside any bundle, retaining its exact
+code prefix, publisher, hardened runtime, timestamp and empty entitlements. It
+strict-verifies a byte-identical relocated copy under a private admission root at
+`usr/local/libexec/aglit-customer/customer-guest-enrollment`, requiring unbound
+Info.plist and resources. No produced helper is executed by this producer.
+
+The independent worker is sealed at
+`Contents/Resources/Standalone/customer-guest-enrollment`, with a closed
+`standalone-worker-receipt.json` binding the actual compilation manifest, unsigned
+binary, code prefix and signed bytes. Native admission requires this layout and
+selects only this independently signed worker for installation. Legacy bundles
+without this admission reject rather than silently falling back to their main
+executable. The offline installer repeats strict verification at the actual
+mounted guest path before writing its final receipt; its recipe binds the
+standalone admission hash. Neither receipt asserts first boot or qualification.

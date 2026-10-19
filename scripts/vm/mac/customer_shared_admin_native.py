@@ -18,6 +18,8 @@ IDENTIFIER = "ai.aglit.customer.shared-admin-native-v1"
 IDENTITY = "Developer ID Application: Aglit AI, Inc. (8DVJD3J343)"
 BUNDLE_NAME = "AglitSharedAdminNative.bundle"
 MANIFEST = "compilation-receipt.json"
+STANDALONE_WORKER = "Standalone/customer-guest-enrollment"
+STANDALONE_RECEIPT = "standalone-worker-receipt.json"
 AGENT_SHA256 = "8bbbffe09d207164cbabc06a2b2f5085e041290e75247d28db0a0e1fa852646e"
 SOURCES = {
     "scripts/vm/mac/customer-guest-pristine-enrollment-v3-native.swift": "5ce05c9af3a29e38dafadc68b1e91c6b589a3f1c8add4b7d1b2dca35a4fe560f",
@@ -150,6 +152,51 @@ def native_signature(ctx, path, architectures, bundle=False):
                 re.search(rb"^Timestamp=(?!none$|not set$|missing$|invalid$).{1,256}$", output, re.M | re.I) is not None, "signature")
 
 
+def standalone_worker_signature(ctx, path):
+    """The distributed flat worker must not depend on a surrounding bundle."""
+    native_signature(ctx, path, ("arm64",))
+    details = ctx["command"](["/usr/bin/codesign", "--display", "--verbose=4", "--arch", "arm64", str(path)], merge_stderr=True)
+    require(re.findall(rb"^Info\.plist=.*$", details, re.M) == [b"Info.plist=not bound"] and
+            re.findall(rb"^Sealed Resources=.*$", details, re.M) == [b"Sealed Resources=none"], "standalone-signature")
+    entitlements = ctx["command"](["/usr/bin/codesign", "--display", "--entitlements", ":-", "--arch", "arm64", str(path)])
+    require(not entitlements or plistlib.loads(entitlements) == {}, "signature")
+
+
+def sign_standalone_worker(ctx, custody, job, unsigned, compiled):
+    """Sign a NEW copy, outside every bundle, then verify its exact flat layout.
+
+    This never executes the worker or mutates a retained binary. The canonical
+    producer supplies its held, observed compiler output and fixed code prefix.
+    """
+    require(sha(unsigned) == compiled["binarySha256"] and len(unsigned) == compiled["binaryBytes"], "compiler")
+    ctx["macho"](unsigned, 16777228, 0, compiled["codePrefixSha256"])
+    staging = job / "standalone-signing"
+    os.mkdir(staging, 0o700)
+    custody.hold(staging, directory=True)
+    file = staging / "customer-guest-enrollment"
+    new_file(file, unsigned, 0o755)
+    custody.stable()
+    ctx["command"](["/usr/bin/codesign", "--force", "--sign", IDENTITY, "--options", "runtime", "--timestamp", str(file)], seconds=120)
+    standalone_worker_signature(ctx, file)
+    signed = ctx["read"](custody.hold(file, maximum=1048576), 1048576)
+    ctx["macho"](signed, 16777228, 0, compiled["codePrefixSha256"])
+    # Relative to a new private admission root, this is the exact installed
+    # guest layout. No Info.plist, CodeResources, bundle ancestor or symlink.
+    relocation = job / "standalone-relocation"
+    current = relocation
+    for part in (None, "usr", "local", "libexec", "aglit-customer"):
+        if part is not None:
+            current = current / part
+        os.mkdir(current, 0o700)
+        custody.hold(current, directory=True)
+    relocated = current / "customer-guest-enrollment"
+    new_file(relocated, signed, 0o755)
+    require(ctx["read"](custody.hold(relocated, maximum=1048576), 1048576) == signed, "custody")
+    standalone_worker_signature(ctx, relocated)
+    custody.stable()
+    return signed
+
+
 def source_closure(ctx, custody, source_commit, extra):
     git = ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "safe.directory=" + str(REPO)]
     require(ctx["command"](git + ["rev-parse", "HEAD"]).strip().decode() == source_commit and
@@ -168,7 +215,8 @@ def admit_bundle(ctx, custody, bundle, manifest_sha256, source_commit):
     directories = {"": {"Contents"}, "Contents": {"Info.plist", "MacOS", "Helpers", "Resources", "_CodeSignature"},
                    "Contents/MacOS": {"customer-guest-enrollment"},
                    "Contents/Helpers": {"tart-guest-agent", "customer-guest-desktop-observer", "customer-mac-vnc-client"},
-                   "Contents/Resources": {MANIFEST, "customer-guest-pristine-enrollment-v3.schema.json", "customer-mac-desktop-continuation-v3.schema.json"},
+                   "Contents/Resources": {MANIFEST, STANDALONE_RECEIPT, "Standalone", "customer-guest-pristine-enrollment-v3.schema.json", "customer-mac-desktop-continuation-v3.schema.json"},
+                   "Contents/Resources/Standalone": {"customer-guest-enrollment"},
                    "Contents/_CodeSignature": {"CodeResources"}}
     for relative, names in directories.items():
         directory = bundle / relative
@@ -199,6 +247,22 @@ def admit_bundle(ctx, custody, bundle, manifest_sha256, source_commit):
             ctx["macho"](data, 16777228, 0, value["outputs"][name]["codePrefixSha256"])
             native_signature(ctx, path, ("arm64",))
         binaries[name] = data
+    # The bundle main executable seals its Info.plist/resources and must never
+    # be extracted as flat executable bytes. Admit only the independent signed
+    # worker sealed as a resource alongside the original compilation receipt.
+    standalone_raw = held("Contents/Resources/" + STANDALONE_RECEIPT, 65536)
+    standalone = parse(standalone_raw)
+    validate(standalone, parse(public_bytes(SCHEMA))["$defs"]["standaloneWorker"])
+    compiled = value["outputs"]["customer-guest-enrollment"]
+    require(standalone["compilationManifestSha256"] == sha(raw) and
+            standalone["unsignedBinarySha256"] == compiled["binarySha256"] and
+            standalone["codePrefixSha256"] == compiled["codePrefixSha256"], "source")
+    worker_path = bundle / "Contents/Resources" / STANDALONE_WORKER
+    worker = held("Contents/Resources/" + STANDALONE_WORKER)
+    require(sha(worker) == standalone["signedBinarySha256"], "artifact")
+    ctx["macho"](worker, 16777228, 0, compiled["codePrefixSha256"])
+    standalone_worker_signature(ctx, worker_path)
+    binaries["customer-guest-enrollment"] = worker
     for name in ["customer-guest-pristine-enrollment-v3.schema.json", "customer-mac-desktop-continuation-v3.schema.json"]:
         source = next(key for key in SOURCES if Path(key).name == name)
         require(sha(held("Contents/Resources/" + name)) == SOURCES[source], "source")

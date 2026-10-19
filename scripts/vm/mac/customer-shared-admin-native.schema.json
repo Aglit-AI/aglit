@@ -314,7 +314,8 @@
         "factoryQualified",
         "distributionEligible",
         "compilationManifestSha256",
-        "signedBinarySha256"
+        "signedBinarySha256",
+        "standaloneWorkerAdmissionSha256"
       ],
       "properties": {
         "kind": {
@@ -377,6 +378,66 @@
               "pattern": "^[0-9a-f]{64}$"
             }
           }
+        },
+        "standaloneWorkerAdmissionSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "standaloneWorker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "credentialPolicy",
+        "compilationManifestSha256",
+        "unsignedBinarySha256",
+        "codePrefixSha256",
+        "signedBinarySha256",
+        "infoPlistBound",
+        "sealedResourcesBound",
+        "strictRelocatedSignatureVerified",
+        "helpersExecuted",
+        "distributionEligible"
+      ],
+      "properties": {
+        "kind": {
+          "const": "aglit-customer-shared-admin-standalone-worker-v1"
+        },
+        "credentialPolicy": {
+          "const": "shared-admin-v1"
+        },
+        "compilationManifestSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "unsignedBinarySha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "codePrefixSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "signedBinarySha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "infoPlistBound": {
+          "const": false
+        },
+        "sealedResourcesBound": {
+          "const": false
+        },
+        "strictRelocatedSignatureVerified": {
+          "const": true
+        },
+        "helpersExecuted": {
+          "const": false
+        },
+        "distributionEligible": {
+          "const": false
         }
       }
     }
