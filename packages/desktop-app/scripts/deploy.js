@@ -10736,8 +10736,15 @@ function readCommittedDeployTooling({ repoRoot, sourceCommit }) {
 
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const publicApiOnly = args.includes('--managed-public-api-only');
-  // Version the closure: older public-api caches omitted renderer dependencies.
-  const dependencyScope = publicApiOnly ? 'public-api-renderer-scriptless-v1' : 'desktop';
+  // Keep old full-copy imports out of the shared-store clone cache. The scope
+  // already participates in the source fingerprint and dependency donor filter.
+  const nativeSharedStoreClone = process.platform === 'darwin' && publicApiOnly &&
+    Boolean(process.env.AGLIT_PIPELINE_NATIVE_RECOVERY_AUTHORIZATION);
+  const dependencyScope = publicApiOnly
+    ? nativeSharedStoreClone
+      ? 'public-api-renderer-scriptless-native-clone-v2'
+      : 'public-api-renderer-scriptless-v1'
+    : 'desktop';
   const launcherCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
     normalizeOptionalString(process.env.AGLIT_DEPLOY_SOURCE_REVISION) || getCurrentCommitSha();
@@ -11024,8 +11031,8 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       log('Reusing completed same-lockfile dependencies for the committed source.');
     } else {
       log(`Installing committed-source dependencies for ${process.platform}-${process.arch}.`);
-      // Native recovery reuses the existing protected download CAS under its
-      // normal store lease. Installed modules remain copies in this source tree.
+      // Reuse the protected CAS under its original store lease. Native Mac
+      // clones retain separate writable inodes without another private payload.
       const persistentStore = publicApiOnly ? await acquireNativeRecoveryDependencyStore(sourceCommit) : null;
       const installStoreRoot = persistentStore?.store || path.join(stageRoot, '.pnpm-install-store');
       if (!persistentStore) fs.rmSync(installStoreRoot, { recursive: true, force: true });
@@ -11040,7 +11047,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             // Public API publication builds the shared renderer from this package,
             // but must not run its native/Electron install lifecycle.
             ...(publicApiOnly ? ['--ignore-scripts'] : []),
-            ...(persistentStore ? ['--package-import-method=copy', '--verify-store-integrity=true'] : []),
+            ...(persistentStore ? [
+              nativeSharedStoreClone ? '--config.package-import-method=clone' : '--package-import-method=copy',
+              '--verify-store-integrity=true',
+            ] : []),
             '--filter',
             '@aglit-ai/desktop-app...',
             '--filter',
