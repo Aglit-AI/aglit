@@ -22,7 +22,7 @@ function nativeOnly(){if(process.platform!=='win32'||process.arch!=='x64')throw 
 function dispose(rows){for(const r of rows){r.bytes.fill(0);fs.closeSync(r.fd);}}
 function parseHandoff(bytes){
  const h=JSON.parse(bytes);validate(h,schema);const p=h.plan;
- if(sha(Buffer.from(JSON.stringify(p)))!==h.planDigest||p.taskName!==tasks[p.listenerKind]||p.initialCommandListener&&p.listenerKind!=='commands')throw Error('Original Windows handoff scope changed');
+ if(sha(Buffer.from(JSON.stringify(p)))!==h.planDigest||p.taskName!==tasks[p.listenerKind]||p.initialCommandListener&&p.listenerKind!=='commands'||p.detachedOriginal&&(p.listenerKind!=='build'||p.initialCommandListener||p.detachedOriginal.parentJobId===p.jobId))throw Error('Original Windows handoff scope changed');
  for(const k of ['configurationPath','nodeExecutable','sourceRoot','newScript'])windowsPath(p[k]);
  if(p.newScript!==path.win32.join(p.sourceRoot,'scripts','deploy','pipeline-runner.cjs')||p.preparedAt>Date.now()+5000||h.phase!=='verified'&&Date.now()-p.preparedAt>86400000)throw Error('Original Windows handoff source/freshness changed');
  for(const k of ['oldPid','oldBirthDigest','oldScript','oldScriptSha256','taskXmlSha256'])if(p.initialCommandListener?p[k]!==null:p[k]===null)throw Error('Initial Windows command listener shape changed');
@@ -45,7 +45,7 @@ async function sourceIdentity(config,p){
  });
 }
 async function nativeSnapshot(p,{successor=false,requireIdle=false,inspectionEnginePid=null}={}){
- nativeOnly();const script=successor?p.newScript:p.oldScript,rows=[];
+ nativeOnly();if(!successor&&p.detachedOriginal)return observeDetachedWindowsPredecessor(p);const script=successor?p.newScript:p.oldScript,rows=[];
  try{
   const probe=readHeld(path.join(__dirname,'pipeline-windows-listener-native.ps1'),1048576);rows.push(probe);
   if(script!==null){rows.push(readHeld(script,1048576));if(rows[1].digest!==(successor?p.newScriptSha256:p.oldScriptSha256))throw Error('Frozen Windows listener script changed');}await admitWindowsFiles(rows,{privateFiles:false});
@@ -70,7 +70,7 @@ async function nativeSnapshot(p,{successor=false,requireIdle=false,inspectionEng
   if(result.pid!==request.targetPid||!/^[a-f0-9]{64}$/.test(result.birthDigest)||!successor&&result.birthDigest!==p.oldBirthDigest||result.taskXmlSha256!==request.taskXmlSha256||result.nodeSha256!==p.nodeSha256||result.runtimeSid!==p.runtimeSid||result.physicalHardwareId!==p.physicalHardwareId||!Number.isSafeInteger(result.checkedAt)||Math.abs(Date.now()-result.checkedAt)>10000)throw Error('Actual original Windows listener proof differs');return result;
  }finally{dispose(rows);}
 }
-async function bindProfile(h,{successor=false,requireIdle=false,inspectionEnginePid=null}={}){
+async function bindProfile(h,{successor=false,requireIdle=false,inspectionEnginePid=null,profileOnly=false}={}){
  const p=h.plan,files=[p.configurationPath,...p.credentials.map(c=>c.file)];
  return heldPrivate(files,async rows=>{
   if(rows[0].digest!==p.configurationDigest||p.credentials.some((c,i)=>rows[i+1].digest!==c.sha256))throw Error('Original Windows profile bytes changed');
@@ -81,7 +81,7 @@ async function bindProfile(h,{successor=false,requireIdle=false,inspectionEngine
    await admitWindowsFiles([script],{privateFiles:false});if(script.digest!==p.newScriptSha256)throw Error('Original Windows successor source changed');
    const publisher=await inspectWindowsRuntimePublisher({configurationPath:p.configurationPath,configurationDigest:p.configurationDigest});if(publisher.proof.keyId!==p.publisherKeyId)throw Error('Original Windows publisher changed');
    await publisher.assertUnchanged();if(await sourceIdentity(config,p)!==p.sourceTree)throw Error('Original Windows source changed after publisher custody');
-   script.assert();const snapshot=await nativeSnapshot(p,{successor,requireIdle,inspectionEnginePid});script.assert();for(const r of rows)r.assert();
+   script.assert();if(profileOnly){for(const r of rows)r.assert();return{config};}const snapshot=await nativeSnapshot(p,{successor,requireIdle,inspectionEnginePid});script.assert();for(const r of rows)r.assert();
    if(!Number.isSafeInteger(snapshot.checkedAt)||Math.abs(Date.now()-snapshot.checkedAt)>10000)throw Error('Actual Windows snapshot is no longer fresh');return{config,snapshot};
   }finally{dispose([script]);}
  },p.configurationPath);
@@ -117,14 +117,14 @@ async function captureWindowsListenerProfile(input){
  },input.configurationPath);
 }
 async function prepareWindowsListenerHandoff(input){
- closed(input,['configurationPath','listenerKind','jobId','source','sourceRoot','nextTaskXmlSha256','oldPid','oldBirthDigest','oldScript','taskXmlSha256','nodeExecutable','nodeSha256','initialCommandListener']);nativeOnly();
+ closed(input,['configurationPath','listenerKind','jobId','source','sourceRoot','nextTaskXmlSha256','oldPid','oldBirthDigest','oldScript','taskXmlSha256','nodeExecutable','nodeSha256','initialCommandListener',...(input.detachedOriginal?['detachedOriginal']:[])]);nativeOnly();
  const rows=[];try{
   rows.push(readHeld(input.configurationPath,65536));await admitWindowsFiles(rows,{configurationPath:input.configurationPath});const config=JSON.parse(rows[0].bytes);
   const credentials=[];for(const[role,key]of [['build','buildCredentialPath'],['commands','commandCredentialPath'],['ingress','ingressCredentialPath']]){const r=readHeld(config[key],32768);rows.push(r);credentials.push({role,file:r.file,sha256:r.digest});}await admitWindowsFiles(rows,{configurationPath:input.configurationPath});
   const publisher=await inspectWindowsRuntimePublisher({configurationPath:input.configurationPath,configurationDigest:rows[0].digest});
   let oldScriptSha256=null;if(input.oldScript!==null){const old=readHeld(input.oldScript,1048576);try{await admitWindowsFiles([old],{privateFiles:false});oldScriptSha256=old.digest;}finally{dispose([old]);}}
   const newScript=path.win32.join(input.sourceRoot,'scripts','deploy','pipeline-runner.cjs'),script=readHeld(newScript,1048576);let scriptHash;try{await admitWindowsFiles([script],{privateFiles:false});scriptHash=script.digest;}finally{dispose([script]);}
-  const p={version:1,kind:'aglit-private-windows-listener-handoff-v1',...original,listenerKind:input.listenerKind,jobId:input.jobId,source:input.source,sourceTree:'0'.repeat(40),configurationPath:input.configurationPath,configurationDigest:rows[0].digest,publisherKeyId:publisher.proof.keyId,credentials,oldPid:input.oldPid,oldBirthDigest:input.oldBirthDigest,oldScript:input.oldScript,oldScriptSha256,nodeExecutable:input.nodeExecutable,nodeSha256:input.nodeSha256,sourceRoot:input.sourceRoot,newScript,newScriptSha256:scriptHash,taskName:tasks[input.listenerKind],taskXmlSha256:input.taskXmlSha256,nextTaskXmlSha256:input.nextTaskXmlSha256,initialCommandListener:input.initialCommandListener,preparedAt:Date.now()};
+  const p={version:1,kind:'aglit-private-windows-listener-handoff-v1',...original,listenerKind:input.listenerKind,jobId:input.jobId,source:input.source,sourceTree:'0'.repeat(40),configurationPath:input.configurationPath,configurationDigest:rows[0].digest,publisherKeyId:publisher.proof.keyId,credentials,oldPid:input.oldPid,oldBirthDigest:input.oldBirthDigest,oldScript:input.oldScript,oldScriptSha256,nodeExecutable:input.nodeExecutable,nodeSha256:input.nodeSha256,sourceRoot:input.sourceRoot,newScript,newScriptSha256:scriptHash,taskName:tasks[input.listenerKind],taskXmlSha256:input.taskXmlSha256,nextTaskXmlSha256:input.nextTaskXmlSha256,initialCommandListener:input.initialCommandListener,preparedAt:Date.now(),...(input.detachedOriginal?{detachedOriginal:input.detachedOriginal}:{})};
   // Closed validation precedes source/native/API effects; placeholder is a valid
   // tree only until the actual clean source read supplies its immutable value.
   validate(p,schema.properties.plan);p.sourceTree=await sourceIdentity(config,p);const h={plan:p,planDigest:sha(Buffer.from(JSON.stringify(p))),ticket:'00000000-0000-0000-0000-000000000000',phase:'prepared'};parseHandoff(Buffer.from(JSON.stringify(h)));
@@ -150,6 +150,37 @@ async function verifyWindowsInspectorProfile({root,config,configPath}){
    await sourceIdentity(actual,{sourceRoot:root,source});await publisher.assertUnchanged();rows[0].assert();return source;
   });
  },configPath);
+}
+function assertDetachedContinuation(c,p,plan){
+ const d=p.detachedOriginal,i=c?.parentInspection,old=plan.listeners[0],commands=plan.listeners[1];
+ if(!d||c?.kind!=='windows-detached-original-v1'||c.parentJobId!==d.parentJobId||i?.kind!=='aglit-windows-listener-handoff-detached-v1'||i.targetJobId!==d.parentJobId||i.privatePlanSha256!==d.privatePlanSha256||i.oldPid!==p.oldPid||i.oldBirthDigest!==p.oldBirthDigest||i.oldEnginePid!==d.enginePid||i.oldEngineBirthDigest!==d.engineBirthDigest||i.oldEngineExitFileTime!==d.engineExitFileTime||i.selectorSha256!==old.taskXmlSha256||i.selectorDaclSha256!==sha(Buffer.from(old.securityDescriptor))||i.commandsPid!==commands.oldPid||i.commandsBirthDigest!==commands.oldBirthDigest||i.commandsSelectorSha256!==commands.taskXmlSha256||i.commandsDaclSha256!==sha(Buffer.from(commands.securityDescriptor))||i.configurationSha256!==p.configurationDigest||c.parentBuildPid!==p.oldPid||c.parentBuildBirthDigest!==p.oldBirthDigest||c.parentBuildPlanDigest!==i.planDigest)throw Error('Canonical detached predecessor differs');
+}
+async function observeDetachedWindowsPredecessor(p){
+ const d=p.detachedOriginal;validate(d,schema.properties.plan.properties.detachedOriginal);
+ const state=path.win32.dirname(p.configurationPath),file=path.win32.join(state,'windows-listener-operations',d.parentJobId,'original-custody-plan.json'),handoffFile=path.win32.join(state,'windows-listener-handoffs',d.parentJobId+'-build.json');
+ return heldPrivate([file,handoffFile],async rows=>{
+  const plan=JSON.parse(rows[0].bytes),h=parseHandoff(rows[1].bytes),old=h.plan;
+  if(rows[0].digest!==d.privatePlanSha256||plan.jobId!==d.parentJobId||h.phase!=='attempted'||old.jobId!==d.parentJobId||old.preparedAt!==d.preparedAt||old.oldPid!==p.oldPid||old.oldBirthDigest!==p.oldBirthDigest||old.taskXmlSha256!==p.taskXmlSha256||old.oldScript!==p.oldScript||old.oldScriptSha256!==p.oldScriptSha256||old.nodeExecutable!==p.nodeExecutable||old.nodeSha256!==p.nodeSha256||JSON.stringify(old.credentials)!==JSON.stringify(p.credentials)||Object.entries(profile(p)).some(([k,v])=>plan.profile?.[k]!==v))throw Error('Preserved detached private predecessor changed');
+  const authority=await operation({action:'authorize',jobId:p.jobId},p);if(authority.listenerPreparationAuthorized!==true||authority.continuationParentVerified!==true)throw Error('Fresh detached job authority required');assertDetachedContinuation(authority.listenerContinuation,p,plan);
+  const actual=await observeOriginalWindowsPair({...plan,newScript:p.newScript},{attemptedAt:d.preparedAt,allowDetachedBuild:true,additionalForbiddenScript:old.newScript,expectedDetached:{enginePid:d.enginePid,engineBirthDigest:d.engineBirthDigest,engineExitFileTime:d.engineExitFileTime}});
+  for(const row of rows)row.assert();return{pid:p.oldPid,birthDigest:p.oldBirthDigest,taskXmlSha256:p.taskXmlSha256,nodeSha256:p.nodeSha256,runtimeSid:p.runtimeSid,physicalHardwareId:p.physicalHardwareId,checkedAt:actual.checkedAt,detachedOriginal:true};
+ },p.configurationPath);
+}
+async function observeOriginalWindowsPair(plan,{attemptedAt,allowDetachedBuild=false,expectedDetached=null,additionalForbiddenScript=null}={}){
+ nativeOnly();const row=readHeld(path.join(__dirname,'pipeline-windows-original-pair.ps1'),65536),locks=[];
+ try{
+  await admitWindowsFiles([row],{privateFiles:false});
+  for(const [i,leaf]of ['build-runner.lock','command-runner.lock'].entries()){const lock=readHeld(path.win32.join(path.win32.dirname(plan.configPath),leaf),32);locks.push(lock);if(lock.bytes.toString()!==String(plan.listeners[i].oldPid))throw Error('Original live singleton differs');}
+  const request={requesterPid:process.pid,nodeExecutable:plan.nodeExecutable,nodeSha256:plan.nodeSha256,script:plan.oldScript,scriptSha256:plan.oldScriptSha256,newScript:plan.newScript,entries:plan.listeners.map(({kind,oldPid,oldBirthDigest,enginePid,taskXmlSha256,securityDescriptor})=>({kind,oldPid,oldBirthDigest,enginePid,taskXmlSha256,securityDescriptor})),allowDetachedBuild,attemptedAt,expectedDetached,additionalForbiddenScript};
+  const file=row.file.replaceAll("'","''"),launcher=`$ErrorActionPreference='Stop';$file='${file}';$held=[IO.File]::Open($file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);try{$h=[Security.Cryptography.SHA256]::Create();try{$d=([BitConverter]::ToString($h.ComputeHash($held))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()};if($d-cne'${row.digest}'){throw 'Exact original paired probe required'};& $file}finally{$held.Dispose()};if($LASTEXITCODE-eq75){exit 75}`;
+  const deadline=Date.now()+90000;let actual;
+  while(true){row.assert();try{actual=JSON.parse(await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(launcher,'utf16le').toString('base64')],{input:JSON.stringify(request),env:cleanEnv(),timeout:Math.max(1,deadline-Date.now()),maximum:4096,busyExitCode:75}));break;}catch(error){if(error.code!=='AGLIT_WINDOWS_CHILD_BUSY'||Date.now()+1000>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,1000));}}
+  row.assert();closed(actual,['originalPair','detachedBuild','noSuccessor','ownedWorkIdle','physicalHardwareId','runtimeSid','nodeSha256','scriptSha256','listeners','checkedAt']);
+  if(actual.originalPair!==true||typeof actual.detachedBuild!=='boolean'||actual.detachedBuild&&!allowDetachedBuild||expectedDetached&&!actual.detachedBuild||actual.noSuccessor!==true||actual.ownedWorkIdle!==true||actual.physicalHardwareId!==plan.profile.physicalHardwareId||actual.runtimeSid!==plan.profile.runtimeSid||actual.nodeSha256!==plan.nodeSha256||actual.scriptSha256!==plan.oldScriptSha256||!Number.isSafeInteger(actual.checkedAt)||Math.abs(Date.now()-actual.checkedAt)>5000||!Array.isArray(actual.listeners)||actual.listeners.length!==2)throw Error('Fresh final original-pair proof unavailable');
+  for(let i=0;i<2;i++){const a=actual.listeners[i],e=plan.listeners[i];closed(a,['kind','pid','birthDigest','enginePid','engineBirthDigest','engineExitFileTime','taskXmlSha256','taskDaclSha256']);if(a.kind!==e.kind||a.pid!==e.oldPid||a.birthDigest!==e.oldBirthDigest||a.enginePid!==e.enginePid||!/^[a-f0-9]{64}$/.test(a.engineBirthDigest)||a.taskXmlSha256!==e.taskXmlSha256||a.taskDaclSha256!==sha(Buffer.from(e.securityDescriptor))||(actual.detachedBuild&&i===0?!/^[1-9][0-9]{16,18}$/.test(a.engineExitFileTime):a.engineExitFileTime!=='0'))throw Error('Final paired original occurrence changed');}
+  if(expectedDetached&&(actual.listeners[0].enginePid!==expectedDetached.enginePid||actual.listeners[0].engineBirthDigest!==expectedDetached.engineBirthDigest||actual.listeners[0].engineExitFileTime!==expectedDetached.engineExitFileTime))throw Error('Detached original engine occurrence changed');
+  for(const lock of locks)lock.assert();return{...actual,singletonsObserved:true};
+ }finally{dispose([...locks,row]);}
 }
 // Original-pair owner plans predate their command-stage metadata boundary. Such
 // metadata is not an ACK: admit it only against the frozen private plan and the
@@ -188,106 +219,12 @@ async function inspectPlannedOriginalWindowsPair({config,configPath,job,authoriz
    const inspectorTree=await sourceIdentity(protectedConfig,{...p,sourceRoot:root,source:job.sha});
    const ancestryProgram=`'use strict';let s='';process.stdin.on('data',b=>{s+=b;if(s.length>16384)process.exit(1)});process.stdin.on('end',()=>{try{const r=JSON.parse(s);require('node:child_process').execFileSync('C:\\\\Program Files\\\\Git\\\\cmd\\\\git.exe',['-c','core.hooksPath=NUL','--no-optional-locks','-C',r.root,'merge-base','--is-ancestor',r.target,r.inspector],{timeout:5000,stdio:['ignore','ignore','ignore']});process.stdout.write('ancestor');}catch{process.exitCode=1;}});`;
    if(await boundedChild(process.execPath,['-e',ancestryProgram],{input:JSON.stringify({root,target:p.source,inspector:job.sha}),env:cleanEnv(),timeout:15000,maximum:16})!=='ancestor')throw Error('Original-pair inspector ancestry unavailable');
-   const nativePairProgram=String.raw`$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-$env:PSModulePath='C:\Windows\System32\WindowsPowerShell\v1.0\Modules'
-Import-Module 'C:\Windows\System32\WindowsPowerShell\v1.0\Modules\CimCmdlets\CimCmdlets.psd1' -ErrorAction Stop
-function Need([bool]$ok){if(-not$ok){throw 'Final original Windows pair proof unavailable'}}
-function Hash([byte[]]$b){$h=[Security.Cryptography.SHA256]::Create();try{([BitConverter]::ToString($h.ComputeHash($b))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()}}
-function Closed($v,[string[]]$keys){Need ($null-ne$v-and(@($v.PSObject.Properties.Name|Sort-Object)-join',')-ceq(@($keys|Sort-Object)-join','))}
-$raw=[Console]::In.ReadToEnd();Need ($raw.Length-ge1-and$raw.Length-le32768);$r=$raw|ConvertFrom-Json
-Closed $r @('requesterPid','nodeExecutable','nodeSha256','script','scriptSha256','newScript','entries')
-Need ($r.requesterPid-is[int]-and$r.requesterPid-gt1-and$r.nodeExecutable-ceq'C:\Program Files\nodejs\node.exe'-and$r.nodeSha256-cmatch'^[a-f0-9]{64}$'-and$r.scriptSha256-cmatch'^[a-f0-9]{64}$')
-foreach($key in @('script','newScript')){Need ($r.$key-is[string]-and$r.$key.Length-le4096-and$r.$key.StartsWith('C:\Users\shiki\.aglit-ai\pipeline\windows-listener-sources\',[StringComparison]::Ordinal)-and$r.$key.EndsWith('\source\scripts\deploy\pipeline-runner.cjs',[StringComparison]::Ordinal)-and$r.$key-notmatch'[\x00-\x1f\x7f"<>|?*]'-and[IO.Path]::GetFullPath($r.$key)-ceq$r.$key)}
-Need ($r.script-cne$r.newScript-and@($r.entries).Count-eq2-and$r.entries[0].kind-ceq'build'-and$r.entries[1].kind-ceq'commands')
-foreach($e in $r.entries){Closed $e @('kind','oldPid','oldBirthDigest','enginePid','taskXmlSha256','securityDescriptor');Need ($e.oldPid-is[int]-and$e.oldPid-gt1-and$e.enginePid-is[int]-and$e.enginePid-gt1-and$e.oldPid-ne$e.enginePid-and$e.oldPid-ne$r.requesterPid-and$e.oldBirthDigest-cmatch'^[a-f0-9]{64}$'-and$e.taskXmlSha256-cmatch'^[a-f0-9]{64}$'-and$e.securityDescriptor-is[string]-and$e.securityDescriptor.Length-ge1-and$e.securityDescriptor.Length-le8192)}
-Need ($r.entries[0].oldPid-ne$r.entries[1].oldPid-and$r.entries[0].enginePid-ne$r.entries[1].enginePid)
-$sid='S-1-5-21-1778931381-4266543411-850914771-1001';$hw='89a8789a-a446-7914-ad3d-d843ae4e4089'
-Need ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value-ceq$sid)
-Need ((Get-CimInstance Win32_Process -Filter ('ProcessId='+$PID) -OperationTimeoutSec 5).ParentProcessId-eq$r.requesterPid)
-Need ((Get-CimInstance Win32_ComputerSystemProduct -OperationTimeoutSec 5).UUID.ToLowerInvariant()-ceq$hw)
-$childFilter='ParentProcessId='+$r.entries[0].oldPid+' OR ParentProcessId='+$r.entries[1].oldPid
-function ChildFree([string]$stage){$children=@(Get-CimInstance Win32_Process -Filter $childFilter -OperationTimeoutSec 5);if($children.Count-gt0){foreach($e in $r.entries){$count=@($children|Where-Object{[int]$_.ParentProcessId-eq$e.oldPid}).Count;if($count-gt0){[Console]::Error.WriteLine('AGLIT_PAIR_BUSY='+$stage+':'+$e.kind+':'+$count)}};exit 75}}
-# This fast exit never supplies a proof and never ignores or stops a child.
-ChildFree 'early'
-Add-Type -TypeDefinition @'
-using System;using System.IO;using System.Text;using System.ComponentModel;using System.Runtime.InteropServices;using System.Security.Principal;using Microsoft.Win32.SafeHandles;
-public sealed class AglitPairProcess:IDisposable {
- [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint a,bool inherit,int pid);
- [DllImport("kernel32.dll",SetLastError=true)] static extern bool CloseHandle(IntPtr h);
- [DllImport("kernel32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr p,uint flags,StringBuilder text,ref int length);
- [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetProcessTimes(IntPtr p,out long creation,out long exit,out long kernel,out long user);
- [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr p,uint access,out IntPtr token);
- [DllImport("shell32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern IntPtr CommandLineToArgvW(string value,out int count);
- [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
- IntPtr handle;public readonly string Image,Sid,Birth;
- public AglitPairProcess(int pid){handle=OpenProcess(0x1000,false,pid);if(handle==IntPtr.Zero)throw new Win32Exception();try{int n=32768;var b=new StringBuilder(n);long c,e,k,u;IntPtr t;if(!QueryFullProcessImageName(handle,0,b,ref n)||!GetProcessTimes(handle,out c,out e,out k,out u)||e!=0||!OpenProcessToken(handle,8,out t))throw new Win32Exception();Image=b.ToString();Birth=c.ToString(System.Globalization.CultureInfo.InvariantCulture);try{Sid=new WindowsIdentity(t).User.Value;}finally{CloseHandle(t);}}catch{Dispose();throw;}}
- public static bool Closed(int pid){IntPtr p=OpenProcess(0x1000,false,pid);if(p==IntPtr.Zero){if(Marshal.GetLastWin32Error()!=87)throw new Win32Exception();return true;}try{long c,e,k,u;if(!GetProcessTimes(p,out c,out e,out k,out u))throw new Win32Exception();return e!=0;}finally{CloseHandle(p);}}
- public static string[] Args(string value){int n;IntPtr p=CommandLineToArgvW(value,out n);if(p==IntPtr.Zero||n<1||n>16)throw new InvalidOperationException();try{string[] a=new string[n];for(int i=0;i<n;i++)a[i]=Marshal.PtrToStringUni(Marshal.ReadIntPtr(p,i*IntPtr.Size));return a;}finally{LocalFree(p);}}
- public void Assert(){long c,e,k,u;if(handle==IntPtr.Zero||!GetProcessTimes(handle,out c,out e,out k,out u)||e!=0||c.ToString(System.Globalization.CultureInfo.InvariantCulture)!=Birth)throw new InvalidOperationException();}
- public void Dispose(){if(handle!=IntPtr.Zero){CloseHandle(handle);handle=IntPtr.Zero;}}
-}
-'@ -ErrorAction Stop
-$handles=@();$streams=@();$targets=@{};$engines=@{}
-try{
- # Keep selected executable/source handles closed to writes/deletes through the
- # final paired observation. Their hashes are part of the admitted private plan.
- foreach($item in @(@{file=$r.nodeExecutable;digest=$r.nodeSha256;maximum=134217728},@{file=$r.script;digest=$r.scriptSha256;maximum=1048576})){
-  $stream=[IO.File]::Open($item.file,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$streams+=$stream;Need ($stream.Length-ge1-and$stream.Length-le$item.maximum);$h=[Security.Cryptography.SHA256]::Create();try{$digest=([BitConverter]::ToString($h.ComputeHash($stream))).Replace('-','').ToLowerInvariant()}finally{$h.Dispose()};Need ($digest-ceq$item.digest)
- }
- foreach($e in $r.entries){
-  $target=New-Object AglitPairProcess -ArgumentList ([int]$e.oldPid);$handles+=$target;$targets[$e.kind]=$target
-  $engine=New-Object AglitPairProcess -ArgumentList ([int]$e.enginePid);$handles+=$engine;$engines[$e.kind]=$engine
-  Need ($target.Sid-ceq$sid-and$target.Image-ieq$r.nodeExecutable-and$engine.Sid-ceq$sid-and[long]$engine.Birth-le[long]$target.Birth-and(Hash ([Text.Encoding]::UTF8.GetBytes($target.Birth)))-ceq$e.oldBirthDigest)
-  $proc=Get-CimInstance Win32_Process -Filter ('ProcessId='+$e.oldPid) -OperationTimeoutSec 5;Need ($null-ne$proc)
-  $actualArgs=[AglitPairProcess]::Args($proc.CommandLine);$count=2;if($e.kind-ceq'build'){$count=3}
-  Need ($actualArgs.Count-eq$count-and$actualArgs[0]-ieq$r.nodeExecutable-and$actualArgs[1]-ceq$r.script);if($count-eq3){Need ($actualArgs[2]-ceq'listen-builds')}
- }
- $service=New-Object -ComObject 'Schedule.Service';$service.Connect();$folder=$service.GetFolder('\')
- function TaskExact($e){
-  $name='Aglit-Pipeline-Windows-Commands';if($e.kind-ceq'build'){$name='Aglit-Pipeline-Windows-Build'};$task=$folder.GetTask($name)
-  Need ([int]$task.State-eq4-and$task.GetInstances(0).Count-eq1-and[int]$task.GetInstances(0).Item(1).EnginePID-eq$e.enginePid-and(Hash ([Text.Encoding]::UTF8.GetBytes([string]$task.Xml)))-ceq$e.taskXmlSha256-and[string]$task.GetSecurityDescriptor(7)-ceq$e.securityDescriptor)
-  Need ($task.Definition.Principal.LogonType-eq3-and$task.Definition.Principal.RunLevel-eq0-and$task.Definition.Actions.Count-eq1-and$task.Definition.Actions.Item(1).Type-eq0)
-  return $task
- }
- foreach($e in $r.entries){
-  $task=TaskExact $e;$action=$task.Definition.Actions.Item(1);Need ($action.Path-ieq'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'-or$action.Path-ieq$r.nodeExecutable)
-  $expected=[AglitPairProcess]::Args(('"'+$action.Path+'" '+$action.Arguments));$seen=@{};$cursor=[int]$e.oldPid;$matched=$false;$actionMatched=$false
-  for($i=0;$i-lt8-and$cursor-gt0;$i++){
-   Need (-not$seen.ContainsKey($cursor));$seen[$cursor]=$true;$ancestor=Get-CimInstance Win32_Process -Filter ('ProcessId='+$cursor) -OperationTimeoutSec 5;Need ($null-ne$ancestor)
-   if($cursor-eq$e.oldPid){$held=$targets[$e.kind]}elseif($cursor-eq$e.enginePid){$held=$engines[$e.kind]}else{$held=New-Object AglitPairProcess -ArgumentList $cursor;$handles+=$held}
-   Need ($held.Sid-ceq$sid-and[long]$held.Birth-le[long]($targets[$e.kind].Birth));$held.Assert()
-   if($held.Image-ieq$action.Path){$actual=[AglitPairProcess]::Args($ancestor.CommandLine);$same=$actual.Count-eq$expected.Count;for($j=0;$same-and$j-lt$actual.Count;$j++){if($j-eq0){$same=$actual[$j]-ieq$expected[$j]}else{$same=$actual[$j]-ceq$expected[$j]}};if($same){$actionMatched=$true}}
-   if($cursor-eq$e.enginePid){$matched=$true;break};$cursor=[int]$ancestor.ParentProcessId
-  }
-  Need ($matched-and$actionMatched)
- }
- # Both original process and engine occurrences remain held during the whole
- # final task/security/source/absence check, not just during each sequential probe.
- foreach($h in $handles){$h.Assert()};foreach($e in $r.entries){$null=TaskExact $e}
- $nodes=@(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -OperationTimeoutSec 5);Need ($nodes.Count-le64)
- Need (@($nodes|Where-Object{([string]$_.CommandLine).IndexOf([string]$r.newScript,[StringComparison]::OrdinalIgnoreCase)-ge0}).Count-eq0)
- # This single final native query covers BOTH listener roots. No source, lease,
- # ancestry or authorization await follows this successful paired observation.
- ChildFree 'final'
- foreach($h in $handles){$h.Assert()}
- $checkedAt=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds();$occurrences=@()
- foreach($e in $r.entries){$occurrences+=@{kind=$e.kind;pid=[int]$e.oldPid;birthDigest=(Hash ([Text.Encoding]::UTF8.GetBytes($targets[$e.kind].Birth)));enginePid=[int]$e.enginePid;engineBirthDigest=(Hash ([Text.Encoding]::UTF8.GetBytes($engines[$e.kind].Birth)));taskXmlSha256=$e.taskXmlSha256;taskDaclSha256=(Hash ([Text.Encoding]::UTF8.GetBytes($e.securityDescriptor)))}}
- @{originalPair=$true;noSuccessor=$true;ownedWorkIdle=$true;physicalHardwareId=$hw;runtimeSid=$sid;nodeSha256=$r.nodeSha256;scriptSha256=$r.scriptSha256;listeners=$occurrences;checkedAt=$checkedAt}|ConvertTo-Json -Depth 5 -Compress
-}finally{foreach($h in $handles){$h.Dispose()};foreach($s in $streams){$s.Dispose()}}
-`;
-   const finalPair=async()=>{
-    const request={requesterPid:process.pid,nodeExecutable:p.nodeExecutable,nodeSha256:p.nodeSha256,script:p.oldScript,scriptSha256:p.oldScriptSha256,newScript:p.newScript,entries:plan.listeners.map(({kind,oldPid,oldBirthDigest,enginePid,taskXmlSha256,securityDescriptor})=>({kind,oldPid,oldBirthDigest,enginePid,taskXmlSha256,securityDescriptor}))},deadline=Date.now()+90000;
-    let actual;while(true){try{actual=JSON.parse(await boundedChild('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(nativePairProgram,'utf16le').toString('base64')],{input:JSON.stringify(request),env:cleanEnv(),timeout:Math.max(1,deadline-Date.now()),maximum:4096,busyExitCode:75}));break;}catch(error){if(error.code!=='AGLIT_WINDOWS_CHILD_BUSY'||Date.now()+1000>=deadline)throw error;await new Promise(resolve=>setTimeout(resolve,1000));}}
-    closed(actual,['originalPair','noSuccessor','ownedWorkIdle','physicalHardwareId','runtimeSid','nodeSha256','scriptSha256','listeners','checkedAt']);
-    if(actual.originalPair!==true||actual.noSuccessor!==true||actual.ownedWorkIdle!==true||actual.physicalHardwareId!==p.physicalHardwareId||actual.runtimeSid!==p.runtimeSid||actual.nodeSha256!==p.nodeSha256||actual.scriptSha256!==p.oldScriptSha256||!Number.isSafeInteger(actual.checkedAt)||Math.abs(Date.now()-actual.checkedAt)>5000||!Array.isArray(actual.listeners)||actual.listeners.length!==2)throw Error('Fresh final original-pair proof unavailable');
-    for(let i=0;i<2;i++){const a=actual.listeners[i],e=plan.listeners[i];closed(a,['kind','pid','birthDigest','enginePid','engineBirthDigest','taskXmlSha256','taskDaclSha256']);if(a.kind!==e.kind||a.pid!==e.oldPid||a.birthDigest!==e.oldBirthDigest||a.enginePid!==e.enginePid||!/^[a-f0-9]{64}$/.test(a.engineBirthDigest)||a.taskXmlSha256!==e.taskXmlSha256||a.taskDaclSha256!==sha(Buffer.from(e.securityDescriptor)))throw Error('Final paired original occurrence changed');}
-    return actual;
-   };
+
+   const finalPair=()=>observeOriginalWindowsPair(plan,{attemptedAt:p.preparedAt,allowDetachedBuild:true});
    const assertActual=async()=>{
     // Intermediate observations prove profile/source/build identity only. The
     // final held-both-occurrences gate alone supplies the paired idle proof.
-    assertUnmutated();const {snapshot}=await bindProfile(handoff);if(snapshot.stoppedOriginal||snapshot.pid!==build.oldPid||snapshot.birthDigest!==build.oldBirthDigest)throw Error('Original build occurrence is no longer live');
+    assertUnmutated();await bindProfile(handoff,{profileOnly:true});
     assertUnmutated();
    };
    await assertActual();await authorize();await assertActual();
@@ -297,7 +234,7 @@ try{
    // input/freshness checks and receipt construction may follow it.
    const final=await finalPair();assertUnmutated();
    if(process.hrtime.bigint()-started>110000000000n||Math.abs(Date.now()-final.checkedAt)>5000)throw Error('Final original-pair inspection window expired');
-   return{kind:'aglit-listener-handoff-unmutated-v1',targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:sha(Buffer.from(handoff.ticket)),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.taskXmlSha256,configurationSha256:p.configurationDigest,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:true,noSuccessor:true,ownedWorkIdle:true,checkedAt:final.checkedAt};
+   return{kind:final.detachedBuild?'aglit-windows-listener-handoff-detached-v1':'aglit-listener-handoff-unmutated-v1',...(final.detachedBuild?{originalSingletonsLive:final.singletonsObserved,originalTaskStopped:true,originalEngineClosed:true,oldEnginePid:build.enginePid,oldEngineBirthDigest:final.listeners[0].engineBirthDigest,oldEngineExitFileTime:final.listeners[0].engineExitFileTime,privatePlanSha256:planRows[0].digest,selectorDaclSha256:final.listeners[0].taskDaclSha256,commandsPid:commands.oldPid,commandsBirthDigest:commands.oldBirthDigest,commandsSelectorSha256:commands.taskXmlSha256,commandsDaclSha256:final.listeners[1].taskDaclSha256}:{}),targetJobId:job.targetJobId,targetUpdatedAt:job.expectedUpdatedAt,source:p.source,listenerKind:'build',planDigest:handoff.planDigest,ticketSha256:sha(Buffer.from(handoff.ticket)),oldPid:p.oldPid,oldBirthDigest:p.oldBirthDigest,selectorSha256:p.taskXmlSha256,configurationSha256:p.configurationDigest,newScriptSha256:p.newScriptSha256,originalSelectorUnchanged:true,originalListenerLive:true,noSuccessor:true,ownedWorkIdle:true,checkedAt:final.checkedAt};
   },configPath);
  });
 }
@@ -376,4 +313,4 @@ async function nativeWindowsDesktopQualification(channel,options){
   return{ticket:h.ticket,proof:{version:2,platform:'win',producer:'managed-shell-v1',jobId:p.jobId,source:p.source,configurationDigest:p.configurationDigest,planDigest:h.planDigest,pid:process.pid,birthDigest:snapshot.birthDigest,checkedAt:snapshot.checkedAt,...original,publisherKeyId:p.publisherKeyId}};
  });
 }
-module.exports={verifyWindowsInspectorProfile,inspectUnmutatedWindowsListenerHandoff,captureWindowsListenerProfile,prepareWindowsListenerHandoff,attemptWindowsListenerHandoff,windowsListenerHandoffStatus,acknowledgeWindowsListenerStartup,windowsHandoffPairReady,nativeWindowsDesktopQualification,parseHandoff};
+module.exports={observeDetachedWindowsPredecessor,assertDetachedContinuation,observeOriginalWindowsPair,verifyWindowsInspectorProfile,inspectUnmutatedWindowsListenerHandoff,captureWindowsListenerProfile,prepareWindowsListenerHandoff,attemptWindowsListenerHandoff,windowsListenerHandoffStatus,acknowledgeWindowsListenerStartup,windowsHandoffPairReady,nativeWindowsDesktopQualification,parseHandoff};

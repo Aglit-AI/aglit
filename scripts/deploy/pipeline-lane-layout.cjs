@@ -3,7 +3,7 @@
 const path=require('node:path');
 const canonical=value=>typeof value==='string'&&path.isAbsolute(value)&&path.resolve(value)===value;
 const revision=value=>typeof value==='string'&&/^[a-f0-9]{40}$/.test(value);
-const shortWindowsHost=(lane,source)=>process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24'&&path.basename(lane)==='h'&&source===path.join(lane,'s');
+const shortWindowsHost=(lane,source)=>process.platform==='win32'&&process.arch==='x64'&&process.versions.node.split('.')[0]==='24'&&['h','u'].includes(path.basename(lane))&&source===path.join(lane,'s');
 function laneSourceMatches(lane,source,sha){
  return canonical(lane)&&canonical(source)&&revision(sha)&&(source===path.join(lane,'source')||source===path.join(lane,'reusable-v1','source')||source===path.join(lane,'sources',sha,'source')||shortWindowsHost(lane,source));
 }

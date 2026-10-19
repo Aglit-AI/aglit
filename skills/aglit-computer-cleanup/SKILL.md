@@ -743,3 +743,15 @@ Keep this exact generated-output exception before the compiler-generation guard;
 other desktop outputs and unknown ignored content remain protected. Verify the
 actual original registration and installed collector pass; source eligibility
 is separate from non-force removal and measured free-space recovery.
+
+
+Sparse worktrees do not bound installed packages. Agle's native pnpm12 reused its
+cache with zero downloads but an explicit copy import created 3.17GB private
+node_modules. Native pnpm clone shares correctly with separate writable inodes;
+generic Node FICLONE qualification is not a pnpm importer qualification. Use the
+canonical pipeline-pnpm-import.cjs policy and existing store/lane custody. A changed
+fingerprint alone can leave an up-to-date full-copy graph untouched; the canonical
+native CAS-sharing admission step preserves original bytes/metadata and resumes
+its own exact interrupted intent. Keep external active archive owners in control
+of adoption. Never report a merged policy as live fleet enforcement or sum nominal
+dependency sizes as reclaimed bytes. See Pipeline storage lifecycle for the API.

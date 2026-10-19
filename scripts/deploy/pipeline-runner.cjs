@@ -76,6 +76,14 @@ async function api(body){
  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:'Bearer '+token,'x-aglit-pipeline-ingress':ingress,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
  const data=await response.json();if(!response.ok){const error=Error(data.error||'Pipeline request failed');error.status=response.status;throw error;}return data;
 }
+function completeNativeDownload(job,body){
+ const nativeBuild=runnerConnection?.qualifiedNativeBuild;
+ if(!nativeBuild||!['customer-download-mac','customer-download-win'].includes(job.resourceId)||body.action!=='complete'||body.jobId!==job.id||body.lease!==job.lease)throw Error('Original qualified native completion socket required');
+ if(body.resourceReceipt)body={...body,resourceReceipt:{...body.resourceReceipt,customerDownload:{...body.resourceReceipt.customerDownload,nativeBuild}}};
+ const inspection=body.reconciliation?.resource?.downloadInspection;
+ if(inspection?.completionProof)body={...body,reconciliation:{...body.reconciliation,resource:{...body.reconciliation.resource,downloadInspection:{...inspection,completionProof:{...inspection.completionProof,nativeBuild}}}}};
+ return runnerConnection.request(body);
+}
 function run(exe,args,options={}){
  return new Promise((resolve,reject)=>{
   if(stopping&&!options.allowStopping)return reject(Error('Runner stopped'));
@@ -85,7 +93,7 @@ function run(exe,args,options={}){
   const outputArtifact=options.outputArtifact===undefined?null:require('./pipeline-host-artifact-stream.cjs').createArtifactOutput(options.outputArtifact);
   if(options.superviseLease)env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID=String(process.pid);else delete env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID;
   let child;try{child=spawn(exe,args,{cwd:options.cwd||config.repo,env,stdio:[options.input===undefined&&!options.inputFile?'ignore':'pipe','pipe','pipe',...(options.superviseLease?['ipc']:[])],shell:false,detached:(executingBuild||diskWatchActive)&&process.platform!=='win32'});}catch(error){outputArtifact?.abort();return reject(error);}ownedChildren.add(child);
-  const leaseSupervisor=options.superviseLease?require('./pipeline-build-lease-supervisor.cjs').superviseBuildLease({child,job:options.superviseLease,api,config,onCapacityPressure:error=>logger.error(error.message)}):null;
+  const leaseSupervisor=options.superviseLease?require('./pipeline-build-lease-supervisor.cjs').superviseBuildLease({child,job:options.superviseLease,api,completeNative:body=>completeNativeDownload(options.superviseLease,body),config,onCapacityPressure:error=>logger.error(error.message)}):null;
   const hostCustody=hostNativeCustody,hostClosures=hostCustody?.closures;
   if(hostClosures){
    const closed=new Promise(resolve=>child.once('close',(exitCode,signal)=>{if(!Number.isInteger(exitCode)||signal)hostCustody.uncertain=true;ownedChildren.delete(child);hostClosures.delete(closed);resolve();}));
@@ -531,11 +539,13 @@ async function execute(job,supervision=null){
  if(hostBuild){if(hostNativeCustody?.closures.size)throw Error('Prior host native child custody unresolved');hostNativeCustody={closures:new Set(),uncertain:false};}
  let closeJobTooling,closePreparedTooling,closeDiskGuard,diskPressure,failedHostAcknowledged=false,finishedHostManifest=false;
  const completeJob=async body=>{
-  const result=await api(body);
+  const download=['customer-download-mac','customer-download-win'].includes(job.resourceId);
+  const result=download?await supervision?.completeNative({success:body.success,...(body.resourceReceipt?{resourceReceipt:body.resourceReceipt}:{}),...(body.reconciliation?{reconciliation:body.reconciliation}:{}),...(body.error?{error:body.error}:{})}):await api(body);
+  if(download&&!result)throw Error('Original native completion supervisor required');
   if(supervision&&body.action==='complete'&&result.job?.id===job.id&&result.job.sha===job.sha&&['succeeded','failed','uncertain'].includes(result.job.state))supervision.completed();
   if(hostBuild&&body.success===false&&result.job?.id===job.id&&result.job.sha===job.sha&&result.job.action==='build'&&result.job.deploymentTarget==='host-controller'&&result.job.state==='failed')failedHostAcknowledged=true;
   if(activeResource&&typeof body.success==='boolean'){
-   try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:body.success===true?publicationSettlement({workspace:activeResource.workspace,sourceRoot:activeResource.sourceRoot,job,completion:result,resourceReceipt:body.resourceReceipt}):null});}
+   try{acknowledgeResourceCompletion(activeResource.workspace,{success:body.success,resourceReceipt:body.resourceReceipt,completion:result,publicationSettlement:body.success===true?(download?require('./pipeline-customer-download-release.cjs').publicationSettlement({workspace:activeResource.workspace,job,completion:result,resourceReceipt:body.resourceReceipt}):publicationSettlement({workspace:activeResource.workspace,sourceRoot:activeResource.sourceRoot,job,completion:result,resourceReceipt:body.resourceReceipt})):null});}
    catch{activeResource.trackingFailed=true;logger.error('Resource completion evidence unconfirmed; original artifacts preserved');}
   }
   if(body.success===true&&closeJobTooling){
@@ -580,15 +590,17 @@ async function execute(job,supervision=null){
    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});return;
   }
   if(job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'){
-   if(buildPlatform!=='mac')throw Error('Resource inspection requires the native Mac build listener');
+   const downloadPlatform=require('./pipeline-customer-download-producer.cjs').platformFor(job.resourceId);
+   if(buildPlatform!==(downloadPlatform??'mac'))throw Error('Resource inspection requires its original native build platform');
    await authorize();
-   const raw=await run(process.execPath,[path.join(__dirname,'pipeline-resource-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:60000});
+   const raw=await run(process.execPath,[path.join(__dirname,'pipeline-resource-recovery.cjs')],{capture:true,input:JSON.stringify(job),timeout:downloadPlatform?1800000:60000});
    const reconciliation=JSON.parse(raw);
    await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,results:[],reconciliation});
    return;
   }
   if(job.action==='resource-release'){
-   if(buildPlatform!=='mac'||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app','model-proxy'].includes(job.resourceId))throw Error('Invalid native resource release');
+   const downloadPlatform=require('./pipeline-customer-download-producer.cjs').platformFor(job.resourceId);
+   if(buildPlatform!==(downloadPlatform??'mac')||job.deviceIds.length||!/^[a-f0-9]{40}$/.test(job.sha)||!['public-worker','testflight','google-play','website','web-app','model-proxy','customer-download-mac','customer-download-win'].includes(job.resourceId)||downloadPlatform&&job.customerDownloadProducer?.platform!==downloadPlatform)throw Error('Invalid native resource release');
    await authorize();
    const workspace=beginResourceLifecycle(config,job);
    activeResource={workspace,childClosures:new Set(),trackingFailed:false};
@@ -616,7 +628,7 @@ async function execute(job,supervision=null){
    }
    const authorization=path.join(workspace.root,'release-authorization.json');
    fs.writeFileSync(authorization,JSON.stringify({jobId:job.id,lease:job.lease,configPath}),{flag:'wx',mode:0o600});
-   fs.mkdirSync(workspace.outputs,{recursive:true,mode:0o700});
+   if(process.platform==='win32')await require('./pipeline-windows-private.cjs').ensurePrivateDirectory(workspace.outputs,authorize);else fs.mkdirSync(workspace.outputs,{recursive:true,mode:0o700});
    const env={...sourceEnvironment(job,workspace,source),NX_DAEMON:'false',AGLIT_DEPLOY_CONFIG_ROOT:config.operatorConfigRoot||config.repo,AGLIT_DEPLOY_SOURCE_REVISION:job.sha,...(pipelineLane?{AGLIT_DEPLOY_WORK_DIR:pipelineLane.cache}:{}),NX_CACHE_DIRECTORY:path.join(workspace.cache,'nx',process.platform+'-'+process.arch),AGLIT_PIPELINE_RESOURCE_JOB_ID:job.id,AGLIT_PIPELINE_RELEASE_AUTHORIZATION:authorization};
    try{
     if(!job.listenerUpdateOnly)markResourcePublicationPending(workspace);
@@ -628,7 +640,7 @@ async function execute(job,supervision=null){
     await authorize();
     const receiptFile=path.join(workspace.outputs,'resource-receipt.json'),receipt=JSON.parse(fs.readFileSync(receiptFile,'utf8'));
     if(receipt.jobId!==job.id||receipt.sha!==job.sha||receipt.resourceId!==job.resourceId)throw Error('Resource receipt does not match the queued source');
-    const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence};
+    const resourceReceipt={jobId:job.id,sha:job.sha,resourceId:job.resourceId,receiptDigest:crypto.createHash('sha256').update(fs.readFileSync(receiptFile)).digest('hex'),verifiedAt:Date.now(),evidence:receipt.evidence,...(downloadPlatform?{customerDownload:receipt.customerDownload}:{})};
     await completeJob({action:'complete',jobId:job.id,lease:job.lease,success:true,resourceReceipt});
    }finally{fs.rmSync(authorization,{force:true});}
    return;
@@ -954,7 +966,7 @@ async function execute(job,supervision=null){
   const job=JSON.parse(input);
   // Resource inspections use the same authenticated native build claim. They
   // may need reviewed inspection code before an older listener is replaced.
-  const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform==='mac'&&['public-worker','testflight','google-play','website','web-app'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
+  const resourceInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='resource-release'&&buildPlatform===(require('./pipeline-customer-download-producer.cjs').platformFor(job.resourceId)??'mac')&&['public-worker','testflight','google-play','website','web-app','customer-download-mac','customer-download-win'].includes(job.resourceId)&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   const hostBuildInspection=job.action==='reconcile'&&job.reconciliationTargetAction==='build'&&job.deploymentTarget==='host-controller'&&buildPlatform===(job.listenerPlatform??'mac')&&Array.isArray(job.deviceIds)&&job.deviceIds.length===0&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.targetJobId)&&Number.isSafeInteger(job.expectedUpdatedAt)&&job.expectedUpdatedAt>=0;
   if(!['build','resource-release'].includes(job.action)&&!resourceInspection&&!hostBuildInspection||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id)||!/^[a-f0-9]{40}$/.test(job.sha)||typeof job.lease!=='string')throw Error('Invalid claimed build assignment');
   const supervision=process.env.AGLIT_PIPELINE_LEASE_SUPERVISOR_PID?await require('./pipeline-build-lease-supervisor.cjs').acceptBuildLeaseSupervisor(job):null;

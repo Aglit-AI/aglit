@@ -32,12 +32,19 @@ export function readRetentionPins(
     SELECT 'built-sha' kind,json_extract(data,'$.sha') value,COUNT(*) count,MIN(id) sole_id
       FROM jobs WHERE json_extract(data,'$.sha') IN (SELECT value FROM json_each(?))
       AND json_extract(data,'$.build') IS NOT NULL
-      GROUP BY json_extract(data,'$.sha')`, ids, ids, shas, shas);
+      GROUP BY json_extract(data,'$.sha')
+    UNION ALL
+    SELECT 'download-current' kind,jobs.id value,1 count,'' sole_id
+      FROM jobs WHERE jobs.id IN (SELECT value FROM json_each(?))
+      AND json_extract(jobs.data,'$.resourceId') IN ('customer-download-mac','customer-download-win')
+      AND EXISTS (SELECT 1 FROM cd_targets
+        WHERE cd_targets.resource_id=json_extract(jobs.data,'$.resourceId')
+        AND cd_targets.desired_sha=json_extract(jobs.data,'$.sha'))`, ids, ids, shas, shas, ids);
   const groups = new Map<string, PinGroup>();
   for (const row of rows) groups.set(row.kind + '/' + row.value, row);
   for (const job of candidates) {
     const keys = ['release/' + job.id, 'baseline/' + job.id,
-      'active-sha/' + job.sha, 'built-sha/' + job.sha];
+      'active-sha/' + job.sha, 'built-sha/' + job.sha, 'download-current/' + job.id];
     if (keys.some(key => {
       const group = groups.get(key);
       return group && (group.count > 1 || group.sole_id !== job.id);

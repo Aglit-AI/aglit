@@ -462,3 +462,47 @@ native accounting found only the 4 KiB receipt private, with no unknown files.
 These are new-output checks, not authority to alter retained candidate custody.
 The helpers must be present in the selected build source; a merge alone does
 not establish writer adoption in a subsequent build.
+
+### Mac dependency payload sharing
+
+Sparse Git inputs do not limit node_modules or compiler outputs. An actual native
+pnpm 12.6 install on Agle reused the existing cache with zero downloads while an
+explicit copy import allocated 3,167,526,912 private bytes. Cache reuse and APFS
+extent reuse are separate. Native pnpm's explicit clone mode qualified with a
+distinct single-link writable inode, zero private payload and isolated writes.
+Generic Node 24/26 fs.copyFile FICLONE fell back to private copies on the same
+machine; that result does not describe native pnpm's importer.
+
+The canonical non-mobile Darwin installer selects explicit clone through
+pipeline-pnpm-import.cjs. Windows host copy and the existing mobile import policy
+remain separate. The import protocol participates in the dependency fingerprint;
+the host projection identity stays unchanged so this correction creates no new
+source or dependency pool. A plain fingerprint change is insufficient: pnpm can
+report an old copy graph up-to-date without reimporting it.
+
+Before publishing a new dependency receipt, the same store-lock owner calls
+shareNativeDependencies({source, modules, store, revision, jobId, run, authorize,
+stopped}). Here modules is the absolute node_modules directory, not .modules.yaml;
+run must be the owning job's joined asynchronous native-child runner. Keep the
+original source/lane/heavy authorization held for the entire operation. External
+native archive preparation must use the same import policy and call this API
+before its own ready receipt; never relabel an untouched copy graph as shared.
+This does not authorize changing a different owner's active graph/control script.
+
+The native helper walks only that canonical root or host projection. It binds the
+original live store lock, frozen source, unchanged pnpm v11 CAS metadata and native
+volume UUID; rejects other native process/cwd/open/mapped references; and uses full
+SHA512 to find and verify byte-identical held CAS donors. Native fclonefileat has
+no data-copy fallback. Publication preserves bytes, mode, owner/group, mtime and
+creation time, checks native zero-private allocation and uses an exclusive stage
+plus atomic replacement. Matching CAS hardlinks become distinct writable inodes.
+Symlinks, modified/no-CAS files and metadata-bearing single-link files stay intact;
+shared writable files requiring unsupported metadata preservation defer admission.
+
+A fixed .aglit-native-sharing directory inside the existing node_modules retains pending
+custody across interruption/reboot; it never relies on boot-local device numbers.
+A fresh original owner resumes the exact pending file, or preserves changed/unknown
+evidence. There is no global per-source catalog to fill as revisions advance. Native commands, outputs, graph size/depth, fixed state entries and duration are
+bounded; native children always close. Counts of private bytes before sharing are
+allocation evidence, not a claim of net filesystem recovery. Qualify the installed
+producer and real free bytes separately from this source integration.

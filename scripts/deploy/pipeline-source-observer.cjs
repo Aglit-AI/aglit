@@ -53,7 +53,8 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
    const latest=github('commits?sha=master&per_page=20');
    const pins=buildPlatform==='mac'?(cursor?.mobileSourceShas??[]):[];
    if(!Array.isArray(pins)||pins.length>2||pins.some(sha=>typeof sha!=='string'||!/^[a-f0-9]{40}$/.test(sha)))throw Error('Invalid mobile CD source pins');
-   const verifiedCommits=require('./pipeline-mobile-source-history.cjs').verifiedMobileHistory(latest,[...pins,...(mobileSourceSha?[mobileSourceSha]:[])],github);
+   const downloadPins=cursor?.customerDownloadProducerSupported===true?(cursor.downloadSourceShas??[]):[];
+   const verifiedCommits=require('./pipeline-mobile-source-history.cjs').verifiedMobileHistory(latest,[...pins,...(mobileSourceSha?[mobileSourceSha]:[])],github,downloadPins);
    const commits=verifiedCommits.map(c=>({sha:c.sha,message:c.commit.message.split('\n')[0].slice(0,500),committedAt:c.commit.committer.date,url:c.html_url}));
    const mobileSource=mobileSourceSha?commits.find(c=>c.sha===mobileSourceSha):commits[0];
    if(!mobileSource)throw Error('Selected mobile source is outside the verified master history');
@@ -73,6 +74,25 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
    const selected=capabilities.get(mobileSource.sha)??{paired:false,review:false,automaticPublication:false,compileOnly:false};
    const runtimeBranches=[];
    const source={branch:'master',headSha:commits[0].sha,checkedAt:Date.now(),commits,runtimeBranches,resourceAdapters:buildPlatform==='mac'?['public-worker','testflight','google-play','website','web-app']:[]};
+   const downloadObservation=()=>{
+    const download=require('./pipeline-customer-download-producer.cjs');
+    if(!download.references(config).some(p=>p.platform===buildPlatform))return{downloadProducers:[],resourceAdapters:[]};
+    const pinned=cursor?.downloadSources??[];
+    if(!Array.isArray(pinned)||pinned.length>2||pinned.some(p=>!p||!['mac','win'].includes(p.platform)||typeof p.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(p.sourceCommit))||new Set(pinned.map(p=>p.platform)).size!==pinned.length)throw Error('Bounded native download source pins required');
+    const sourceSha=pinned.find(p=>p.platform===buildPlatform)?.sourceCommit??source.headSha;
+    const commit=verifiedCommits.find(c=>c.sha===sourceSha);if(!commit)throw Error('Native download source is outside verified master history');
+    const value=github('contents/packages/host-app/package.json?ref='+sourceSha);
+    if(value.encoding!=='base64'||typeof value.content!=='string')throw Error('Verified customer host version unavailable');
+    const version=JSON.parse(Buffer.from(value.content,'base64').toString('utf8')).version;
+    const selected=download.select(config,buildPlatform,sourceSha,commit.commit.tree.sha,version);
+    let sourceReady=false;
+    if(download.adapterAvailable())try{
+     const observed=github('contents/scripts/deploy/pipeline-customer-download-acceptance.cjs?ref='+sourceSha);
+     sourceReady=observed.type==='file'&&observed.path==='scripts/deploy/pipeline-customer-download-acceptance.cjs'&&/^[a-f0-9]{40}$/.test(observed.sha)&&Number.isSafeInteger(observed.size)&&observed.size>0&&observed.size<=262144;
+    }catch{/* A source without the fixed native producer stays unconnected. */}
+    const ready=sourceReady;
+    return{downloadProducers:selected?[selected.summary]:[],resourceAdapters:ready&&selected?['customer-download-'+buildPlatform]:[]};
+   };
    const observeHostProducers=async admissionSupported=>{
     const configured=config.hostControllerProducers;
     if(configured!==undefined&&(!Array.isArray(configured)||configured.length>100))throw Error('Invalid host producer configuration');
@@ -93,11 +113,15 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     // Negotiate read-only first. An older Worker must never receive the empty
     // legacy source shape and overwrite the independent Mac adapter observation.
     const producers=await observeHostProducers(true),checkedAt=Date.now();
-    const observed=await api({action:'source',source:{...source,checkedAt,hostProducers:[{platform:'win',observedAt:checkedAt,count:producers.length,producers}]}});
+    const download=cursor.customerDownloadProducerSupported===true?downloadObservation():undefined;
+    const observed=await api({action:'source',source:{...source,checkedAt,hostProducers:[{platform:'win',observedAt:checkedAt,count:producers.length,producers}],...(download?{downloadProducers:download.downloadProducers.map(p=>({...p,observedAt:checkedAt})),resourceAdapters:download.resourceAdapters}:{})}});
     return {headSha:source.headSha,mobileSourceSha:mobileSource.sha,iosReviewSubmissionSupported:observed.iosReviewSubmissionSupported===true,iosReviewSubmissionObserved:false,iosCompileOnlyObserved:false};
    }
-   // Publish the legacy shape first so an older API can still admit its own update.
-   const observed=await api({action:'source',source});
+   // A known capable backend must see platform revocation before this first
+   // observation can schedule work against a prior fresh producer. Metadata-only
+   // bootstrap remains non-admitting; unknown older APIs still negotiate first.
+   const initialDownload=!sourceMetadataOnly&&cursor?.customerDownloadProducerSupported===true?downloadObservation():undefined;
+   const observed=await api({action:'source',source:{...source,...(initialDownload?{downloadProducers:initialDownload.downloadProducers.map(p=>({...p,observedAt:source.checkedAt})),resourceAdapters:[...source.resourceAdapters,...initialDownload.resourceAdapters]}:{})}});
    if(sourceMetadataOnly){
     // Bootstrap a stopped change report without advertising admissions that an
     // older serving listener cannot materialize. Host gates stay unqualified.
@@ -127,6 +151,10 @@ function createSourceObserver({config,buildPlatform,api,mobileSourceSha,sourceMe
     // paths, signer identities, profiles or credentials, or imply qualification.
     const producers=await observeHostProducers(observed.hostProducerAdmissionSupported===true);
     enriched.hostProducers=[{platform:buildPlatform,observedAt:enriched.checkedAt,count:producers.length,producers}];publish=true;
+   }
+   if(observed.customerDownloadProducerSupported===true){
+    const download=initialDownload??downloadObservation();enriched.downloadProducers=download.downloadProducers.map(p=>({...p,observedAt:enriched.checkedAt}));
+    enriched.resourceAdapters.push(...download.resourceAdapters);publish=true;
    }
    if(publish)await api({action:'source',source:enriched});
    // Source changes have their own exact GitHub proof, independent of native host admissions.

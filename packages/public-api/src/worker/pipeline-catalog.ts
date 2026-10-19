@@ -32,14 +32,41 @@ export const pipelineFlows: components['schemas']['PipelineFlow'][] = [
   {id:'desktop',name:packageName(desktopPackage),packages:[{packageName:desktopPackage,deploymentTarget:'guest-desktop'},{packageName:hostPackage,deploymentTarget:'host-controller'}],resources:[
     {id:'squad',name:'Aglit Squad',stage:'canary',provider:'Managed devices',integration:'desktop-runner',note:'Sealed candidate → registered Squad devices.'},
     {id:'managed-teams',name:'Managed teams',stage:'production',provider:'Managed devices · Production teams',integration:'desktop-runner',note:'Promote the same candidate to Support & Demo Squad and Family Assistant after Squad validation.'},
-    {id:'desktop-download',name:'Downloadable app',stage:'production',provider:'Public GitHub Releases',integration:'pending',url:'https://github.com/Aglit-AI/desktop-app-release/releases',note:'macOS, Windows and Linux installers. Publish verified, signed release assets to the public download repository.'},
+    {id:'desktop-download',name:'Legacy desktop installers',stage:'production',provider:'Manual compatibility release',integration:'pending',url:'https://github.com/Aglit-AI/desktop-app-release/releases',note:'Standalone legacy installers remain a manual compatibility surface. Current customer Mac and Windows apps use Customer downloads; Linux customer delivery is unsupported.'},
+  ]},
+  {id:'downloads',name:'Customer downloads',packages:[{packageName:hostPackage,pageName:'downloads'}],resources:[
+    {id:'customer-download-mac',name:'Mac app',stage:'production',provider:'Customer download service',integration:'resource-runner',note:'Source-pinned customer app, actual native installer qualification, independently admitted publication and verified serving-path bytes.'},
+    {id:'customer-download-win',name:'Windows app',stage:'production',provider:'Customer download service',integration:'resource-runner',note:'Original qualified Windows builder and customer guest baseline; native installer acceptance and verified customer download publication.'},
   ]},
 ];
 
+/** Short README-derived package introductions; display metadata only. */
+const packageSummaries:Record<string,string>={
+  'model-proxy-service':'Small device-hosted proxy for provider-compatible model endpoints.',
+  'mobile-app':'A lightweight mobile client that keeps the Aglit web experience, sign-in and agent controls in sync.',
+  'public-api':'The shared public API Worker for authentication, remote access and external API routes.',
+  'pipeline-app':'Managed-device configuration, workspace resources and release operations.',
+  'team-app':'Team administration, invitations and permissions for accepted team admins.',
+  'web-app':'The Aglit marketing website and authenticated web application.',
+  'desktop-app':'The desktop assistant runtime for AI, browser automation and local tools.',
+  'host-app':'The native controller that sets up, displays and maintains the local virtual computer.',
+  'downloads':'Build, qualify and publish the customer Mac and Windows applications.',
+};
+
 /** Closed shell paths only; API and authorization routes keep their namespace. */
-export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=packageName(pkg.packageName);return {name,path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
+export const pipelinePageRoutes=pipelineFlows.flatMap(flow=>(flow.packages??[]).map((pkg,index)=>{const name=pkg.pageName??packageName(pkg.packageName);return {name,description:packageSummaries[name]??'',path:'/'+name,aliases:index===0&&flow.id!==name?['/'+flow.id]:[]};}));
 export function canonicalPipelinePagePath(path:string):string|null {
   if(path==='/'||path==='/pipeline')return '/';
   const normalized=path.endsWith('/')?path.slice(0,-1):path;
   return pipelinePageRoutes.find(page=>page.path===normalized||page.aliases.includes(normalized))?.path??null;
+}
+
+/** Public Pipeline pages have one origin; APIs retain their existing auth boundary. */
+export function pipelinePageRedirect(url:URL,method:string):string|null {
+  if(!['GET','HEAD'].includes(method)||!(url.hostname==='aglit.ai'||url.hostname.endsWith('.aglit.ai')))return null;
+  const path=url.pathname.replace(/\/$/,'')||'/';
+  const legacy=path==='/pipeline'||path==='/pipeline/login'?'/':path.startsWith('/pipeline/')?canonicalPipelinePagePath(path.slice('/pipeline'.length)):null;
+  const canonical=legacy??(url.hostname==='pipeline.aglit.ai'?canonicalPipelinePagePath(url.pathname):null);
+  if(canonical===null||url.origin==='https://pipeline.aglit.ai'&&url.pathname===canonical)return null;
+  const target=new URL(canonical,'https://pipeline.aglit.ai');target.search=url.search;return target.href;
 }

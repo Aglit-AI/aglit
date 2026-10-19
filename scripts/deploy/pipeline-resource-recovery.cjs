@@ -191,6 +191,10 @@ function inspectAndroidPreparation(config,job){
 }
 
 function inspect(config,job){
+ if(['customer-download-mac','customer-download-win'].includes(job.resourceId)){
+  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!Array.isArray(job.deviceIds)||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid customer resource inspection binding');
+  return require('./pipeline-customer-download-release.cjs').inspect(config,job);
+ }
  if(job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release'||!['testflight','google-play','public-worker','website','web-app'].includes(job.resourceId)||job.deviceIds.length||!/^[-A-Za-z0-9._]{1,128}$/.test(job.targetJobId)||!Number.isSafeInteger(job.expectedUpdatedAt)||!/^[a-f0-9]{40}$/.test(job.sha))throw Error('Invalid resource inspection binding');
  if(job.resourceId==='google-play')return inspectAndroidPreparation(config,job);
  if(['public-worker','website','web-app'].includes(job.resourceId))return inspectPublicWorker(config,job);
@@ -377,9 +381,9 @@ function inspect(config,job){
 }
 module.exports={inspect,emptyMobilePreparation};
 if(require.main===module){
- try{
+ (async()=>{try{
   const raw=fs.readFileSync(0,'utf8');if(Buffer.byteLength(raw)>16000)throw Error('Inspection input exceeds limit');
   const config=JSON.parse(fs.readFileSync(process.env.AGLIT_PIPELINE_RUNNER_CONFIG,'utf8'));
-  console.log(JSON.stringify(inspect(config,JSON.parse(raw))));
- }catch{console.error('Read-only resource inspection failed; ownership remains quarantined');process.exitCode=1;}
+  console.log(JSON.stringify(await inspect(config,JSON.parse(raw))));
+ }catch{console.error('Read-only resource inspection failed; ownership remains quarantined');process.exitCode=1;}})();
 }

@@ -1,0 +1,314 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "kind",
+    "jobId",
+    "resourceId",
+    "sourceCommit",
+    "sourceTree",
+    "package",
+    "platform",
+    "versionString",
+    "storage",
+    "inputSha256",
+    "installerSha256",
+    "inspectionReceiptSha256",
+    "qualification",
+    "publication",
+    "serving"
+  ],
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "kind": {
+      "type": "string",
+      "const": "aglit-customer-download-publication-v1"
+    },
+    "jobId": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+    },
+    "resourceId": {
+      "type": "string",
+      "enum": [
+        "customer-download-mac",
+        "customer-download-win"
+      ]
+    },
+    "sourceCommit": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "sourceTree": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "package": {
+      "type": "string",
+      "const": "host-app"
+    },
+    "platform": {
+      "type": "string",
+      "enum": [
+        "mac",
+        "win"
+      ]
+    },
+    "versionString": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "storage": {
+      "type": "string",
+      "const": "r2"
+    },
+    "inputSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "installerSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "inspectionReceiptSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "qualification": {
+      "$ref": "#/$defs/PipelineDownloadQualification"
+    },
+    "publication": {
+      "$ref": "#/$defs/PipelineDownloadR2Publication"
+    },
+    "serving": {
+      "$ref": "#/$defs/PipelineDownloadR2Serving"
+    }
+  },
+  "title": "Native R2 customer download artifact evidence before qualified socket enrichment",
+  "$defs": {
+    "PipelineDownloadQualification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receiptSha256",
+        "producerSource",
+        "producerPid",
+        "producerBirthDigest",
+        "inputSha256",
+        "installerSha256",
+        "checkedAt"
+      ],
+      "properties": {
+        "receiptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "producerSource": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "producerPid": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "producerBirthDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "inputSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "installerSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "checkedAt": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "PipelineDownloadAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "size",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]{1,200}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483648
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    },
+    "PipelineDownloadR2Publication": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "accountId",
+        "bucket",
+        "versionPrefix",
+        "latestKey",
+        "latestSha256",
+        "inspectionReceiptSha256",
+        "assets",
+        "checkedAt",
+        "verifier"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "const": "r2"
+        },
+        "accountId": {
+          "type": "string",
+          "const": "8ccd8a0c0c37fbe50594937c55680004"
+        },
+        "bucket": {
+          "type": "string",
+          "const": "aglit-package-artifacts"
+        },
+        "versionPrefix": {
+          "type": "string",
+          "pattern": "^desktop/customer-releases/(mac|win)/versions/v[0-9]+\\.[0-9]+\\.[0-9]+/assets$"
+        },
+        "latestKey": {
+          "type": "string",
+          "pattern": "^desktop/customer-releases/(mac|win)/latest\\.json$"
+        },
+        "latestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "inspectionReceiptSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/PipelineDownloadAsset"
+          }
+        },
+        "checkedAt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "verifier": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sourceCommit",
+            "scriptSha256",
+            "receiptSha256",
+            "platform",
+            "nativePid",
+            "nativeBirthDigest",
+            "executableSha256",
+            "closed"
+          ],
+          "properties": {
+            "sourceCommit": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "scriptSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "receiptSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "platform": {
+              "type": "string",
+              "enum": [
+                "mac",
+                "win"
+              ]
+            },
+            "nativePid": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "nativeBirthDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "executableSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "closed": {
+              "type": "boolean",
+              "const": true
+            }
+          }
+        }
+      }
+    },
+    "PipelineDownloadR2Serving": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "versionString",
+        "installerSha256",
+        "installerBytes",
+        "manifestSha256",
+        "metadataSha256",
+        "checkedAt"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "const": "r2"
+        },
+        "versionString": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$"
+        },
+        "installerSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "installerBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483648
+        },
+        "manifestSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "metadataSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "checkedAt": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

@@ -206,6 +206,44 @@
             "null"
           ],
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "detachedOriginal": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parentJobId",
+            "privatePlanSha256",
+            "preparedAt",
+            "enginePid",
+            "engineBirthDigest",
+            "engineExitFileTime"
+          ],
+          "properties": {
+            "parentJobId": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$"
+            },
+            "privatePlanSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "preparedAt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "enginePid": {
+              "type": "integer",
+              "minimum": 2
+            },
+            "engineBirthDigest": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "engineExitFileTime": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{16,18}$"
+            }
+          }
         }
       }
     },

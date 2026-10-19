@@ -180,6 +180,12 @@ function signedCurrentLifetimeHelper(file) {
   need(binding !== null); // An uncompiled/unreviewed current guardian never admits.
   signedCompiledHelper(file, binding.codePrefixSha256); signedPublisherHelper(file, true);
 }
+function signedCurrentArchiveCloneHelper(file) {
+  need(path.basename(file) === 'customer-tart-channel');
+  const binding = require('./archive-clone-channel-compile.schema.json').$defs.currentCompileBinding.const;
+  need(binding?.nativeCloneCapability === 'native-local-archive-clone-v1' && binding.entitlementsAbsent === true);
+  signedCompiledHelper(file, binding.codePrefixSha256); signedPublisherHelper(file, true);
+}
 // Read-only historical app admission; current package helpers use signedHelper.
 function signedPublisherHelper(file, noEntitlements = false) {
   native('/usr/bin/codesign', ['--verify', '--strict', '--all-architectures', '-R', publisher, file]);
@@ -198,4 +204,4 @@ function signedPublisherHelper(file, noEntitlements = false) {
   }
 }
 // Closed build-only consumers supply checked-in schemas; no runtime admission API.
-module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedCurrentLifetimeHelper, signedPublisherHelper, publisher };
+module.exports = { need, reject, sha, parse, validate, buildInput, materialInput, result, Custody, native, signedHelper, signedCurrentLifetimeHelper, signedCurrentArchiveCloneHelper, signedPublisherHelper, publisher };

@@ -20,6 +20,11 @@ function validate(value,rule=schema){
  if(type==='object'){if(rule.required?.some(k=>!Object.hasOwn(value,k))||rule.additionalProperties===false&&Object.keys(value).some(k=>!Object.hasOwn(rule.properties,k)))throw Error('Unknown or missing resource lifecycle fields');for(const[k,v]of Object.entries(value))validate(v,rule.properties[k]);}
 }
 function privatePath(file,directory=false){
+ if(process.platform==='win32'){
+  const native=require('./pipeline-windows-private.cjs');
+  if(directory)native.admitPrivateDirectory(file);else native.heldPrivateBytes(file,1048576);
+  return fs.lstatSync(file);
+ }
  const s=fs.lstatSync(file);
  if(s.isSymbolicLink()||!(directory?s.isDirectory():s.isFile())||(s.mode&0o077)||process.getuid&&s.uid!==process.getuid())throw Error('Private resource custody unavailable');
  return s;
@@ -57,6 +62,7 @@ function load(workspace){
 }
 function write(workspace,value,exclusive=false){validate(value);const file=manifestPath(workspace);if(exclusive){fs.writeFileSync(file,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});return;}const temp=file+'.'+process.pid+'.'+crypto.randomUUID()+'.tmp';fs.writeFileSync(temp,JSON.stringify(value)+'\n',{flag:'wx',mode:0o600});fs.renameSync(temp,file);}
 function identity(pid){
+ if(process.platform==='win32')return require('./pipeline-resource-windows-occurrence.cjs').identity(pid);
  if(process.platform!=='darwin'||!Number.isSafeInteger(pid)||pid<1)throw Error('Native resource process identity unavailable');
  const env={...process.env,LC_ALL:'C'};
  const birth=execFileSync('/bin/ps',['-p',String(pid),'-o','lstart='],{encoding:'utf8',timeout:3000,env}).trim();
@@ -77,6 +83,7 @@ function ownerMatchesOrAbsent(record){
 }
 function jobProcessesAbsent(workspace,value){
  if(value.observedChildren.some(x=>!processAbsent(x)))return false;
+ if(process.platform==='win32')return require('./pipeline-resource-windows-occurrence.cjs').jobProcessesAbsent([workspace.root,value.jobId]);
  const output=execFileSync('/bin/ps',['-axo','pid=,ppid=,command='],{encoding:'utf8',timeout:3000,maxBuffer:4*1024*1024});
  const processes=output.split('\n').map(line=>line.match(/^\s*(\d+)\s+(\d+)\s+(.+)$/)).filter(Boolean).map(m=>({pid:Number(m[1]),parent:Number(m[2]),command:m[3]}));
  // Job-specific output/ID references protect detached descendants. Never treat
@@ -87,7 +94,14 @@ function beginResourceLifecycle(config,job){
  const workspace=buildWorkspace(config,job.id);
  if(typeof job.lease!=='string'||!job.lease)throw Error('Authenticated resource lease required');
  const value={version:1,kind:'aglit-pipeline-resource-lifecycle-v1',jobId:job.id,source:job.sha,resourceId:job.resourceId,outputs:workspace.outputs,createdAt:Date.now(),leaseSha256:hash(job.lease),owner:identity(process.pid),children:[],observedChildren:[],sourceRoot:null,laneLock:null,publication:'unknown',completionAcknowledged:false,completionProof:null,executionFinishedAt:null,success:null,finished:false,publicationSettlement:null,retainedReceipt:null};
- validate(value);fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});privatePath(workspace.root,true);write(workspace,value,true);return workspace;
+ validate(value);
+ if(process.platform==='win32'){
+  const native=require('./pipeline-windows-private.cjs');native.admitPrivateDirectory(workspace.base);
+  const jobs=path.dirname(workspace.root);
+  if(!fs.existsSync(jobs))native.createExclusiveDirectory(jobs);else native.admitPrivateDirectory(jobs);
+  if(!fs.existsSync(workspace.root))native.createExclusiveDirectory(workspace.root);else native.admitPrivateDirectory(workspace.root);
+ }else fs.mkdirSync(workspace.root,{recursive:true,mode:0o700});
+ privatePath(workspace.root,true);write(workspace,value,true);return workspace;
 }
 function resourceLaneMatches(source,lock,sha){
  if(!path.isAbsolute(source)||path.resolve(source)!==source||!path.isAbsolute(lock)||path.resolve(lock)!==lock||path.basename(lock)!=='.build-lock')return false;
@@ -136,6 +150,13 @@ function acknowledgeResourceCompletion(workspace,{success,resourceReceipt,comple
  write(workspace,v);
 }
 function finishResourceLifecycle(workspace){const v=load(workspace),current=identity(process.pid);if(current.pid!==v.owner.pid||current.birth!==v.owner.birth||current.commandSha256!==v.owner.commandSha256||v.children.length||!jobProcessesAbsent(workspace,v)||v.laneLock&&fs.existsSync(v.laneLock))throw Error('Original resource occurrence still active or uncertain');retainOriginalReceipt(workspace,v);v.finished=true;v.executionFinishedAt=Date.now();write(workspace,v);}
+function inspectDownloadResourceClosure(config,job){
+ if(!['customer-download-mac','customer-download-win'].includes(job.resourceId)||job.action!=='reconcile'||job.reconciliationTargetAction!=='resource-release')throw Error('Exact original customer resource inspection required');
+ const workspace=buildWorkspace(config,job.targetJobId);canonicalResourcePath(config,workspace.root);canonicalResourcePath(config,workspace.outputs);
+ const value=load(workspace);
+ if(value.jobId!==job.targetJobId||value.source!==job.sha||value.resourceId!==job.resourceId||!value.finished||!processAbsent(value.owner)||value.children.length||value.observedChildren.some(child=>!child.closed)||value.laneLock&&fs.existsSync(value.laneLock)||!jobProcessesAbsent(workspace,value))throw Error('Original customer resource custody is active or unknown');
+ return{workspace,value};
+}
 // An acknowledged stopped attempt can fail before any source lane or child is
 // admitted. This point read establishes absence of preparation, never publication.
 function inspectStoppedResourcePreflight(config,job){
@@ -166,7 +187,13 @@ function inspectStoppedResourcePreparation(config,job,source,closedAndroidLease=
   // No acknowledgement is invented: only a closed pre-upload Android occurrence
   // qualified by the caller's frozen adapter proof may use this separate case.
   const leaseLost=closedAndroidLease===true&&job.resourceId==='google-play'&&v.completionAcknowledged===false&&v.success===null&&v.completionProof===null&&Number.isSafeInteger(v.executionFinishedAt)&&v.executionFinishedAt>=v.createdAt&&job.expectedUpdatedAt>=v.executionFinishedAt;
-  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!v.finished||!(acknowledged||leaseLost)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
+  // A terminated Android owner can acknowledge failure after all held children
+  // close, then exit before finally records executionFinishedAt. Only the exact
+  // pre-upload adapter proof admits this read-only case; the caller also proves
+  // empty outputs, no bundle, frozen source and no processes using the lane.
+  // Preserve the unfinished record and publication uncertainty.
+  const interruptedAndroidFinish=closedAndroidLease===true&&job.resourceId==='google-play'&&acknowledged&&!v.finished&&v.executionFinishedAt===null&&v.completionProof.state==='uncertain'&&v.observedChildren.length>0&&v.observedChildren.every(x=>x.closed);
+  if(v.jobId!==job.targetJobId||v.source!==job.sha||v.resourceId!==job.resourceId||!(v.finished||interruptedAndroidFinish)||!(acknowledged||leaseLost)||v.sourceRoot!==source||!v.laneLock||!resourceLaneMatches(source,v.laneLock,job.sha)||!source.startsWith(pipelineRoot(config)+path.sep)||fs.existsSync(v.laneLock)||v.children.length||v.observedChildren.some(x=>!x.closed)||!['unknown','pending'].includes(v.publication)||v.publicationSettlement!==null||v.retainedReceipt!==null)return false;
   if(!processAbsent(v.owner)||!jobProcessesAbsent(workspace,v))return false;
   return read(file).equals(before);
  }catch{return false;}
@@ -210,4 +237,4 @@ function collectResourcePayloads(config){
  }
  return rows;
 }
-module.exports={readResourceLifecycle:load,beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectStoppedResourcePreflight,inspectStoppedResourcePreparation,inspectResourcePayloads,collectResourcePayloads};
+module.exports={readResourceLifecycle:load,beginResourceLifecycle,recordResourceLane,recordResourceChild,markResourcePublicationPending,acknowledgeResourceCompletion,finishResourceLifecycle,inspectDownloadResourceClosure,inspectStoppedResourcePreflight,inspectStoppedResourcePreparation,inspectResourcePayloads,collectResourcePayloads};

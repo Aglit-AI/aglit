@@ -342,3 +342,7 @@ handoff. After the attempt is recorded it verifies custody without requiring an
 instant idle sample, saves both selector copies, then obtains the existing stable
 idle proof before replacing the selector. Short-lived native work can settle
 inside the bounded idle wait; unknown ownership and custody changes still fail.
+
+### Store observer configuration
+
+Read-only Apple and Google review observations load existing credentials from the absolute configured operatorConfigRoot, matching native release adapters. The frozen Pipeline repo is intentionally credential-free. Standalone observer calls may pass an absolute repo when no separate operator root is configured. No credential is copied into a source checkout, logged, or returned in the observation. Store status never authorizes an upload or publication.

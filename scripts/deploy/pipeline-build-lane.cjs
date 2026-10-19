@@ -4,7 +4,8 @@ const { execFileSync } = require('node:child_process');
 const { nativePackageManager } = require('./native-package-manager.cjs');
 const { buildCacheEnvironment } = require('./pipeline-build-cache.cjs');
 const { acquireStore, assertCapacity, assertFreeSpace } = require('./pipeline-package-store.cjs');
-const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app' };
+const resources = { 'public-worker': 'public-api', testflight: 'mobile/ios', 'google-play': 'mobile/android', website: 'web/site', 'web-app': 'web/app', 'customer-download-mac':'customer-download/mac', 'customer-download-win':'customer-download/win' };
+const downloadHost=job=>['customer-download-mac','customer-download-win'].includes(job.resourceId);
 function pipelineRoot(config) {
   const root = config.releasePipelineDirectory || path.join(os.homedir(), 'Projects', 'aglit-ai-release-pipeline');
   if (!path.isAbsolute(root) || path.resolve(root) === path.parse(root).root || path.resolve(root) === path.resolve(config.repo)) throw Error('Invalid Pipeline release root');
@@ -19,14 +20,14 @@ function lanePaths(config, job) {
   // Keep pending-install custody away from older runners that do not invalidate
   // the new evidence file before they start writing dependencies.
   const abi = `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}`;
-  const dependencyProtocol = job.deploymentTarget === 'host-controller' ? '-host-source-v4' : '';
+  const dependencyProtocol = job.deploymentTarget === 'host-controller'||downloadHost(job) ? '-host-source-v4' : '';
   let preservedHostSource;
 
   // CreateProcess still rejects long executable paths even with NTFS long
   // paths enabled. Keep the supported Windows host source and its FULL-digest
   // dependency graph short without moving either outside native source custody.
-  const shortWindowsHost = job.deploymentTarget === 'host-controller' && process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24';
-  const lane = shortWindowsHost ? path.join(root, 'h') : path.join(root, target, abi + dependencyProtocol);
+  const shortWindowsHost = (job.deploymentTarget === 'host-controller'||downloadHost(job)) && process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24';
+  const lane = shortWindowsHost ? path.join(root, downloadHost(job)?'u':'h') : path.join(root, target, abi + dependencyProtocol);
   // One source and dependency install per locked target/ABI. Old revision
   // directories remain untouched for their original recovery/retention owners.
   // The existing lane lock stays held until native children have settled.
@@ -166,6 +167,7 @@ async function checkout(config, source, sha, run, { hostApp = false, modelProxy 
   const packageSources = hostApp ? [
     '/packages/host-app/', '/packages/host-setup-shared/',
     '/packages/types/src/', '/packages/types/schema/',
+    '/packages/chrome-extension/',
     '/packages/desktop-app/scripts/gcp-sign-windows.js',
     '/packages/desktop-app/scripts/utils/managed-macos-signing-keychain.js',
   ] : modelProxy ? ['/packages/model-proxy-service/','/'+pipelineSourcePackage+'/data/managed-device-registry.json'] : ['/packages/'];
@@ -216,7 +218,7 @@ async function acquireLane({ config, job, run, authorize, outputs, wait = true }
   try {
     assertFreeSpace(paths.store);
     await require('./pipeline-source-reuse.cjs').assertSourceReusable(config, paths.source, job.id, {job,authorize});
-    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller', modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', desktopHistory: !job.resourceId && job.deploymentTarget !== 'host-controller' && job.buildMode !== 'managed-runtime', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
+    await checkout(config, paths.source, job.sha, run, { hostApp: job.deploymentTarget === 'host-controller'||downloadHost(job), modelProxy: job.resourceId === 'model-proxy', publicWorker: job.resourceId === 'public-worker', desktopHistory: !job.resourceId && job.deploymentTarget !== 'host-controller' && job.buildMode !== 'managed-runtime', preservedHostSource: paths.preservedHostSource, ...(['testflight','google-play'].includes(job.resourceId)?{mobilePreparation:{lane:paths.lane,jobId:job.id,authorize}}:{}) });
     const env = { ...buildCacheEnvironment(paths.cache, paths.source, outputs),
       AGLIT_PIPELINE_BUILD_LANE: paths.lane, AGLIT_PIPELINE_SOURCE: paths.source,
       // The exclusive lane and shared-store transaction own mutable resources.
@@ -237,7 +239,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // space reserve merely because dependency installation can be skipped.
   assertFreeSpace(lane.store);
   const packages = { testflight: 'mobile-app', 'google-play': 'mobile-app', website: 'web-app', 'web-app': 'web-app' };
-  const packageName = job.deploymentTarget === 'host-controller' ? 'host-app' : deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
+  const packageName = job.deploymentTarget === 'host-controller'||downloadHost(job) ? 'host-app' : deployment ? 'desktop-app' : packages[job.resourceId] || (job.resourceId === 'public-worker' || !job.resourceId ? 'desktop-app' : job.resourceId);
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(packageName)) throw Error('Invalid Pipeline package identity');
   // Legacy Worker publication still consumes desktop UI; scope that closure separately later.
   const pipelineName = path.basename(require('./pipeline-package-root.cjs').pipelinePackageRoot(lane.source));
@@ -245,9 +247,11 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   // Hoisted installs materialize unrelated workspace importers even when filtered.
   // The thin host compiler resolves its own pinned packages inside this lane.
   const nodeLinker = packageName === 'host-app' ? 'isolated' : undefined;
-  // The host compiler holds private single-link inputs; override any runner-wide
-  // hardlink preference while retaining pnpm's immutable download store cache.
-  const packageImportMethod = packageName === 'host-app' ? 'copy' : packageName === 'mobile-app' ? 'hardlink' : undefined;
+  // Sparse Git sources do not bound installed payload. Mac imports must share
+  // extents while retaining isolated writable inodes, without copy fallback.
+  const importer = require('./pipeline-pnpm-import.cjs');
+  const packageImportMethod = importer.packageImportMethod(packageName);
+  const nativeSharing = process.platform === 'darwin' && packageImportMethod === 'clone';
   const hostDependencies = packageName === 'host-app'
     ? require('./pipeline-host-dependencies.cjs').planHostDependencies(lane.source,job.sha,lane.runnerDependencyRoot) : null;
   const pm = nativePackageManager('pnpm');
@@ -257,7 +261,7 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     const pin = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?:\+sha(?:224|256|384|512)\.[a-f0-9]+)?$/.exec(declaredManager);
     if (!pin || managerVersion !== pin[1]) throw Error('Pipeline package manager differs from the frozen repository pin');
   }
-  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, ...(packageImportMethod ? {packageImportMethod} : {}), platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion, ...(hostDependencies ? { nodeLinker, hostDependencyProtocol:hostDependencies.protocol, projection:hostDependencies.fingerprint } : {}) }));
+  const hash = crypto.createHash('sha256').update(JSON.stringify({ filters, runtime, ...(nativeSharing ? {nativeImportProtocol:importer.PROTOCOL} : {}), ...(packageImportMethod ? {packageImportMethod} : {}), platform: process.platform, arch: process.arch, node: process.versions.node, pnpm: managerVersion, ...(hostDependencies ? { nodeLinker, hostDependencyProtocol:hostDependencies.protocol, projection:hostDependencies.fingerprint } : {}) }));
   const files = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc'];
   for (const entry of fs.readdirSync(path.join(lane.source, 'packages'), { withFileTypes: true })) if (entry.isDirectory()) files.push('packages/' + entry.name + '/package.json');
   for (const file of files.sort()) if (fs.existsSync(path.join(lane.source, file))) hash.update(file).update(fs.readFileSync(path.join(lane.source, file)));
@@ -285,9 +289,9 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
   }
   // Older runners recognize only dependencies.json and must never mistake a
   // completed-but-unadmitted install for a cache hit during listener handoff.
-  const durableInstall = job.deploymentTarget === 'host-controller';
+  const durableInstall = job.deploymentTarget === 'host-controller'||downloadHost(job);
   const pendingLane = durableInstall ? resolveLanePaths({ repo: lane.source, releasePipelineDirectory: lane.root }, job) : null;
-  const pendingLaneName = process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24' ? 'h' : `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v4`;
+  const pendingLaneName = process.platform === 'win32' && process.arch === 'x64' && process.versions.node.split('.')[0] === '24' ? (downloadHost(job)?'u':'h') : `${process.platform}-${process.arch}-node${process.versions.node.split('.')[0]}-host-source-v4`;
   if (durableInstall && (path.basename(lane.lane)!==pendingLaneName || lane.lane !== pendingLane.lane || lane.source !== pendingLane.source)) throw Error('Isolated pending-install protocol lane required');
   const pendingReceipt = path.join(path.dirname(lane.source), 'dependencies-pending-capacity.json');
   let pending, pendingStat;
@@ -320,8 +324,15 @@ async function installDependencies({ lane, job, run, log = console.log, runtime 
     fs.rmSync(receipt, { force: true });
     if (durableInstall) fs.rmSync(pendingReceipt, { force: true });
     hostDependencies?.prepare();
-    await run(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(packageImportMethod ? ['--package-import-method=' + packageImportMethod] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
+    await run(process.execPath, [hostDependencies ? path.join(lane.source,'scripts/dev/low-resource-run.js') : 'scripts/dev/low-resource-run.js', '--', pm.executable, ...pm.args, 'install', '--prefer-offline', '--frozen-lockfile', ...(nodeLinker ? ['--node-linker=' + nodeLinker] : []), ...(packageImportMethod ? [(nativeSharing ? '--config.package-import-method=' : '--package-import-method=') + packageImportMethod] : []), ...(runtime ? ['--ignore-scripts'] : []), '--store-dir', lane.store, '--os', process.platform, '--cpu', process.arch, '--network-concurrency', '4', ...(hostDependencies ? [] : filters.flatMap(filter => ['--filter', filter]))], { cwd: hostDependencies?.directory ?? lane.source, env: { ...lane.env, CI: 'true' }, timeout: 600000 });
     hostDependencies?.verify();hostDependencies?.link();
+    // pnpm can report up-to-date after the import method changes. Repair old
+    // byte-identical CAS copies in place before admitting the new fingerprint;
+    // changing a receipt alone must never label a private graph as shared.
+    if (nativeSharing) {
+      await importer.shareNativeDependencies({source:lane.source,modules:path.dirname(modules),store:lane.store,revision:job.sha,jobId:job.id,run,authorize,stopped});
+      hostDependencies?.verify();hostDependencies?.verifyLink();
+    }
     // Record only successful native-child completion here. The normal cache
     // receipt is still withheld until the following full capacity gate passes.
     if (durableInstall) saveDependencies(pendingReceipt, { kind: 'aglit-pipeline-dependencies-pending-capacity-v1', version: 1, fingerprint, source: job.sha, completedAt: Date.now() });

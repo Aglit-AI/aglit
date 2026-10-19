@@ -11,7 +11,7 @@ const deviceId='6274c588cc041450',host='allens-macbook-pro.tailnet.ts.net';
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 // Process-local only: a retained verified file cannot qualify a restarted PID.
 let acknowledgedListenerOccurrence;
-const native=(exe,args,input)=>execFileSync(exe,args,{input,encoding:'utf8',timeout:5000,maxBuffer:2*1024*1024,stdio:['pipe','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
+const native=(exe,args,input)=>execFileSync(exe,args,{input,encoding:'utf8',timeout:exe==='git'&&args.includes('status')?15000:5000,maxBuffer:2*1024*1024,stdio:['pipe','pipe','pipe'],env:{...process.env,LC_ALL:'C'}}).trim();
 function validate(value,rule=schema){
  if(Object.hasOwn(rule,'const')&&value!==rule.const||rule.enum&&!rule.enum.includes(value))throw Error('Invalid private listener constant');
  const type=value===null?'null':Array.isArray(value)?'array':Number.isSafeInteger(value)?'integer':typeof value;
@@ -128,8 +128,9 @@ function childless(pid,oldScript,kind){
 }
 // Two fresh idle proofs, boundedly waiting only for legitimate owned work to
 // settle. Identity/custody failures never become retryable and no child is stopped.
-async function stableListenerIdle(assertIdle){
- const deadline=performance.now()+15000;let settled=0;
+async function stableListenerIdle(assertIdle,budgetMs=15000){
+ if(![15000,45000].includes(budgetMs))throw Error('Unsupported original listener proof budget');
+ const deadline=performance.now()+budgetMs;let settled=0;
  while(true){
   if(performance.now()>=deadline)throw Error('Original listener still owns native work');
   try{assertIdle();if(performance.now()>=deadline)throw Error('Original listener idle proof exceeded its budget');if(++settled===2)return;}
@@ -230,12 +231,16 @@ function verifyDeviceServiceProfile({root,config,configPath}){
  if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned service transport unavailable');
  return source;
 }
-function verifyUpdaterProfile({root,config,configPath}){
+function verifyUpdaterInstallation({root,config,configPath}){
  if(JSON.stringify(JSON.parse(regular(configPath).bytes))!==JSON.stringify(config)||process.env.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath)throw Error('Original updater profile unavailable');
  privateDirectory(config.stateDirectory);assertOriginalDevice(root,config);credentialFiles(config);
  const source=native('git',['-C',root,'rev-parse','HEAD']);sourceIdentity(config,root,source);
  const dependencyRequire=createRequire(path.join(config.runnerDependencyRoot||config.repo,'package.json'));
  if(dependencyRequire('ws/package.json').version!=='8.21.0')throw Error('Original pinned listener dependencies unavailable');
+ return source;
+}
+function verifyUpdaterProfile({root,config,configPath}){
+ const source=verifyUpdaterInstallation({root,config,configPath});
  for(const kind of ['build','commands']){
   const d=definition(kind),selector=path.join(os.homedir(),'Library/LaunchAgents',d.label+'.plist'),old=selectorState(selector,kind);
   if(old.pid===process.pid||old.plist.EnvironmentVariables?.AGLIT_PIPELINE_RUNNER_CONFIG!==configPath||fs.realpathSync(old.plist.ProgramArguments[0])!==fs.realpathSync(process.execPath)||regular(path.join(config.stateDirectory,d.lock),{privateFile:false,maximum:32}).bytes.toString().trim()!==String(old.pid))throw Error('Original listener owner changed');
@@ -403,4 +408,4 @@ function classifyListenerFailure(message){
  if(/configuration|credential|device\/host|file custody|profile changed|canonical|selector unavailable/.test(message))return 'listener_profile_changed';
  return 'listener_handoff_uncertain';
 }
-module.exports={verifyDeviceServiceProfile,inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};
+module.exports={verifyUpdaterInstallation,verifyDeviceServiceProfile,inspectUnmutatedListenerHandoff,stableListenerIdle,verifyContinuation,updateListener,acknowledgeListenerStartup,listenerHandoffPairReady,listenerHandoffProcessReady,listenerHandoffCheckedAt,classifyListenerFailure,verifyUpdaterProfile,prepareListenerSource};

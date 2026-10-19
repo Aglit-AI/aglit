@@ -11,7 +11,7 @@ For SSH transport failures, rejected guest credentials, blocked generation admis
 
 ## Release handoff
 
-Use [the pipeline UI](https://pipeline.aglit.ai/pipeline) for new manual builds, deployments, promotions, workflow runs and rollbacks. An authorized human operator must sign in; never borrow their session or share runner credentials. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
+Use [the pipeline UI](https://pipeline.aglit.ai/) for new manual builds, deployments, promotions, workflow runs and rollbacks. An authorized human operator must sign in; never borrow their session or share runner credentials. Preserve disabled switches and QA/time gates. If a pipeline adapter is not connected, access is unavailable, or recovery requires CLI, report the limitation and obtain explicit scoped fallback authorization. Finish validation of an already running release before changing its control path. The runner's existing CLI adapters remain implementation details, not an alternative approval path.
 
 During app updates, resolve matching SecurityAgent keychain prompts using
 [the configured VM password](../aglit-managed-device-setup/references/machine-authentication.md#securityagent-during-app-updates).
@@ -20,6 +20,16 @@ Record the scoped retry result in the update task.
 An accepted PR is not release authorization. Preserve user holds and denied guards; never reroute a denied operation. Use [PR delivery](../aglit-pr-delivery/SKILL.md) for exact-SHA checks, independent review, normal merge and remote readback.
 
 For an explicitly authorized release, name the target and focused validation first. Agle owns squad release unless the user explicitly appoints another owner. Serialize heavy builds/releases and physical-phone use; check capacity once and continue independent lightweight work when blocked.
+
+For a timed-out source-only Pipeline consumer installation, inspect its durable
+intent, current selector, native PID/birth and operator socket before any next
+action. Never replay `--apply`. The frozen installer's
+`--observe-retained-install` mode can settle the exact existing installation and
+retained fence using its original publication baseline; it does not publish or
+update listeners. Let the canonical startup checks finish and stream progress;
+an outer 60-second process kill was insufficient on Agle. For a running native
+publication, read its execution log's actual heavy-lease owner before calling it
+stuck or dispatching anything else. A queued publication is already admitted.
 
 Freeze the reviewed revision. Record each public/device target separately: expected commit, observed commit, live version/active generation, health and pending/failed targets. Verify the authenticated model gateway, a real streamed response and an in-flight chat/tool surviving promotion with unchanged identity and persisted history. Retain the prior runtime until active work drains; defer promotion if continuity or a required guard fails.
 

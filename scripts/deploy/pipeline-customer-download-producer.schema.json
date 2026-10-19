@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Private customer download producer references",
+  "type": "array",
+  "maxItems": 2,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "kind",
+      "platform",
+      "storage",
+      "recipeId",
+      "qualificationDirectory"
+    ],
+    "properties": {
+      "kind": {
+        "const": "aglit-pipeline-customer-download-producer-v1"
+      },
+      "platform": {
+        "enum": [
+          "mac",
+          "win"
+        ]
+      },
+      "storage": {
+        "const": "r2"
+      },
+      "recipeId": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{0,63}$"
+      },
+      "qualificationDirectory": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      }
+    }
+  }
+}

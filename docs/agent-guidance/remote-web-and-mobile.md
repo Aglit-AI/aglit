@@ -475,3 +475,5 @@ Attachment picker siblings must have distinct stable React keys, including app, 
 Recent chats uses ApprovalOversightLauncher for its request inventory; keep its neutral icon and hover surface aligned with PendingApprovalsButton.
 
 The responsive chat-open and narrow/short mobile-stream frame overrides must also use overflow: clip; overflow: hidden there overrides the base rule and reintroduces focus-driven horizontal scrolling. Fullscreen viewer clipping remains independent.
+
+Below the desktop breakpoint, the task action row spans the content width. Keep search, filters, and approvals on the left, with the Board/List/Timeline group pushed to the right edge; an expanded search field occupies the next row.
