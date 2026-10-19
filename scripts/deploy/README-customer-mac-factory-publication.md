@@ -19,8 +19,43 @@ catalog, upload every part, and verify readback before publishing this record.
 The catalog and checkpoint digests in the record refer to those real artifacts;
 they are not caller-provided readiness flags. Do not write a manifest to bypass
 missing qualification. Adding this download handler neither qualifies nor
-uploads an image. A native publication producer and the actual qualified
-catalog remain release prerequisites.
+uploads an image. The native producer below still requires the actual qualified
+catalog inputs.
+
+Run `publish-customer-mac-factory.cjs --input /absolute/private/input.json --plan`
+on the original physical Mac after the qualification app and clone have stopped.
+The input is the closed `customer-mac-factory-publication-input.schema.json`
+object: its kind and the exact fresh qualification candidate directory are the
+only selectors. It accepts no URL, credential, digest or readiness override.
+The producer reads the real observation and its checkpoint, binds the current
+native host/owner and enrollment, checks both distinct first/cold boots with GUI,
+SecureToken, volume ownership and security policies, and admits the actual signed,
+notarized app and helpers. The archive remains under held-file/hash custody.
+The producer must come from the same clean frozen source as that qualification's
+build input. The canonical builder also writes `qualification-build-receipt.json`
+beside the candidate: transfer that exact native receipt with the signed app.
+Publication binds its source/material/ASAR/archive/helper pins to the actual files;
+it never substitutes a receipt from a reconstructed source claim.
+Failed or missing native observations reject before credentials or
+output creation. Plan performs native admission and hashing without cloud writes.
+
+`--stage` uploads fixed parts privately through existing machine Cloudflare
+authority and reads every part back. `--publish` performs the same work, repeats
+native admission, then commits the manifest with S3 `If-None-Match: *`. Existing
+objects are accepted only when their complete bytes are identical; a timeout is
+uncertain and preserves all inputs. This creates no IAM grants or credentials.
+The final record is never written ahead of verified parts. After commitment,
+the producer streams and hashes the real public HTTPS archive before recording
+`published-https-bytes-verified`. A missing deployment or interrupted readback
+leaves the committed record and original candidate available for exact resumption.
+
+Stage/publish retain a new private `customer-factory-publication-<uuid>` directory
+with the catalog, exact admitted native helpers, build-only bundle manifest and
+receipt. All four catalog proof references use the actual complete checkpoint's
+SHA-256: that checkpoint contains the enrollment, first/cold GUI, SecureToken and
+volume-owner evidence. No independent proof or runtime-readiness claim is invented.
+The CLI uses the existing heavy-work lease and low-resource runner. It neither
+starts a VM nor modifies or deletes any original input.
 
 The handler reads at most 256 KiB of manifest data and streams one R2 body at a
 time under consumer backpressure. It checks each part's byte length and SHA-256

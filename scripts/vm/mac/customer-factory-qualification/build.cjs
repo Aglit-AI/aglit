@@ -244,7 +244,7 @@ async function main(argv, worker = false) {
       '=identifier "com.github.cirruslabs.tart" and anchor apple generic and certificate leaf[subject.OU] = "9M2P8L4D89"', tartBundle]);
     c.native('/usr/sbin/spctl', ['--assess', '--type', 'execute', tartBundle]);
     c.need(/(?:^|\s)2\.32\.1(?:\s|$)/.test(c.native(path.join(tartBundle, 'Contents/MacOS/tart'), ['--version'])));
-    c.need(!fs.existsSync(path.join(candidate, 'Aglit AI.app')) && !fs.existsSync(path.join(candidate, 'native-profile')) &&
+    c.need(!fs.existsSync(path.join(candidate, 'Aglit AI.app')) && !fs.existsSync(path.join(candidate, 'qualification-build-receipt.json')) && !fs.existsSync(path.join(candidate, 'native-profile')) &&
       !fs.existsSync(path.join(candidate, 'qualification-observation.json')));
     frozen(input.toolingSourceCommit); custody.stable();
     if (!cli.build) return c.result({ kind: 'aglit-customer-mac-factory-qualification-build-plan-v1', state: 'admitted-plan',
@@ -383,7 +383,10 @@ async function main(argv, worker = false) {
       notarizerVersion: notarizer.version, asarVersion: asar.version, protobufVersion: protobuf.version,
       signedApp: finalApp, notarized: true, qualificationExecuted: false, distributionEligible: false }, 'receipt');
     writeNew(path.join(buildDirectory, 'build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
-    packageGate('qualification-final-receipt-sync', () => { custody.sync(buildDirectory); custody.stable(); }); return receipt;
+    // Fixed native output accompanies the same candidate when the signed app is
+    // transported to its original physical qualification host.
+    writeNew(path.join(candidate, 'qualification-build-receipt.json'), JSON.stringify(receipt, null, 2) + '\n');
+    packageGate('qualification-final-receipt-sync', () => { custody.sync(buildDirectory); custody.sync(candidate); custody.stable(); }); return receipt;
   } finally {
     try { if (esbuild) esbuild.module.stop(); staging.close(); custody.close(); }
     finally {
