@@ -20,6 +20,9 @@ original Electron signature allocation. A surviving nonzero padding byte must
 match the hash-verified public vendor archive at the same offset. Zeroing does
 not admit new nonzero bytes, and the complete signature region remains subject
 to the private-data scan.
+The exact ICU locale-data file is also pinned to the same public Electron
+archive. Its unchanged public data does not authorize modified vendor resources
+or any application configuration.
 
 The desktop API's private-managed-data build plugin redirects its three internal
 Pipeline JSON imports to the existing identity-bound runtime loader. With no

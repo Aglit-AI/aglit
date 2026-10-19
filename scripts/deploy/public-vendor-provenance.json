@@ -29,6 +29,15 @@
       ],
       "originalBytes": 19956019,
       "originalSha256": "4fc0507a046b9ecd0738b2dd64119b5ec8bc29ac0221b63edb693fd5fd497c87"
+    },
+    {
+      "format": "exact",
+      "sourcePath": "Electron.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/icudtl.dat",
+      "paths": [
+        "Aglit AI.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/icudtl.dat"
+      ],
+      "originalBytes": 10876560,
+      "originalSha256": "bd8c145abdf3f8383276ce01dfa4ae48709bef9fef1c0711eb7c3fab4f6eb7c2"
     }
   ]
 }
