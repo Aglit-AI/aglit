@@ -12,7 +12,10 @@ package privacy exclusions, virtual private-data redirects and runtime-only team
 catalog. Enter the canonical heavy/finite resource queues. Use a new canonical
 sparse task worktree, isolated frozen dependencies and the focused native API,
 UI, Electron, helpers, Chrome and runtime build closure. No tests, simulators,
-App launch or employee profile copies. Keep signing disabled during compilation,
+App launch or employee profile copies. Set `AGLIT_GITHUB_RELEASE=1` and
+`AGLIT_GITHUB_RELEASE_PACKAGE=desktop-app` for the complete compilation/package
+process so the existing company-asset builder requires an empty public output.
+The archive config rejects missing public-build flags. Keep signing disabled during compilation,
 then remove compilation flags for the actual signing/package operation.
 
 The archive builder rejects a legacy Git enrollment/feed selection. It preserves

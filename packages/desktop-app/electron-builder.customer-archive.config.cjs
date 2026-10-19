@@ -5,7 +5,7 @@ const {createRequire}=require('node:module');
 const native=require('../../scripts/deploy/customer-mac-native-guest.cjs');
 const config=require('./electron-builder.config.cjs');
 native.original();
-if(process.env.NODE_ENV!=='production'||['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','AGLIT_FAST_PACK'].some(name=>(process.env[name]||'').trim())||(process.env.CSC_IDENTITY_AUTO_DISCOVERY||'').trim().toLowerCase()==='false'||(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()==='0')throw Error('Full signed native Mac guest baseline required');
+if(process.env.NODE_ENV!=='production'||process.env.AGLIT_GITHUB_RELEASE!=='1'||process.env.AGLIT_GITHUB_RELEASE_PACKAGE!=='desktop-app'||['SKIP_CODE_SIGNING','APPLE_SKIP_NOTARIZE','AGLIT_MANAGED_PLAIN_FILES','AGLIT_DESKTOP_DIST_SOURCE','AGLIT_FAST_PACK'].some(name=>(process.env[name]||'').trim())||(process.env.CSC_IDENTITY_AUTO_DISCOVERY||'').trim().toLowerCase()==='false'||(process.env.AGLIT_BUNDLE_RUNTIME_TOOLS||'').trim()==='0')throw Error('Full signed native Mac guest baseline required');
 const source=process.env.AGLIT_DEPLOY_SOURCE_COMMIT;
 native.frozen(source);
 const output=config.directories?.output;
