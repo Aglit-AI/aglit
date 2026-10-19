@@ -18,6 +18,7 @@
       "{projectRoot}/scripts/sync-bundled-workspaces.js",
       "{projectRoot}/scripts/sync-public-company-assets.js",
       "{workspaceRoot}/packages/shared-ui/**/*",
+      "{workspaceRoot}/packages/host-setup-shared/src/**/*",
       "{workspaceRoot}/packages/types/**/*",
       "{workspaceRoot}/packages/public-api-client/**/*",
       "{workspaceRoot}/packages/crypto/**/*",
