@@ -775,11 +775,11 @@ const MiniChat = memo(function MiniChat({
         onClose={() => onClose(renderedChat)}
       />
       <div
-        className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
+        className={`flex min-h-0 flex-1 flex-col bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
       >
         {hasRenderableConversation && hydrationError === hydrationScopeKey ? (
-          <button type="button" className="w-full px-3 py-1 text-xs text-neutral-600"
+          <button type="button" className="w-full shrink-0 px-3 py-1 text-xs text-neutral-600"
             onClick={() => {
               setHydrationAttempt(attempt => attempt + 1);
             }}>
@@ -787,7 +787,8 @@ const MiniChat = memo(function MiniChat({
           </button>
         ) : null}
         {shouldMountRuntimeSurface && hasRenderableConversation ? (
-          <ChatDialog
+          <div className="min-h-0 flex-1">
+            <ChatDialog
             isOpen={true}
             onClose={() => {
               onClose(renderedChat);
@@ -819,7 +820,8 @@ const MiniChat = memo(function MiniChat({
             suppressPublicStreamPane={true}
             additionalStreamPreview={additionalStreamPreview}
             onRequestStreamSelect={() => selectMiniChatDesktop(renderedChat)}
-          />
+            />
+          </div>
         ) : !minimized ? (
           <div
             className="flex h-full flex-col items-center justify-center gap-3 p-5 text-center text-sm text-neutral-600"
