@@ -10,6 +10,7 @@ import {customerWindowsSharedAppBootstrap,customerWindowsProviderCopy,customerWi
 import type {CustomerWindowsAccountReference} from './customer-windows-accounts';
 import {CustomerWindowsGuestCustody} from './customer-windows-guest-custody';
 import {readCustomerWindowsNativeReadiness} from './customer-windows-readiness';
+import {CUSTOMER_DOWNLOAD_GUEST_OBSERVATION} from './customer-download-guest-observation';
 import {openCustomerWindowsGuestUiLease} from './customer-windows-guest-ui-native';
 import {openCustomerWindowsGuestUi} from './customer-windows-guest-ui';
 import {parseCustomerWindowsActivation,parseCustomerWindowsApplicationBootstrap,
@@ -266,6 +267,29 @@ export class CustomerWindowsGuestRuntime {
   const v=await this.load();if(!v||!v.enrollment||v.state!=='enrolled')throw new Error('Actual enrolled Windows VM required');await this.assertEnrolledVm(v.vmId);
   const enrollment=Object.freeze({...v.enrollment});
   return Object.freeze({enrollment,
+   readDownloadObservation:async(data:{provider:string;model:string;employeeName:string;systemPrompt:string;since:number;viewer?:object})=>{
+    await this.assertEnrolledVm(v.vmId);const baseline=installedCustomerWindowsGuestBaseline();
+    const node=baseline.files.find(file=>file.path==='resources/app.asar.unpacked/dist-electron/runtime/node.exe');
+    if(!node)throw Error('Original admitted guest Node required');
+    const program=String.raw`const fs=require('fs'),path=require('path');const root=path.join(process.env.LOCALAPPDATA,'Aglit Customer Guest/profile');let raw='';process.stdin.on('data',b=>{raw+=b;if(Buffer.byteLength(raw)>131072)process.exit(1)});process.stdin.on('end',async()=>{try{const data=JSON.parse(raw);`+CUSTOMER_DOWNLOAD_GUEST_OBSERVATION+String.raw`}catch{process.exitCode=1}});`;
+    const script=String.raw`
+$ErrorActionPreference='Stop'
+$r=[Console]::In.ReadToEnd()|ConvertFrom-Json;$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if((Get-CimInstance Win32_ComputerSystem).Model -cne 'VirtualBox' -or (Get-CimInstance Win32_ComputerSystemProduct).UUID.ToLowerInvariant() -cne $r.owner.guestHardwareId -or $sid -cne $r.owner.guestSid){throw 'Original guest required'}
+$parent=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Aglit Customer Guest';$profile=Join-Path $parent 'profile'
+function Private($file){$s=Get-Item -LiteralPath $file -Force;$acl=Get-Acl -LiteralPath $file;if(($s.Attributes -band [IO.FileAttributes]::ReparsePoint)-or $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $sid){throw 'Original private native record required'};foreach($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])){if($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin @($sid,'S-1-5-18')){throw 'Private native record required'}}}
+Private $parent;Private $profile
+foreach($file in @('native-local-owner.json','windows-model-selection.json','ipc\sdk-ipc.json',('provider-account-copies\'+$r.provider+'.json'))){$p=Join-Path $profile $file;Private (Split-Path $p);Private $p}
+$node=Join-Path $parent 'application\resources\app.asar.unpacked\dist-electron\runtime\node.exe';Private $node
+if((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash.ToLowerInvariant() -cne $r.nodeSha256){throw 'Admitted native guest runtime required'}
+$start=New-Object Diagnostics.ProcessStartInfo;$start.FileName=$node;$start.Arguments='-e "eval(Buffer.from('''+$r.program+''',''base64'').toString())"';$start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;$start.RedirectStandardOutput=$true;$start.RedirectStandardError=$true
+$child=New-Object Diagnostics.Process;$child.StartInfo=$start
+try{if(!$child.Start()){throw 'Original native observation child required'};$child.StandardInput.Write(($r.data|ConvertTo-Json -Depth 16 -Compress));$child.StandardInput.Close();$read=$child.StandardOutput.ReadToEndAsync();$errors=$child.StandardError.ReadToEndAsync();if(!$child.WaitForExit(45000)){$child.Kill();if(!$child.WaitForExit(5000)){throw 'Native observation closure unconfirmed'};throw 'Native observation timed out'};if($child.ExitCode -ne 0 -or !$read.Wait(2000)-or $read.Result.Length -gt 16384 -or !$errors.Wait(2000)-or $errors.Result.Length -gt 0){throw 'Native observation unavailable'};[Console]::Write($read.Result)}finally{if($child.HasExited){$child.Dispose()}else{throw 'Original native observation child closure unconfirmed'}}
+`;
+    const hostReadStartedAt=Date.now();
+    const output=await this.run(script,{owner:enrollment,provider:data.provider,nodeSha256:node.sha256,program:Buffer.from(program).toString('base64'),data:{...data,owner:enrollment,baseline:{sourceCommit:baseline.sourceCommit,fingerprint:baseline.baselineFingerprint}}},undefined,60000);
+    await this.assertEnrolledVm(v.vmId);return {...JSON.parse(output),hostReadStartedAt,hostReadCompletedAt:Date.now()};
+   },
    openProductUi:async()=>{
     await this.assertEnrolledVm(v.vmId);
     const baseline=installedCustomerWindowsGuestBaseline();

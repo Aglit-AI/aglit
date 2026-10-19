@@ -4,6 +4,12 @@ import { execFileSync } from 'node:child_process';
 
 export const CUSTOMER_HOST_PROFILE_NAME = 'Aglit Customer Host';
 let configuredProfile: string | undefined;
+let profileWasAbsent = false;
+/** A native pre-creation observation, never a caller's fresh-install flag. */
+export function customerHostProfileCreationWitness() {
+  if (!configuredProfile || !isPrivateCustomerProfile(configuredProfile)) throw Error('Original private customer profile required');
+  return Object.freeze({ profile: configuredProfile, absentBeforeConfiguration: profileWasAbsent });
+}
 /** Before any Windows logging/storage creation. Creates only the exact native
  * user's new host directory; an existing directory must already be private. */
 export function prepareWindowsCustomerHostProfile(profile:string):void {
@@ -183,6 +189,8 @@ export function configureCustomerHostProfile(app: {
     app.setName(CUSTOMER_HOST_PROFILE_NAME);
     // Select the dedicated OS profile before shared storage imports initialize.
     const profile = path.join(app.getPath('appData'), CUSTOMER_HOST_PROFILE_NAME);
+    try { fs.lstatSync(profile); profileWasAbsent=false; }
+    catch(error) { if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error; profileWasAbsent=true; }
     if(process.platform==='win32')prepareWindowsCustomerHostProfile(profile);
     else fs.mkdirSync(profile, { recursive: true, mode: 0o700 });
     if (!isPrivateCustomerProfile(profile)) {
