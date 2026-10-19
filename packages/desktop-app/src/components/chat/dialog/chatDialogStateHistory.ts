@@ -4,6 +4,7 @@ import type {
   SessionMessage,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { isProgressMessageMetadata } from '../../../utils/chatMessageDelivery';
 import { asRecord, type StreamEvent, type ToolStreamPayload } from './chatDialogStateText';
 
 const EXECUTING_TOOL_ACTIVE_GRACE_MS = 2 * 60 * 1000;
@@ -246,7 +247,7 @@ export const resolveLatestAssistantFinalMessageMs = (messages: SessionMessage[])
       return;
     }
     const metadata = asRecord(message.metadata);
-    if (metadata?.chatDelivery === 'progress') return;
+    if (isProgressMessageMetadata(metadata)) return;
     const isFinalMessage =
       message.messageType === 'message' || metadata?.fromRespondToUserTool === true;
     if (!isFinalMessage) {

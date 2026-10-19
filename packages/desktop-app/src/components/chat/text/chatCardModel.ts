@@ -1,5 +1,6 @@
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
+import { isProgressMessageMetadata } from '../../../utils/chatMessageDelivery';
 import { resolveToolExecutionKey } from '../toolIdentifiers';
 import type { TextChatTimelineItem } from './TextChatTimeline';
 import { getMessageAuthor } from './messageAuthor';
@@ -21,7 +22,7 @@ export function getChatCardKind(message: Message): ChatCardKind {
   if (message.role === 'user') return getMessageAuthor(message) ? 'agent-input' : 'user';
   if (message.role !== 'assistant') return 'system';
   const meta = (message.metadata ?? {}) as Record<string, unknown>;
-  if (meta.chatDelivery === 'progress') return 'progress';
+  if (isProgressMessageMetadata(meta)) return 'progress';
   if (meta.fromRequestClarificationTool === true || meta.source === 'request_clarification')
     return 'clarification';
   if (meta.fromRespondToUserTool === true || meta.source === 'respond_to_user') return 'reply';
