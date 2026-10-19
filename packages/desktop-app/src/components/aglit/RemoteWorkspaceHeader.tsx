@@ -4,13 +4,12 @@ import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 import { useRecentConversationsPreload } from '@/hooks/useRecentConversationsPreload';
 
-import React, { useCallback, useContext, useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
 
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AnchoredMenu } from '../AnchoredMenu';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
-import { VmDisplayVisibilityContext } from '../chat/live-stream/VmDisplayVisibilityContext';
 import { SettingsDialog } from '../settings/SettingsDialog';
 import { EmployeeDesktopPreviewPrefetch } from './EmployeeStreamThumbnail';
 
@@ -56,7 +55,6 @@ export function RemoteWorkspaceHeader({
   chatMode,
 }: RemoteWorkspaceHeaderProps) {
   useRecentConversationsPreload(showChatToggle && Boolean(chatsPanel), recentChatDeviceId);
-  const vmDisplay = useContext(VmDisplayVisibilityContext);
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
   const closeAgentConfig = useAgentConfigStore(state => state.close);
@@ -107,16 +105,6 @@ export function RemoteWorkspaceHeader({
           </div>
         ) : null}
         <div className="aglit-remote-workspace-actions ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
-          {vmDisplay.setVisible ? (
-            <button type="button" role="switch" aria-checked={vmDisplay.visible}
-              aria-label="Show VM" onClick={() => vmDisplay.setVisible?.(!vmDisplay.visible)}
-              className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-xs font-medium text-neutral-700 hover:bg-neutral-100">
-              <span aria-hidden="true" className={`relative h-5 w-9 rounded-full transition-colors ${vmDisplay.visible ? 'bg-neutral-950' : 'bg-neutral-300'}`}>
-                <span className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${vmDisplay.visible ? 'translate-x-4' : 'translate-x-0'}`} />
-              </span>
-              Show VM
-            </button>
-          ) : null}
           {onNewChat || newChatHref ? (
             <a
               href={newChatHref ?? '#'}

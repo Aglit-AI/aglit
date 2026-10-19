@@ -86,6 +86,7 @@ import {
 } from '@aglit-ai/types';
 import { AlertTriangle, Globe2, Loader2, Mail, RefreshCw, X } from 'lucide-react';
 
+import { CustomerHostAgentContext } from '../components/setup/CustomerHostAgentContext';
 import { isCustomerHostGuestView } from '../api/customer-host-transport';
 import { type SendMessageAttachmentInput, runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
@@ -1734,6 +1735,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     []
   );
+  const nativeAgent = React.useContext(CustomerHostAgentContext);
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -1802,6 +1804,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceReferenceResourceScopeId
   );
   const primaryAssistantId = React.useMemo(() => {
+    if (nativeAgent) return nativeAgent.id;
     const normalizedPrimaryAssistantId = normalizePrimaryAssistantAgentId(
       selectedWorkspace.primaryAssistantAgentId
     );
@@ -1833,6 +1836,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return normalizedPrimaryAssistantId || ROOT_AGENT_ID;
   }, [
+    nativeAgent,
     isDefaultSelectedWorkspace,
     isRemoteScopedPage,
     remoteResolvedContext?.resolvedAgentId,
@@ -1864,6 +1868,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [isDefaultSelectedWorkspace, primaryAssistantId, selectedWorkspace.id]);
   const workspaceAgents = React.useMemo<WorkspaceAssistantOption[]>(() => {
+    if (nativeAgent) return [{
+      id: nativeAgent.id,
+      name: nativeAgent.name,
+      examplePhrases: toWorkspaceAssistantExamplePhrases(nativeAgent.examplePhrases),
+      ...(nativeAgent.shortDescription ? {shortDescription: nativeAgent.shortDescription} : {}),
+      ...(nativeAgent.description ? {description: nativeAgent.description} : {}),
+    }];
     const shouldUseWorkspaceResourceAgents =
       !isDefaultSelectedWorkspace ||
       (isRemoteScopedPage &&
@@ -2053,6 +2064,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return true;
     });
   }, [
+    nativeAgent,
     agents,
     primaryAssistantId,
     referencesBySlug,
@@ -2067,8 +2079,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     workspaceReferenceResources.agents,
   ]);
   const routeRequestedChatAgentId = React.useMemo(
-    () => normalizeSessionAgentId(routeAgentId) ?? normalizeSessionAgentId(routeSessionInitAgentId),
-    [routeAgentId, routeSessionInitAgentId]
+    () => nativeAgent?.id ?? normalizeSessionAgentId(routeAgentId) ?? normalizeSessionAgentId(routeSessionInitAgentId),
+    [nativeAgent, routeAgentId, routeSessionInitAgentId]
   );
   const selectedEmployeeScopeKey = React.useMemo(
     () =>
