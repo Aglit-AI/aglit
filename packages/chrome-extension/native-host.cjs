@@ -75,7 +75,7 @@ function connect() {
       try { message = JSON.parse(buffered.subarray(0, newline).toString('utf8')); }
       catch { stop(); return; }
       buffered = buffered.subarray(newline + 1);
-      if (!record(message) || !['ready', 'attach', 'heartbeat', 'complete', 'detach'].includes(message.type)) { stop(); return; }
+      if (!record(message) || !['ready', 'observe', 'attach', 'heartbeat', 'complete', 'detach'].includes(message.type)) { stop(); return; }
       send(message);
     }
   });
@@ -91,16 +91,22 @@ function connect() {
 function receive(message) {
   if (!record(message)) { stop(); return; }
   if (!handshake) {
-    if (Object.keys(message).some(key => !['type', 'version', 'extensionId', 'extensionVersion', 'supported'].includes(key)) ||
+    if (Object.keys(message).some(key => !['type', 'version', 'extensionId', 'extensionVersion', 'supported', 'observationProtocol'].includes(key)) ||
         message.type !== 'hello' || message.version !== 1 || origin !== `chrome-extension://${message.extensionId}/` ||
-        typeof message.extensionVersion !== 'string' || !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || message.supported !== true) {
+        typeof message.extensionVersion !== 'string' || !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) || message.supported !== true ||
+        message.observationProtocol !== undefined && message.observationProtocol !== 1) {
       stop(); return;
     }
     handshake = message;
     connect();
     return;
   }
-  if (!['ack', 'request', 'cancelled', 'detached'].includes(message.type)) { stop(); return; }
+  if (!['ack', 'observation', 'request', 'cancelled', 'detached'].includes(message.type)) { stop(); return; }
+  if (message.type === 'observation' && (Object.keys(message).length !== 6 ||
+      Object.keys(message).some(key => !['type', 'nonce', 'extensionId', 'extensionVersion', 'fileAccess', 'userScriptsAvailable'].includes(key)) ||
+      typeof message.nonce !== 'string' || !/^[0-9a-f-]{36}$/.test(message.nonce) || message.extensionId !== extensionId ||
+      typeof message.extensionVersion !== 'string' || !/^\d+(\.\d+){2,3}$/.test(message.extensionVersion) ||
+      typeof message.fileAccess !== 'boolean' || typeof message.userScriptsAvailable !== 'boolean')) { stop(); return; }
   if (!socket || socket.destroyed || socket.connecting) return; // Never replay credentials after reconnect.
   const frame = JSON.stringify(message) + '\n';
   if (Buffer.byteLength(frame) > MAX_BYTES || socket.writableLength > MAX_BYTES * 2) { stop(); return; }

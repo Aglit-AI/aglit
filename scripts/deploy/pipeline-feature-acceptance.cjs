@@ -1,13 +1,14 @@
 'use strict';
 // Serialized into the original registered guest. Never starts a VM/service, retries
 // a mutation, changes SDK discovery, chooses another transport, or decides approval.
-async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-guest-authority.cjs').openGuestAuthority,probeProxy=require('./pipeline-feature-proxy.cjs').probeProxyEvidence,probeDelegation=require('./pipeline-feature-delegation.cjs').probeDelegationEvidence,probeProduct=require('./pipeline-feature-product-chat.cjs').probeProductChat){
+async function collectFeatureAcceptance(input,openAuthority=require('./pipeline-guest-authority.cjs').openGuestAuthority,probeProxy=require('./pipeline-feature-proxy.cjs').probeProxyEvidence,probeDelegation=require('./pipeline-feature-delegation.cjs').probeDelegationEvidence,probeProduct=require('./pipeline-feature-product-chat.cjs').probeProductChat,probeExtension=require('./pipeline-feature-managed-extension.cjs').probeManagedExtension,inspectExtension=require('../../packages/chrome-extension/managed-unpacked.cjs').inspectManagedExtensionNative){
  const check=input.check,scope=input.context,reason='Verify the existing Pipeline feature workflow';
  const steps=['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response','delegation-check'];
  if(!check||check.deviceId!==input.deviceId||check.physicalHost!==input.physicalHost||check.deviceFingerprint!==input.fingerprint||!steps.every(s=>typeof check.steps?.[s]?.executionId==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(check.steps[s].executionId)))throw Error('Feature plan identity mismatch');
  const authority=await openAuthority({expectedGuestIdentity:check,deviceId:input.deviceId,physicalHost:input.physicalHost,fingerprint:input.fingerprint,context:scope,reason,packageSha256:input.packageSha256,requireValidationRejection:true});
  if(!authority.ready)return authority.observation;
- const {observation,finalizeObservation,readPrivate,root,ipcDir,fs,path,crypto,sdk,configBytes,configFile,endpointStamp,generation,assertEndpointFresh,assertSocketOwner,inventory,call,unpack,payload,ipc}=authority;
+ const {observation,finalizeObservation:finalizeAuthority,readPrivate,root,ipcDir,fs,path,crypto,sdk,configBytes,configFile,endpointStamp,generation,assertEndpointFresh,assertSocketOwner,inventory,call,unpack,payload,ipc}=authority;
+ const finalizeObservation=async()=>{observation.managedExtension=await probeExtension(input,authority,inspectExtension);return finalizeAuthority();};
  observation.blockedSteps=[];
  // Validate the bounded fixture before opening any diagnostic resource.
  if(typeof scope.searchRoot!=='string'||!path.isAbsolute(scope.searchRoot)||typeof scope.searchFile!=='string'||path.basename(scope.searchFile)!==scope.searchFile||typeof scope.searchPattern!=='string'||!scope.searchPattern||scope.searchPattern.length>200){observation.scopeState='missing';return finalizeObservation();}

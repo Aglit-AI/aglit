@@ -6,7 +6,7 @@ import { featureProductGate } from './pipeline-feature-product-evidence';
 import registry from '../../../pipeline-app/data/managed-device-registry.json';
 import { normalizeManagedDeviceRegistry } from './managed-device-registry-types';
 
-export const featureNames = ['identity','sdk','audited-terminal','file-search','native-control','delegation','aide-hello','aide-work','proxy','browser-thumbnails','terminal-lifecycle','recent-chats','chat-ui'] as const;
+export const featureNames = ['identity','sdk','audited-terminal','file-search','native-control','delegation','aide-hello','aide-work','proxy','browser-thumbnails','terminal-lifecycle','recent-chats','chat-ui','managed-extension'] as const;
 export const featureSteps = ['terminal-open','terminal-view','search-paths','search-content','search-unknown','terminal-close','aide-hello','recent-chats','aide-work','proxy-response','delegation-check'] as const;
 type PublicAcceptance = components['schemas']['PipelineFeatureAcceptance'];
 export type Acceptance = PublicAcceptance & { lease: string|null; leaseExpiresAt: number };
@@ -18,6 +18,7 @@ export type FeatureObservation = {
   sdkState:'ready'|'blocked'|'unknown'; sdkReason:string;
   scopeState:'ready'|'missing'|'paused'; agentId:string|null; taskId:string|null; sessionId:string|null;
   records:FeatureRecord[];blockedSteps?:('proxy-response'|'delegation-check'|'aide-hello'|'recent-chats'|'aide-work')[];
+  managedExtension?:components['schemas']['PipelineFeatureObservation']['managedExtension'];
 };
 function gate(state:Gate['state']='pending',reason:Gate['reason']='not-run',checkedAt=0,executionIds:string[]=[],output='',exitCode:number|null=null):Gate {
   return {state,reason,checkedAt,executionIds,output,exitCode};
@@ -38,7 +39,8 @@ export function createAcceptance(job:PipelineJob,deviceId:string,release:Pipelin
     steps:Object.fromEntries(featureSteps.map(step=>[step,{executionId:crypto.randomUUID(),phase:'prepared',attemptedAt:0}])) as Acceptance['steps'],gates};
 }
 export function acceptanceProjection(value:Acceptance):PublicAcceptance {
-  const {lease,leaseExpiresAt,...result}=value;return result;
+  const {lease,leaseExpiresAt,...result}=value;
+  return {...result,gates:{...result.gates,'managed-extension':result.gates['managed-extension']??gate()}};
 }
 export function parseVerifyFeatures(value:unknown):{action:'verify-features';requestId:string;deploymentId:string;deviceId:string;expectedRevision:number} {
   strictObject(value,['action','requestId','deploymentId','deviceId','expectedRevision']);
@@ -46,8 +48,9 @@ export function parseVerifyFeatures(value:unknown):{action:'verify-features';req
   return value as ReturnType<typeof parseVerifyFeatures>;
 }
 export function parseFeatureObservation(value:unknown):FeatureObservation {
-  strictObject(value,['checkedAt','deviceId','physicalHost','sourceCommit','generationId','deviceFingerprint','packageSha256','sdkState','sdkReason','scopeState','agentId','taskId','sessionId','records','blockedSteps']);
-  if(![14,15].includes(Object.keys(value).length)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.generationId!=='string'||!idPattern.test(value.generationId)||typeof value.deviceFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(value.deviceFingerprint)||value.packageSha256!==null&&(typeof value.packageSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.packageSha256))||!['ready','blocked','unknown'].includes(String(value.sdkState))||typeof value.sdkReason!=='string'||value.sdkReason.length>100||!['ready','missing','paused'].includes(String(value.scopeState))||['agentId','taskId','sessionId'].some(k=>value[k]!==null&&(typeof value[k]!=='string'||!idPattern.test(value[k] as string)))||!Array.isArray(value.records)||value.records.length>featureSteps.length)throw Error('Bounded original-guest feature observation required');
+  strictObject(value,['checkedAt','deviceId','physicalHost','sourceCommit','generationId','deviceFingerprint','packageSha256','sdkState','sdkReason','scopeState','agentId','taskId','sessionId','records','blockedSteps','managedExtension']);
+  if(![14,15,16].includes(Object.keys(value).length)||!Number.isSafeInteger(value.checkedAt)||Math.abs(Date.now()-Number(value.checkedAt))>120000||typeof value.deviceId!=='string'||!/^[a-f0-9]{16}$/.test(value.deviceId)||typeof value.physicalHost!=='string'||!/^[a-z0-9-]+\.tailnet\.ts\.net$/.test(value.physicalHost)||typeof value.sourceCommit!=='string'||!/^[a-f0-9]{40}$/.test(value.sourceCommit)||typeof value.generationId!=='string'||!idPattern.test(value.generationId)||typeof value.deviceFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(value.deviceFingerprint)||value.packageSha256!==null&&(typeof value.packageSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.packageSha256))||!['ready','blocked','unknown'].includes(String(value.sdkState))||typeof value.sdkReason!=='string'||value.sdkReason.length>100||!['ready','missing','paused'].includes(String(value.scopeState))||['agentId','taskId','sessionId'].some(k=>value[k]!==null&&(typeof value[k]!=='string'||!idPattern.test(value[k] as string)))||!Array.isArray(value.records)||value.records.length>featureSteps.length)throw Error('Bounded original-guest feature observation required');
+  if(value.managedExtension!==undefined)validateManagedExtension(value.managedExtension,value as FeatureObservation);
   if(value.blockedSteps!==undefined&&(!Array.isArray(value.blockedSteps)||value.blockedSteps.length>5||new Set(value.blockedSteps).size!==value.blockedSteps.length||value.blockedSteps.some(v=>!['proxy-response','delegation-check','aide-hello','recent-chats','aide-work'].includes(String(v)))))throw Error('Closed native prerequisites required');
   if(value.scopeState==='ready'&&['agentId','taskId','sessionId'].some(k=>!value[k]))throw Error('Canonical original task/chat binding required');
   for(const r of value.records){
@@ -58,6 +61,29 @@ export function parseFeatureObservation(value:unknown):FeatureObservation {
   }
   if(new Set(value.records.map(r=>r.executionId)).size!==value.records.length)throw Error('Duplicate audited execution');
   return value as FeatureObservation;
+}
+function validateManagedExtension(raw:unknown,o:FeatureObservation):void {
+  strictObject(raw,['state','reason','expectedTree','receipt']);
+  if(Object.keys(raw).length!==4||!['connected','blocked'].includes(String(raw.state))||
+      !['none','permission-unavailable','native-observation-unavailable'].includes(String(raw.reason))||
+      typeof raw.expectedTree!=='string'||!/^[0-9a-f]{40}$/.test(raw.expectedTree))throw Error('Closed native extension observation required');
+  if(raw.receipt===null){if(raw.state!=='blocked'||raw.reason!=='native-observation-unavailable')throw Error('Native extension receipt absent');return;}
+  const e=raw.receipt;strictObject(e,['kind','checkedAt','deviceId','generationId','sourceCommit','runtimePid','runtimeBirthDigest','package','live','profileAuthority','receiptSha256']);
+  const digest=(v:unknown)=>typeof v==='string'&&/^[0-9a-f]{64}$/.test(v);
+  if(Object.keys(e).length!==11||e.kind!=='aglit-managed-extension-native-observation-v1'||e.profileAuthority!=='unproven'||
+      e.deviceId!==o.deviceId||e.generationId!==o.generationId||e.sourceCommit!==o.sourceCommit||
+      !Number.isSafeInteger(e.runtimePid)||Number(e.runtimePid)<1||!digest(e.runtimeBirthDigest)||!digest(e.receiptSha256)||
+      !Number.isSafeInteger(e.checkedAt)||Number(e.checkedAt)>o.checkedAt+5000||o.checkedAt-Number(e.checkedAt)>90000)throw Error('Original generation extension receipt required');
+  const p=e.package;strictObject(p,['packagedSourceCommit','extensionTreeOid','version','packagingReceiptSha256','managedSourceSha256','extensionId']);
+  if(Object.keys(p).length!==6||typeof p.packagedSourceCommit!=='string'||!/^[0-9a-f]{40}$/.test(p.packagedSourceCommit)||
+      p.extensionTreeOid!==raw.expectedTree||typeof p.version!=='string'||!/^\d+(\.\d+){3}$/.test(p.version)||
+      !digest(p.packagingReceiptSha256)||!digest(p.managedSourceSha256)||typeof p.extensionId!=='string'||!/^[a-p]{32}$/.test(p.extensionId))throw Error('Actual desired extension package required');
+  const live=e.live;strictObject(live,['checkedAt','socketId','nonce','extensionId','extensionVersion','fileAccess','userScriptsAvailable']);
+  if(Object.keys(live).length!==7||!Number.isSafeInteger(live.checkedAt)||Number(live.checkedAt)>Number(e.checkedAt)||Number(e.checkedAt)-Number(live.checkedAt)>10000||
+      ['socketId','nonce'].some(k=>typeof live[k]!=='string'||!/^[0-9a-f-]{36}$/.test(live[k] as string))||
+      live.extensionId!==p.extensionId||live.extensionVersion!==p.version||typeof live.fileAccess!=='boolean'||typeof live.userScriptsAvailable!=='boolean'||
+      (raw.state==='connected')!==(live.fileAccess&&live.userScriptsAvailable)||
+      raw.reason!==(raw.state==='connected'?'none':'permission-unavailable'))throw Error('Fresh authenticated native extension metadata required');
 }
 function validatePreflightProof(proof:NonNullable<FeatureRecord['rejectionProof']>,current:Acceptance,o:FeatureObservation):void {
   strictObject(proof,['kind','deploymentId','releaseId','releaseReceiptDigest','deviceId','sourceCommit','generationId','generationPid','executionId','agentId','taskId','sessionId','planCreatedAt','attemptedAt','requestDigest','receivedAt','response']);
@@ -83,6 +109,8 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
   if(o.scopeState==='ready')next.scope={agentId:o.agentId!,taskId:o.taskId!,sessionId:o.sessionId!};
   next.gates.identity=gate('verified','none',o.checkedAt);
   next.gates.sdk=gate(o.sdkState==='ready'?'verified':'blocked',o.sdkState==='ready'?'none':'sdk-unavailable',o.checkedAt);
+  next.managedExtension=o.managedExtension;
+  next.gates['managed-extension']=gate(o.managedExtension?.state==='connected'?'verified':'blocked',o.managedExtension?.state==='connected'?'none':'record-missing',o.checkedAt,[],o.managedExtension?.state==='connected'?'Current packaged extension version and live file/userScripts permissions verified; OS profile identity unproven':'Native managed extension observation required');
   const scopeReason=o.scopeState==='paused'?'scope-paused':'scope-unavailable';
   for(const name of ['audited-terminal','file-search','terminal-lifecycle'] as const)next.gates[name]=gate('blocked',scopeReason,o.checkedAt);
   if(o.scopeState==='ready'){
@@ -128,7 +156,8 @@ export function applyFeatureObservation(current:Acceptance,raw:unknown,now=Date.
 
 // Add only new never-dispatched intents. Preserve every prior execution and hold.
 export function extendAcceptancePlan<T extends PublicAcceptance>(current:T):T {
-  const missing=featureSteps.filter(step=>!current.steps[step]);if(!missing.length)return current;
+  const missing=featureSteps.filter(step=>!current.steps[step]);if(!missing.length&&current.gates['managed-extension'])return current;
   const next=structuredClone(current);for(const step of missing)next.steps[step]={executionId:crypto.randomUUID(),phase:'prepared',attemptedAt:0};
+  if(!next.gates['managed-extension'])next.gates['managed-extension']=gate();
   next.revision++;next.updatedAt=Date.now();return next;
 }

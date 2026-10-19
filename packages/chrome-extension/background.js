@@ -64,6 +64,25 @@ function renew(milliseconds) {
 
 async function handleCommand(message) {
   if (!record(message) || typeof message.type !== 'string') throw new Error('Invalid message');
+  if (message.type === 'observe' && keys(message, ['type', 'nonce']) &&
+      typeof message.nonce === 'string' && /^[0-9a-f-]{36}$/.test(message.nonce)) {
+    // Metadata only: never attach the credential proxy or apply saved scripts.
+    const currentPort = port;
+    let timer;
+    const result = await Promise.race([
+      (async () => {
+        const fileAccess = await chrome.extension.isAllowedFileSchemeAccess();
+        let userScriptsAvailable = false;
+        try { if (chrome.userScripts?.getScripts) { await chrome.userScripts.getScripts(); userScriptsAvailable = true; } } catch {}
+        return { fileAccess, userScriptsAvailable };
+      })(),
+      new Promise(resolve => { timer = setTimeout(() => resolve(null), 1500); }),
+    ]).finally(() => clearTimeout(timer));
+    if (result && currentPort === port) send({ type: 'observation', nonce: message.nonce,
+      extensionId: chrome.runtime.id, extensionVersion: chrome.runtime.getManifest().version,
+      fileAccess: result.fileAccess, userScriptsAvailable: result.userScriptsAvailable });
+    return;
+  }
   if (message.type === 'ready' && keys(message, ['type', 'expectedVersion']) &&
       typeof message.expectedVersion === 'string' && /^\d+(\.\d+){2,3}$/.test(message.expectedVersion)) {
     if (chrome.runtime.getManifest().version !== message.expectedVersion) {
@@ -183,7 +202,7 @@ function connect() {
       lastError = 'Install the native host, open Aglit, then choose Connect.';
       enqueue(() => detach(false));
     });
-    nextPort.postMessage({ type: 'hello', version: 1, extensionId: chrome.runtime.id, extensionVersion: chrome.runtime.getManifest().version, supported });
+    nextPort.postMessage({ type: 'hello', version: 1, extensionId: chrome.runtime.id, extensionVersion: chrome.runtime.getManifest().version, supported, observationProtocol: 1 });
   } catch {
     port = null;
     lastError = 'The native host could not be started.';

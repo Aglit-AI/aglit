@@ -15,7 +15,7 @@ import {PipelineHostCd,HostCdConflict,changesHostDelivery,parseHostCdControl} fr
 import type {components} from '@aglit-ai/types/generated/public-api-types';
 import {parseHostProducerAdmission,verifyHostProducerAdmission} from './pipeline-host-producer-admission';
 import {createHostAcceptance,parseHostControl,applyHostObservation,reviewHostOutcome,hasNativePromptTarget,hostSteps,hostDeploymentBlocker} from './pipeline-host-acceptance';
-import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, parseFeatureObservation, featureSteps, extendAcceptancePlan } from './pipeline-feature-acceptance';
+import { createAcceptance, acceptanceProjection, parseVerifyFeatures, applyFeatureObservation, parseFeatureObservation, featureSteps, featureNames, extendAcceptancePlan } from './pipeline-feature-acceptance';
 import {parseGuestUiReview,reviewGuestUi} from './pipeline-feature-visual-proof';
 import {PipelineFeatureHostProof} from './pipeline-feature-host-proof';
 import {featureWorkGoal} from './pipeline-feature-product-evidence';
@@ -167,7 +167,7 @@ export class PipelineState {
       acceptance:(deployment,release,device)=>this.desktopDeploymentBlocking(deployment,release,device),
       installed:(release,devices)=>devices.every(id=>{
         const deployment=this.currentGuestDeployment(id),check=deployment?.featureAcceptance?.[id];
-        return deployment?.releaseId===release.id&&deployment.sha===release.sha&&check?.releaseId===release.id&&check.releaseReceiptDigest===release.build?.receiptDigest&&check.sourceCommit===release.sha&&Object.values(check.gates).every(g=>g.state==='verified');
+        return deployment?.releaseId===release.id&&deployment.sha===release.sha&&check?.releaseId===release.id&&check.releaseReceiptDigest===release.build?.receiptDigest&&check.sourceCommit===release.sha&&featureNames.every(name=>check.gates[name]?.state==='verified');
       }),
     });
     // Maintain the pending-cleanup projection with every writer, including

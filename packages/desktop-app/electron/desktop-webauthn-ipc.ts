@@ -19,7 +19,7 @@ export function registerDesktopWebAuthnIpc(options: {
   userDataPath: string;
   isTrustedHost: (event: IpcMainInvokeEvent) => boolean;
   getSession: (id: string) => StreamSession | null;
-}): () => void {
+}): (() => void) & { observeManagedExtension: () => ReturnType<DesktopWebAuthnBridge['observeManagedExtension']> } {
   const bridge = new DesktopWebAuthnBridge(options.userDataPath);
   let owner: {
     senderId: number;
@@ -129,11 +129,11 @@ export function registerDesktopWebAuthnIpc(options: {
       queued -= 1;
     }
   });
-  return () => {
+  return Object.assign(() => {
     disposed = true;
     options.ipcMain.removeHandler(channel);
     owner?.removeListeners();
     owner = null;
     bridge.dispose();
-  };
+  }, { observeManagedExtension: () => bridge.observeManagedExtension() });
 }

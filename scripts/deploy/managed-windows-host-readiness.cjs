@@ -174,6 +174,8 @@ function healthySupervisorOrigin(body, generationId, deviceId) {
 async function runtime(resourcesRoot, config) {
   const checks = [];
   let verifiedGenerationId = null;
+  let verifiedRuntime = null;
+  let verifiedSdk = null;
   async function check(name, fn) {
     try { await fn(); checks.push({ name, status: 'passed' }); }
     catch (error) { checks.push({ name, status: 'blocked', code: error.code || 'not_ready', message: error.message }); }
@@ -223,6 +225,13 @@ async function runtime(resourcesRoot, config) {
       if (!direct.response.ok || direct.body?.status !== 'ok' || direct.body.runtime?.deviceId !== config.deviceId || direct.body.runtime?.managedDevice !== true)
         fail('runtime_identity_mismatch', 'Authenticated active generation does not serve the registered device.');
       verifiedGenerationId = id;
+      const inventory=await request(new URL('/__aglit/deploy/inventory',base).href,{headers:{'x-aglit-sdk-authorization':ipc.token}});
+      const serving=inventory.body?.generations?.find(g=>g.id===id&&g.live);
+      if(!inventory.response.ok||inventory.body?.deviceId!==config.deviceId||inventory.body?.activeGenerationId!==id||
+          !Number.isSafeInteger(serving?.pid)||serving.pid<1||!/^[0-9a-f]{40}$/.test(serving.gitCommit))
+        fail('runtime_identity_mismatch','Authenticated active native process identity is unavailable.');
+      verifiedRuntime={deviceId:config.deviceId,generationId:id,sourceCommit:serving.gitCommit,pid:serving.pid};
+      verifiedSdk=ipc;
     } else if (body.runtime?.deviceId !== config.deviceId || body.runtime?.managedDevice !== true) {
       fail('runtime_identity_mismatch', 'Remote API belongs to another device.');
     }
@@ -249,14 +258,32 @@ async function runtime(resourcesRoot, config) {
       fail('public_tunnel_not_ready', `Public alias did not verify the expected device (HTTP ${response.status}). Check tunnel-token authentication and the existing connector logs.`);
   });
   await check('chrome-extension', async () => {
-    // API metadata follows the authenticated SDK route to the active runtime.
-    // The legacy fixed API port can belong to a different generation.
-    const sdk = require(path.join(resourcesRoot, 'app.asar.unpacked', 'node_modules', '@aglit-ai', 'sdk'));
-    const body = await sdk.callLocalSdkIpc({ method: 'GET', path: '/system/chrome-extension-status' }, { timeoutMs: 10000 });
-    if (body?.connected !== true || body.status !== 'connected' ||
-        body.nativeHostManifestExists !== true || body.extensionVersion !== body.bundleVersion ||
-        body.userScriptsConfigured !== true)
-      fail('chrome_extension_not_ready', 'Install the prepared unpacked Aglit extension in the existing Chrome profile, enable Allow User Scripts, and verify the live bridge.');
+    // The old status endpoint is retired. Read actual native observation only
+    // after the authenticated supervisor and exact configured SDK pipe owner join.
+    if(!verifiedRuntime||verifiedSdk?.transport!=='pipe'||typeof verifiedSdk.endpoint!=='string'||
+        !/^\\\\\.\\pipe\\aglit-ai-sdk-[0-9a-f]{12}(?:[0-9a-f]{4})?$/.test(verifiedSdk.endpoint))
+      fail('chrome_extension_not_ready','Original active native SDK owner is unavailable.');
+    const script=`$ErrorActionPreference='Stop';Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;using Microsoft.Win32.SafeHandles;public static class AglitExtensionPipePeer{[DllImport("kernel32.dll",SetLastError=true)] public static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe,out uint pid);}';$p=[IO.Pipes.NamedPipeClientStream]::new('.',$env:AGLIT_EXTENSION_PIPE,[IO.Pipes.PipeDirection]::InOut);try{$p.Connect(3000);[uint32]$id=0;if(![AglitExtensionPipePeer]::GetNamedPipeServerProcessId($p.SafePipeHandle,[ref]$id)){exit 1};[Console]::Out.Write($id)}finally{$p.Dispose()}`;
+    const owner=require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+      ['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_EXTENSION_PIPE:verifiedSdk.endpoint.slice('\\\\.\\pipe\\'.length)},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true});
+    if(owner!==String(verifiedRuntime.pid))fail('chrome_extension_not_ready','Original active native SDK owner changed.');
+    const inspect=require(path.join(resourcesRoot,'chrome-extension','managed-unpacked.cjs')).inspectManagedExtensionNative;
+    if(typeof inspect!=='function')fail('chrome_extension_not_ready','Installed runtime lacks native extension observation support.');
+    const userDataPath=path.join(process.env.APPDATA,'Aglit AI');
+    const packaged=inspect({mode:'package',resourcesPath:resourcesRoot,userDataPath});
+    const evidence=inspect({mode:'observation',resourcesPath:resourcesRoot,userDataPath,runtime:verifiedRuntime,expectedTree:packaged.extensionTreeOid});
+    const sdk=require(path.join(resourcesRoot,'app.asar.unpacked','node_modules','@aglit-ai','sdk'));
+    const current=read(sdk.resolveLocalSdkConfigPath());
+    if(JSON.stringify(current)!==JSON.stringify(verifiedSdk))fail('chrome_extension_not_ready','Original native SDK discovery changed.');
+    const fresh=await request(new URL('/__aglit/deploy/inventory',current.httpBaseUrl).href,{headers:{'x-aglit-sdk-authorization':current.token}});
+    const active=fresh.body?.generations?.find(g=>g.id===verifiedRuntime.generationId&&g.live);
+    if(!fresh.response.ok||fresh.body?.deviceId!==verifiedRuntime.deviceId||fresh.body?.activeGenerationId!==verifiedRuntime.generationId||
+        active?.pid!==verifiedRuntime.pid||active?.gitCommit!==verifiedRuntime.sourceCommit||
+        require('node:child_process').execFileSync('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+          ['-NoProfile','-NonInteractive','-Command',script],{env:{...process.env,AGLIT_EXTENSION_PIPE:current.endpoint.slice('\\\\.\\pipe\\'.length)},encoding:'utf8',timeout:5000,maxBuffer:4096,windowsHide:true})!==String(verifiedRuntime.pid))
+      fail('chrome_extension_not_ready','Original native generation changed during extension observation.');
+    if(!evidence.live.fileAccess||!evidence.live.userScriptsAvailable)
+      fail('chrome_extension_not_ready','The current live extension needs file access or User Scripts permission. OS profile identity remains unproven.');
   });
   return readinessReport(config, checks);
 }
