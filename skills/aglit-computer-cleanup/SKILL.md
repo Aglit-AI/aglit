@@ -160,6 +160,11 @@ classic NTFS compression; do not substitute `/EXE` WOF compression, which can ad
 reparse points and alter later retention admission. An incomplete compression
 intent is protected and must be reconciled before retrying. This mode does not
 delete a bundle, move provider history, or change normal deployment retention.
+The manual compression mode also accepts up to eight exact selected legacy names
+directly below `generations`; normal removal keeps its producer-name admission.
+Iris's three `iris-load-profile`, `iris-maintenance` and `iris-startup-fix` copies
+predate that naming policy and contain provider homes. Preserve those homes and
+qualify each exact program through the same native and live-owner guards.
 
 Keep LaunchAgent backups outside `~/Library/LaunchAgents`: a backup ending in
 `.plist` remains eligible for login discovery, even when its label duplicates a
