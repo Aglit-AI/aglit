@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+'use strict';
+// Compile with the existing native store tools; deployment only uploads that output.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { execFileSync, spawnSync } = require('node:child_process');
+const root = path.resolve(__dirname, '../../..');
+const pkg = path.resolve(__dirname, '..');
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+function run(platform, args) {
+  const result = spawnSync(process.execPath, [path.join(__dirname, `deploy-${platform}.js`), ...args], { cwd: pkg, stdio: 'inherit', env: process.env });
+  if (result.error || result.status !== 0) throw Error(`Mobile ${platform} command failed (${result.status ?? 'start failure'})`);
+}
+async function digest(file) {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+async function main() {
+  const args = process.argv.slice(2).filter(arg => arg !== '--');
+  const action = args.shift();
+  if (args.includes('--help') || action === '--help') {
+    console.log('build [--ios|--android|--all]: signed native artifacts at the current version/build; deploy [--ios|--android|--all]: upload those exact artifacts. macOS defaults to iOS; other hosts default to Android. deploy:testflight, deploy:internal, deploy:production select store stages. Build never uploads; deploy never compiles or deploys public-api.');
+    return;
+  }
+  if (!['build', 'deploy', 'testflight', 'internal', 'production'].includes(action)) throw Error('Unknown mobile package action.');
+  const selectors = args.filter(arg => ['--ios', '--android', '--all'].includes(arg));
+  if (selectors.length > 1 || args.some(arg => !selectors.includes(arg))) throw Error('Use one optional --ios, --android or --all selector.');
+  const targets = selectors[0] === '--all' ? ['ios', 'android'] : [selectors[0]?.slice(2) || (process.platform === 'darwin' ? 'ios' : 'android')];
+  if (action === 'testflight' && targets.some(target => target !== 'ios') || action === 'internal' && targets.some(target => target !== 'android')) throw Error('TestFlight requires iOS; internal requires Android.');
+  if (targets.includes('ios') && process.platform !== 'darwin') throw Error('iOS requires the native macOS builder.');
+  const source = git('rev-parse', 'HEAD');
+  const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))).version;
+  const stateDir = path.join(root, '.deploy-state');
+  for (const platform of targets) {
+    const state = path.join(stateDir, `mobile-app-${platform}-package.json`);
+    if (action === 'build') {
+      fs.rmSync(state, { force: true });
+      if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
+      const directory = path.join(os.homedir(), '.aglit-ai/release-artifacts', platform, crypto.randomUUID());
+      let artifact;
+      if (platform === 'ios') {
+        run('ios', ['--build-only', '--skip-version-bump', '--skip-git', '--output-dir', directory]);
+        artifact = path.join(directory, 'AglitAI.ipa');
+      } else {
+        run('android', ['--android-only', '--build-only', '--no-bump', '--skip-git', '--skip-clean']);
+        fs.mkdirSync(directory, { recursive: true });
+        artifact = path.join(directory, 'app-release.aab');
+        fs.copyFileSync(path.join(pkg, 'android/app/build/outputs/bundle/release/app-release.aab'), artifact, fs.constants.COPYFILE_EXCL);
+      }
+      const sha256 = await digest(artifact);
+      fs.mkdirSync(stateDir, { recursive: true });
+      fs.writeFileSync(state, JSON.stringify({ source, version, platform, directory, artifact, sha256 }) + '\n', { mode: 0o600 });
+      console.log(`Built mobile-app ${platform}: ${artifact}`);
+      continue;
+    }
+    if (!fs.existsSync(state)) throw Error(`Run pnpm run build -- --${platform} first in this checkout.`);
+    const built = JSON.parse(fs.readFileSync(state, 'utf8'));
+    if (built.source !== source || built.version !== version || built.platform !== platform || !path.isAbsolute(built.artifact) || await digest(built.artifact) !== built.sha256) throw Error('Mobile source/version/artifact changed; run pnpm run build again.');
+    if (git('status', '--porcelain', '--untracked-files=no')) throw Error('A committed source checkout is required.');
+    if (platform === 'ios') run('ios', ['--upload-only', '--skip-version-bump', '--skip-git', '--output-dir', built.directory, ...(action === 'production' ? ['--submit-for-review'] : ['--no-submit-for-review']), '--testflight']);
+    else run('android', ['--android-only', '--submit-only', '--no-bump', '--skip-git', '--artifact', built.artifact, '--track', action === 'production' ? 'production' : 'internal', ...(action === 'production' ? ['--send-for-review'] : [])]);
+  }
+}
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

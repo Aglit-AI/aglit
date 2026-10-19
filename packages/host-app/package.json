@@ -6,7 +6,7 @@
   "type": "commonjs",
   "main": "src/main.ts",
   "scripts": {
-    "build": "node scripts/build.cjs",
+    "build": "node scripts/package-commands.cjs build",
     "package:mac": "electron-builder --config electron-builder.customer.config.cjs --mac --arm64",
     "vm:list": "node scripts/vm-images.mjs list",
     "vm:stage": "node scripts/vm-images.mjs stage",
@@ -30,7 +30,9 @@
     "vm:backup:windows": "node scripts/vm-images.mjs stage --device windows",
     "vm:clear": "bash scripts/clear-managed-vm.sh",
     "package:windows": "electron-builder --config electron-builder.windows-controller.config.cjs --win --x64",
-    "release:github": "node ../../scripts/deploy/github-package-release.cjs host-app"
+    "release:github": "node ../../scripts/deploy/github-package-release.cjs host-app",
+    "build:controller": "node scripts/build.cjs",
+    "deploy": "node scripts/package-commands.cjs deploy"
   },
   "dependencies": {
     "ws": "8.21.0"
